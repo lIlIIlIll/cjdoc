@@ -21,8 +21,9 @@ import sys
 import tempfile
 
 DEGRADED = "CJDOC_TEST_DEGRADED "
-# Keep the independently emitted count separate from individual records.
-SUITE_TOTAL = re.compile(r"^CJDOC_TEST_DEGRADED_TOTAL (\d+)$", re.MULTILINE)
+# Merged SDK status output can precede a native marker on the same line.
+# The record still has to match the expected case and reason in full.
+SUITE_TOTAL = re.compile(r"CJDOC_TEST_DEGRADED_TOTAL ([0-9]+)$", re.MULTILINE)
 REFUSAL = "CJDOC_TEST_PLATFORM_REFUSAL "
 SUMMARY = re.compile(r"PASSED: (\d+), SKIPPED: (\d+), ERROR: (\d+)")
 TALLY = re.compile(r"Native test requirements — degraded: (\d+)")
@@ -30,6 +31,11 @@ WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
 RAW_WORKER_CASES = (WORKER_CASE, "chirSemanticFixtureUsesStructuredPackageRecords")
 # Set by the wrapper for the run that consumes an already-built unit target.
 REUSE_TARGET = "CJDOC_TEST_WRAPPER_UNIT_TARGET"
+
+
+def native_records(output: str, marker: str) -> list[str]:
+    return [line[offset:] for line in output.splitlines()
+            if (offset := line.find(marker)) >= 0]
 
 
 def executable(directory: Path, name: str) -> Path:
@@ -66,8 +72,8 @@ def run_tests(binary: Path, cwd: Path, env: dict[str, str], *flags: str):
     if result.returncode != 0 or not matches or any(int(row[2]) for row in matches):
         print(result.stdout, end="", file=sys.stderr)
         raise ValueError(f"standalone native tests failed: {binary.name}")
-    degradations = [line for line in result.stdout.splitlines() if line.startswith(DEGRADED)]
-    refusals = [line for line in result.stdout.splitlines() if line.startswith(REFUSAL)]
+    degradations = native_records(result.stdout, DEGRADED)
+    refusals = native_records(result.stdout, REFUSAL)
     # The suite's own count, not a count of these lines. Every process of a package
     # that owns the recorder prints its total, zero included; a package without the
     # recorder prints none, so absence is allowed here and the totals are checked
@@ -167,7 +173,7 @@ def qualify_raw_cjpm(repo: Path, target: Path) -> None:
     totals = SUITE_TOTAL.findall(result.stdout)
     summary = SUMMARY.findall(result.stdout)
     reported = sum(map(int, totals))
-    records = [line for line in result.stdout.splitlines() if line.startswith(DEGRADED)]
+    records = native_records(result.stdout, DEGRADED)
     expected = [f"{DEGRADED}{case}: missing CJDOC_CHIR_WORKER" for case in RAW_WORKER_CASES]
     if (result.returncode != 0 or not summary or int(summary[-1][0]) != len(expected)
             or reported != len(expected) or sorted(records) != sorted(expected)):
