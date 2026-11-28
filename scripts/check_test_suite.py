@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections.abc import Iterator
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -56,7 +57,7 @@ def test_files(root: Path = ROOT) -> list[Path]:
 def main_guard_position(tree: ast.Module) -> int | None:
     """Index in `tree.body` of the `if __name__ == "__main__":` block, if any."""
     for index, node in enumerate(tree.body):
-        if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+        if isinstance(node, ast.If) and _is_main_guard(node.test):
             return index
     return None
 
@@ -66,14 +67,10 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     position = main_guard_position(tree)
     if position is None:
         return []
-    return [node.name for node in tree.body[position + 1:]
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
+    return [node.name for node in module_definitions(tree.body[position:])]
 
 
-def _is_main_or_typing(test: ast.expr) -> bool:
-    """True for `__name__ == "__main__"` and `TYPE_CHECKING` guards."""
-    if isinstance(test, ast.Name):
-        return test.id == "TYPE_CHECKING"
+def _is_main_guard(test: ast.expr) -> bool:
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
     left, comparator = test.left, test.comparators[0]
@@ -87,33 +84,36 @@ def _is_main_or_typing(test: ast.expr) -> bool:
     return False
 
 
-def module_scope(body: list[ast.stmt]) -> list[ast.ClassDef]:
-    """Classes that can bind at module import, excluding main and typing guards.
-
+def module_definitions(body: list[ast.stmt]) -> Iterator[
+    ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+]:
+    """Definitions that can bind at module import, excluding main and typing guards.
     Do not attempt to predict which platform-dependent branch executes. The
     acceptance runner separately checks the real unittest collection.
     """
-    classes: list[ast.ClassDef] = []
+    definition_types = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     for node in body:
         if isinstance(node, ast.If):
-            guarded = _is_main_or_typing(node.test)
-            classes += module_scope(node.orelse if guarded else node.body)
+            guarded = _is_main_guard(node.test) or (
+                isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
             if not guarded:
-                classes += module_scope(node.orelse)
+                yield from module_definitions(node.body)
+            yield from module_definitions(node.orelse)
         elif isinstance(node, (ast.Try, ast.TryStar)):
             blocks = [node.body, node.orelse, node.finalbody]
             blocks += [handler.body for handler in node.handlers]
             for block in blocks:
-                classes += module_scope(block)
+                yield from module_definitions(block)
         elif isinstance(node, (ast.With, ast.AsyncWith)):
-            classes += module_scope(node.body)
+            yield from module_definitions(node.body)
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            # A class created in a module-level loop is bound just like a literal one.
-            classes += module_scope(node.body)
-            classes += module_scope(node.orelse)
-        elif isinstance(node, ast.ClassDef):
-            classes.append(node)
-    return classes
+            yield from module_definitions(node.body)
+            yield from module_definitions(node.orelse)
+        elif isinstance(node, ast.Match):
+            for case in node.cases:
+                yield from module_definitions(case.body)
+        elif isinstance(node, definition_types):
+            yield node
 
 
 def declared_tests(tree: ast.Module) -> int:
@@ -130,7 +130,8 @@ def declared_tests(tree: ast.Module) -> int:
     module, so `class Cases(CaptureTestCase)` counts while a class nested inside a
     function -- which the loader never reaches -- does not.
     """
-    classes = {node.name: node for node in module_scope(tree.body)}
+    classes = {node.name: node for node in module_definitions(tree.body)
+               if isinstance(node, ast.ClassDef)}
 
     def is_case(node: ast.ClassDef, seen: frozenset[str]) -> bool:
         for base in node.bases:

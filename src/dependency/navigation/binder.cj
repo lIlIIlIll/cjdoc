@@ -37,19 +37,17 @@ private func dependencyQualifiedName(symbol: link_model.SymbolDoc): String {
 }
 
 private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver,
-    diagnostics: ArrayList<link_model.Diagnostic>): Unit {
-    if (resolver.invalidHrefCount == 0) { return }
+    diagnostics: ArrayList<link_model.Diagnostic>): Int64 {
+    if (resolver.invalidHrefRecords.isEmpty()) { return resolver.invalidHrefCount }
     let index = externalDiagnosticIndexLabel(resolver)
+    var reported: Int64 = 0
     for (name in resolver.invalidHrefRecords) {
-        if (diagnostics.size >= 4096) { return }
+        if (diagnostics.size >= EXTERNAL_DOC_WARNING_LIMIT - 1) { break }
         diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
             "external documentation index '${index}': invalid href for record '${name}'"))
+        reported++
     }
-    let remaining = resolver.invalidHrefCount - resolver.invalidHrefRecords.size
-    if (remaining > 0 && diagnostics.size < 4096) {
-        diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
-            "external documentation index '${index}': ${remaining} additional invalid href records"))
-    }
+    resolver.invalidHrefCount - reported
 }
 
 internal class DependencyNavigationBinder {
@@ -118,12 +116,18 @@ internal class DependencyNavigationBinder {
             }
         }
         let seenDocumentSets = HashSet<String>()
+        var omittedInvalidHrefs: Int64 = 0
         for (resolver in resolvers) {
-            if (resolver.state != "available" && diagnostics.size < 4096) {
+            if (resolver.state != "available" && diagnostics.size < EXTERNAL_DOC_WARNING_LIMIT - 1) {
                 diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312",
                     "documentation source: " + resolver.reason))
             }
-            appendInvalidInventoryHrefDiagnostics(resolver, diagnostics)
+            omittedInvalidHrefs += appendInvalidInventoryHrefDiagnostics(resolver, diagnostics)
+        }
+        if (omittedInvalidHrefs > 0) {
+            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
+                "external documentation indexes: ${omittedInvalidHrefs} additional invalid href records " +
+                    "were rejected (diagnostic limit reached)"))
         }
         var count: Int64 = 0
         for (resolver in resolvers where resolver.state == "available") {

@@ -42,6 +42,18 @@ private func repeats(value: String, name: String, prefixes: Array<String>): Bool
     false
 }
 
+private func repeatsSummary(text: String, name: String, projectName: String): Bool {
+    repeats(text, name, ["API", "公开 API", "${projectName} 公开 API", "${projectName} API"])
+}
+
+protected func hasMeaningfulDocumentationSummary(symbol: SymbolDoc, projectName: String): Bool {
+    if (let Some(comment) <- symbol.documentation) {
+        let text = summaryText(comment)
+        return !text.trimAscii().isEmpty() && !repeatsSummary(text, symbol.name, projectName)
+    }
+    false
+}
+
 /** Conservative placeholder findings for one declaration; these rules do not assess correctness. */
 public func documentationQualityDiagnostics(symbol: SymbolDoc, projectName: String): Array<Diagnostic> {
     configuredQualityDiagnostics(symbol, projectName, None<DocumentationQualityConfig>)
@@ -54,8 +66,7 @@ protected func configuredQualityDiagnostics(symbol: SymbolDoc, projectName: Stri
     let findings = ArrayList<Diagnostic>()
     match (symbol.documentation) {
         case Some(comment) =>
-            if (repeats(summaryText(comment), symbol.name,
-                ["API", "公开 API", "${projectName} 公开 API", "${projectName} API"])) {
+            if (repeatsSummary(summaryText(comment), symbol.name, projectName)) {
                 addFinding(findings, "trivial-summary", "CJDOC3047",
                     "trivial-summary: description repeats declaration '${symbol.name}'",
                     symbol, config)

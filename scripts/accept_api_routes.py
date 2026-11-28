@@ -110,6 +110,12 @@ extend Counter {
     public func increment(): Unit { value += 1 }
     /** Calibrate from text. */
     public func calibrate(value: String): String { value }
+    /** Combine two integer values. */
+    public func combine(left: Int64, right: Int64): Unit {}
+    /** Classify the lowercase type. */
+    public func classify(value: sketch): Unit {}
+    /** Extensions with a value. */
+    public func extensions(detail: Int64): Int64 { detail }
 }
 """
 EXISTING_EXTENSIONS = """
@@ -123,11 +129,18 @@ extend Counter {
 
     /** Calibrate from a number. */
     public func calibrate(value: Int64): Int64 { value }
+    /** Combine one distinct type. */
+    public func combine(value: Int64_Int64): Unit {}
+    /** Classify the uppercase type. */
+    public func classify(value: Sketch): Unit {}
+    /** Extensions with no values. */
+    public func extensions(): Int64 { 1 }
 }
 """
 
 BASE_SOURCE += "\npublic class Occupied { public func extensions(): Int64 { 0 } }\n"
 BASE_SOURCE += "\npublic class Neighbor {}\n"
+BASE_SOURCE += "\npublic class Int64_Int64 {}\n"
 COLLIDING_EXTENSION = "\nextend Occupied {{ public func keep(): Int64 {{ 1 }}{extra} }}\n"
 SHARED_OVERLOAD_PREFIX = "commonVeryLongOverloadPrefix" + "X" * 70
 PRIOR_OVERLOAD = (SHARED_OVERLOAD_PREFIX + "Old", "Existing extension", False)
@@ -393,6 +406,34 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
             and all("Calibrate from a number." in main_content(site.get(numeric, ""))
                     for site in (existing, extended)),
             "adding a same-target overload replaced the existing signature or lost a choice", failures)
+    for method, prior, added, original_text, new_text in (
+        ("combine", "Int64_Int64", "2-Int64-Int64",
+         "Combine one distinct type.", "Combine two integer values."),
+        ("classify", "Sketch", ".73ketch",
+         "Classify the uppercase type.", "Classify the lowercase type."),
+    ):
+        family = f"{ROUTES}/Counter/{method}"
+        old_route = f"{family}/signature-{prior}"
+        new_route = f"{family}/signature-{added}"
+        require(all(original_text in main_content(site.get(old_route, "")) for site in (existing, extended))
+                and new_text in main_content(extended.get(new_route, "")),
+                f"adding {method} reassigned a prior signature or lost its new overload", failures)
+    extension_family = f"{ROUTES}/Counter/extensions"
+    no_values = f"{extension_family}/signature-no-args"
+    with_value = f"{extension_family}/signature-Int64"
+    require(all("Extensions with no values." in main_content(site.get(no_values, ""))
+                for site in (existing, extended))
+            and "Extensions with a value." in main_content(extended.get(with_value, "")),
+            "an extension block's index moved a distinct extension signature", failures)
+    extension_choices = [route for route in extended if route.startswith(extension_family + "~")]
+    actual_links = set()
+    if len(extension_choices) == 1:
+        choice = extension_choices[0]
+        actual_links = {urljoin(f"/{choice}/index.html", link).lstrip("/")
+                        for link in API_LINK.findall(main_content(extended[choice]))}
+    require(not any(route.startswith(extension_family + "~") for route in existing)
+            and actual_links == {f"{no_values}/index.html", f"{with_value}/index.html"},
+            "only the real choice page may need relocation; it must link to both stable signatures", failures)
     collision_stem = f"{ROUTES}/Occupied/extensions~"
     collision_before = [route for route in existing if route.startswith(collision_stem)]
     collision_after = [route for route in extended if route.startswith(collision_stem)]
@@ -423,7 +464,8 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     # name or is appended after a readable stem (`Sketch~<hex>`).
     opaque = sorted(route for route in extend_routes
                     if re.search(r"~[0-9a-f]{12,}(?:/|$)", route))
-    require(all(route.startswith((f"{ROUTES}/Sketch~", f"{ROUTES}/sketch~", collision_stem))
+    require(all(route.startswith((f"{ROUTES}/Sketch~", f"{ROUTES}/sketch~", collision_stem,
+                                  extension_family + "~"))
                 for route in opaque),
             f"opaque route segment outside a real portable collision: {opaque}", failures)
     require(any(route.startswith(f"{ROUTES}/Sketch~") for route in opaque) and

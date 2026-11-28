@@ -169,14 +169,40 @@ private func boundedOverloadStem(name: String, bytes: Int64): String {
     "${stem}-${key[..API_HTML_DIGEST_START]}"
 }
 
-private func extensionSignatureStem(symbol: SymbolDoc): String {
-    if (symbol.parameters.isEmpty()) { return "no-args" }
-    let names = StringBuilder()
-    for (parameter in symbol.parameters) {
-        if (names.size > 0) { names.append("_") }
-        names.append(parameter.typeRef.spelling)
+private func appendSignatureType(out: StringBuilder, spelling: String): Unit {
+    if (spelling.isEmpty()) { out.append(".empty"); return }
+    for (index in 0..spelling.size) {
+        let byte = spelling[index]
+        let wordStart = index == 0 || spelling[index - 1] == b'_'
+        let literalLetter = if (wordStart) { byte >= b'A' && byte <= b'Z' }
+            else { byte >= b'a' && byte <= b'z' }
+        // Escape delimiters, non-ASCII bytes and noncanonical case. Two type
+        // spellings must remain distinct even on a case-insensitive volume.
+        if (literalLetter || (byte >= b'0' && byte <= b'9') || byte == b'_') {
+            out.append(spelling[index..index + 1])
+        } else {
+            out.append(".")
+            appendSlugByte(out, byte)
+        }
     }
-    boundedOverloadStem(names.toString(), API_HTML_TYPED_SIGNATURE_BYTES)
+}
+
+private func extensionSignatureStem(symbol: SymbolDoc): String {
+    if (symbol.parameters.isEmpty() && symbol.genericParameters.isEmpty()) { return "no-args" }
+    let names = StringBuilder()
+    if (!symbol.genericParameters.isEmpty()) { names.append("g${symbol.genericParameters.size}-") }
+    if (symbol.parameters.isEmpty()) { names.append("no-args") }
+    if (symbol.parameters.size > 1) { names.append("${symbol.parameters.size}-") }
+    for (index in 0..symbol.parameters.size) {
+        if (index > 0) { names.append("-") }
+        appendSignatureType(names, symbol.parameters[index].typeRef.spelling)
+    }
+    let label = names.toString()
+    if (label.size <= API_HTML_TYPED_SIGNATURE_BYTES) { return label }
+    let first = if (symbol.parameters.isEmpty()) { "args" } else { symbol.parameters[0].typeRef.spelling }
+    let prefix = compactApiStem(first, bytes: API_HTML_TYPED_SIGNATURE_BYTES - API_HTML_DIGEST_START - 2)
+    // Double hyphens never occur in the reversible short grammar.
+    "${prefix}--${contractFingerprint(label)[..API_HTML_DIGEST_START]}"
 }
 
 private func compactTargetStem(path: String): String {
@@ -576,20 +602,21 @@ private class ApiRouteAllocator {
 
     private func allocateExtensionDirectory(symbol: SymbolDoc, directory: String, identity: String): Bool {
         if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
-        if (claim(directory)) {
-            files[symbol.id] = directory + API_HTML_INDEX
-            return true
-        }
+        let claimed = claimIndexDirectory(directory, identity)
+        if (claimed.isEmpty()) { return false }
+        files[symbol.id] = claimed + API_HTML_INDEX
+        true
+    }
+
+    private func claimIndexDirectory(directory: String, identity: String): String {
+        if (claim(directory)) { return directory }
         let digest = contractFingerprint(identity)
         for (length in API_HTML_DIGEST_START..=digest.size) {
             let fallback = directory + "~" + digest[..length]
             if (fallback.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { break }
-            if (claim(fallback)) {
-                files[symbol.id] = fallback + API_HTML_INDEX
-                return true
-            }
+            if (claim(fallback)) { return fallback }
         }
-        false
+        ""
     }
 
     // The type an extension augments owns its directory. Without a resolved
@@ -630,6 +657,7 @@ private class ApiRouteAllocator {
     }
 
     private func claimFamily(directory: String, family: ApiRouteFamily): Bool {
+        if (family.typedSignatures) { return claimTypedFamily(directory, family) }
         let file = directory + API_HTML_INDEX
         if (file.size > API_HTML_MAX_PATH || !claims.free(file)) { return false }
         if (family.hasSignaturePages) {
@@ -646,6 +674,34 @@ private class ApiRouteAllocator {
             }
         } else { files[family.symbols[0].id] = file }
         claims.reserve(file)
+        family.directory = directory
+        true
+    }
+
+    private func claimTypedFamily(directory: String, family: ApiRouteFamily): Bool {
+        if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
+        sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
+        var signatureDirectory = directory
+        if (!reserveSignatureDirectories(signatureDirectory, family)) {
+            signatureDirectory = compactOverloadDirectory(family)
+            if (!reserveSignatureDirectories(signatureDirectory, family)) {
+                throw IllegalArgumentException("cannot allocate compact signatures for '${family.symbols[0].id}'")
+            }
+        }
+        if (family.overloaded) {
+            // A real choice can conflict with an existing index page without
+            // occupying any of the signature files in its subdirectories.
+            let identity = "overloads:" + family.key
+            var choice = claimIndexDirectory(directory, identity)
+            if (choice.isEmpty() && signatureDirectory != directory) {
+                choice = claimIndexDirectory(signatureDirectory, identity)
+            }
+            if (choice.isEmpty()) { choice = claimIndexDirectory(compactOverloadDirectory(family), identity) }
+            if (choice.isEmpty()) {
+                throw IllegalArgumentException("cannot allocate distinct overload choice for '${family.symbols[0].id}'")
+            }
+            choices.add(ApiHtmlChoice(identity, choice, family.symbols.toArray(), true))
+        }
         family.directory = directory
         true
     }

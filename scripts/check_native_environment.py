@@ -28,7 +28,11 @@ REFUSAL = "CJDOC_TEST_PLATFORM_REFUSAL "
 SUMMARY = re.compile(r"PASSED: (\d+), SKIPPED: (\d+), ERROR: (\d+)")
 TALLY = re.compile(r"Native test requirements — degraded: (\d+)")
 WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
-RAW_WORKER_CASES = (WORKER_CASE, "chirSemanticFixtureUsesStructuredPackageRecords")
+RAW_DEGRADED_CASES = {
+    WORKER_CASE: "missing CJDOC_CHIR_WORKER",
+    "chirSemanticFixtureUsesStructuredPackageRecords": "missing CJDOC_CHIR_WORKER",
+    "realBinaryHighlightsPinnedAdapterWhenProvisioned": "pinned Highlight.js adapter or Node is unavailable",
+}
 # Set by the wrapper for the run that consumes an already-built unit target.
 REUSE_TARGET = "CJDOC_TEST_WRAPPER_UNIT_TARGET"
 
@@ -156,14 +160,15 @@ def run_wrapper_control(repo: Path, target: Path, elsewhere: Path,
         cwd=repo, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def qualify_raw_cjpm(repo: Path, target: Path) -> None:
-    """Run the SDK directly: the project test profile must expose passing output."""
+def qualify_raw_cjpm(repo: Path, target: Path, elsewhere: Path) -> None:
+    """The SDK itself must expose every selected passing-but-degraded case."""
     environment = degrade_free_environment()
     environment.pop("CJDOC_CHIR_WORKER", None)
+    environment["CJDOC_TEST_HIGHLIGHT_ADAPTER"] = str(elsewhere / "absent-highlight-adapter.mjs")
     cjpm = environment.get("CJDOC_REAL_CJPM")
     if not cjpm:
         raise ValueError("CJDOC_REAL_CJPM must identify the installed SDK package manager")
-    pattern = ",".join(f"*.{case}" for case in RAW_WORKER_CASES)
+    pattern = ",".join(f"*.{case}" for case in RAW_DEGRADED_CASES)
     result = subprocess.run(
         ["bash", "-c", 'exec "$CJDOC_REAL_CJPM" "$@"', "cjpm", "test",
          "--skip-build", "--target-dir", str(target), "--jobs", "1",
@@ -174,12 +179,12 @@ def qualify_raw_cjpm(repo: Path, target: Path) -> None:
     summary = SUMMARY.findall(result.stdout)
     reported = sum(map(int, totals))
     records = native_records(result.stdout, DEGRADED)
-    expected = [f"{DEGRADED}{case}: missing CJDOC_CHIR_WORKER" for case in RAW_WORKER_CASES]
+    expected = [f"{DEGRADED}{case}: {reason}" for case, reason in RAW_DEGRADED_CASES.items()]
     if (result.returncode != 0 or not summary or int(summary[-1][0]) != len(expected)
             or reported != len(expected) or sorted(records) != sorted(expected)):
         print(result.stdout, end="", file=sys.stderr)
         raise ValueError("unwrapped cjpm test did not report the selected degradations")
-    print(f"missing worker: unwrapped cjpm test — degraded: {reported}")
+    print(f"missing worker and highlight adapter: unwrapped cjpm test — degraded: {reported}")
 
 
 def qualify_wrapper(repo: Path, target: Path, elsewhere: Path) -> None:
@@ -221,7 +226,7 @@ def qualify_tests(repo: Path, target: Path) -> None:
         raise ValueError("RUNNER_TEMP is required for the out-of-checkout run")
     with tempfile.TemporaryDirectory(prefix="cjdoc-test-cwd-", dir=environment["RUNNER_TEMP"]) as temporary:
         elsewhere = Path(temporary).resolve()
-        qualify_raw_cjpm(repo, target)
+        qualify_raw_cjpm(repo, target, elsewhere)
         qualify_wrapper(repo, target, elsewhere)
         qualify_direct(repo, target, elsewhere)
 

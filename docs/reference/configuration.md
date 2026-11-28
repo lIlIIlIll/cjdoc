@@ -366,7 +366,7 @@ broken-link = "error"
 example-not-compiling = "error"
 ```
 
-`--lint-profile off` 不运行质量规则，只做引用解析；`standard`（默认）运行其中一部分，不把「完全没有注释」升级为严格规则；`strict` 额外启用严格符号注释规则并检查缺失参数文档。`--deny-warnings` 让 warning 也导致失败。质量发现也写进 `coverage/quality.json`。
+`--lint-profile off` 不运行质量规则，只做引用解析；`standard`（默认）运行其中一部分，不把「完全没有注释」升级为严格规则；`strict` 额外启用严格符号注释规则并检查缺失参数文档。`--deny-warnings` 让 warning 也导致失败。`coverage/quality.json` 列出启用的占位文本规则实际产生的发现；关闭规则不会把重复名称的描述算作有意义的文档。
 
 ## `[coverage]`：覆盖率门槛
 

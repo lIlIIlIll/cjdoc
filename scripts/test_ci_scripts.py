@@ -1833,6 +1833,37 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("Second", problems[0])
 
+    def test_a_module_level_branch_cannot_hide_tests_after_main(self) -> None:
+        self.write("scripts/test_conditional.py", """\
+            import sys
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self):
+                    pass
+
+            if __name__ == "__main__":
+                unittest.main()
+            else:
+                class ImportOnly(unittest.TestCase):
+                    def test_imported(self):
+                        pass
+
+            if sys.platform == "win32":
+                class Windows(unittest.TestCase):
+                    def test_window(self):
+                        pass
+            else:
+                match sys.platform:
+                    case "darwin":
+                        class Darwin(unittest.TestCase):
+                            def test_darwin(self):
+                                pass
+            """)
+        problems = suite.audit(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ImportOnly, Windows, Darwin; that code never runs", problems[0])
+
     def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
         """`test_release_tools.py`'s shape must not come back as a passing module."""
         self.write("scripts/test_empty.py", """\

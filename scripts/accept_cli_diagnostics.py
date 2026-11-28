@@ -193,6 +193,22 @@ def lint_matrix(runner: Runner) -> None:
     global_off = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=0)
     assert not [code for _, code, _ in diagnostics(global_off) if code in TRIVIAL_RULES.values()]
 
+    def coverage(label: str) -> dict:
+        output = runner.root / label
+        runner.run("generate", "--project", str(project), "--semantic", "source",
+                   "--format", "coverage", "--lint-profile", "standard",
+                   "--no-cache", "--output", str(output))
+        return json.loads((output / "coverage/quality.json").read_text(encoding="utf-8"))
+
+    disabled = coverage("quality-disabled")
+    assert disabled["findings"] == [], disabled
+    (project / "cjdoc.toml").write_text(
+        '[lint]\nseverity = "off"\ntrivial-summary = "warning"\n', encoding="utf-8")
+    enabled = coverage("quality-one-enabled")
+    assert [item["code"] for item in enabled["findings"]] == ["CJDOC3047"], enabled
+    # Disabling diagnostics is not a claim that placeholder prose became meaningful.
+    assert enabled["symbols"] == disabled["symbols"], (enabled, disabled)
+
     (project / "cjdoc.toml").write_text(
         '[lint]\nseverity = "off"\ntrivial-summary = "error"\n', encoding="utf-8")
     override = runner.check(project, "--lint-profile", "strict", expected=1)
@@ -327,12 +343,14 @@ public func available(): Int64 {{ 1 }}
 def external_index_diagnostics(runner: Runner) -> None:
     project = runner.project("external-index", QUALITY_SOURCE)
     index = project / "partner-symbols.json"
+    invalid = {"BadType": 42, "BadPath": "entry.html\n#bad"}
+    invalid.update({f"BadWhitespace{index}": "bad path.html" for index in range(10)})
     index.write_text(json.dumps({
         "schemaVersion": "cjdoc.symbol-index/1",
         "symbols": [
             {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
-            {"qualifiedName": "cli_diagnostics.BadType", "href": 42},
-            {"qualifiedName": "cli_diagnostics.BadPath", "href": "entry.html\n#bad"},
+            *({"qualifiedName": f"cli_diagnostics.{name}", "href": href}
+              for name, href in invalid.items()),
         ],
     }), encoding="utf-8")
     (project / "cjdoc.toml").write_text(
@@ -340,11 +358,13 @@ def external_index_diagnostics(runner: Runner) -> None:
         f'index = "{index.as_posix()}"\n'
         'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
     payload = runner.generate(project)
-    warnings = {entry["message"] for entry in payload["diagnostics"] if entry["code"] == "CJDOC2313"}
-    assert warnings == {
-        f"external documentation index 'partner-symbols.json': invalid href for record 'cli_diagnostics.{name}'"
-        for name in ("BadType", "BadPath")
-    }, warnings
+    warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
+                if entry["code"] == "CJDOC2313"]
+    assert sorted(warnings) == sorted(
+        ("warning",
+         f"external documentation index 'partner-symbols.json': invalid href for record 'cli_diagnostics.{name}'")
+        for name in invalid
+    ), warnings
 
 
 def main() -> None:
