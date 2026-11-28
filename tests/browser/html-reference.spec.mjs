@@ -1428,8 +1428,9 @@ test.describe('generated HTML reference', () => {
       await ownMember.locator('summary').click({position:{x:6,y:12}});
       await expect(ownMember.locator('.cj-member__body')).toBeVisible();
       await expect(ownMember).toContainText('Member supplied by an extension.');
-      await expect(memberActions(ownMember).locator('.cj-member-actions__item--standalone'))
-        .toHaveAttribute('href', /\/extensionMarker\/index\.html$/);
+      const standalone = memberActions(ownMember).locator('.cj-member-actions__item--standalone');
+      await expect(standalone).toHaveAttribute('href', /\/extensionMarker\/signature-no-args\/index\.html$/);
+      const standaloneUrl = declarationUrl(await standalone.getAttribute('href'), extensionUrl);
       const target = page.locator('.cj-relations a.cj-relations__target');
       await expect(target).toHaveCount(1);
       await target.click();
@@ -1444,8 +1445,12 @@ test.describe('generated HTML reference', () => {
       await expect(memberActions(ownMember)).toHaveCSS('pointer-events', 'auto');
       await expect(memberActions(ownMember).locator('.cj-member-actions__list'))
         .toHaveCSS('opacity', '1');
-      await memberActions(ownMember).locator('.cj-member-actions__item--standalone').click();
-      await expect(page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' })).toHaveCount(1);
+      await standalone.click();
+      await expect(page).toHaveURL(standaloneUrl);
+      const extensionCrumb = page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' });
+      await expect(extensionCrumb).toHaveCount(1);
+      expect(declarationUrl(await extensionCrumb.getAttribute('href'), page.url()))
+        .toBe(declarationUrl(extensionUrl));
       await page.goBack();
       await expectStable(page);
     }
