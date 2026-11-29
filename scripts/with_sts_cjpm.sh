@@ -85,7 +85,7 @@ restore_manifests() {
     done < "${backup_dir}/manifest-paths"
   fi
   rm -rf "${backup_dir}"
-  if [[ -n "${unit_target}" && "${owns_target:-1}" == "1" ]]; then
+  if [[ -n "${unit_target}" ]]; then
     rm -rf "${unit_target}"
   fi
 }
@@ -106,7 +106,6 @@ count_marker() {
 if [[ "$1" == "test" ]]; then
   run_unit_tests=1
   reuse_target=""
-  owns_target=1
   for argument in "$@"; do
     case "${argument}" in
       --target-dir|--target-dir=*)
@@ -122,18 +121,19 @@ if [[ "$1" == "test" ]]; then
     # The environment proof reruns one filtered case against the target the full
     # suite just built. Reusing it keeps the control cheap while still going through
     # this wrapper, so its degradation tally is what the control observes.
-    unit_target="${reuse_target}"
-    owns_target=0
+    test_target="${reuse_target}"
   else
     if [[ "$*" == *"--skip-build"* ]]; then
       echo "--skip-build needs CJDOC_TEST_WRAPPER_UNIT_TARGET naming a unit target this wrapper built" >&2
       exit 2
     fi
+    # `unit_target` is reserved for the directory this invocation owns.
     # A fresh target holds every -O1 unit artifact, separately from the product's
     # target tree. Neither a successful nor a failing test can seed an -O2 build.
     unit_target="$(mktemp -d "${runner_temp}/cjdoc-unit-o1.XXXXXX")"
+    test_target="${unit_target}"
   fi
-  set -- "$@" --target-dir "${unit_target}"
+  set -- "$@" --target-dir "${test_target}"
 fi
 patch_fixture_entry=0
 provider_fixture="${workspace}/tests/fixtures/projects/provider_plugin"
@@ -213,7 +213,7 @@ if [[ "${run_unit_tests}" == "1" ]]; then
       set +e
       env -u CJDOC_CHIR_WORKER CJDOC_TEST_MISSING_WORKER_CONTROL=1 \
         CJDOC_TEST_REQUIRE_VERIFIED=1 CJDOC_TEST_PLATFORM_REFUSALS= \
-        CJDOC_TEST_WRAPPER_UNIT_TARGET="${unit_target}" \
+        CJDOC_TEST_WRAPPER_UNIT_TARGET="${test_target}" \
         "${CJDOC_STS_WRAPPER_CJPM}" test --skip-build --jobs 1 --parallel 1 \
         --no-progress --no-capture-output \
         --filter="*.${CJDOC_TEST_MISSING_WORKER_CASE:-extensionTargetsKeepPackageIdentityWhenNamesCollide}" \
@@ -239,7 +239,7 @@ else
   status=$?
   if [[ "${status}" == "0" && "$1" == "test" && "${CJDOC_TEST_PROVE_ENVIRONMENT:-0}" == "1" ]]; then
     "${CJDOC_PYTHON:-python}" "${workspace}/scripts/check_native_environment.py" \
-      --repo "${workspace}" --unit-target "${unit_target}"
+      --repo "${workspace}" --unit-target "${test_target}"
     status=$?
   fi
 fi
