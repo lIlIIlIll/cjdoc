@@ -1,7 +1,8 @@
 package cjdoc.render
 
 import cjdoc.render.publication.{
-    isAdmonitionOnlyLocalization, localizedTextFor, selectedDocumentationText, soleForeignThrowsText}
+    isAdmonitionOnlyLocalization, localizedOrdinalParameterFor, localizedTextFor,
+    selectedDocumentationText, soleForeignThrowsText}
 import cjdoc.render.reading.isUnitType
 import cjdoc.render.html.RenderProjection
 import cjdoc.render.codec.{escapeJsonString, nullableString}
@@ -84,6 +85,29 @@ private func admonitionCoverageFieldEntry(symbol: SymbolDoc, comment: DocComment
         requestedLanguage, source)
 }
 
+private func ordinalTranslationFieldEntry(symbol: SymbolDoc, comment: DocComment,
+    fieldId: String, ordinalFieldId: String, subject: String, locale: String): TranslationCoverageEntry {
+    let language = Some(locale)
+    let (requestedState, requested, requestedSource) =
+        localizedOrdinalParameterFor(comment, fieldId, ordinalFieldId, language)
+    if (let Some(text) <- requested) {
+        return TranslationCoverageEntry(symbol.id, fieldId, "param", subject, "complete", text.language, text.source)
+    }
+    var state = requestedState
+    var source = requestedSource
+    var actual: ?String = None
+    if (comment.defaultLanguage != language) {
+        let (_, original, _) = localizedOrdinalParameterFor(comment, fieldId, ordinalFieldId, comment.defaultLanguage)
+        if (let Some(text) <- original) {
+            actual = text.language
+            if (source.isNone()) { source = text.source }
+            if (state == "missing") { state = if (actual.isNone()) { "unknown" } else { "fallback" } }
+        }
+    }
+    TranslationCoverageEntry(symbol.id, fieldId, "param", subject, state, actual,
+        if (source.isSome()) { source } else { Some(symbol.source) })
+}
+
 private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: String,
     subject: String, locale: String, ordinalFieldId!: String = ""): TranslationCoverageEntry {
     let comment = symbol.documentation
@@ -97,8 +121,11 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
         if (isAdmonitionLevel(kind)) {
             return admonitionCoverageFieldEntry(symbol, value, fieldId, kind, subject, locale)
         }
+        if (!ordinalFieldId.isEmpty() && !value.localizedTexts.isEmpty()) {
+            return ordinalTranslationFieldEntry(symbol, value, fieldId, ordinalFieldId, subject, locale)
+        }
         for (text in value.localizedTexts) {
-            if (text.fieldId != fieldId && (ordinalFieldId.isEmpty() || text.fieldId != ordinalFieldId)) { continue }
+            if (text.fieldId != fieldId) { continue }
             if (text.source.isSome()) { source = text.source }
             if (text.language != Some(locale)) { continue }
             if (text.state == "valid" && !text.text.trimAscii().isEmpty()) {
@@ -107,9 +134,7 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
             state = if (text.state == "conflict" || text.state == "invalid") { "conflict" }
                 else if (text.state == "unpaired") { "unpaired" } else { "empty" }
         }
-        var original = if (ordinalFieldId.isEmpty()) { None<DocumentationText> }
-            else { localizedTextFor(value, ordinalFieldId, value.defaultLanguage) }
-        if (original.isNone()) { original = localizedTextFor(value, fieldId, value.defaultLanguage) }
+        var original = localizedTextFor(value, fieldId, value.defaultLanguage)
         if (original.isNone() && kind == "throws") {
             original = soleForeignThrowsText(value, fieldId, locale)
         }

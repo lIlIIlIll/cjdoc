@@ -304,6 +304,72 @@ public enum Shape {
     assert coverage_error in diagnostics(chinese), chinese.stderr
 
 
+def ordinal_translation_conflicts(runner: Runner) -> None:
+    project = runner.project("ordinal-conflicts", """package cli_diagnostics
+
+/**
+ * 形状。
+ * @summary[lang=en] A shape.
+ */
+public enum Shape {
+    /**
+     * 圆。
+     * @summary[lang=en] A circle.
+     * @param #0 原文半径
+     * @param[lang=en] _0 disputed radius one
+     * @param[lang=en] #0 disputed radius two
+     */
+    | Circle(Float64)
+    /**
+     * 矩形。
+     * @summary[lang=en] A rectangle.
+     * @param _0 原文宽度
+     * @param[lang=en] #0 disputed width one
+     * @param[lang=en] _0 disputed width two
+     */
+    | Rectangle(Float64)
+}
+""", '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n')
+    result = runner.run("generate", "--project", str(project), "--semantic", "source",
+                        "--format", "json", "--stdout", "--no-cache", expected=1)
+    captured = json.loads(result.stdout)
+    cases = [row for row in captured["declarations"] if row["kind"] == "enumCase"]
+    assert {row["name"] for row in cases} == {"Circle", "Rectangle"}, captured["declarations"]
+    case_ids = {row["id"] for row in cases}
+    duplicates = [d for d in captured["diagnostics"] if d["code"] == "CJDOC3106"]
+    assert len(duplicates) == 2 and {d["symbolId"] for d in duplicates} == case_ids, result.stderr
+    for row in cases:
+        texts = [text for text in row["documentation"]["localizedTexts"]
+                 if text["kind"] == "param" and text["language"] == "en"]
+        assert sorted((text["subject"], text["state"]) for text in texts) == [
+            ("#0", "conflict"), ("_0", "conflict"),
+        ], texts
+
+    for label in ("captured", "legacy"):
+        if label == "legacy":
+            # Earlier captures could mark both spellings valid. Replay must not
+            # choose either one or count it as a complete translation.
+            for row in cases:
+                for text in row["documentation"]["localizedTexts"]:
+                    if text["kind"] == "param" and text["language"] == "en":
+                        text["state"] = "valid"
+        input_file = project / f"{label}.json"
+        input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
+        output = runner.root / f"ordinal-conflicts-{label}"
+        runner.run("render", "--input", str(input_file), "--format", "markdown",
+                   "--format", "coverage", "--locale", "en", "--output", str(output))
+        report = json.loads((output / "coverage/translations.json").read_text(encoding="utf-8"))
+        english = next(language for language in report["languages"] if language["language"] == "en")
+        parameters = [entry for entry in english["entries"] if entry["kind"] == "param"]
+        assert {(entry["symbolId"], entry["subject"], entry["state"], entry["actualLanguage"])
+                for entry in parameters} == {
+                    (symbol, "#0", "conflict", "zh-CN") for symbol in case_ids
+                }, parameters
+        content = "\n".join(path.read_text(encoding="utf-8")
+                            for path in (output / "markdown/symbols").glob("*.md"))
+        assert "原文半径" in content and "原文宽度" in content and "disputed" not in content, label
+
+
 def numeric_messages(runner: Runner) -> None:
     project = runner.project("numeric", QUALITY_SOURCE)
     for option in NUMERIC_OPTIONS:
@@ -439,6 +505,7 @@ def main() -> None:
     lint_matrix(runner)
     ordinal_markdown_replay(runner)
     ordinal_translation_coverage(runner)
+    ordinal_translation_conflicts(runner)
     numeric_messages(runner)
     cfg_selection(runner)
     external_index_diagnostics(runner)

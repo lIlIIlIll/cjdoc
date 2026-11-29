@@ -141,31 +141,53 @@ private func missingDocumentationTag(kind: String, subject: String, id: String,
     DocTag(kind, subject, "", fieldId: id, translationState: if (state.isEmpty()) { "missing" } else { state })
 }
 
-// An enum payload has no source identifier: the collector stores `_<index>`
-// while authors address the same payload as `#<index>`, so the field identity
-// may be written either way. Both spellings resolve to one payload; every other
-// declaration keeps its exact author-written name, where `_0` is a real name.
-private func localizedParameterText(comment: DocComment, ordinal: String, stored: String,
-    language: ?String): ?DocumentationText {
-    let primary = localizedTextFor(comment, ordinal, language)
-    if (primary.isSome() || ordinal == stored) { return primary }
-    localizedTextFor(comment, stored, language)
+// Keep authored field IDs on replay. Both selectors still occupy one slot, so
+// ambiguous records must not get a spelling-dependent winner.
+protected func localizedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
+    language: ?String): (String, ?DocumentationText, ?SourceRange) {
+    var selected: ?DocumentationText = None
+    var source: ?SourceRange = None
+    var state = "missing"
+    for (text in comment.localizedTexts) {
+        if (text.kind != "param" || text.language != language ||
+            (text.fieldId != stored && text.fieldId != ordinal)) { continue }
+        if (text.source.isSome()) { source = text.source }
+        if (text.state == "conflict" || text.state == "invalid") { return ("conflict", None, source) }
+        if (text.state == "valid") {
+            if (selected.isSome()) { return ("conflict", None, source) }
+            selected = Some(text)
+        } else { state = if (text.state == "unpaired") { "unpaired" } else { "empty" } }
+    }
+    if (let Some(text) <- selected) {
+        if (!text.text.trimAscii().isEmpty()) { return ("complete", selected, text.source) }
+        state = "empty"
+    }
+    (state, None, source)
 }
 
 private func selectedParameterTag(comment: DocComment, kind: String, prefix: String,
     name: String, locale: String): DocTag {
     let stored = prefix + name
     let display = parameterDisplayName(kind, name)
-    let ordinal = if (display == name) { stored } else { prefix + display }
-    // Either spelling in the requested language outranks a fallback language.
-    let chosen: ?DocumentationText = match (localizedParameterText(comment, ordinal, stored, Some(locale))) {
-        case Some(text) => Some(text)
-        case None => localizedParameterText(comment, ordinal, stored, comment.defaultLanguage)
+    if (display == name) {
+        return match (selectedDocumentationText(comment, stored, locale)) {
+            case Some(text) => selectedDocumentationTag(text, locale,
+                requestedState: requestedDocumentationState(comment, stored, locale))
+            case None => missingDocumentationTag("param", name, stored, comment, locale)
+        }
+    }
+    let ordinal = prefix + display
+    let language = Some(locale)
+    let (state, requested, _) = localizedOrdinalParameterFor(comment, stored, ordinal, language)
+    var chosen = requested
+    if (chosen.isNone() && comment.defaultLanguage != language) {
+        let (_, fallback, _) = localizedOrdinalParameterFor(comment, stored, ordinal, comment.defaultLanguage)
+        chosen = fallback
     }
     match (chosen) {
         case Some(text) => selectedDocumentationTag(text, locale,
-            requestedState: requestedDocumentationState(comment, text.fieldId, locale))
-        case None => missingDocumentationTag("param", name, stored, comment, locale)
+            requestedState: if (state == "conflict" || state == "empty") { state } else { "" })
+        case None => DocTag("param", name, "", fieldId: stored, translationState: state)
     }
 }
 
