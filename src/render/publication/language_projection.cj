@@ -141,28 +141,42 @@ private func missingDocumentationTag(kind: String, subject: String, id: String,
     DocTag(kind, subject, "", fieldId: id, translationState: if (state.isEmpty()) { "missing" } else { state })
 }
 
-// Keep authored field IDs on replay. Both selectors still occupy one slot, so
-// ambiguous records must not get a spelling-dependent winner.
-protected func localizedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
+// Both authored selectors claim the same slot, even if one record is empty.
+private func localizedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
     language: ?String): (String, ?DocumentationText, ?SourceRange) {
-    var selected: ?DocumentationText = None
-    var source: ?SourceRange = None
-    var state = "missing"
+    var authored: ?DocumentationText = None
     for (text in comment.localizedTexts) {
         if (text.kind != "param" || text.language != language ||
             (text.fieldId != stored && text.fieldId != ordinal)) { continue }
-        if (text.source.isSome()) { source = text.source }
-        if (text.state == "conflict" || text.state == "invalid") { return ("conflict", None, source) }
-        if (text.state == "valid") {
-            if (selected.isSome()) { return ("conflict", None, source) }
-            selected = Some(text)
-        } else { state = if (text.state == "unpaired") { "unpaired" } else { "empty" } }
+        if (let Some(first) <- authored) {
+            return ("conflict", None, if (text.source.isSome()) { text.source } else { first.source })
+        }
+        if (text.state == "conflict" || text.state == "invalid") { return ("conflict", None, text.source) }
+        authored = Some(text)
     }
-    if (let Some(text) <- selected) {
-        if (!text.text.trimAscii().isEmpty()) { return ("complete", selected, text.source) }
-        state = "empty"
+    if (let Some(text) <- authored) {
+        if (text.state == "valid" && !text.text.trimAscii().isEmpty()) {
+            return ("complete", authored, text.source)
+        }
+        return (if (text.state == "unpaired") { "unpaired" } else { "empty" }, None, text.source)
     }
-    (state, None, source)
+    ("missing", None, None)
+}
+
+protected func selectedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
+    locale: String): (String, ?DocumentationText, ?SourceRange) {
+    let language = Some(locale)
+    let requested = localizedOrdinalParameterFor(comment, stored, ordinal, language)
+    let (state, selected, source) = requested
+    if (selected.isSome() || comment.defaultLanguage == language) { return requested }
+    let fallback = localizedOrdinalParameterFor(comment, stored, ordinal, comment.defaultLanguage)
+    let (fallbackState, original, originalSource) = fallback
+    if (original.isSome()) {
+        return (state, original, if (source.isSome()) { source } else { originalSource })
+    }
+    // An unusable original is a conflict, not an absent translation.
+    if (fallbackState == "conflict" && state != "conflict") { return fallback }
+    requested
 }
 
 private func selectedParameterTag(comment: DocComment, kind: String, prefix: String,
@@ -177,13 +191,7 @@ private func selectedParameterTag(comment: DocComment, kind: String, prefix: Str
         }
     }
     let ordinal = prefix + display
-    let language = Some(locale)
-    let (state, requested, _) = localizedOrdinalParameterFor(comment, stored, ordinal, language)
-    var chosen = requested
-    if (chosen.isNone() && comment.defaultLanguage != language) {
-        let (_, fallback, _) = localizedOrdinalParameterFor(comment, stored, ordinal, comment.defaultLanguage)
-        chosen = fallback
-    }
+    let (state, chosen, _) = selectedOrdinalParameterFor(comment, stored, ordinal, locale)
     match (chosen) {
         case Some(text) => selectedDocumentationTag(text, locale,
             requestedState: if (state == "conflict" || state == "empty") { state } else { "" })

@@ -328,33 +328,55 @@ public enum Shape {
      * @param[lang=en] _0 disputed width two
      */
     | Rectangle(Float64)
+    /**
+     * 原文冲突。
+     * @summary[lang=en] A conflicting original.
+     * @param _0 disputed original one
+     * @param #0 disputed original two
+     */
+    | AmbiguousOriginal(Float64)
+    /**
+     * 原文冲突但有译文。
+     * @summary[lang=en] A usable translation.
+     * @param #0 disputed original three
+     * @param _0 disputed original four
+     * @param[lang=en] #0 usable payload translation
+     */
+    | TranslatedOriginal(Float64)
 }
 """, '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n')
     result = runner.run("generate", "--project", str(project), "--semantic", "source",
                         "--format", "json", "--stdout", "--no-cache", expected=1)
     captured = json.loads(result.stdout)
-    cases = [row for row in captured["declarations"] if row["kind"] == "enumCase"]
-    assert {row["name"] for row in cases} == {"Circle", "Rectangle"}, captured["declarations"]
-    case_ids = {row["id"] for row in cases}
+    cases = {row["name"]: row for row in captured["declarations"] if row["kind"] == "enumCase"}
+    conflicted_languages = {"Circle": "en", "Rectangle": "en",
+                            "AmbiguousOriginal": "zh-CN", "TranslatedOriginal": "zh-CN"}
+    assert cases.keys() == conflicted_languages.keys(), cases.keys()
+    case_ids = {row["id"] for row in cases.values()}
     duplicates = [d for d in captured["diagnostics"] if d["code"] == "CJDOC3106"]
-    assert len(duplicates) == 2 and {d["symbolId"] for d in duplicates} == case_ids, result.stderr
-    for row in cases:
+    assert len(duplicates) == len(case_ids) and {d["symbolId"] for d in duplicates} == case_ids, result.stderr
+    for name, row in cases.items():
         texts = [text for text in row["documentation"]["localizedTexts"]
-                 if text["kind"] == "param" and text["language"] == "en"]
+                 if text["kind"] == "param" and text["language"] == conflicted_languages[name]]
         assert sorted((text["subject"], text["state"]) for text in texts) == [
             ("#0", "conflict"), ("_0", "conflict"),
         ], texts
 
-    for label in ("captured", "legacy"):
-        if label == "legacy":
-            # Earlier captures could mark both spellings valid. Replay must not
-            # choose either one or count it as a complete translation.
+    for label in ("captured", "legacy", "legacy-mixed"):
+        if label != "captured":
+            # Earlier captures could accept both spellings as independent
+            # records. An empty record does not make the other one unique.
             captured["diagnostics"] = [
                 d for d in captured["diagnostics"] if d["code"] not in {"CJDOC3106", "CJDOC3108"}
             ]
-            for row in cases:
+            for name, row in cases.items():
                 for text in row["documentation"]["localizedTexts"]:
-                    if text["kind"] == "param" and text["language"] == "en":
+                    if text["kind"] != "param" or text["language"] != conflicted_languages[name]:
+                        continue
+                    if label == "legacy-mixed" and (text["subject"] == "#0" or name == "AmbiguousOriginal"):
+                        text.update(state="empty", text="")
+                        text["markdown"]["children"].clear()
+                    else:
                         text["state"] = "valid"
         input_file = project / f"{label}.json"
         input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
@@ -365,13 +387,20 @@ public enum Shape {
         report = json.loads((output / "coverage/translations.json").read_text(encoding="utf-8"))
         english = next(language for language in report["languages"] if language["language"] == "en")
         parameters = [entry for entry in english["entries"] if entry["kind"] == "param"]
-        assert {(entry["symbolId"], entry["subject"], entry["state"], entry["actualLanguage"])
-                for entry in parameters} == {
-                    (symbol, "#0", "conflict", "zh-CN") for symbol in case_ids
-                }, parameters
+        assert len(parameters) == len(cases) and {
+            (entry["symbolId"], entry["subject"], entry["state"], entry["actualLanguage"])
+            for entry in parameters
+        } == {
+            (cases["Circle"]["id"], "#0", "conflict", "zh-CN"),
+            (cases["Rectangle"]["id"], "#0", "conflict", "zh-CN"),
+            (cases["AmbiguousOriginal"]["id"], "#0", "conflict", None),
+            (cases["TranslatedOriginal"]["id"], "#0", "complete", "en"),
+        }, parameters
         content = "\n".join(path.read_text(encoding="utf-8")
                             for path in (output / "markdown/symbols").glob("*.md"))
         assert "原文半径" in content and "原文宽度" in content and "disputed" not in content, label
+        assert "usable payload translation" in content, label
+        assert content.count("Translation conflict") == 3, label
         assert content.count("Translation conflict; original text") == 2, label
 
 

@@ -1,8 +1,8 @@
 package cjdoc.render
 
 import cjdoc.render.publication.{
-    isAdmonitionOnlyLocalization, localizedOrdinalParameterFor, localizedTextFor,
-    selectedDocumentationText, soleForeignThrowsText}
+    isAdmonitionOnlyLocalization, localizedTextFor, selectedDocumentationText,
+    selectedOrdinalParameterFor, soleForeignThrowsText}
 import cjdoc.render.reading.isUnitType
 import cjdoc.render.html.RenderProjection
 import cjdoc.render.codec.{escapeJsonString, nullableString}
@@ -87,24 +87,14 @@ private func admonitionCoverageFieldEntry(symbol: SymbolDoc, comment: DocComment
 
 private func ordinalTranslationFieldEntry(symbol: SymbolDoc, comment: DocComment,
     fieldId: String, ordinalFieldId: String, subject: String, locale: String): TranslationCoverageEntry {
-    let language = Some(locale)
-    let (requestedState, requested, requestedSource) =
-        localizedOrdinalParameterFor(comment, fieldId, ordinalFieldId, language)
-    if (let Some(text) <- requested) {
-        return TranslationCoverageEntry(symbol.id, fieldId, "param", subject, "complete", text.language, text.source)
+    let (state, selected, source) = selectedOrdinalParameterFor(comment, fieldId, ordinalFieldId, locale)
+    let actual: ?String = match (selected) {
+        case Some(text) => text.language
+        case None => None
     }
-    var state = requestedState
-    var source = requestedSource
-    var actual: ?String = None
-    if (comment.defaultLanguage != language) {
-        let (_, original, _) = localizedOrdinalParameterFor(comment, fieldId, ordinalFieldId, comment.defaultLanguage)
-        if (let Some(text) <- original) {
-            actual = text.language
-            if (source.isNone()) { source = text.source }
-            if (state == "missing") { state = if (actual.isNone()) { "unknown" } else { "fallback" } }
-        }
-    }
-    TranslationCoverageEntry(symbol.id, fieldId, "param", subject, state, actual,
+    let coverageState = if (state != "missing" || selected.isNone()) { state }
+        else if (actual.isNone()) { "unknown" } else { "fallback" }
+    TranslationCoverageEntry(symbol.id, fieldId, "param", subject, coverageState, actual,
         if (source.isSome()) { source } else { Some(symbol.source) })
 }
 
