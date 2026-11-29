@@ -349,6 +349,9 @@ public enum Shape {
         if label == "legacy":
             # Earlier captures could mark both spellings valid. Replay must not
             # choose either one or count it as a complete translation.
+            captured["diagnostics"] = [
+                d for d in captured["diagnostics"] if d["code"] not in {"CJDOC3106", "CJDOC3108"}
+            ]
             for row in cases:
                 for text in row["documentation"]["localizedTexts"]:
                     if text["kind"] == "param" and text["language"] == "en":
@@ -357,7 +360,8 @@ public enum Shape {
         input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
         output = runner.root / f"ordinal-conflicts-{label}"
         runner.run("render", "--input", str(input_file), "--format", "markdown",
-                   "--format", "coverage", "--locale", "en", "--output", str(output))
+                   "--format", "coverage", "--locale", "en", "--output", str(output),
+                   expected=1 if label == "captured" else 0)
         report = json.loads((output / "coverage/translations.json").read_text(encoding="utf-8"))
         english = next(language for language in report["languages"] if language["language"] == "en")
         parameters = [entry for entry in english["entries"] if entry["kind"] == "param"]
@@ -368,6 +372,7 @@ public enum Shape {
         content = "\n".join(path.read_text(encoding="utf-8")
                             for path in (output / "markdown/symbols").glob("*.md"))
         assert "原文半径" in content and "原文宽度" in content and "disputed" not in content, label
+        assert content.count("Translation conflict; original text") == 2, label
 
 
 def numeric_messages(runner: Runner) -> None:
