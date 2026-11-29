@@ -49,6 +49,12 @@ INTEGER_BODY = _lines(
     "        " + INTEGER_APPEND,
     "    }",
 )
+REWIND_BODY = _lines(
+    "public func rewind(): Unit {",
+    '        if (isClosed) { throw IllegalStateException("reader is closed") }',
+    "        position = 0",
+    "    }",
+)
 STRING_ADD = "public func add(value: String): Unit { values.add(value) }"
 STRING_ADD_EXAMPLE = _lines(
     "     * @example[lang=en] Keep an empty entry {run}",
@@ -175,6 +181,7 @@ BLOCK_WITNESSES = {
     STRING_ADD: "complete String overload declaration",
     STRING_ADD_EXAMPLE: "complete String overload example with its expected output",
     INTEGER_BODY: "complete integer overload body",
+    REWIND_BODY: "complete rewind body, including the cursor reset",
     WINDOW_BODY: "complete window declaration body",
     WINDOW_EXAMPLE: "complete start/limit example with its expected output",
     WINDOW_EXAMPLE_DEFAULTS: "complete default-parameter example with its expected output",
@@ -189,7 +196,7 @@ SOURCE_WITNESSES = {
     "AG-04": ("At EOF, `read()` returns `None` and the session stays open.",
               "没有文件描述符、网络连接或后台线程需要销毁", "不提供内部同步",
               'public func read(): ?String {\n        if (isClosed) { throw IllegalStateException("reader is closed") }',
-              'public func rewind(): Unit {\n        if (isClosed) { throw IllegalStateException("reader is closed") }',
+              REWIND_BODY,
               "public func close(): Unit { isClosed = true }"),
     "AG-05": ("public class Entry<T>", "extend Entry<String>", "UTF-8 字节数，而不是 Unicode 标量数",
               "public func byteLength(): Int64 { value.size }"),

@@ -266,6 +266,27 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
             (repo / "target/generated.bin").write_bytes(b"generated")
             worktree_identity.exact_worktree_identity(repo)
 
+    def test_render_mutations_refuse_stale_renderer_assertions(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repo = root / "repo"
+            tests = repo / "src/render/renderer_safety_test.cj"
+            tests.parent.mkdir(parents=True)
+            tests.write_bytes(b"package fixture\n")
+            self.git(repo, "init", "-q")
+            self.git(repo, "config", "user.name", "Fixture")
+            self.git(repo, "config", "user.email", "fixture@example.invalid")
+            self.git(repo, "add", tests.relative_to(repo).as_posix())
+            self.git(repo, "commit", "-q", "-m", "fixture")
+            tests.write_bytes(b"package updated_fixture\n")
+
+            run = subprocess.run(
+                [sys.executable, str(PROJECT_ROOT / "scripts/check_render_mutations.py"), "--repo", str(repo)],
+                env=dict(os.environ, RUNNER_TEMP=str(root)), text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn("tracked worktree bytes differ from HEAD: src/render/renderer_safety_test.cj", run.stderr)
+
     def test_exact_worktree_identity_uses_raw_bytes_not_eol_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)

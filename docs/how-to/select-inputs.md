@@ -191,7 +191,7 @@ warning[CJDOC1019]: conditional declaration omitted because no os condition valu
 | `arch` | `x86_64`、`aarch64`、`arm` |
 | `debug` | `true`、`false` |
 
-未在注解里出现的条件名属于“未定义条件”，同一诊断码给出另一种消息，例如 `it references undefined condition 'feature'; pass --cfg feature=<value>`；注解本身写坏时消息写 `unsupported or malformed`。三种原因都算源输入不完整，`status` 为 `partial`。
+注解引用了没有配置值的自定义条件名时，同一诊断码会点名该条件，例如 `it references undefined condition 'feature'; pass --cfg feature=<value>`。注解能解析但表达式写法不受支持时，例如把 `os` 当作布尔值写成 `@When[os]`，消息会提示 `unsupported or malformed`。这两种情况和内建条件缺值都会使 `status` 为 `partial`。如果值已提供、只是条件不成立，则只排除该声明，不报 `CJDOC1019`。
 
 生成文档时可以用 `--cfg os=Windows` 为其它平台出文档，但**同一次 `--check-examples` 会失败**：示例按真实编译目标编译，`--cfg` 与目标不一致时报 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`）。要检查示例时不要改写内建条件值，或者先在对应的真实平台上运行。
 
@@ -379,7 +379,8 @@ PY
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 生成成功，但页面比预期少声明 | 依赖类型没有对应的开关 | 路径依赖加 `--include-path-dependencies`，缓存依赖加 `--include-cached-dependencies`，指定目录用 `--dependency-source` |
-| 带 `@When` 的声明消失，出现 `CJDOC1019` | 没有给出该条件名，或值与注解不一致 | 按消息区分原因：内建条件缺值会列出 `os`、`arch`、`debug` 的可用值，未定义条件名会点名该条件。用 `--cfg NAME=VALUE` 给出完全一致的名字和值；`--cfg` 缺 `=` 会以 `2` 退出并提示 `--cfg requires NAME=VALUE` |
+| 带 `@When` 的声明消失，出现 `CJDOC1019` | 内建条件缺值、注解引用了未配置的自定义条件，或注解写法不受支持 | 按消息补值或修正注解。内建条件缺值会列出可用值，自定义条件缺值会点名该条件。`--cfg` 缺 `=` 会以 `2` 退出并提示 `--cfg requires NAME=VALUE` |
+| 生成成功，带 `@When` 的声明消失，没有 `CJDOC1019` | 已提供的值使条件不成立 | 如需生成该分支的文档，传入满足注解条件的 `--cfg NAME=VALUE` |
 | `docs.json` 里出现私有声明 | 完整快照的既有行为 | 受众只筛选展示产物；发布前确认放进输出的文件 |
 | warning `CJDOC1018: configured dependency source '...' is not accessible; skipped` | `--dependency-source` 的路径不存在或不可读 | 改为绝对路径后重试；相对路径以当前工作目录为基准 |
 | warning `CJDOC1018: configured dependency source '...' must contain cjpm.toml; skipped` | 指定目录不是 Cangjie 包 | 指向含 `cjpm.toml` 的包根 |

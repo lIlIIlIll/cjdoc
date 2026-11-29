@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Prove [lint] severity precedence, numeric CLI parsing and cfg diagnostics.
+"""Prove selected diagnostics and an offline Markdown replay contract.
 
-Runs the installed executable only. Three independently observable behaviors:
+Runs the installed executable only. Checks independently observable behaviors:
 
 * #228: the trivial placeholder rules (CJDOC3047/3048/3049) follow `[lint]`
   `severity`, per-rule overrides and profile selection, and unknown rule keys
   still fail.
+* #232: replaying an unlinked enum payload renders its ordinal and keeps its
+  captured type spelling inside a Markdown code span.
 * #233: the four numeric options reject every non-decimal spelling with a
   message that names the option, while the existing range messages stay.
 * #235: CJDOC1019 distinguishes a missing built-in value from an undefined
@@ -246,6 +248,32 @@ def lint_matrix(runner: Runner) -> None:
     assert "unknown [lint] setting 'trivial-summaries'" in unknown.stderr, unknown.stderr
 
 
+def ordinal_markdown_replay(runner: Runner) -> None:
+    project = runner.project("ordinal-markdown", """package cli_diagnostics
+
+public enum Maybe<T> {
+    | None
+    | Some(T)
+}
+""")
+    captured = runner.generate(project)
+    case = next(row for row in captured["declarations"]
+                if row["kind"] == "enumCase" and row["name"] == "Some")
+    parameter_type = case["parameters"][0]["type"]
+    assert parameter_type["spelling"] == "T", parameter_type
+    spelling = "T`<em>literal type</em>"
+    parameter_type["spelling"] = spelling
+    input_file = project / "captured.json"
+    input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
+
+    output = runner.root / "ordinal-markdown-replay"
+    runner.run("render", "--input", str(input_file), "--format", "markdown",
+               "--locale", "en", "--output", str(output))
+    row = f"- Parameter `#0`: ``{spelling}``"
+    artifacts = (output / "markdown/symbols").glob("*.md")
+    assert any(row in artifact.read_text(encoding="utf-8").splitlines() for artifact in artifacts), row
+
+
 def numeric_messages(runner: Runner) -> None:
     project = runner.project("numeric", QUALITY_SOURCE)
     for option in NUMERIC_OPTIONS:
@@ -378,6 +406,7 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    ordinal_markdown_replay(runner)
     numeric_messages(runner)
     cfg_selection(runner)
     external_index_diagnostics(runner)

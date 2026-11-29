@@ -36,7 +36,7 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-WINDOWS_USER_PATH = re.compile(r"(?<![\w./:-])[A-Za-z]:[\\/](?i:Users)[\\/]")
+WINDOWS_USER_PATH = re.compile(r"(?<![\w./-])[A-Za-z]:[\\/](?i:Users)[\\/]")
 
 
 def valid_classification_title(value: object) -> bool:

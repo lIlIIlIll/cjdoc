@@ -12,7 +12,10 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 
+sys.dont_write_bytecode = True
+
 from apply_sts_override import patch
+from worktree_identity import exact_worktree_identity
 
 
 @dataclass(frozen=True)
@@ -95,7 +98,11 @@ def apply_mutation(source: Path, mutation: Mutation) -> dict[Path, bytes]:
 
 
 def prove(repo: Path, work: Path) -> None:
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    # The assertion files must match the commit we archive, not a dirty worktree.
+    identity = exact_worktree_identity(repo)
+    if identity["pathRelative"] != ".":
+        raise ValueError("render mutations require the Git worktree root")
+    revision = str(identity["headCommit"])
     archive = work / "source.tar"
     subprocess.run(["git", "archive", "--output", str(archive), revision], cwd=repo, check=True)
     source = work / "source"
@@ -134,7 +141,7 @@ def main() -> int:
         parser.error("prepare the STS shell and its disk-backed RUNNER_TEMP first")
     try:
         with tempfile.TemporaryDirectory(prefix="cjdoc-render-mutations-", dir=temp) as work:
-            prove(args.repo.resolve(strict=True), Path(work).resolve())
+            prove(args.repo, Path(work))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"render mutations: {error}\n")

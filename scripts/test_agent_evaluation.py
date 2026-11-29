@@ -702,6 +702,18 @@ class SourceSliceTests(unittest.TestCase):
                 self.assertIn(f"{identifier}:", str(raised.exception))
                 self.assertIn(message, str(raised.exception))
 
+    def test_rewind_citation_must_include_the_cursor_reset(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-04")
+        source = "examples/pocketkit/demo-v2/src/io/reader.cj"
+        for ranges in ("11-19,73-75,87-88,96", "11-19,73-75,87-88,89-90,96"):
+            with self.subTest(ranges=ranges):
+                task["source"] = f"{source}:{ranges}"
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
+                self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
+
     def test_sparse_line_lists_cannot_splice_a_complete_body_or_example(self):
         # The previous guard joined every selected line, so listing single lines
         # that each carried one witness "proved" a declaration body and fenced

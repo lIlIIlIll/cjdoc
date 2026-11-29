@@ -17,11 +17,11 @@ private let ENUM_PAYLOAD_SOURCE = """
 package enum_payload_fixture
 
 /** A shape with zero, one and two payload parameters. */
-public enum Shape {
+public enum Shape<T> {
     /** No payload. */
     | Origin
     /** One payload. */
-    | Circle(Float64)
+    | Circle(T)
     /**
      * Two payloads.
      * @param #0 width of the rectangle
@@ -111,6 +111,20 @@ private func enumPayloadHtml(documentation: api_model.DocumentationSet,
         }
     }
     pages
+}
+
+private func enumPayloadMarkdown(documentation: api_model.DocumentationSet,
+    member: api_model.SymbolDoc, locale!: String = "en"): String {
+    let heading = "### `${member.qualifiedName}`\n"
+    for (artifact in api_render.renderDocumentationFormatsWithOptions(documentation, ["markdown"],
+        locale: locale)) {
+        if (artifact.content.contains(heading)) { return artifact.content }
+    }
+    throw IllegalArgumentException("missing enum Markdown page for " + member.qualifiedName)
+}
+
+private func enumPayloadMarkdownMember(page: String, member: api_model.SymbolDoc): String {
+    page.split("### `${member.qualifiedName}`\n")[1].split("\n### `")[0]
 }
 
 private func queryEnumCaseParameters(documentation: api_model.DocumentationSet,
@@ -205,6 +219,19 @@ class EnumPayloadParameterTest {
             @Expect(!markdown.contains("- `_0`: "))
             @Expect(markdown.contains("width of the rectangle"))
 
+            let site = enumPayloadMarkdown(documentation, circle)
+            let originSite = enumPayloadMarkdownMember(site, origin)
+            let circleSite = enumPayloadMarkdownMember(site, circle)
+            let rectSite = enumPayloadMarkdownMember(site, rect)
+            @Expect(!originSite.contains("- Parameter `#"))
+            @Expect(circleSite.contains("- Parameter `#0`: `T`"))
+            @Expect(!circleSite.contains("- Parameter `#1`"))
+            @Expect(rectSite.contains("- Parameter `#0`: [`Float64`]("))
+            @Expect(rectSite.contains("- Parameter `#1`: [`Float64`]("))
+            @Expect(!rectSite.contains("- Parameter `_0`"))
+            @Expect(rectSite.contains("width of the rectangle"))
+            @Expect(rectSite.contains("height of the rectangle"))
+
             let queryParameters = queryEnumCaseParameters(documentation, rect.id)
             @Expect(queryParameters.size(), 2)
             @Expect(queryParameters[0].asObject().get("name").getOrThrow().asString(), "#0")
@@ -296,6 +323,14 @@ class EnumPayloadParameterTest {
             @Expect(!localizedPages["Rect"].contains("width in English"))
             expectLocalizedPayloadReading(documentation, rect.id, "en", ["width in English", "height in English"])
             expectLocalizedPayloadReading(documentation, rect.id, "zh-CN", ["宽", "高"])
+            let englishSite = enumPayloadMarkdownMember(enumPayloadMarkdown(documentation, rect), rect)
+            let chineseSite = enumPayloadMarkdownMember(
+                enumPayloadMarkdown(documentation, rect, locale: "zh-CN"), rect)
+            @Expect(englishSite.contains("- Parameter `#1`: "))
+            @Expect(englishSite.split("- `#1` — ")[1].contains("height in English"))
+            @Expect(chineseSite.contains("- 参数 `#1`: "))
+            @Expect(chineseSite.split("- `#1` — ")[1].contains("高"))
+            @Expect(!chineseSite.contains("height in English"))
 
             // A named parameter keeps its own identity in both languages: the
             // ordinal rule is scoped to enum payloads, so `_0` on a function is

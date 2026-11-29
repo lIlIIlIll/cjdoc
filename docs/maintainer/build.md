@@ -130,13 +130,13 @@ bash scripts/check.sh
 | `preflight` | 已跟踪仓库输入、SDK 安装器与 `with_stdx` 单测 |
 | `build` | 构建主程序与 CHIR worker，写 build manifest |
 | `native` | `cjpm test` 仓颉单测（显式 `-O1`、隔离 target、超时与降级计数） |
-| `python-tools` | Pyflakes、`scripts/test_*.py` 与 `tests/showcase_contract/` |
+| `python-tools` | Pyflakes、`scripts/test_*.py` 与 `tests/showcase_contract/`；另对照三个修复过的模块直接运行与 `unittest` 收集的非零用例数 |
 | `cli` | CLI、schema、golden、HTML、输出安全与 fixture 契约 |
 | `provider` | provider-plugin fixture |
 | `smoke` | 真实仓库双次生成 smoke |
 | `html-a11y` | 真实 Chromium 包索引响应式/语义/可访问性矩阵；需要 Playwright + Chromium，不在默认链路里 |
 | `browser` | 真实生成站点上的六个 Node Playwright spec；独立于默认链路，在 Linux CI 中是必需步骤 |
-| `render-mutations` | 可选；在独立源码副本中分别引入四个回归，要求对应断言失败 |
+| `render-mutations` | 可选；要求干净的 Git 工作树根目录，在该提交的独立源码副本中分别引入四个回归，验证对应断言失败 |
 
 `scripts/check.sh` 负责阶段分发和证据记录；`scripts/check_cli.sh` 负责 `cli` 阶段内的检查。
 

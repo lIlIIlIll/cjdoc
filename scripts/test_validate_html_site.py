@@ -479,7 +479,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             page = root / "Fixture/example/index.html"
             original = page.read_text(encoding="utf-8")
             for path in ("/home/example/cjdoc", "/tmp/cjdoc", "/Users/example/cjdoc",
-                         r"C:\Users\runneradmin\cjdoc", "d:/users/EXAMPL~1/cjdoc"):
+                         r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
+                         "source:d:/users/EXAMPL~1/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
                     result = self.validate(root)

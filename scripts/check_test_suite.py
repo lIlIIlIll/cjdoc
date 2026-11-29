@@ -20,6 +20,8 @@ Two defects this refuses, both of which stayed invisible because CI collects wit
 `--print-modules` lists the static candidates. The gate uses `--run-registered`,
 which loads and runs those modules and the showcase discovery suite, rejecting
 any selected module that contributes no tests after import.
+`--verify-direct-collection` also proves that the three repaired modules run
+the same nonzero number of cases directly and through `-m unittest`.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterator
+import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 from types import ModuleType
 import unittest
@@ -44,6 +49,12 @@ GATE_SOURCES = ("scripts/check.sh", "scripts/check_cli.sh")
 # Modules the preflight stage already runs, so the python-tools list does not repeat
 # them (which would make the same SDK tests run twice per job).
 PREFLIGHT_MODULES = frozenset({"test_install_cangjie_sdk.py", "test_with_stdx.py"})
+DIRECT_COLLECTION_FILES = (
+    "scripts/test_ci_stage.py",
+    "scripts/test_ci_candidate_source.py",
+    "tests/showcase_contract/test_build_integration.py",
+)
+RUN_TEST_TOTAL = re.compile(r"^Ran ([1-9][0-9]*) tests? in ", re.MULTILINE)
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
@@ -250,14 +261,48 @@ def run_registered(root: Path, group: str) -> int:
     return 0 if unittest.TextTestRunner().run(tests).wasSuccessful() else 1
 
 
+def verify_direct_collection(root: Path) -> None:
+    root = root.resolve()
+    environment = dict(
+        os.environ, PYTHONDONTWRITEBYTECODE="1",
+        PYTHONPATH=os.pathsep.join(str(root / name) for name in MODULE_DIRS),
+    )
+    for filename in DIRECT_COLLECTION_FILES:
+        module = filename.removesuffix(".py").replace("/", ".")
+        counts = []
+        for mode, arguments in (("direct", [filename]), ("discovery", ["-m", "unittest", module])):
+            result = subprocess.run(
+                [sys.executable, *arguments], cwd=root, env=environment, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            if result.returncode != 0:
+                raise ValueError(f"{filename}: {mode} unittest exited {result.returncode}")
+            totals = RUN_TEST_TOTAL.findall(result.stdout)
+            if len(totals) != 1:
+                raise ValueError(f"{filename}: {mode} run did not report exactly one positive unittest count")
+            counts.append(int(totals[0]))
+        direct, discovery = counts
+        if direct != discovery:
+            raise ValueError(f"{filename}: direct ran {direct} tests, discovery ran {discovery}")
+        print(f"{filename}: direct and discovery each ran {direct} tests")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--print-modules", action="store_true",
                         help="print the `scripts.test_*` modules a stage should collect")
     parser.add_argument("--run-registered", choices=("scripts", "showcase"),
                         help="run the actual script and showcase suites, refusing empty modules")
+    parser.add_argument("--verify-direct-collection", action="store_true",
+                        help="compare positive test counts from direct and unittest runs of the repaired files")
     parser.add_argument("--repo", type=Path, default=ROOT)
     args = parser.parse_args(argv)
+    if args.verify_direct_collection:
+        try:
+            verify_direct_collection(args.repo)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"test suite: {error}\n")
+        return 0
     if args.run_registered:
         return run_registered(args.repo, args.run_registered)
     if args.print_modules:

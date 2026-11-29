@@ -2078,6 +2078,35 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             self.assertEqual(suite.declared_tests(tree), 0)
             self.assertEqual(self.load_count(loader, "scripts.test_nested_only"), 0)
 
+    def test_direct_collection_check_rejects_silent_exit_and_mismatched_counts(self) -> None:
+        source = textwrap.dedent("""\
+            import unittest
+
+            class Real(unittest.TestCase):
+                def test_one(self):
+                    self.assertEqual(int("12", 10), 12)
+
+                def test_two(self):
+                    self.assertEqual(int("12", 16), 18)
+            """)
+        main = 'if __name__ == "__main__":\n    unittest.main({})\n'
+        files = ("scripts/test_ci_stage.py", "scripts/test_ci_candidate_source.py",
+                 "tests/showcase_contract/test_build_integration.py")
+        for filename in files:
+            self.write(filename, source + main.format(""))
+        command = [sys.executable, suite.__file__, "--repo", str(self.root), "--verify-direct-collection"]
+        passing = subprocess.run(command, text=True, capture_output=True, timeout=30)
+        self.assertEqual(passing.returncode, 0, passing.stderr)
+        target = self.root / files[0]
+        for entry, diagnostic in (
+                ("", "direct run did not report exactly one positive unittest count"),
+                (main.format('defaultTest="Real.test_one"'), "direct ran 1 tests, discovery ran 2")):
+            with self.subTest(entry=entry):
+                target.write_text(source + entry, encoding="utf-8")
+                failing = subprocess.run(command, text=True, capture_output=True, timeout=30)
+                self.assertEqual(failing.returncode, 1, failing.stderr)
+                self.assertIn(diagnostic, failing.stderr)
+
     def test_the_repository_itself_passes_the_guard(self) -> None:
         """The live tree is the real subject; a clean fixture proves nothing."""
         self.assertEqual(suite.audit(), [], "the checked-in test layout is not collectable")

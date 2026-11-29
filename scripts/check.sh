@@ -528,6 +528,7 @@ stage_python_tools() {
     # cannot hide a file that contributes zero collected cases.
     "${python_cmd}" scripts/check_test_suite.py --run-registered scripts
     "${python_cmd}" scripts/check_test_suite.py --run-registered showcase
+    "${python_cmd}" scripts/check_test_suite.py --verify-direct-collection
 }
 
 stage_provider() (
