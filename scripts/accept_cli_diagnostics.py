@@ -6,13 +6,14 @@ Runs the installed executable only. Checks independently observable behaviors:
 * #228: the trivial placeholder rules (CJDOC3047/3048/3049) follow `[lint]`
   `severity`, per-rule overrides and profile selection, and unknown rule keys
   still fail.
-* #232: replaying an unlinked enum payload renders its ordinal and keeps its
-  captured type spelling inside a Markdown code span.
+* #232: localized ordinal tags count as documentation for their payload, and
+  replay renders unlinked ordinal payloads and quoted captured type spellings.
 * #233: the four numeric options reject every non-decimal spelling with a
   message that names the option, while the existing range messages stay.
 * #235: CJDOC1019 distinguishes a missing built-in value from an undefined
   condition and from malformed syntax, explicit `--cfg` still selects, and a
   non-host `os` value cannot be combined with `--check-examples`.
+* #246: each rejected external link identifies its record when safe to do so.
 
 No repository checkout is modified; every fixture lives under --workdir.
 """
@@ -274,6 +275,35 @@ public enum Maybe<T> {
     assert any(row in artifact.read_text(encoding="utf-8").splitlines() for artifact in artifacts), row
 
 
+def ordinal_translation_coverage(runner: Runner) -> None:
+    project = runner.project("ordinal-translations", """package cli_diagnostics
+
+/**
+ * 形状。
+ * @summary[lang=en] A shape.
+ */
+public enum Shape {
+    /**
+     * 圆。
+     * @summary[lang=en] A circle.
+     * @param #0 半径
+     * @param[lang=en] #0 radius
+     * @param _1 高度
+     * @param[lang=en] #1 height
+     * @param[lang=en] #2 depth
+     */
+    | Circle(Float64, Float64, Float64)
+}
+""", '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n')
+    english = runner.check(project, "--require-language", "en")
+    assert [(code, message) for _, code, message in diagnostics(english) if code == "CJDOC3108"] == [
+        ("CJDOC3108", "language zh-CN: param '#2' has missing documentation"),
+    ], english.stderr
+    chinese = runner.check(project, "--require-language", "zh-CN", expected=1)
+    coverage_error = ("error", "CJDOC3111", "language zh-CN translation coverage 80% is below 100%")
+    assert coverage_error in diagnostics(chinese), chinese.stderr
+
+
 def numeric_messages(runner: Runner) -> None:
     project = runner.project("numeric", QUALITY_SOURCE)
     for option in NUMERIC_OPTIONS:
@@ -379,6 +409,8 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
             *({"qualifiedName": f"cli_diagnostics.{name}", "href": href}
               for name, href in invalid.items()),
+            {"canonicalId": "legacy-identifier", "href": "invalid path.html"},
+            {"canonicalId": "private/record.cj", "href": "invalid path.html"},
         ],
     }), encoding="utf-8")
     (project / "cjdoc.toml").write_text(
@@ -388,11 +420,10 @@ def external_index_diagnostics(runner: Runner) -> None:
     payload = runner.generate(project)
     warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
                 if entry["code"] == "CJDOC2313"]
-    assert sorted(warnings) == sorted(
-        ("warning",
-         f"external documentation index 'partner-symbols.json': invalid href for record 'cli_diagnostics.{name}'")
-        for name in invalid
-    ), warnings
+    label = "external documentation index 'partner-symbols.json': invalid href for record"
+    expected = [f"cli_diagnostics.{name}" for name in invalid]
+    expected.extend(("legacy-identifier", "(unnamed record)"))
+    assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
 
 
 def main() -> None:
@@ -407,6 +438,7 @@ def main() -> None:
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
     ordinal_markdown_replay(runner)
+    ordinal_translation_coverage(runner)
     numeric_messages(runner)
     cfg_selection(runner)
     external_index_diagnostics(runner)

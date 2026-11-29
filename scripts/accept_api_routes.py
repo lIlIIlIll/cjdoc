@@ -9,6 +9,8 @@ adding an earlier block and another member. The check proves:
 * the type page and its members keep `<package>/Counter/...` directories;
 * ordinary extension blocks own `<type>/extensions/` (and `extensions/2/`);
 * types near the path limit retain their addresses and still publish extensions;
+* an overload in a sibling package keeps the existing signature URL when a
+  second package adds a different signature to the same resolved target;
 * readable `signature-<n>/` URLs still resolve to the same declarations when
   inserting an extension moves only one source offset across a decimal digit boundary;
 * an overload choice that fits alone stays in place; even when its whole family
@@ -205,6 +207,17 @@ def write_project(root: Path, source: str) -> Path:
     return root
 
 
+def write_sibling_extension(project: Path, package: str, value_type: str, summary: str) -> None:
+    source = project / "src" / package / "api.cj"
+    source.parent.mkdir()
+    source.write_text(f"package {ROUTES}.{package}\n\n"
+                      f"import {ROUTES}\n\n"
+                      f"extend {ROUTES}.Counter {{\n"
+                      f"    /** {summary} */\n"
+                      f"    public func adjust(value: {value_type}): Unit {{}}\n"
+                      "}\n", encoding="utf-8")
+
+
 def generate(binary: Path, repo: Path, project: Path, site: Path, work: Path) -> Path:
     environment = {**os.environ, "TMPDIR": str(work), "TMP": str(work), "TEMP": str(work)}
     command = [str(binary), "generate", "--project", str(project),
@@ -306,6 +319,25 @@ def check_long_overloads(base: dict[str, str], extended: dict[str, str],
                     f"{href} does not point to a stable readable {label} {kind} signature", failures)
 
 
+def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, str],
+                                  failures: list[str]) -> None:
+    family = f"{ROUTES}/Counter/adjust"
+    choice = f"{family}/index.html"
+    numeric = f"{family}/signature-Int64/index.html"
+    textual = f"{family}/signature-String/index.html"
+    before, after = (site.get(numeric, "") for site in (existing, extended))
+    ids, canonical = SYMBOL_PAGE.findall(before), CANONICAL.findall(before)
+    require(len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after) and
+            canonical == CANONICAL.findall(after) and
+            all("Adjust from an integer." in main_content(page) for page in (before, after)),
+            "adding an overload in a sibling package moved the original signature", failures)
+    candidates = {urljoin(f"/{choice}", link).lstrip("/")
+                  for link in API_LINK.findall(main_content(extended.get(choice, "")))}
+    require(choice not in existing and candidates == {numeric, textual} and
+            "Adjust from text." in main_content(extended.get(textual, "")),
+            "cross-package overloads on the same target did not publish one linked choice", failures)
+
+
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
     root = workdir.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -315,6 +347,9 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     base_project = write_project(work / "projects" / "base", BASE_SOURCE)
     existing_project = write_project(work / "projects" / "existing", EXISTING_SOURCE)
     extend_project = write_project(work / "projects" / "extended", EXTEND_SOURCE)
+    for project in (existing_project, extend_project):
+        write_sibling_extension(project, "numeric", "Int64", "Adjust from an integer.")
+    write_sibling_extension(extend_project, "textual", "String", "Adjust from text.")
     base_html = generate(binary, repo, base_project, work / "base-site", work)
     existing_html = generate(binary, repo, existing_project, work / "existing-site", work)
     extend_html = generate(binary, repo, extend_project, work / "extended-site", work)
@@ -380,6 +415,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     for path in ("get", "increment/signature-no-args", "decrement/signature-no-args"):
         require(f"{ROUTES}/Counter/{path}" in extended, f"missing readable member route for {path}", failures)
     existing_pages = page_paths(existing_html)
+    check_cross_package_overloads(existing_pages, extend_pages, failures)
     existing = directories(existing_pages)
     compact_paths = [route for route, page in existing.items() if route.startswith("~api/extensions/")
                      and "Established compact extension." in main_content(page)]

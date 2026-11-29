@@ -548,6 +548,9 @@ class ExampleCompilerTest {
              * ```cangjie
              * println("example output")
              * ```
+             * ```output
+             * output probe
+             * ```
              */
             public func sample(): Unit { () }
 
@@ -560,7 +563,12 @@ class ExampleCompilerTest {
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3030"))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3031"))
             match (exampleRunAvailability(documentation, "existingMainKeywordIsReusedForRunExamples")) {
-                case ExampleRunAvailability.Executed => @Expect(noRunOutcome(documentation), true)
+                case ExampleRunAvailability.Executed =>
+                    // A mismatch proves the staged example ran instead of the
+                    // original main; neither the old entry point nor skipping
+                    // execution can produce this captured output.
+                    @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3072",
+                        "expected output probe, got example output"), true)
                 case ExampleRunAvailability.RefusedByPlatform =>
                     @Expect(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
                 case ExampleRunAvailability.Unavailable => ()

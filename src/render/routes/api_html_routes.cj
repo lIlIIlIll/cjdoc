@@ -243,7 +243,14 @@ private func apiPackageDirectory(name: String): String {
 
 private func routeIdentityPart(value: String): String { "${value.size}:${value}" }
 
-private func apiFamilyKey(symbol: SymbolDoc, owner: String): String {
+private func apiFamilyKey(symbol: SymbolDoc, extension: ?ApiExtensionScope): String {
+    if (let Some(scope) <- extension) {
+        // A resolved target owns overloads from all its extending packages.
+        // An unbound target key already includes its declaring module and package.
+        return "extend:" + routeIdentityPart(scope.targetKey) +
+            routeIdentityPart(symbol.kind) + routeIdentityPart(symbol.name)
+    }
+    let owner = symbol.ownerId.getOrDefault({ => "" })
     routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
         routeIdentityPart(owner) +
         routeIdentityPart(symbol.kind) + routeIdentityPart(symbol.name)
@@ -525,11 +532,7 @@ private class ApiRouteAllocator {
         for (symbol in level) {
             let overloadable = canOverloadApiRoute(symbol)
             let scope = if (overloadable) { extensionScope(symbol) } else { None<ApiExtensionScope> }
-            let key = if (overloadable) {
-                let owner = scope.map({ item => "extend:" + item.targetKey })
-                    .getOrDefault({ => symbol.ownerId.getOrDefault({ => "" }) })
-                apiFamilyKey(symbol, owner)
-            } else { symbol.id }
+            let key = if (overloadable) { apiFamilyKey(symbol, scope) } else { symbol.id }
             if (let Some(family) <- byFamily.get(key)) {
                 family.symbols.add(symbol)
                 continue

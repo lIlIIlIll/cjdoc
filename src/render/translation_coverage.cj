@@ -85,7 +85,7 @@ private func admonitionCoverageFieldEntry(symbol: SymbolDoc, comment: DocComment
 }
 
 private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: String,
-    subject: String, locale: String): TranslationCoverageEntry {
+    subject: String, locale: String, ordinalFieldId!: String = ""): TranslationCoverageEntry {
     let comment = symbol.documentation
     var source: ?SourceRange = Some(symbol.source)
     var state = "missing"
@@ -98,7 +98,7 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
             return admonitionCoverageFieldEntry(symbol, value, fieldId, kind, subject, locale)
         }
         for (text in value.localizedTexts) {
-            if (text.fieldId != fieldId) { continue }
+            if (text.fieldId != fieldId && (ordinalFieldId.isEmpty() || text.fieldId != ordinalFieldId)) { continue }
             if (text.source.isSome()) { source = text.source }
             if (text.language != Some(locale)) { continue }
             if (text.state == "valid" && !text.text.trimAscii().isEmpty()) {
@@ -107,7 +107,9 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
             state = if (text.state == "conflict" || text.state == "invalid") { "conflict" }
                 else if (text.state == "unpaired") { "unpaired" } else { "empty" }
         }
-        var original = localizedTextFor(value, fieldId, value.defaultLanguage)
+        var original = if (ordinalFieldId.isEmpty()) { None<DocumentationText> }
+            else { localizedTextFor(value, ordinalFieldId, value.defaultLanguage) }
+        if (original.isNone()) { original = localizedTextFor(value, fieldId, value.defaultLanguage) }
         if (original.isNone() && kind == "throws") {
             original = soleForeignThrowsText(value, fieldId, locale)
         }
@@ -119,7 +121,10 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
             var exists = if (kind == "summary") { !value.summary.trimAscii().isEmpty() }
                 else if (kind == "description") { !value.description.trimAscii().isEmpty() } else { false }
             for (tag in value.tags) {
-                if (tag.name == kind && tag.subject == subject && !tag.description.trimAscii().isEmpty()) { exists = true }
+                if (tag.name != kind || tag.description.trimAscii().isEmpty()) { continue }
+                let tagSubject = if (kind == "param") { parameterSubjectDisplay(symbol.kind, tag.subject) }
+                    else { tag.subject }
+                if (tagSubject == subject) { exists = true }
             }
             if (exists) { state = "unknown" }
         }
@@ -136,12 +141,21 @@ public func translationCoverageFor(documentation: DocumentationSet, language: St
         report.add(translationFieldEntry(symbol, prefix + "summary:", "summary", "", locale))
         let authoredParameters = HashSet<String>()
         if (let Some(comment) <- symbol.documentation) {
-            for (text in comment.localizedTexts where text.kind == "param") { let _ = authoredParameters.add(text.subject) }
-            for (tag in comment.tags where tag.name == "param") { let _ = authoredParameters.add(tag.subject) }
+            for (text in comment.localizedTexts where text.kind == "param") {
+                let _ = authoredParameters.add(parameterSubjectDisplay(symbol.kind, text.subject))
+            }
+            for (tag in comment.tags where tag.name == "param") {
+                let _ = authoredParameters.add(parameterSubjectDisplay(symbol.kind, tag.subject))
+            }
         }
-        for (parameter in symbol.parameters where !parameter.name.startsWith("_") ||
-            parameter.documentation.isSome() || authoredParameters.contains(parameter.name)) {
-            report.add(translationFieldEntry(symbol, prefix + "param:" + parameter.name, "param", parameter.name, locale))
+        let parameterPrefix = prefix + "param:"
+        for (parameter in symbol.parameters) {
+            let name = parameterDisplayName(symbol.kind, parameter.name)
+            if (parameter.name.startsWith("_") && parameter.documentation.isNone() &&
+                !authoredParameters.contains(name)) { continue }
+            let ordinal = if (name == parameter.name) { "" } else { parameterPrefix + name }
+            report.add(translationFieldEntry(symbol, parameterPrefix + parameter.name,
+                "param", name, locale, ordinalFieldId: ordinal))
         }
         if (symbol.returnType.isSome() && !isUnitType(symbol.returnType.getOrThrow())) {
             report.add(translationFieldEntry(symbol, prefix + "return:", "return", "", locale))

@@ -170,7 +170,7 @@ private func jsonStringField(object: JsonObject, key: String): ?String {
 
 // Never publish the rejected URL or let a record name split a diagnostic line.
 private func externalRecordLabel(object: JsonObject): String {
-    for (field in ["qualifiedName", "name", "id"]) {
+    for (field in ["qualifiedName", "name", "id", "canonicalId"]) {
         if (let Some(value) <- jsonStringField(object, field)) {
             if (!value.isEmpty() && value.size <= 512 && !value.contains("/") &&
                 !value.contains("\\") && !hasExternalDiagnosticControl(value)) { return value }
