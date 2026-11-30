@@ -40,7 +40,7 @@ manifest 也可通过 `--previous` 做跨发布回归检查。更新范围基线
 
 ## 构建与本地复现
 
-按[构建指南](build.md)准备经过认证的 Cangjie 1.2.0 STS 和匹配 stdx，并使用
+按[构建指南](build.md)准备经过认证的 STS SDK 和匹配 stdx，并使用
 [`build-linux-candidate.yml`](../../.github/workflows/build-linux-candidate.yml) 的源绑定构建入口。
 产品和配套 CHIR worker 使用 `-O2 --fno-chir-function-inlining -Woff deprecated`；
 `-O1` 是 `cjpm test` 专属例外，不用于展示站生成器。

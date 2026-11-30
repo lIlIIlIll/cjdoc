@@ -168,15 +168,17 @@ internal func ensureOutputLockPhysicalIdentity(handle: OutputLockHandle): Unit {
     }
     handle.ownerChallengeIsSpace = !handle.ownerChallengeIsSpace
     let challenge: Byte = if (handle.ownerChallengeIsSpace) { UInt8(0x20) } else { UInt8(0x0a) }
-    let offset = handle.ownerText.toArray().size
+    let offset = handle.ownerText.size
     if (handle.ownerFile.seek(SeekPosition.Begin(offset)) != offset) {
         throw IllegalStateException("output parent lock owner descriptor cannot be challenged")
     }
     handle.ownerFile.write([challenge])
     handle.ownerFile.setLength(offset + 1)
-    let expected = handle.ownerText + String.fromUtf8([challenge])
-    if (readCappedRegularText(handle.path.join("owner.json"),
-        "cjdoc output lock owner", OUTPUT_LOCK_OWNER_LIMIT) != expected) {
+    // The challenged record's exact length and bytes prove its physical
+    // identity and every owner field in one bounded path read.
+    let limit = if (offset < OUTPUT_LOCK_OWNER_LIMIT) { offset + 1 } else { OUTPUT_LOCK_OWNER_LIMIT }
+    let observed = readCappedRegularText(handle.path.join("owner.json"), "cjdoc output lock owner", limit)
+    if (observed.size != offset + 1 || observed[offset] != challenge || !observed.startsWith(handle.ownerText)) {
         throw IllegalStateException("output parent lock physical identity changed while in use")
     }
 }
@@ -191,12 +193,6 @@ internal func ensureOutputLockCurrent(handle: OutputLockHandle): Unit {
         throw IllegalStateException("output parent lock changed type while in use")
     }
     ensureOutputLockPhysicalIdentity(handle)
-    let owner = readOutputLockOwner(handle.path)
-    if (owner.pid != handle.pid || owner.startTime != handle.startTime ||
-        owner.processDomainSha256 != handle.processDomainSha256 ||
-        owner.token != handle.token || owner.root != handle.root) {
-        throw IllegalStateException("output parent lock ownership changed while in use")
-    }
 }
 
 internal func lockedRename(from: Path, to: Path, handle: OutputLockHandle): Unit {
@@ -306,8 +302,7 @@ internal func acquireOutputLock(root: Path): OutputLockHandle {
         published = true
         let ownerFile = File(lockPath.join("owner.json"), OpenMode.ReadWrite)
         try {
-            let handle = OutputLockHandle(lockPath, parent, parentCanonical, pid, startTime,
-                processDomain, token, absoluteRoot.toString(), ownerFile, ownerText)
+            let handle = OutputLockHandle(lockPath, parent, parentCanonical, owner, ownerFile, ownerText)
             ensureOutputLockCurrent(handle)
             return handle
         } catch (error: Exception) {

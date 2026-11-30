@@ -192,7 +192,7 @@ DOWNLOAD_TEXT = {
         "home": "index.html", "back": "展示首页", "title": "源码与离线目录",
         "source": "可复现源码", "license": "MIT 许可，包含 demo-v1、demo-v2、support-v1、指令检查与独立诊断项目。SDK 与 cjdoc 二进制不包含在下载中。",
         "source_zip": "下载 PocketKit 源码 ZIP", "manifest": "源码 revision 与 SHA-256 清单",
-        "copy": "复制", "run": "从解压根目录执行。输出目录必须不存在；完整流程需要 Linux、prlimit、SDK 1.2.0 和对应 revision 的 cjdoc。缺少进程内存限制能力时，示例验证会明确拒绝执行。页面不会在浏览器内执行代码。",
+        "copy": "复制", "run": "从解压根目录执行。输出目录必须不存在；完整流程需要 Linux、prlimit、SDK 1.2.1 和对应 revision 的 cjdoc。缺少进程内存限制能力时，示例验证会明确拒绝执行。页面不会在浏览器内执行代码。",
         "offline": "完整离线目录", "use": "解压后直接打开 index.html，或打开 en.html 阅读英文首页。导航、搜索、成员展开和复制不要求联网。源码外链仍需网络。",
         "offline_zip": "下载完整离线 ZIP", "recursive": "离线 ZIP 不包含自身，以避免递归打包；解压后仍保留独立的源码下载。"
     },
@@ -200,7 +200,7 @@ DOWNLOAD_TEXT = {
         "home": "en.html", "back": "Showcase home", "title": "Source and offline site",
         "source": "Reproducible source", "license": "MIT licensed. Includes demo-v1, demo-v2, support-v1, directive checks and the isolated diagnostics project. The SDK and cjdoc binary are not included.",
         "source_zip": "Download PocketKit source ZIP", "manifest": "Source revision and SHA-256 manifest",
-        "copy": "Copy", "run": "Run from the extracted root. The output directory must not exist. The complete workflow requires Linux, prlimit, SDK 1.2.0 and cjdoc built from the matching revision. Example validation refuses execution when process memory limits are unavailable. This page does not execute code in the browser.",
+        "copy": "Copy", "run": "Run from the extracted root. The output directory must not exist. The complete workflow requires Linux, prlimit, SDK 1.2.1 and cjdoc built from the matching revision. Example validation refuses execution when process memory limits are unavailable. This page does not execute code in the browser.",
         "offline": "Complete offline site", "use": "Extract the archive and open en.html, or index.html for Chinese. Navigation, search, member expansion and copy work without a network connection. External source links still require the network.",
         "offline_zip": "Download complete offline ZIP", "recursive": "The offline archive excludes itself to avoid recursive packaging. The extracted site retains its separate source download."
     }

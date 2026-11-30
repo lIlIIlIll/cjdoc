@@ -18,7 +18,7 @@ examples/pocketkit/check-modes/
 ```
 
 `source.json` 记录生成器仓库的准确 revision；安装或编译该 revision 的 cjdoc，
-不要将示例包版本、Doc IR schema 版本当成工具版本。调用者还需要 Cangjie SDK **1.2.0**。
+不要将示例包版本、Doc IR schema 版本当成工具版本。运行前加载与下载清单对应的 cjdoc 所需的仓颉 SDK；当前源码使用 **STS 1.2.1**。
 
 在解压根目录执行，并把 cjdoc 换成你的可执行文件路径：
 

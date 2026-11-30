@@ -12,7 +12,7 @@
 
 ## 前提条件
 
-- 已按[安装 cjdoc](../getting-started/install.md)安装 `cjdoc`，当前终端已加载仓颉 SDK 1.2.0 环境，`cjc` 与 `cjpm` 可用。
+- 已按[安装 cjdoc](../getting-started/install.md)安装 `cjdoc` 并在当前终端加载对应的仓颉 SDK，`cjc` 与 `cjpm` 可用。
 - Bash 与 Python 3；下面用 Python 读取生成出来的 JSON。
 - 练习目录放在磁盘文件系统上，`$HOME/.cache` 用 `df -T "$HOME/.cache"` 确认不是 tmpfs。
 

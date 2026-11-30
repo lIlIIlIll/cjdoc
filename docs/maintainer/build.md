@@ -6,8 +6,9 @@
 
 ## 工具链
 
-- **Cangjie 1.2.0 STS** 的 `cjc`/`cjpm`，以及与编译器匹配的 **`stdx` release/1.2 sidecar**。`cjpm.toml` 使用固定 `commitId` 的 Git 依赖（`markdown`、`yjson`）和 `vendor/yjson_algorithms` path 依赖；`cjpm.lock` 必须与清单一致。
-- CI 使用 [`Zxilly/setup-cangjie`](https://github.com/Zxilly/setup-cangjie) 的 `sts` channel + `stdx` component（workflow 中 `cjv-version: v0.3.2`），压缩包由 `cangjie-version-manifest` 提供 SHA-256 校验。手工准备同一套工具链可用 `cjv install sts-1.2.0 --component stdx`。
+- **Cangjie 1.2.1 STS** 的 `cjc`/`cjpm` 以及 **静态 stdx 1.2.1.1**。`cjpm.toml` 使用固定 `commitId` 的 Git 依赖（`markdown`、`yjson`）和 `vendor/yjson_algorithms` path 依赖；`cjpm.lock` 必须与清单一致。
+- CI 和稳定发布从 [`scripts/sts_sdk.py`](../../scripts/sts_sdk.py) 读取同一套官方归档 URL 和 SHA-256。要在本地安装同样的归档，在仓库根目录运行 `python3 scripts/sts_sdk.py install --destination "$HOME/toolchains/sts-1.2.1"`，然后加载打印出的 SDK 根目录里的 `envsetup.sh`（PowerShell 用 `envsetup.ps1`）。已安装的目标会重新校验，不会覆盖不匹配的文件。
+- macOS 构建需要 Xcode 的系统 SDK。`envsetup.sh` 在未设置 `SDKROOT` 时通过 `xcrun --sdk macosx --show-sdk-path` 查找它；CI 将 `SDKROOT` 传到后续的编译和链接步骤。
 - 根 `cjpm.toml` 的 `link-option` 与 `bin-dependencies.path-option` 引用环境变量 `${CJDOC_STDX_LINK_OPTIONS}` 和 `${CANGJIE_STDX_PATH}`；没有经过 `scripts/with_stdx.py` 认证并导出这些变量时，构建不会链接到正确的 sidecar。
 - 产品单作业构建：`cjpm build -i --jobs 1`。增量判定仍由 `cjpm -i` 执行；验收与发布仅在构建成功后保存缓存。
 
@@ -111,7 +112,7 @@ cjpm -v
 python3 -m pip install -r scripts/requirements-python-tools.txt
 ```
 
-SDK 1.2.0 上调用前先 source `scripts/with_sts_cjpm.sh`（见上）。门禁会拒绝覆盖已存在的构建输出：`tests/fixtures/**/target` 或 `tools/chir-worker/target` 已存在时先报错，需要先处理那份旧输出。`preflight`/`build` 还要求仓库输入已提交且可跟踪；请从干净 checkout 运行。
+调用前先 source `scripts/with_sts_cjpm.sh`（见上）。门禁会拒绝覆盖已存在的构建输出：`tests/fixtures/**/target` 或 `tools/chir-worker/target` 已存在时先报错，需要先处理那份旧输出。`preflight`/`build` 还要求仓库输入已提交且可跟踪；请从干净 checkout 运行。
 
 维护 query/离线读取 fixture 时，输入路径及祖先仍禁止符号链接。测试创建自己的临时目录后，应先用 `Path(...).resolve()` 得到 canonical 路径再写入并传递 snapshot，避免平台临时目录别名触发正常的输入拒绝；不能为测试放松产品的路径安全检查。CLI 失败断言同时保留 stdout 的结构化错误与 stderr；只有对应正例已生成响应后才执行该响应的非法输入变体，避免级联的未绑定变量错误。
 
@@ -229,7 +230,7 @@ cjdoc generate --project . --format json --stdout
 
 ## Linux 候选构建（CI/Pages 复用的唯一构建）
 
-[`build-linux-candidate.yml`](../../.github/workflows/build-linux-candidate.yml) 是钉死工具链的唯一构建入口：安装 STS 1.2.0 + stdx sidecar、导出认证环境、source 完整旗标 wrapper，然后调用 `check.sh build` 一次。CI 的 Linux 验收与 Pages 消费同一个候选产物，并重新校验 `build-manifest.json` 里的二进制摘要、大小与 `--version`，身份不符即失败。
+[`build-linux-candidate.yml`](../../.github/workflows/build-linux-candidate.yml) 使用共享 STS 安装动作，校验 SDK 1.2.1 和 stdx 1.2.1.1，加载完整旗标 wrapper，再调用一次 `check.sh build`。CI 的 Linux 验收与 Pages 消费同一个候选产物，并重新校验 `build-manifest.json` 里的二进制摘要、大小与 `--version`，身份不符即失败。
 
 本地复现同一步骤：
 
@@ -257,6 +258,8 @@ python3 scripts/with_stdx.py --variant static -- bash -c '
 Linux 锁回收先核对同一次 kernel boot、PID namespace 和一致的 procfs PID 视图，再使用原有 PID/start-time 观测或内核明确的 `ESRCH` 缺失证明。权限失败、查询失败、域不匹配和无法确定的 PID 都保留锁与 spool，不把异常当作 owner 已退出。
 
 私有 owner 记录使用 `cjdoc.output-lock/2`，包含可空的 `processDomainSha256`，不保存原始 boot/namespace 标识。缺少域证明的 Linux 记录及旧版 owner 不自动迁移或回收。处理这类遗留锁前，须在原运行环境确认持有者已经退出；`--force-owned` 不绕过锁活性和目录身份守卫。
+
+持有锁时，每次写入边界通过原文件句柄写入挑战字节，再从当前路径核对完整 owner 记录。一次有界读取同时校验文件身份和 owner 内容；暂存文件写入前后的路径与锁校验仍保留。
 
 ## 浏览器回归
 

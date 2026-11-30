@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from scripts.release_build_parameters import usable_shell
+from scripts.sts_sdk import pins_for
 
 ROOT = Path(__file__).resolve().parent.parent
 SHELL = usable_shell()
@@ -118,9 +119,12 @@ class ReleaseExecutionTest(unittest.TestCase):
             write_probe_scripts(repo)
             commit_probe(repo)
             trace_path = base / "trace.txt"
+            pins = pins_for(platform)
             environment = dict(
                 os.environ, CANGJIE_SDK_ROOT=sdk.as_posix(), CJDOC_STDX_PATH="fixture-stdx",
                 CJDOC_RELEASE_TAG="v0.7.6", CJDOC_RELEASE_COMMIT="1" * 40,
+                CJDOC_RELEASE_SDK_VERSION=pins["sdk_version"], CJDOC_RELEASE_SDK_SHA256=pins["sdk_sha256"],
+                CJDOC_RELEASE_STDX_VERSION=pins["stdx_version"], CJDOC_RELEASE_STDX_SHA256=pins["stdx_sha256"],
                 RUNNER_TEMP=runner.as_posix(),
                 RUNNER_OS={"windows-x64": "Windows", "macos-arm64": "macOS", "linux-x64": "Linux"}[platform],
                 PROBE_PYTHON=Path(sys.executable).as_posix(), PROBE_TRACE=trace_path.as_posix(),
@@ -140,7 +144,6 @@ class ReleaseExecutionTest(unittest.TestCase):
                     continue
                 for expression, value in {
                     "matrix.platform": platform, "runner.os": environment["RUNNER_OS"],
-                    "matrix.sdk_sha256": "1" * 64, "matrix.stdx_sha256": "2" * 64,
                 }.items():
                     body = body.replace("${{ " + expression + " }}", value)
                 with trace_path.open("a") as log:

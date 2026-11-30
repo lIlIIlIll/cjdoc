@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The single definition of the STS build override (pinned Cangjie 1.2.0).
+"""The single definition of the pinned STS build override.
 
 Product build/run invocations compile the root, worker and their dependencies
 with -O2 --fno-chir-function-inlining. This extra option passed the same-source

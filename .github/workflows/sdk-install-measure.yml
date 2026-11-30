@@ -37,32 +37,44 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Read the pinned compiler and stdx identities
+        id: pins
+        run: python scripts/sts_sdk.py pins --platform linux-x64 --github-output "${GITHUB_OUTPUT}"
+
       - name: Download the pinned compiler and stdx archives
         env:
-          CANGJIE_SDK_URL: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-linux-x64-1.2.0.tar.gz&objectKey=6ab1e26eece1f87ff5befa73"
-          CANGJIE_STDX_URL: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-linux-x64-1.2.0.1.zip"
+          CANGJIE_SDK_URL: ${{ steps.pins.outputs.sdk_url }}
+          CANGJIE_STDX_URL: ${{ steps.pins.outputs.stdx_url }}
+          CANGJIE_SDK_NAME: ${{ steps.pins.outputs.sdk_name }}
+          CANGJIE_STDX_NAME: ${{ steps.pins.outputs.stdx_name }}
+          CANGJIE_SDK_SHA256: ${{ steps.pins.outputs.sdk_sha256 }}
+          CANGJIE_STDX_SHA256: ${{ steps.pins.outputs.stdx_sha256 }}
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/archives"
           curl --fail --location --silent --show-error \
-            "${CANGJIE_SDK_URL}" -o "${RUNNER_TEMP}/archives/cangjie-sdk-linux-x64-1.2.0.tar.gz"
+            "${CANGJIE_SDK_URL}" -o "${RUNNER_TEMP}/archives/${CANGJIE_SDK_NAME}"
           curl --fail --location --silent --show-error \
-            "${CANGJIE_STDX_URL}" -o "${RUNNER_TEMP}/archives/cangjie-stdx-linux-x64.zip"
+            "${CANGJIE_STDX_URL}" -o "${RUNNER_TEMP}/archives/${CANGJIE_STDX_NAME}"
           # Pin both archives to the exact bytes the release path authenticates.
-          echo "8c5fd944cd9cc51ee63d4a240e3ecc4f540345dae1468e8b47c927ecf2ba998f  ${RUNNER_TEMP}/archives/cangjie-sdk-linux-x64-1.2.0.tar.gz" | sha256sum -c -
-          echo "c036a192e8fd4206b84ca9a94611820bc66623198975f3dff874f748d65a8b47  ${RUNNER_TEMP}/archives/cangjie-stdx-linux-x64.zip" | sha256sum -c -
+          printf '%s  %s\n' "${CANGJIE_SDK_SHA256}" "${RUNNER_TEMP}/archives/${CANGJIE_SDK_NAME}" | sha256sum -c -
+          printf '%s  %s\n' "${CANGJIE_STDX_SHA256}" "${RUNNER_TEMP}/archives/${CANGJIE_STDX_NAME}" | sha256sum -c -
 
       - name: Measure both variants
+        env:
+          CANGJIE_SDK_NAME: ${{ steps.pins.outputs.sdk_name }}
+          CANGJIE_STDX_NAME: ${{ steps.pins.outputs.stdx_name }}
+          CANGJIE_SDK_SHA256: ${{ steps.pins.outputs.sdk_sha256 }}
+          CANGJIE_STDX_SHA256: ${{ steps.pins.outputs.stdx_sha256 }}
+          CJDOC_MEASURE_CYCLES: ${{ inputs.cycles || '5' }}
         run: |
           python scripts/measure_sdk_install.py \
             --workdir "${RUNNER_TEMP}/sdk-measure" \
-            --compiler-archive "${RUNNER_TEMP}/archives/cangjie-sdk-linux-x64-1.2.0.tar.gz" \
-            --compiler-sha256 "8c5fd944cd9cc51ee63d4a240e3ecc4f540345dae1468e8b47c927ecf2ba998f" \
-            --compiler-name "cangjie-sdk-linux-x64-1.2.0.tar.gz" \
-            --stdx-archive "${RUNNER_TEMP}/archives/cangjie-stdx-linux-x64.zip" \
-            --stdx-sha256 "c036a192e8fd4206b84ca9a94611820bc66623198975f3dff874f748d65a8b47" \
-            --stdx-name "cangjie-stdx-linux-x64.zip" \
-            --cycles "${{ inputs.cycles || '5' }}" \
+            --compiler-archive "${RUNNER_TEMP}/archives/${CANGJIE_SDK_NAME}" \
+            --compiler-sha256 "${CANGJIE_SDK_SHA256}" --compiler-name "${CANGJIE_SDK_NAME}" \
+            --stdx-archive "${RUNNER_TEMP}/archives/${CANGJIE_STDX_NAME}" \
+            --stdx-sha256 "${CANGJIE_STDX_SHA256}" --stdx-name "${CANGJIE_STDX_NAME}" \
+            --cycles "${CJDOC_MEASURE_CYCLES}" \
             --out target/ci-evidence/sdk-install-measure.json
 
       - name: Summarize the measurement

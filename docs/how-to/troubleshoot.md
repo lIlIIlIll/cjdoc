@@ -29,7 +29,7 @@ cjpm -v
 
 **处理**：命令找不到时按[安装说明](../getting-started/install.md)把安装前缀加入 `PATH`。运行库或符号报错时，在同一终端重新加载仓颉 SDK 的 `envsetup.sh`，并用 `hash -r` 清掉 shell 的命令缓存。
 
-**恢复后**：`command -v cjdoc` 输出安装目录中的绝对路径，`cjdoc --version` 输出当前版本号，`cjc -v` 与 `cjpm -v` 报告同一套 SDK 的 `1.2.0`。
+**恢复后**：`command -v cjdoc` 输出安装目录中的绝对路径，`cjdoc --version` 输出当前版本号，`cjc -v` 与 `cjpm -v` 报告[安装说明](../getting-started/install.md)为该版本指定的同一个 SDK 版本号。
 
 ## 生成时出现 Out of memory
 

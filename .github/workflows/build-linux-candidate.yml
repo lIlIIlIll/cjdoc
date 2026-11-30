@@ -1,14 +1,13 @@
 name: Build Linux candidate
 
-# Single source of truth for the pinned Linux toolchain: the STS 1.2.0 compiler,
-# the matching authenticated static stdx sidecar and the pinned -O2 --fno-chir-function-inlining build options.
-# CI and Pages both call this workflow instead of repeating the setup inline.
+# CI, Pages and Reader share this candidate build and its pinned product options.
+# All stable builds take the authenticated SDK/stdx pair from scripts/sts_sdk.py.
 on:
   workflow_call:
     inputs:
       cangjie_sdk_version:
         type: string
-        default: "1.2.0"
+        default: ""
       checkout_ref:
         type: string
         default: ""
@@ -36,7 +35,7 @@ permissions:
 
 jobs:
   build:
-    name: Linux candidate / Cangjie ${{ inputs.cangjie_sdk_version }} STS + stdx
+    name: Linux candidate / Cangjie STS + stdx
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -44,7 +43,6 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUTF8: "1"
       cjHeapSize: "512MB"
-      CANGJIE_SDK_VERSION: ${{ inputs.cangjie_sdk_version }}
       CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
     outputs:
       artifact_name: cjdoc-linux-candidate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -66,28 +64,11 @@ jobs:
       - name: Verify tracked repository inputs
         run: python scripts/verify_repository_inputs.py --require-tracked
 
-      - name: Restore cjv toolchain cache
-        id: cjv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/setup-cangjie-cjv
-          # The key carries the arch, the channel/components/cjv pin and a digest
-          # of the workflow files, so a configuration change must miss the cache.
-          key: cjv-${{ runner.os }}-${{ runner.arch }}-${{ env.CANGJIE_SDK_VERSION }}-sts-stdx-cjv0.3.2-${{ hashFiles('.github/workflows/build-linux-candidate.yml', '.github/workflows/ci.yml', '.github/workflows/pages.yml', '.github/workflows/daily.yml') }}
-
       - name: Set up Cangjie STS SDK with stdx
-        uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
         with:
-          channel: sts
-          version: ${{ env.CANGJIE_SDK_VERSION }}
-          components: stdx
-          cjv-version: v0.3.2
-
-      - name: Export authenticated stdx environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/with_stdx.py --variant static --print-env -- | tee -a "${GITHUB_ENV}"
+          version: ${{ inputs.cangjie_sdk_version }}
 
       - name: Compute product dependency cache identity
         id: product-cache-key
@@ -114,7 +95,7 @@ jobs:
           # The candidate job records a build stage too, so it reports its cache
           # state like the acceptance jobs rather than leaving the field empty.
           CJDOC_CACHE_STATE: >-
-            cjv=${{ steps.cjv-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
+            sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
             deps=${{ steps.product-cache.outputs.cache-matched-key != '' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
