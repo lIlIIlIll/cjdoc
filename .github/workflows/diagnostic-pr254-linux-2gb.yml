@@ -1,0 +1,89 @@
+name: PR 254 Linux identity diagnostic (2 GB)
+
+on:
+  push:
+    branches: [diagnostics/pr254-linux-2gb-XQ9jcF]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  identities:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the original CI test merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: af7517add4dec78d767d42f709cf926a5b11029a
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up the same Cangjie STS SDK and stdx
+        uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
+        with:
+          channel: sts
+          version: "1.2.0"
+          components: stdx
+          cjv-version: v0.3.2
+
+      - name: Authenticate the stdx environment
+        shell: bash
+        run: python scripts/with_stdx.py --variant static --print-env -- >> "$GITHUB_ENV"
+
+      - name: Download the exact candidate from CI run 46301608326 attempt 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46301608326'
+          artifact-ids: '15326725979'
+          path: ${{ runner.temp }}/cjdoc-candidate
+          merge-multiple: true
+
+      - name: Verify the original CI candidate and raw worktree
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cjdoc-candidate/cjdoc-linux-candidate.tar"
+          printf '%s  %s\n' fa8bc9692f0f591c5ad925ea1052247241b8b2761f4efea7870c48192bea26f9 "$archive" | sha256sum --check --status
+          tar -xf "$archive"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.perf_gate import capture_source_identity, sha256, strict_load
+
+          source = capture_source_identity(Path.cwd(), allow_dirty=False)
+          manifest = strict_load(Path('target/ci-build/build-manifest.json'), description='original CI build manifest')
+          assert source['trustedCommit'] and not source['dirty']
+          assert source['headCommit'] == manifest['checkoutCommit'] == 'af7517add4dec78d767d42f709cf926a5b11029a'
+          assert source['tree'] == manifest['checkoutTree'] == 'c94880fb200def0086f03c23eb0a19ddeee3dab0'
+          assert source['worktreeSha256'] == '83e378ef33dad8288a1e15cada1b53512ddbe7e07ea02866442f22a28b4dba65'
+          assert os.environ['CJDOC_TOOLCHAIN_FINGERPRINT'] == manifest['toolchain']['fingerprint']
+          assert os.environ['CJDOC_STDX_DIGEST'] == manifest['toolchain']['stdxDigest']
+          assert sha256(Path('target/release/bin/main')) == manifest['mainBinary']['sha256'] == '6d19b90c2cf741d00d59aba87449898a63dc9d63df39335c9fe20320397c6caf'
+          assert sha256(Path('target/release/bin/chir-worker-main')) == manifest['workerBinary']['sha256'] == 'ceb85202a1313764272c280c94e42b99545b662f70c16d460d024eff9e3ddd13'
+          print('Original CI test merge, raw worktree, SDK/stdx and both executables verified.')
+          PY
+
+      - name: Run the original frozen identity check with 2 GB
+        env:
+          cjHeapSize: '2GB'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="$CJDOC_STDX_PATH"
+          . scripts/with_sts_cjpm.sh
+          mkdir -p target/ci-evidence
+          printf 'Identity check heap: %s\n' "$cjHeapSize"
+          python scripts/perf_gate.py identities \
+            --binary target/release/bin/main \
+            --evidence target/ci-evidence/perf-identities.json
