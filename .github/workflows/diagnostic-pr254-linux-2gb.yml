@@ -74,7 +74,7 @@ jobs:
           print('Original CI test merge, raw worktree, SDK/stdx and both executables verified.')
           PY
 
-      - name: Run the original frozen identity check with 2 GB
+      - name: Run the original identity check with the candidate baseline (2 GB)
         env:
           cjHeapSize: '2GB'
         shell: bash
@@ -82,8 +82,26 @@ jobs:
           set -euo pipefail
           export CANGJIE_STDX_PATH="$CJDOC_STDX_PATH"
           . scripts/with_sts_cjpm.sh
-          mkdir -p target/ci-evidence
+          evidence_dir="$(mktemp -d "$RUNNER_TEMP/identity-candidate.XXXXXX")"
+          baseline="$evidence_dir/baseline.json"
+          python - "$baseline" <<'PY'
+          import sys
+          from pathlib import Path
+          from scripts.perf_gate import atomic_json, sha256, strict_load
+
+          reference = strict_load(Path('tests/perf/baseline.json'), description='frozen performance baseline')
+          self_profile, = (profile for profile in reference['profiles'] if profile['name'] == 'self')
+          assert reference['state'] == 'frozen'
+          assert self_profile['referenceDocsSha256'] == '88d376ce4ad90ce58b675cca74d5b9b14782a95d837e543e839634c7b50ed721'
+          self_profile['referenceDocsSha256'] = 'ccd951cfc95ae6bd439f4246ca957484237e3cbe1f4e955b984134ffd0b87307'
+          reference['state'] = 'candidate'
+          baseline = Path(sys.argv[1])
+          atomic_json(baseline, reference)
+          assert sha256(baseline) == 'f8c4a7e8adeef285afabef3484164ba87b2f2c2df9e5ccb9936b47f8f286851e'
+          print('Candidate baseline verified; this diagnostic does not replace the frozen gate.')
+          PY
           printf 'Identity check heap: %s\n' "$cjHeapSize"
           python scripts/perf_gate.py identities \
             --binary target/release/bin/main \
-            --evidence target/ci-evidence/perf-identities.json
+            --baseline "$baseline" --allow-candidate \
+            --evidence "$evidence_dir/perf-identities.json"
