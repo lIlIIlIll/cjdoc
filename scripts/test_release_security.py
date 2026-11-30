@@ -107,10 +107,7 @@ class ReleaseSecurityTest(ReleaseToolsTestSupport, unittest.TestCase):
         # unbounded slice would let that job satisfy the publisher's assertions
         # (it also checks out with `persist-credentials: false`).
         publish = workflow.split("\n  publish:\n", 1)[1].split("\n  wallclock:\n", 1)[0]
-        # The tag-release toolchain is pinned inline, so a release never depends on
-        # repository variables being configured.
         self.assertNotIn("vars.CANGJIE", workflow)
-        self.assertIn('CJDOC_STS_LINUX_X64_SHA256: "8c5fd944', workflow)
         # One candidate job per platform: build once, accept, receipt, package.
         self.assertIn("bash scripts/release_check.sh", candidate)
         self.assertIn("scripts/release_candidate_receipt.py", candidate)

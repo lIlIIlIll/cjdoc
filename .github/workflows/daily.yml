@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       sdk_version:
-        description: Cangjie STS version to accept
+        description: Cangjie STS version to accept (empty uses the repository pin)
         required: false
         type: string
-        default: "1.2.0"
+        default: ""
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   acceptance:
-    name: linux-x64 / Cangjie ${{ inputs.sdk_version || '1.2.0' }} STS
+    name: linux-x64 / Cangjie ${{ inputs.sdk_version || 'STS' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -28,7 +28,6 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUTF8: "1"
       cjHeapSize: "512MB"
-      CANGJIE_SDK_VERSION: ${{ inputs.sdk_version || '1.2.0' }}
       CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
     steps:
       - name: Check out source
@@ -44,30 +43,19 @@ jobs:
       - name: Install Python acceptance dependencies
         run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
 
-      - name: Restore cjv toolchain cache
-        id: cjv-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/setup-cangjie-cjv
-          # The key carries the arch, the channel/components/cjv pin and a digest of the
-          # workflow files, so a configuration change must miss the cache. No
-          # restore-keys: a cross-configuration reuse would hide a channel change.
-          key: cjv-${{ runner.os }}-${{ runner.arch }}-${{ env.CANGJIE_SDK_VERSION }}-sts-stdx-cjv0.3.2-${{ hashFiles('.github/workflows/build-linux-candidate.yml', '.github/workflows/ci.yml', '.github/workflows/pages.yml', '.github/workflows/daily.yml') }}
-
       - name: Set up Cangjie STS SDK with stdx
-        uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
         with:
-          channel: sts
-          version: ${{ env.CANGJIE_SDK_VERSION }}
-          components: stdx
-          cjv-version: v0.3.2
+          version: ${{ inputs.sdk_version }}
 
-      - name: Export authenticated stdx environment and record toolchain
+      - name: Record the toolchain and cache state
         shell: bash
+        env:
+          CANGJIE_SDK_VERSION: ${{ steps.sdk.outputs.sdk_version }}
         run: |
           set -euo pipefail
-          python scripts/with_stdx.py --variant static --print-env -- | tee -a "${GITHUB_ENV}"
-          echo "CJDOC_CACHE_STATE=cjv=${{ steps.cjv-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" >> "${GITHUB_ENV}"
+          echo "CJDOC_CACHE_STATE=sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" >> "${GITHUB_ENV}"
           echo "resolved_cangjie_version=${CANGJIE_SDK_VERSION}"
           echo "runner_image=${ImageOS:-unknown} runner_image_version=${ImageVersion:-unknown}"
           cjc -v

@@ -7,24 +7,22 @@
 | 已发布的 v0.7.9 | [下载预编译发行包](#安装预编译发行包)，配合 [v0.7.9 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.9/docs) |
 | 正在阅读的源码版本 | [从同一提交构建](#从源码构建)，配合该提交的手册 |
 
-## 前提：准备 SDK 1.2.0
+## 前提：准备所选版本的 SDK
 
-安装 [Cangjie STS 1.2.0 SDK](https://cangjie-lang.cn/download/1.2.0)，按[仓颉安装说明](https://cj-docs.gitcode.com/zh/1.2.0/dev-guide/source_zh_cn/first_understanding/install.html)加载环境。Linux x64 和 macOS ARM64 的 Bash 示例：
+**安装 v0.7.9 预编译包**时，加载 [Cangjie STS 1.2.0 SDK](https://cangjie-lang.cn/download/1.2.0)，按 [v0.7.9 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.9/docs)准备环境。无需单独安装 stdx。
+
+**从当前源码构建**时，安装 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，按[仓颉安装说明](https://cj-docs.gitcode.com/zh/1.2.1/dev-guide/source_zh_cn/first_understanding/install.html)加载环境。Linux x64 和 macOS ARM64 的 Bash 示例：
 
 ```bash
-export CANGJIE_SDK_ROOT="$HOME/toolchains/sts-1.2.0/cangjie"
+export CANGJIE_SDK_ROOT="$HOME/toolchains/sts-1.2.1/cangjie"
 . "$CANGJIE_SDK_ROOT/envsetup.sh"
 cjc -v
 cjpm -v
 ```
 
-将路径换成含 `envsetup.sh` 的实际 SDK 根目录。两条版本命令都应报告 `1.2.0`。在 Windows x64 上，PowerShell 使用 SDK 的 `envsetup.ps1`，Git Bash 使用 `envsetup.sh`；在哪个终端安装或构建，就先在那个终端加载 SDK。
+将路径换成含 `envsetup.sh` 的实际 SDK 根目录。两条版本命令都应报告 `1.2.1`。在 Windows x64 上，PowerShell 使用 SDK 的 `envsetup.ps1`，Git Bash 使用 `envsetup.sh`；在哪个终端构建，就先在那个终端加载 SDK。
 
-预编译包不需要单独准备 stdx。**从源码构建**另需 Git、Bash、Python 3、网络和匹配的**静态 stdx 1.2.0**。也可以用 [`cjv`](https://github.com/Zxilly/cjv) 安装 SDK 和 stdx：
-
-```bash
-cjv install sts-1.2.0 --component stdx
-```
+从源码构建还需要 Git、Bash、Python 3、网络和匹配的[静态 stdx 1.2.1.1](https://gitcode.com/Cangjie/cangjie_stdx/releases/v1.2.1.1)。下载与 SDK 同平台的 `cangjie-stdx-*-1.2.1.1.zip`，与 SDK 解压在同一个父目录下。
 
 ## 安装预编译发行包
 
@@ -104,7 +102,7 @@ export CJDOC_REVISION="$(git rev-parse HEAD)"
 平台目录名为 `linux_x86_64_cjnative`、`darwin_aarch64_cjnative` 或 `windows_x86_64_cjnative`。将下例换成实际位置：
 
 ```bash
-export CANGJIE_STDX_PATH="$HOME/toolchains/sts-1.2.0/linux_x86_64_cjnative/static/stdx"
+export CANGJIE_STDX_PATH="$HOME/toolchains/sts-1.2.1/linux_x86_64_cjnative/static/stdx"
 ```
 
 ### 3. 构建主程序和 worker
@@ -137,7 +135,7 @@ export CANGJIE_STDX_PATH="$HOME/toolchains/sts-1.2.0/linux_x86_64_cjnative/stati
 )
 ```
 
-成功后 `target/release/bin/` 同时有 `main` 和 `chir-worker-main`，Windows 上都带 `.exe`。若报 `no authenticated static stdx sidecar matches the selected compiler`，检查静态目录及两个文件，再确认 `cjc` 和 stdx 同为 1.2.0。
+成功后 `target/release/bin/` 同时有 `main` 和 `chir-worker-main`，Windows 上都带 `.exe`。若报 `no authenticated static stdx sidecar matches the selected compiler`，检查静态目录和两个文件，再核对 SDK 是 1.2.1、stdx 包是 1.2.1.1。
 
 若 `cjpm` 无法解析 `cjpm.lock`，核对当前 SDK 版本和所选提交的锁文件格式。不要用其他 SDK 生成的锁文件覆盖该提交的锁文件。
 

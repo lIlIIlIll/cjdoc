@@ -39,7 +39,7 @@ The two snapshot names are educational labels, not official tool or standard-lib
 
 ## 复现 / Reproduce
 
-安装 SDK 1.2.0 和与下载清单 revision 对应的 cjdoc。源档案保留 `examples/pocketkit` 目录结构。
+按下载清单的 revision 查阅该版本的 cjdoc 安装指南，再加载对应的仓颉 SDK。源档案保留 `examples/pocketkit` 目录结构。
 从源码档案根目录执行：
 
 ```sh

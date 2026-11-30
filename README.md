@@ -11,7 +11,7 @@
 <a href="https://github.com/lIlIIlIll/cjdoc/releases"><img src="https://img.shields.io/github/v/release/lIlIIlIll/cjdoc?style=flat&amp;label=release" alt="上游发行版"></a>
 <a href="https://github.com/lIlIIlIll/cjdoc/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/lIlIIlIll/cjdoc/ci.yml?branch=main&amp;style=flat&amp;label=CI%20main" alt="上游 main CI"></a>
 <a href="https://github.com/lIlIIlIll/cjdoc/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-176a54?style=flat" alt="MIT 许可证"></a>
-<a href="docs/getting-started/install.md"><img src="https://img.shields.io/badge/Cangjie_SDK-1.2.0-176a54?style=flat" alt="需要 Cangjie STS 1.2.0 SDK"></a>
+<a href="docs/getting-started/install.md"><img src="https://img.shields.io/badge/Cangjie_SDK-1.2.1-176a54?style=flat" alt="当前源码使用 Cangjie STS 1.2.1 SDK"></a>
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## 安装
 
-1. 在当前终端加载 [Cangjie STS 1.2.0 SDK](docs/getting-started/install.md#前提准备-sdk-120)，确认 `cjc -v` 和 `cjpm -v` 都报告 `1.2.0`。
+1. 在当前终端加载 v0.7.9 所需的 [Cangjie STS 1.2.0 SDK](https://cangjie-lang.cn/download/1.2.0)，确认 `cjc -v` 和 `cjpm -v` 都报告 `1.2.0`。
 2. 从 [v0.7.9 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.9)下载对应平台的压缩包（Linux x64、macOS ARM64 或 Windows x64），[校验后解压](docs/getting-started/install.md#安装预编译发行包)。不要只下载单独的可执行文件，归档才包含配套 worker。
 3. 把 `cjdoc` 和 `chir-worker-main` 放在同一个目录（Windows 上两者都有 `.exe`），再把该目录加到当前终端的 `PATH`。
 4. 运行 `cjdoc --version`。安装 v0.7.9 后应看到 `cjdoc 0.7.9`。

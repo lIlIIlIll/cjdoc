@@ -5,7 +5,7 @@
 
 ## 准备调用者项目
 
-需要 Cangjie STS 1.2.0：`cjc -v` 和 `cjpm -v` 都应输出版本。
+加载与 cjdoc 版本匹配的仓颉 SDK，当前源码使用 STS 1.2.1；`cjc -v` 和 `cjpm -v` 应报告同一版本。
 取得本仓库源码后，保留 `examples/pocketkit/demo-v2` 与 `examples/pocketkit/support-v1` 的相对位置。
 调用者只需要 SDK 和这些库源码，不需要 cjdoc binary、stdx 或文档站点。
 

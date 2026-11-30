@@ -5,7 +5,7 @@ Each section provides one complete caller program and says what it must print.
 
 ## Set up the caller project
 
-You need Cangjie STS 1.2.0: `cjc -v` and `cjpm -v` should both print a version.
+Load the Cangjie SDK that matches your cjdoc version. The current source uses STS 1.2.1; `cjc -v` and `cjpm -v` should report the same version.
 Obtain this repository's source and keep `examples/pocketkit/demo-v2` and `examples/pocketkit/support-v1`
 in their relative locations. A caller needs the SDK and these library sources, but no cjdoc binary, stdx, or site reproduction.
 

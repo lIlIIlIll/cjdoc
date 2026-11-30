@@ -12,7 +12,7 @@
 
 ## 前提条件
 
-- 已安装 `cjdoc`，当前终端已加载仓颉 SDK 1.2.0 环境，`cjpm` 可用。
+- 已[安装 cjdoc](../getting-started/install.md)，当前终端已加载对应的仓颉 SDK，`cjpm` 可用。
 - Bash 与 Python 3；Python 只用来计算索引文件摘要。
 - 两份源码版本一致：库站点的索引必须来自消费方实际使用的库版本，否则匹配不上不是配置错误。
 

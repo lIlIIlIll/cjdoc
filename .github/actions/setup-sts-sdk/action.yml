@@ -1,0 +1,89 @@
+name: Set up Cangjie STS SDK with stdx
+description: Install the repository-pinned native STS compiler and static stdx archives
+inputs:
+  version:
+    description: Explicit diagnostic STS version; empty uses the repository pin
+    default: ""
+outputs:
+  root:
+    description: Root of the checksum-pinned SDK
+    value: ${{ steps.install.outputs.root }}
+  sdk_version:
+    description: Selected compiler version
+    value: ${{ steps.override.outputs.version || steps.pins.outputs.sdk_version }}
+  sdk_sha256:
+    description: SHA-256 of the checksum-pinned compiler archive
+    value: ${{ steps.install.outcome == 'success' && steps.pins.outputs.sdk_sha256 || '' }}
+  stdx_version:
+    description: Stable release metadata version for the pinned stdx archive
+    value: ${{ steps.install.outcome == 'success' && steps.pins.outputs.stdx_version || '' }}
+  stdx_sha256:
+    description: SHA-256 of the checksum-pinned stdx archive
+    value: ${{ steps.install.outcome == 'success' && steps.pins.outputs.stdx_sha256 || '' }}
+  cache-hit:
+    description: Whether the selected toolchain was restored from cache
+    value: ${{ steps.cache.outputs.cache-hit || steps.override-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Select pinned archives
+      id: pins
+      shell: bash
+      run: python scripts/sts_sdk.py pins --github-output "${GITHUB_OUTPUT}"
+
+    - name: Restore pinned toolchain cache
+      id: cache
+      if: inputs.version == '' || inputs.version == steps.pins.outputs.sdk_version
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/cangjie-sdk-sts-stdx
+        key: cangjie-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.sdk_sha256 }}-${{ steps.pins.outputs.stdx_sha256 }}-v5-authenticated-archive
+
+    - name: Install pinned toolchain
+      id: install
+      if: inputs.version == '' || inputs.version == steps.pins.outputs.sdk_version
+      shell: bash
+      run: |
+        python scripts/sts_sdk.py install --destination "${RUNNER_TEMP}/cangjie-sdk-sts-stdx" \
+          --github-output "${GITHUB_OUTPUT}"
+
+    - name: Export SDK environment
+      if: steps.install.outcome == 'success'
+      shell: bash
+      env:
+        CANGJIE_SDK_ROOT: ${{ steps.install.outputs.root }}
+        CANGJIE_STDX_PATH: ${{ steps.install.outputs.stdx_static }}
+      run: |
+        set -eo pipefail
+        if [[ "${RUNNER_OS}" == "macOS" ]]; then
+          xattr -dr com.apple.quarantine "${CANGJIE_SDK_ROOT}" || true
+        fi
+        source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+        export CANGJIE_HOME="${CANGJIE_SDK_ROOT}"
+        python scripts/sts_sdk.py github-env
+        python scripts/with_stdx.py --variant static --print-env -- >> "${GITHUB_ENV}"
+
+    # Ad hoc runs may explicitly select another published STS. An unavailable
+    # package for the repository pin is a hard failure, never an override.
+    - name: Restore alternate STS cache
+      id: override-cache
+      if: inputs.version != '' && inputs.version != steps.pins.outputs.sdk_version
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/setup-cangjie-cjv
+        key: cjv-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-sts-stdx-cjv0.3.2-${{ hashFiles('.github/actions/setup-sts-sdk/action.yml') }}
+
+    - name: Install explicitly requested STS version
+      id: override
+      if: inputs.version != '' && inputs.version != steps.pins.outputs.sdk_version
+      uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
+      with:
+        channel: sts
+        version: ${{ inputs.version }}
+        components: stdx
+        cjv-version: v0.3.2
+
+    - name: Export authenticated stdx for the diagnostic version
+      if: steps.override.outcome == 'success'
+      shell: bash
+      run: python scripts/with_stdx.py --variant static --print-env -- >> "${GITHUB_ENV}"

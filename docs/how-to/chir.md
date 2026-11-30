@@ -14,7 +14,7 @@
 ## 前提条件
 
 - 已按[安装指南](../getting-started/install.md)安装 `cjdoc`，`chir-worker-main`（Windows 为 `chir-worker-main.exe`）与它位于同一目录。发行归档同时包含两者；单独下载的主程序不含 worker。
-- 当前终端已加载仓颉 SDK 1.2.0 运行时环境，`cjc -v` 可以运行。
+- 当前终端已按[安装说明](../getting-started/install.md)加载与 cjdoc 版本匹配的仓颉 SDK，`cjc -v` 可以运行。
 - 项目依赖的源码和编译所需库已就绪。使用静态 stdx 的项目还要向编译器提供匹配的 import 路径。
 
 worker 按 `cjdoc` 可执行文件的真实位置查找同目录文件，不搜索当前目录或 `PATH`，因此通过软链接调用 `cjdoc` 仍会用到安装目录旁的 worker。

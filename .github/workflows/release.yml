@@ -17,24 +17,6 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   PYTHONUTF8: "1"
   cjHeapSize: "512MB"
-  # The tag-release toolchain is the same pinned Cangjie 1.2.0 STS compiler and
-  # matching stdx sidecar that source builds, CI and Pages use. These values are
-  # declared here so a release never depends on repository variables being
-  # configured. The stdx component carries no checksum in the upstream manifest,
-  # so its SHA-256 is pinned to the exact archive this repository verified.
-  CJDOC_STS_VERSION: "1.2.0"
-  CJDOC_STS_LINUX_X64_URL: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-linux-x64-1.2.0.tar.gz&objectKey=6ab1e26eece1f87ff5befa73"
-  CJDOC_STS_LINUX_X64_SHA256: "8c5fd944cd9cc51ee63d4a240e3ecc4f540345dae1468e8b47c927ecf2ba998f"
-  CJDOC_STS_STDX_LINUX_X64_URL: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-linux-x64-1.2.0.1.zip"
-  CJDOC_STS_STDX_LINUX_X64_SHA256: "c036a192e8fd4206b84ca9a94611820bc66623198975f3dff874f748d65a8b47"
-  CJDOC_STS_WINDOWS_X64_URL: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-windows-x64-1.2.0.zip&objectKey=6ab1eafae4bd101f57762f5e"
-  CJDOC_STS_WINDOWS_X64_SHA256: "7bd5088ad56fb03c1214e73ea076de5ac08580cc419a8cbd46a524ee1ca250bf"
-  CJDOC_STS_STDX_WINDOWS_X64_URL: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-windows-x64-1.2.0.1.zip"
-  CJDOC_STS_STDX_WINDOWS_X64_SHA256: "bb7ac563ca39213429e34113902343df68b45d862fb6a9ae1b5484583c7bea8a"
-  CJDOC_STS_MACOS_ARM64_URL: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-mac-aarch64-1.2.0.tar.gz&objectKey=6ab1e6451320215435b23d52"
-  CJDOC_STS_MACOS_ARM64_SHA256: "de88d6ba2185c94979e0ab2fe8ac1d81535dfdff3fcb51fbba71e4b99d851f97"
-  CJDOC_STS_STDX_MACOS_ARM64_URL: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-mac-aarch64-1.2.0.1.zip"
-  CJDOC_STS_STDX_MACOS_ARM64_SHA256: "9264fc3a5e2c3372059acccdbf72c42ab2b57d2eaede9342da0ffdc76354b7fd"
 
 jobs:
   # Refuses a tag that is not a release of `main`, BEFORE three platform builds
@@ -72,7 +54,7 @@ jobs:
   # One job per platform: build once, accept on that platform, write the release
   # candidate receipt, then package the same binary. Nothing is rebuilt later.
   release-candidate:
-    name: Release candidate / ${{ matrix.platform }} / Cangjie 1.2.0 STS + stdx
+    name: Release candidate / ${{ matrix.platform }} / Cangjie STS + stdx
     needs: guard
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -82,22 +64,10 @@ jobs:
         include:
           - platform: linux-x64
             runner: ubuntu-22.04
-            sdk_url: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-linux-x64-1.2.0.tar.gz&objectKey=6ab1e26eece1f87ff5befa73"
-            sdk_sha256: "8c5fd944cd9cc51ee63d4a240e3ecc4f540345dae1468e8b47c927ecf2ba998f"
-            stdx_url: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-linux-x64-1.2.0.1.zip"
-            stdx_sha256: "c036a192e8fd4206b84ca9a94611820bc66623198975f3dff874f748d65a8b47"
           - platform: windows-x64
             runner: windows-2022
-            sdk_url: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-windows-x64-1.2.0.zip&objectKey=6ab1eafae4bd101f57762f5e"
-            sdk_sha256: "7bd5088ad56fb03c1214e73ea076de5ac08580cc419a8cbd46a524ee1ca250bf"
-            stdx_url: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-windows-x64-1.2.0.1.zip"
-            stdx_sha256: "bb7ac563ca39213429e34113902343df68b45d862fb6a9ae1b5484583c7bea8a"
           - platform: macos-arm64
             runner: macos-15
-            sdk_url: "https://cangjie-lang.cn/v1/files/auth/downLoad?nsId=142267&fileName=cangjie-sdk-mac-aarch64-1.2.0.tar.gz&objectKey=6ab1e6451320215435b23d52"
-            sdk_sha256: "de88d6ba2185c94979e0ab2fe8ac1d81535dfdff3fcb51fbba71e4b99d851f97"
-            stdx_url: "https://gitcode.com/Cangjie/cangjie_stdx/releases/download/v1.2.0.1/cangjie-stdx-mac-aarch64-1.2.0.1.zip"
-            stdx_sha256: "9264fc3a5e2c3372059acccdbf72c42ab2b57d2eaede9342da0ffdc76354b7fd"
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -118,42 +88,9 @@ jobs:
       - name: Install Python acceptance dependencies
         run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
 
-      - name: Restore stable SDK
-        id: sdk-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/cangjie-sdk-sts-stdx
-          key: cangjie-sdk-${{ matrix.platform }}-${{ matrix.sdk_sha256 }}-${{ matrix.stdx_sha256 }}-v5-authenticated-archive
-
-      - name: Install stable SDK
+      - name: Set up Cangjie STS SDK with stdx
         id: sdk
-        shell: bash
-        env:
-          CANGJIE_SDK_URL: ${{ matrix.sdk_url }}
-          CANGJIE_SDK_SHA256: ${{ matrix.sdk_sha256 }}
-          CANGJIE_STDX_URL: ${{ matrix.stdx_url }}
-          CANGJIE_STDX_SHA256: ${{ matrix.stdx_sha256 }}
-        run: |
-          test -n "${CANGJIE_SDK_URL}"
-          [[ "${CANGJIE_SDK_SHA256}" =~ ^[0-9a-f]{64}$ ]]
-          test -n "${CANGJIE_STDX_URL}"
-          [[ "${CANGJIE_STDX_SHA256}" =~ ^[0-9a-f]{64}$ ]]
-          python scripts/install_cangjie_sdk.py \
-            --url "${CANGJIE_SDK_URL}" \
-            --sha256 "${CANGJIE_SDK_SHA256}" \
-            --stdx-url "${CANGJIE_STDX_URL}" \
-            --stdx-sha256 "${CANGJIE_STDX_SHA256}" \
-            --destination "${RUNNER_TEMP}/cangjie-sdk-sts-stdx" \
-            --github-output "${GITHUB_OUTPUT}"
-
-      - name: Export authenticated stdx environment
-        shell: bash
-        env:
-          CANGJIE_SDK_ROOT: ${{ steps.sdk.outputs.root }}
-        run: |
-          set -euo pipefail
-          source "${CANGJIE_SDK_ROOT}/envsetup.sh"
-          python scripts/with_stdx.py --variant static --print-env -- | tee -a "${GITHUB_ENV}"
+        uses: ./.github/actions/setup-sts-sdk
 
       - name: Compute product dependency cache identity
         id: product-cache-key
@@ -287,10 +224,10 @@ jobs:
             --binary "${binary}" \
             --worker-binary "${worker}" \
             --build-manifest target/ci-build/build-manifest.json \
-            --sdk-version "1.2.0" \
-            --sdk-archive-sha256 "${{ matrix.sdk_sha256 }}" \
-            --stdx-version "1.2.0" \
-            --stdx-archive-sha256 "${{ matrix.stdx_sha256 }}" \
+            --sdk-version "${{ steps.sdk.outputs.sdk_version }}" \
+            --sdk-archive-sha256 "${{ steps.sdk.outputs.sdk_sha256 }}" \
+            --stdx-version "${{ steps.sdk.outputs.stdx_version }}" \
+            --stdx-archive-sha256 "${{ steps.sdk.outputs.stdx_sha256 }}" \
             ${gate_args[@]+"${gate_args[@]}"} \
             --output "target/release-candidate/cjdoc-release-candidate-${{ matrix.platform }}.json"
 
@@ -323,10 +260,10 @@ jobs:
             --candidate-receipt "target/release-candidate/cjdoc-release-candidate-${{ matrix.platform }}.json" \
             --source-commit "${CJDOC_RELEASE_COMMIT}" \
             --release-tag "${CJDOC_RELEASE_TAG}" \
-            --sdk-version "1.2.0" \
-            --sdk-sha256 "${{ matrix.sdk_sha256 }}" \
-            --stdx-version "1.2.0" \
-            --stdx-sha256 "${{ matrix.stdx_sha256 }}" \
+            --sdk-version "${{ steps.sdk.outputs.sdk_version }}" \
+            --sdk-sha256 "${{ steps.sdk.outputs.sdk_sha256 }}" \
+            --stdx-version "${{ steps.sdk.outputs.stdx_version }}" \
+            --stdx-sha256 "${{ steps.sdk.outputs.stdx_sha256 }}" \
             --sdk-root "${CANGJIE_SDK_ROOT}"
           python scripts/package_standalone.py \
             --binary "${binary}" \
@@ -463,7 +400,10 @@ jobs:
                   "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}" <<'PY'
           from pathlib import Path
           import json
+          import subprocess
           import sys
+
+          from scripts.sts_sdk import pins_for
 
           root = Path(sys.argv[1])
           version, commit, tag = sys.argv[2], sys.argv[3], sys.argv[4]
@@ -510,31 +450,18 @@ jobs:
                            for platform, receipt in receipts.items()}
           if len(set(worker_hashes.values())) != len(worker_hashes):
               raise SystemExit("candidate receipts reuse one worker digest across platforms")
+          for platform in platforms:
+              pins = pins_for(platform)
+              extension = ".zip" if platform == "windows-x64" else ".tar.gz"
+              subprocess.run([
+                  sys.executable, "scripts/verify_release_package.py",
+                  "--archive", str(root / f"cjdoc-{version}-{platform}{extension}"),
+                  "--platform", platform, "--version", version,
+                  "--sdk-version", pins["sdk_version"], "--sdk-sha256", pins["sdk_sha256"],
+                  "--stdx-version", pins["stdx_version"], "--stdx-sha256", pins["stdx_sha256"],
+                  "--source-commit", commit, "--repository", ".", "--inspect-only",
+              ], check=True, stdout=subprocess.DEVNULL)
           PY
-          python scripts/verify_release_package.py \
-            --archive "${asset_dir}/cjdoc-${version}-linux-x64.tar.gz" \
-            --platform linux-x64 --version "${version}" --sdk-version 1.2.0 \
-            --sdk-sha256 "${{ env.CJDOC_STS_LINUX_X64_SHA256 }}" \
-            --stdx-version 1.2.0 \
-            --stdx-sha256 "${{ env.CJDOC_STS_STDX_LINUX_X64_SHA256 }}" \
-            --source-commit "${GITHUB_SHA}" --repository "${GITHUB_WORKSPACE}" \
-            --inspect-only >/dev/null
-          python scripts/verify_release_package.py \
-            --archive "${asset_dir}/cjdoc-${version}-windows-x64.zip" \
-            --platform windows-x64 --version "${version}" --sdk-version 1.2.0 \
-            --sdk-sha256 "${{ env.CJDOC_STS_WINDOWS_X64_SHA256 }}" \
-            --stdx-version 1.2.0 \
-            --stdx-sha256 "${{ env.CJDOC_STS_STDX_WINDOWS_X64_SHA256 }}" \
-            --source-commit "${GITHUB_SHA}" --repository "${GITHUB_WORKSPACE}" \
-            --inspect-only >/dev/null
-          python scripts/verify_release_package.py \
-            --archive "${asset_dir}/cjdoc-${version}-macos-arm64.tar.gz" \
-            --platform macos-arm64 --version "${version}" --sdk-version 1.2.0 \
-            --sdk-sha256 "${{ env.CJDOC_STS_MACOS_ARM64_SHA256 }}" \
-            --stdx-version 1.2.0 \
-            --stdx-sha256 "${{ env.CJDOC_STS_STDX_MACOS_ARM64_SHA256 }}" \
-            --source-commit "${GITHUB_SHA}" --repository "${GITHUB_WORKSPACE}" \
-            --inspect-only >/dev/null
 
       - name: Upload to draft and publish
         shell: bash

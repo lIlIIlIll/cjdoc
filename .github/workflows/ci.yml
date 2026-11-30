@@ -62,13 +62,12 @@ jobs:
     if: ${{ needs.changes.outputs.native == 'true' }}
     uses: ./.github/workflows/build-linux-candidate.yml
     with:
-      cangjie_sdk_version: "1.2.0"
       # CI is the producer Pages waits for, so only CI publishes the readiness
       # marker its consumer observes (CI-05.1).
       publish_readiness_marker: true
 
   linux-acceptance:
-    name: linux-x64 / Cangjie 1.2.0 STS + stdx
+    name: linux-x64 / Cangjie STS + stdx
     needs: [changes, candidate-linux]
     if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: ubuntu-22.04
@@ -78,7 +77,6 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUTF8: "1"
       cjHeapSize: "512MB"
-      CANGJIE_SDK_VERSION: "1.2.0"
       CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
     steps:
       - name: Check out source
@@ -91,26 +89,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Restore cjv toolchain cache
-        id: cjv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/setup-cangjie-cjv
-          key: cjv-${{ runner.os }}-${{ runner.arch }}-${{ env.CANGJIE_SDK_VERSION }}-sts-stdx-cjv0.3.2-${{ hashFiles('.github/workflows/build-linux-candidate.yml', '.github/workflows/ci.yml', '.github/workflows/pages.yml', '.github/workflows/daily.yml') }}
-
       - name: Set up Cangjie STS SDK with stdx
-        uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
-        with:
-          channel: sts
-          version: ${{ env.CANGJIE_SDK_VERSION }}
-          components: stdx
-          cjv-version: v0.3.2
-
-      - name: Export authenticated stdx environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/with_stdx.py --variant static --print-env -- | tee -a "${GITHUB_ENV}"
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
 
       - name: Download the Linux candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -159,7 +140,7 @@ jobs:
           # empty cache map for every run. `actions/cache` reports its own result.
           # `actions/cache` sets cache-hit to 'true'/'false'; the stage validator
           # accepts only hit/miss/unknown, so map it explicitly.
-          CJDOC_CACHE_STATE: cjv=${{ steps.cjv-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
           tar -C . -xf "${RUNNER_TEMP}/cjdoc-candidate/cjdoc-linux-candidate.tar"
@@ -274,7 +255,7 @@ jobs:
           if-no-files-found: error
 
   candidate-other:
-    name: ${{ matrix.platform }} / Cangjie 1.2.0 STS + stdx
+    name: ${{ matrix.platform }} / Cangjie STS + stdx
     needs: changes
     if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: ${{ matrix.runner }}
@@ -292,7 +273,6 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUTF8: "1"
       cjHeapSize: "512MB"
-      CANGJIE_SDK_VERSION: "1.2.0"
       CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
     steps:
       - name: Check out source
@@ -313,26 +293,9 @@ jobs:
       - name: Install Python acceptance dependencies
         run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
 
-      - name: Restore cjv toolchain cache
-        id: cjv-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/setup-cangjie-cjv
-          key: cjv-${{ runner.os }}-${{ runner.arch }}-${{ env.CANGJIE_SDK_VERSION }}-sts-stdx-cjv0.3.2-${{ hashFiles('.github/workflows/build-linux-candidate.yml', '.github/workflows/ci.yml', '.github/workflows/pages.yml', '.github/workflows/daily.yml') }}
-
       - name: Set up Cangjie STS SDK with stdx
-        uses: Zxilly/setup-cangjie@91463316b1c359f216c2ac49e35900f9341c1571 # v3.2.0
-        with:
-          channel: sts
-          version: ${{ env.CANGJIE_SDK_VERSION }}
-          components: stdx
-          cjv-version: v0.3.2
-
-      - name: Export authenticated stdx environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/with_stdx.py --variant static --print-env -- | tee -a "${GITHUB_ENV}"
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
 
       - name: Compute product dependency cache identity
         id: product-cache-key
@@ -399,7 +362,7 @@ jobs:
           # macOS stage artifacts record an empty cache map and cannot be classified
           # as cold or warm for DONE-03.
           CJDOC_CACHE_STATE: >-
-            cjv=${{ steps.cjv-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
+            sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
             deps=${{ steps.product-cache.outputs.cache-matched-key != '' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
