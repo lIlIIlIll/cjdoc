@@ -25,9 +25,10 @@ sys.path.insert(0, str(SCRIPTS))
 
 import agent_baseline_mcp as baseline  # noqa: E402
 import agent_evaluation as evaluation  # noqa: E402
+import agent_evaluation_protocol as protocol_module  # noqa: E402
 
 REPO = SCRIPTS.parent
-PROTOCOL = REPO / "tests/agent/evaluation-protocol.json"
+PROTOCOL = protocol_module.FACT_PROTOCOL
 RUBRIC = REPO / "tests/agent/evaluation-rubric.json"
 
 
@@ -573,7 +574,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_arm_order_alternates_by_task_ordinal(self):
         protocol = evaluation.load_protocol(PROTOCOL)
-        runs = evaluation.plan_runs(protocol)
+        runs = protocol_module.plan_runs(protocol)
         self.assertEqual(len(runs), 24)
         for run in runs:
             expected = evaluation.ARMS if run["ordinal"] % 2 else tuple(
@@ -619,6 +620,225 @@ class ProtocolTests(unittest.TestCase):
                     write(path, json.dumps(changed))
                     with self.assertRaises(evaluation.ProtocolError):
                         evaluation.load_protocol(path)
+
+
+class SourceSliceTests(unittest.TestCase):
+    """The frozen source range must still reach the declaration it describes."""
+
+    def load(self, path: Path) -> dict:
+        return protocol_module.load_protocol(path)
+
+    def ag01_slice(self, protocol: dict) -> str:
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-01")
+        return "\n".join(protocol_module.source_text(item)
+                         for item in protocol_module.source_slices(task["source"], REPO))
+
+    def test_corrected_protocol_slice_contains_the_integer_overload(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        text = self.ag01_slice(protocol)
+        self.assertIn("public func add(value: Int64, radix!: Int64 = 10): Unit {", text)
+        self.assertIn("values.add(value.toString())", text)
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-01")
+        for fact in task["requiredFacts"]:
+            with self.subTest(fact=fact):
+                self.assertIn(fact, text)
+        protocol_module.verify_source_slices(protocol, REPO)
+
+    def test_historical_protocol_is_preserved_with_its_known_defect(self):
+        self.assertEqual(evaluation.digest_of(protocol_module.HISTORICAL_PROTOCOL),
+                         "ce8122221fe03bc3d26e5a73efb1f43d64a5361aebcd22c759079dcabd09c059")
+        original = self.load(protocol_module.HISTORICAL_PROTOCOL)
+        transport = PROTOCOL.with_name("evaluation-client-transport-v2.json")
+        self.assertEqual(evaluation.digest_of(transport),
+                         "0ac2e4a05ba023d84645c17d50d4db4310efe9ffbf9bffc25f31e021dba7266a")
+        self.assertEqual(self.load(transport)["tasks"], original["tasks"])
+        corrected = self.load(protocol_module.FACT_PROTOCOL)
+        self.assertEqual(
+            [{**task, "source": fixed["source"]}
+             for task, fixed in zip(original["tasks"], corrected["tasks"], strict=True)],
+            corrected["tasks"])
+        with self.assertRaises(evaluation.ProtocolError) as raised:
+            protocol_module.verify_source_slices(original, REPO)
+        self.assertIn("AG-01", str(raised.exception))
+
+    def test_comparison_rejects_a_source_snapshot_with_unchanged_citation_but_different_bytes(self):
+        protocol = self.load(evaluation.DEFAULT_PROTOCOL)
+        filename = "examples/pocketkit/demo-v2/src/catalog.cj"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = write(root / filename, (REPO / filename).read_text(encoding="utf-8"))
+            protocol_module.verify_source_slices(protocol, root, ("AG-01",))
+            write(source, source.read_text(encoding="utf-8") + "\n// not in the frozen snapshot\n")
+            output = root / "run"
+            run = subprocess.run(
+                [sys.executable, str(SCRIPTS / "agent_evaluation.py"), "--binary", "unused",
+                 "--project-root", str(root), "--output", str(output), "--dry-run"],
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertIn(f"AG-01: {filename!r} differs from the frozen source citation baseline",
+                          run.stderr)
+            self.assertFalse(output.exists())
+
+    def test_line_drift_in_the_pinned_range_fails(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        drifted = {"tasks": [dict(task) for task in protocol["tasks"]]}
+        for task in drifted["tasks"]:
+            if task["id"] == "AG-01":
+                task["source"] = "examples/pocketkit/demo-v2/src/catalog.cj:102-104"
+        with self.assertRaises(evaluation.ProtocolError) as raised:
+            protocol_module.verify_source_slices(drifted, REPO)
+        self.assertIn("no longer contains 'value: Int64'", str(raised.exception))
+
+    def test_drifted_citation_cannot_omit_the_body_or_point_at_the_wrong_api(self):
+        for identifier, citation, message in (
+                ("AG-01", ":89-103", "complete integer overload body"),
+                ("AG-03", ":195-239", "source slice no longer contains 'public func window")):
+            with self.subTest(identifier=identifier):
+                protocol = self.load(protocol_module.FACT_PROTOCOL)
+                next(task for task in protocol["tasks"] if task["id"] == identifier)["source"] = (
+                    "examples/pocketkit/demo-v2/src/catalog.cj" + citation)
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO)
+                self.assertIn(f"{identifier}:", str(raised.exception))
+                self.assertIn(message, str(raised.exception))
+
+    def test_rewind_citation_must_include_the_cursor_reset(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-04")
+        source = "examples/pocketkit/demo-v2/src/io/reader.cj"
+        for ranges in ("11-19,73-75,87-88,96", "11-19,73-75,87-88,89-90,96"):
+            with self.subTest(ranges=ranges):
+                task["source"] = f"{source}:{ranges}"
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
+                self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
+
+    def test_sparse_line_lists_cannot_splice_a_complete_body_or_example(self):
+        # The previous guard joined every selected line, so listing single lines
+        # that each carried one witness "proved" a declaration body and fenced
+        # example the citation never includes. The archived catalog.cj is read
+        # as-is through the pinned baseline; no file or protocol is modified.
+        source = "examples/pocketkit/demo-v2/src/catalog.cj"
+        pinned = self.load(protocol_module.FACT_PROTOCOL)["sourceCitationBaseline"]
+        archived = (REPO / source).read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(archived.encode("utf-8")).hexdigest(),
+                         pinned["utf8TextSha256"][source])
+        lines = archived.splitlines()
+
+        sparse = {
+            "AG-03": "278,286-287,347-348,355-356",
+            "AG-11": "87,101,278,286-287,347-348,355-356",
+        }
+        # Exactly the witnesses the previous concatenating guard required: it
+        # found each one in the joined line list, so these sparse citations passed.
+        legacy_window = (
+            "public func window(start!: Int64 = 0, limit!: Int64 = 20): Array<?String> {",
+            "start < 0 || start > values.size || limit < 0",
+            "start == size` returns an empty window",
+            "let page = catalog.window(start: 1, limit: 2)\n     * for (entry in page) {",
+            "output.toArray()\n    }",
+        )
+        legacy = {
+            "AG-03": legacy_window,
+            "AG-11": ("public func add(value: String): Unit",
+                      "public func add(value: Int64, radix!: Int64 = 10): Unit {",
+                      *legacy_window),
+        }
+        expected_detail = {
+            "AG-03": "complete window declaration body",
+            "AG-11": "complete String overload example with its expected output",
+        }
+        for identifier, citation in sparse.items():
+            with self.subTest(identifier=identifier):
+                selected = []
+                for span in citation.split(","):
+                    bounds = [int(value) for value in span.split("-")]
+                    selected.extend(lines[bounds[0] - 1:bounds[-1]])
+                spliced = "\n".join(selected)
+                for witness in legacy[identifier]:
+                    self.assertIn(witness, spliced)
+                protocol = json.loads(protocol_module.FACT_PROTOCOL.read_text(encoding="utf-8"))
+                next(task for task in protocol["tasks"]
+                     if task["id"] == identifier)["source"] = f"{source}:{citation}"
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, (identifier,))
+                message = str(raised.exception)
+                self.assertIn(f"{identifier}: source slice no longer contains", message)
+                self.assertIn(expected_detail[identifier], message)
+
+    def test_window_and_continuation_citations_prove_complete_examples(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-03", "AG-11"))
+        for identifier in ("AG-03", "AG-11"):
+            task = next(task for task in protocol["tasks"] if task["id"] == identifier)
+            text = "\n".join(protocol_module.source_text(item)
+                             for item in protocol_module.source_slices(task["source"], REPO))
+            with self.subTest(identifier=identifier):
+                self.assertIn(protocol_module.WINDOW_BODY, text)
+                self.assertIn(protocol_module.WINDOW_EXAMPLE, text)
+
+    def test_truncated_example_window_fails_for_both_active_citations(self):
+        # A cited window that stops one line short of the closing output fence
+        # still holds the declaration body and every inner line of the example,
+        # but the example is not whole and must not count as cited.
+        source = "examples/pocketkit/demo-v2/src/catalog.cj"
+        for identifier, citation in (
+                ("AG-03", "281-296,347-356"),
+                ("AG-11", "72-104,281-296,347-356")):
+            with self.subTest(identifier=identifier):
+                protocol = json.loads(protocol_module.FACT_PROTOCOL.read_text(encoding="utf-8"))
+                next(task for task in protocol["tasks"]
+                     if task["id"] == identifier)["source"] = f"{source}:{citation}"
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, (identifier,))
+                message = str(raised.exception)
+                self.assertIn("source slice no longer contains", message)
+                self.assertIn("complete start/limit example with its expected output", message)
+
+    def test_rejection_precedes_the_append_in_the_pinned_slice(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        text = self.ag01_slice(protocol)
+        self.assertLess(text.index("if (radix != 10)"),
+                        text.index("values.add(value.toString())"))
+
+    def test_appending_before_the_radix_guard_fails_the_ordering_fact(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        source = "examples/pocketkit/demo-v2/src/catalog.cj"
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-01")
+        text = self.ag01_slice(protocol)
+        guard = '        if (radix != 10) { throw IllegalArgumentException("only decimal radix is supported") }'
+        append = "        values.add(value.toString())"
+        self.assertIn(f"{guard}\n{append}", text)
+        changed = text.replace(f"{guard}\n{append}", f"{append}\n{guard}") + "\n"
+        # Exercise CRLF explicitly on every host; the pin is of normalized UTF-8 text.
+        fixture = root / source
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(changed.replace("\n", "\r\n").encode("utf-8"))
+        protocol["sourceCitationBaseline"]["utf8TextSha256"][source] = hashlib.sha256(changed.encode("utf-8")).hexdigest()
+        task["source"] = f"{source}:1-{len(text.splitlines())}"
+        with self.assertRaises(evaluation.ProtocolError) as raised:
+            protocol_module.verify_source_slices(protocol, root, ("AG-01",))
+        self.assertIn("no longer precedes", str(raised.exception))
+
+    def test_protocol_cli_fails_with_the_missing_fact_name(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        protocol = json.loads(protocol_module.FACT_PROTOCOL.read_text(encoding="utf-8"))
+        next(task for task in protocol["tasks"]
+             if task["id"] == "AG-01")["source"] = \
+            "examples/pocketkit/demo-v2/src/catalog.cj:5-8"
+        path = write_json(Path(temporary.name) / "protocol.json", protocol)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "agent_evaluation_protocol.py"),
+             "--protocol", str(path), "--project-root", str(REPO)],
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("AG-01: source slice no longer contains", result.stderr)
+        self.assertIn("value: Int64", result.stderr)
 
 
 CONTACT = {"transportAvailable": True, "initialized": True, "toolsListed": True,
@@ -1046,7 +1266,7 @@ class RunnerIntegrationTests(unittest.TestCase):
         write_json(self.capture / "site/en/api-surface/api-surface.json", {})
         write(self.capture / "site/en/coverage.json", "{}\n")
         self.assertEqual(self.runner("--task", "AG-01").returncode, 0)
-        view = self.root / "run" / evaluation.BASELINE_VIEW_DIRECTORY
+        view = self.root / "run" / protocol_module.BASELINE_VIEW_DIRECTORY
         names = {path.name for path in view.rglob("*") if path.is_file()}
         self.assertIn("llms.txt", names)
         self.assertIn("navigation-index.json", names)
@@ -1058,7 +1278,7 @@ class RunnerIntegrationTests(unittest.TestCase):
         self.assertTrue((self.capture / "site/en/docs.json").is_file())
         record = self.record("AG-01", "baseline-html-index")
         server = " ".join(record["session"]["server"])
-        self.assertIn(evaluation.BASELINE_VIEW_DIRECTORY, server)
+        self.assertIn(protocol_module.BASELINE_VIEW_DIRECTORY, server)
         self.assertNotIn(str(self.capture), server)
 
     def test_private_roots_are_replaced_in_public_records(self):

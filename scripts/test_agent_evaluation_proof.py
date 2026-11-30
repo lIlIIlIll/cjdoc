@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 import agent_evaluation as evaluation
+import agent_evaluation_protocol as protocol_module
 import agent_evaluation_assessment as assessment_rules
 import agent_evaluation_capture as provenance
 from agent_evaluation_evidence import Evidence
@@ -29,7 +30,7 @@ import agent_evaluation_runtime as runtime
 import agent_evaluation_states as states
 
 REPO = SCRIPTS.parent
-PROTOCOL = REPO / 'tests/agent/evaluation-protocol.json'
+PROTOCOL = protocol_module.FACT_PROTOCOL
 RUBRIC = REPO / 'tests/agent/evaluation-rubric.json'
 SAMPLE_CONSUMER = 'main(): Int64 { println("synthetic state-machine input"); return 0 }\n'
 
@@ -75,6 +76,7 @@ def build_capture(root: Path, *, codes=None, no_code=None, budgets=None) -> Path
         'purpose': 'synthetic integrity fixture; no Agent was invoked',
         'protocol': {'sha256': provenance.digest_of(PROTOCOL)},
         'rubric': {'sha256': provenance.digest_of(RUBRIC)},
+        'sourceCitationBaseline': protocol['sourceCitationBaseline'],
         'budgets': budgets or protocol['budgets']})
     for task in protocol['tasks']:
         for arm in evaluation.ARMS:
@@ -104,6 +106,14 @@ class CaptureIntegrityTests(unittest.TestCase):
     def test_missing_session_cannot_be_dropped_from_comparison(self):
         (self.output / 'sessions/AG-03' / evaluation.ARMS[1] / evaluation.RECORD_NAME).unlink()
         with self.assertRaises(provenance.ProofError):
+            self.capture()
+
+    def test_capture_cannot_claim_a_different_citation_baseline(self):
+        path = self.output / evaluation.MANIFEST_NAME
+        manifest = json.loads(path.read_text('utf-8'))
+        manifest['sourceCitationBaseline']['revision'] = '0' * 40
+        write_json(path, manifest)
+        with self.assertRaisesRegex(provenance.ProofError, 'different frozen source citation baseline'):
             self.capture()
 
     def test_changed_frozen_fact_is_not_a_valid_trial(self):

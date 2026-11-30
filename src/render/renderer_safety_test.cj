@@ -14,6 +14,7 @@ import cjdoc.render.codec.{decodeDocIr, encodeDocIr, validateDocumentationSet}
 import cjdoc.render.foundation.{
     RenderArtifactCollector, validateRenderArtifactBudgetForTest, escapeHtmlWithRenderLimitForTest}
 import cjdoc.model.*
+import cjdoc.filesystem.testRepositoryRoot
 import std.collection.*
 import std.fs.*
 import markdown.{MarkdownEngine, MarkdownProfile}
@@ -398,7 +399,7 @@ class RendererSafetyTest {
         @Expect(markdown.contains("<script>alert(1)</script>"), true)
         @Expect(!markdown.contains("<script>alert(2)</script>"), true)
         @Expect(markdown.contains("&lt;img src\\=x&gt;"), true)
-        @Expect(html.contains("<h3>Examples</h3>"), true)
+        @Expect(html.contains("<h2>Examples</h2>"), true)
         @Expect(html.contains("class=\"cj-examples\""), true)
         @Expect(html.contains("class=\"cj-example\""), true)
         @Expect(html.contains("class=\"cj-example__title\""), true)
@@ -603,6 +604,7 @@ class RendererSafetyTest {
         for (historical in [alias, symbolPagePath(owner)]) {
             let aliasHtml = rendererSafetyContent(artifacts, "html/" + historical)
             @Expect(aliasHtml.contains("data-cjdoc-route=\"symbol-alias\""), true)
+            @Expect(aliasHtml.split("<h1").size, 2)
             @Expect(!aliasHtml.contains("cj-signature"), true)
             @Expect(aliasHtml.contains(pageRootPrefix(historical) + canonical), true)
         }
@@ -1030,11 +1032,12 @@ class RendererSafetyTest {
 
     @TestCase
     func frozenSourceOnlyOldParseRendersItsAnnotationReason(): Unit {
-        // The published v18 fixture is a real source-only declaration: its
+        // The published v20 fixture is a real source-only declaration: its
         // source annotation carries the message and the comment has no
         // @deprecated prose.
+        let root = testRepositoryRoot()
         let document = decodeDocIr(String.fromUtf8(
-            File.readFrom("tests/fixtures/golden-v20/basic.docs.json")))
+            File.readFrom(root.join("tests/fixtures/golden-v20/basic.docs.json"))))
         var checked = false
         for (symbol in document.declarations where symbol.name == "oldParse") {
             checked = true

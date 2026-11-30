@@ -36,6 +36,20 @@ private func dependencyQualifiedName(symbol: link_model.SymbolDoc): String {
     symbol.packageName + "." + symbol.qualifiedName
 }
 
+private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver,
+    diagnostics: ArrayList<link_model.Diagnostic>): Int64 {
+    if (resolver.invalidHrefRecords.isEmpty()) { return resolver.invalidHrefCount }
+    let index = externalDiagnosticIndexLabel(resolver)
+    var reported: Int64 = 0
+    for (name in resolver.invalidHrefRecords) {
+        if (diagnostics.size >= EXTERNAL_DOC_WARNING_LIMIT - 1) { break }
+        diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
+            "external documentation index '${index}': invalid href for record '${name}'"))
+        reported++
+    }
+    resolver.invalidHrefCount - reported
+}
+
 internal class DependencyNavigationBinder {
     let documentation: link_model.DocumentationSet
     let inputs: DependencyNavigationInputs
@@ -102,11 +116,18 @@ internal class DependencyNavigationBinder {
             }
         }
         let seenDocumentSets = HashSet<String>()
-        for (resolver in resolvers where resolver.state != "available") {
-            if (diagnostics.size < 4096) {
+        var omittedInvalidHrefs: Int64 = 0
+        for (resolver in resolvers) {
+            if (resolver.state != "available" && diagnostics.size < EXTERNAL_DOC_WARNING_LIMIT - 1) {
                 diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312",
                     "documentation source: " + resolver.reason))
             }
+            omittedInvalidHrefs += appendInvalidInventoryHrefDiagnostics(resolver, diagnostics)
+        }
+        if (omittedInvalidHrefs > 0) {
+            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
+                "external documentation indexes: ${omittedInvalidHrefs} additional invalid href records " +
+                    "were rejected (diagnostic limit reached)"))
         }
         var count: Int64 = 0
         for (resolver in resolvers where resolver.state == "available") {

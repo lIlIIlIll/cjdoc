@@ -14,17 +14,22 @@ internal func appendDocumentationQualityArtifact(artifacts: RenderArtifactStore,
     var meaningfulParameters: Int64 = 0
     let findings = RenderTextBuffer()
     var first = true
-    for (symbol in projection.visibleSymbols) {
-        var trivialSummary = false
-        for (finding in documentationQualityDiagnostics(symbol, documentation.project.name)) {
-            if (finding.code == "CJDOC3047") { trivialSummary = true }
-            if (!first) { findings.append(",") }; first = false
-            findings.append("{\"symbolId\": "); appendSearchJsonString(findings, symbol.id)
-            findings.append(", \"code\": "); appendSearchJsonString(findings, finding.code)
-            findings.append(", \"message\": "); appendSearchJsonString(findings, finding.message)
-            findings.append("}")
+    // The Doc IR already carries the result of applying the project's lint
+    // policy. Do not reconstruct disabled findings from source text.
+    for (finding in documentation.diagnostics) {
+        if (finding.code != "CJDOC3047" && finding.code != "CJDOC3048" && finding.code != "CJDOC3049") {
+            continue
         }
-        if (hasDocumentationSummary(symbol) && !trivialSummary) { meaningfulSymbols++ }
+        let symbolId = finding.symbolId.getOrDefault({ => "" })
+        if (!projection.visibleIndex.contains(symbolId)) { continue }
+        if (!first) { findings.append(",") }; first = false
+        findings.append("{\"symbolId\": "); appendSearchJsonString(findings, symbolId)
+        findings.append(", \"code\": "); appendSearchJsonString(findings, finding.code)
+        findings.append(", \"message\": "); appendSearchJsonString(findings, finding.message)
+        findings.append("}")
+    }
+    for (symbol in projection.visibleSymbols) {
+        if (hasMeaningfulDocumentationSummary(symbol, documentation.project.name)) { meaningfulSymbols++ }
         for (parameter in symbol.parameters where !parameter.name.startsWith("_")) {
             parameters++
             if (let Some(value) <- parameter.documentation) {

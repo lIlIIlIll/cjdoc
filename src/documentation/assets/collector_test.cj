@@ -1,5 +1,6 @@
 protected package cjdoc.documentation.assets
 
+import cjdoc.filesystem.testRepositoryRoot
 import cjdoc.model.*
 import std.collection.*
 import std.fs.*
@@ -165,8 +166,8 @@ class LocalAssetPipelineTest {
 
     @TestCase
     func rasterValidatorRejectsAnimationAndMetadataOnlyGif(): Unit {
-        let image = File.readFrom(
-            Path("tests/fixtures/projects/local_assets/src/images/pixel.gif"))
+        let root = testRepositoryRoot()
+        let image = File.readFrom(root.join("tests/fixtures/projects/local_assets/src/images/pixel.gif"))
         @Expect(validateRasterAsset("image/gif", image), 1)
 
         let animated = ArrayList<Byte>()

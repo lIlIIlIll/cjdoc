@@ -542,11 +542,14 @@ private func appendSymbolOverview(w: HtmlWriter, symbol: SymbolDoc,
         w.open("div", attrs: [htmlAttr("id", "overview"),
             htmlClass("cj-introduction cj-prose")])
     }
-    appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 4, locale)
+    // A type or extension page is a document with sections below its title, so
+    // its introduction and contracts are h2 regardless of the member area.
+    appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 2, locale)
     if (hasIntroduction) { w.close("div") }
     match (symbol.documentation) {
         case Some(comment) =>
-            appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol))
+            appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol),
+                headingLevel: 2)
         case None => ()
     }
 }
@@ -704,9 +707,15 @@ private func appendSymbolPageBody(w: HtmlWriter, documentation: DocumentationSet
     projection: RenderProjection, index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     hasMemberPage: Bool, assetLookup: HashMap<String, String>,
     typeLinkIndex: HtmlTypeLinkIndex, rootPrefix: String, locale: String): Unit {
+    // A declaration's own sections sit directly below its h1 on every page
+    // shape. The member area of a type page is not their parent: its kind
+    // headings are h2 and a member body is h3, so a class-level "Examples"
+    // emitted at h3 would read as a child of "Methods". The same body base
+    // applies to standalone member and ownerless declaration pages.
     appendDocumentationHtml(w, index, symbol, rootPrefix, assetLookup,
-        typeLinkIndex, headingBase: 4, locale: locale, includeContracts: !hasMemberPage,
-        includeIntroduction: !hasMemberPage, projection: projection)
+        typeLinkIndex, headingBase: 2, locale: locale, includeContracts: !hasMemberPage,
+        includeIntroduction: !hasMemberPage, projection: projection,
+        sectionHeadingLevel: 2)
     if (!hasMemberPage) {
         appendReaderRelationships(w, index, symbol, rootPrefix, typeLinkIndex, locale)
     }

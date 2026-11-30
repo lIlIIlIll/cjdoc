@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import ast
 import re
 from pathlib import Path
 import signal
@@ -12,6 +13,7 @@ import os
 import sys
 import time
 import tempfile
+import textwrap
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,13 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_changes
 import ci_diagnostics
 import ci_stage
+import check_test_suite as suite
 import measure_paired_samples as paired
+from paired_sample_report import unrecorded_axes
 import ci_required
 
 
 class ChangesRoutingTest(unittest.TestCase):
     def test_docs_only_changes_skip_native_work(self) -> None:
-        planned = ci_changes.classify_paths(["docs/how-to/generate-and-publish.md", "README.md"])
+        planned = ci_changes.classify_paths(["docs/how-to/generate-and-publish.md",
+                                             "docs/tutorials/first-site.md"])
         self.assertTrue(planned["docs"])
         self.assertFalse(planned["native"])
         self.assertEqual({name for name, needed in planned["jobSet"].items() if needed}, set())
@@ -37,6 +42,91 @@ class ChangesRoutingTest(unittest.TestCase):
             with self.subTest(path=path):
                 planned = ci_changes.classify_paths([path])
                 self.assertTrue(planned["native"], f"{path} must require native work")
+
+    def test_a_document_a_gate_reads_is_not_documentation_only(self) -> None:
+        """The skill reference is compared against its sources by `python-tools`.
+
+        `docs/reference/doc-comments.md` and `README.md` feed
+        `sync_api_comment_skill.py --check`, which only runs in the job a
+        documentation-only change skips. Treating them as prose therefore made a
+        stale skill reference unobservable.
+        """
+        for path in ("docs/reference/doc-comments.md", "README.md"):
+            with self.subTest(path=path):
+                planned = ci_changes.classify_paths([path])
+                self.assertTrue(planned["jobSet"]["linux-acceptance"],
+                                f"{path} is a gate input; the stage that reads it must run")
+
+    def test_every_declared_tool_input_is_routed_to_native_work(self) -> None:
+        """A new entry in a synchronizer's sources is covered without editing the table."""
+        self.assertIn("docs/reference/doc-comments.md", ci_changes.tool_inputs())
+        self.assertIn("README.md", ci_changes.tool_inputs())
+        # The union with the showcase inventory is what keeps an example source from
+        # being classified as documentation once it also becomes a gate input.
+        self.assertTrue(ci_changes.tool_inputs())
+        for path in sorted(ci_changes.tool_inputs()):
+            with self.subTest(path=path):
+                planned = ci_changes.classify_paths([path])
+                self.assertTrue(planned["native"],
+                                f"{path} is a tool input but classified as documentation only")
+
+    def test_the_tool_input_inventory_is_not_a_second_list(self) -> None:
+        """Growth happens in the synchronizers, so the classifier must follow them."""
+        # Imported the way `ci_changes` itself imports them: by package when the repo
+        # root is on sys.path, by sibling module when the file is run directly.
+        try:
+            from scripts.showcase_inputs import source_inputs
+            from scripts.sync_api_comment_skill import SOURCES
+        except ImportError:
+            from showcase_inputs import source_inputs
+            from sync_api_comment_skill import SOURCES
+
+        self.assertLessEqual(set(SOURCES), ci_changes.tool_inputs())
+        self.assertLessEqual(set(source_inputs()), ci_changes.tool_inputs())
+        for path in ("docs/release-notes.md", "docs/reference/artifacts.md"):
+            self.assertIn(path, ci_changes.tool_inputs(),
+                          f"{path} is asserted against source truth but not routed to it")
+
+    def test_the_page_a_stage_executes_is_not_documentation_only(self) -> None:
+        """`smoke` parses the OOM page and runs the command it finds there.
+
+        The page reads like ordinary prose, so the directory rule classified it as
+        documentation-only and skipped `linux-acceptance` -- the only job that runs
+        `smoke`, and therefore the only job that could notice the remedy stopped
+        working. The ordinary how-to beside it stays documentation.
+        """
+        planned = ci_changes.classify_paths(["docs/how-to/troubleshoot.md"])
+        self.assertTrue(planned["native"],
+                        "the executed page is a gate input, not reader-only prose")
+        for job in ci_changes.ALL_JOBS:
+            with self.subTest(job=job):
+                self.assertTrue(planned["jobSet"][job],
+                                f"{job} must run for a change to the executed remedy")
+        ordinary = ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])
+        self.assertFalse(ordinary["native"])
+        self.assertEqual({name for name, needed in ordinary["jobSet"].items() if needed}, set())
+
+    def test_the_heap_guide_declares_the_page_it_reads(self) -> None:
+        """The input is declared at the tool, so a new page cannot be forgotten here."""
+        self.assertIn("docs/how-to/troubleshoot.md", ci_changes.declared_tool_inputs())
+        self.assertLessEqual(ci_changes.declared_tool_inputs(), ci_changes.tool_inputs())
+        # A declaration read from the source, not a copy kept in this file.
+        source = (Path(ci_changes.__file__).resolve().parent / "check_heap_guide.py").read_text(
+            encoding="utf-8")
+        declared = next(node.value for node in ast.parse(source).body
+                        if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
+                                for target in node.targets))
+        self.assertEqual(tuple(ast.literal_eval(declared)), ("docs/how-to/troubleshoot.md",))
+
+    def test_a_tool_that_stops_declaring_its_input_is_loud(self) -> None:
+        """The classifier refuses to silently fall back to a docs-only route."""
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "check_heap_guide.py").write_text("GUIDE = 'docs/how-to/x.md'\n",
+                                                        encoding="utf-8")
+            with self.assertRaises(LookupError):
+                ci_changes.declared_tool_inputs(scripts)
 
     def test_an_unclassified_path_is_an_error_not_a_silent_skip(self) -> None:
         with self.assertRaises(LookupError):
@@ -127,10 +217,61 @@ class RequiredGateTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             ci_required.planned_set(json.dumps({"mode": "classified", "jobSet": {}}))
 
+    def test_the_constant_matches_the_workflow_required_needs(self) -> None:
+        """The gate's job list and `ci.yml`'s `required.needs` are one contract.
+
+        Nothing referenced the two before, so the constant could drift from the file
+        that actually decides which jobs must report before the gate runs.
+        """
+        import yaml
+
+        path = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(ci_required.workflow_problems(document), [],
+                         "PLANNED_JOBS and ci.yml `required.needs` disagree")
+
+    def test_a_job_added_to_the_required_gate_fails_until_it_is_listed(self) -> None:
+        """Issue #236's first criterion: a new participating job must be named here."""
+        import copy
+        import yaml
+
+        path = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        grown = copy.deepcopy(document)
+        grown["jobs"]["docs-lint"] = {"runs-on": "ubuntu-22.04", "steps": []}
+        grown["jobs"]["required"]["needs"].append("docs-lint")
+        problems = ci_required.workflow_problems(grown)
+        self.assertTrue(any("docs-lint" in problem for problem in problems), problems)
+
+    def test_a_job_removed_from_the_workflow_fails_the_same_check(self) -> None:
+        """Removing a job the gate still waits for leaves nothing to gate on."""
+        import copy
+        import yaml
+
+        path = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        shrunk = copy.deepcopy(document)
+        del shrunk["jobs"]["candidate-other"]
+        problems = ci_required.workflow_problems(shrunk)
+        self.assertTrue(any("candidate-other" in problem for problem in problems), problems)
+        # The constant naming a job the workflow dropped is the other half of the same
+        # drift, and must fail too rather than pass silently.
+        self.assertTrue(any("does not define" in problem for problem in problems), problems)
+
+    def test_an_unknown_job_in_the_needs_graph_fails_closed(self) -> None:
+        """A dependency this module was never taught about cannot be judged."""
+        outcomes = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
+                    "linux-acceptance": {"result": "success"},
+                    "candidate-other": {"result": "success"},
+                    "surprise-job": {"result": "success"}}
+        self.assertEqual(self.evaluate(outcomes, ""), 1)
+
 
 class DiagnosticsTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
+        # `git init` writes objects asynchronously enough that teardown can race it;
+        # a leftover temp directory is not a test result.
+        self.temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.repo = self.root / "repo"
@@ -264,7 +405,6 @@ class RunWithTimeoutTests(unittest.TestCase):
     def test_the_grace_covers_a_worker_after_its_leader_exits(self) -> None:
         """A worker's own TERM handler must get the grace, not be killed at once."""
         finished = Path(self.temporary.name) / "worker-finished"
-        marker = f"cjdoc-timeout-grace-{os.getpid()}"
         worker = (
             "import signal, sys, time\n"
             "def handler(signum, frame):\n"
@@ -1151,14 +1291,14 @@ class PairedSampleTests(unittest.TestCase):
         conditions = paired.job_conditions(root)
         # The preflight stage has no browser identity and does not have to: the browser
         # stage that really rendered attests the axis.
-        self.assertEqual(paired.unrecorded_axes({conditions["rendered"]}), [])
+        self.assertEqual(unrecorded_axes({conditions["rendered"]}), [])
         # A browser stage that launched and reported nothing is NOT excused.
-        self.assertEqual(paired.unrecorded_axes({conditions["silent"]}),
+        self.assertEqual(unrecorded_axes({conditions["silent"]}),
                          ["browser version", "browser identity", "font set"])
         # A job with no browser stage records no marker, so nothing is attested -- the
         # caller decides that this is "not applicable" rather than "not recorded".
         self.assertNotIn("|browser=", conditions["nobrowser"])
-        self.assertEqual(paired.unrecorded_axes({conditions["nobrowser"]}),
+        self.assertEqual(unrecorded_axes({conditions["nobrowser"]}),
                          ["browser version", "browser identity", "font set"])
 
     def test_a_job_with_no_browser_stage_is_not_asked_for_the_axis(self) -> None:
@@ -1615,8 +1755,6 @@ class PairedSampleTests(unittest.TestCase):
 
     def test_a_partial_download_is_reported_per_artifact(self) -> None:
         """One artifact failing must be named, not hidden by the others succeeding."""
-        calls = []
-
         def fake_run(args, **kwargs):
             import subprocess as sp
             if "artifacts/2/zip" in args[-1]:
@@ -1651,6 +1789,334 @@ class PairedSampleTests(unittest.TestCase):
         self.assertTrue(paired._readable_stage_record(record))
         record.write_text("", encoding="utf-8")
         self.assertFalse(paired._readable_stage_record(record))
+
+
+class SuiteLayoutGuardTest(unittest.TestCase):
+    """Issues #241 and #242: what the collector runs and what it merely counts.
+
+    Both defects were invisible because CI collects with `-m unittest` while a
+    developer runs a file directly, and because a module with no assertions still
+    counts as one more passing module.
+    """
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "scripts").mkdir()
+        (self.root / "tests/showcase_contract").mkdir(parents=True)
+        (self.root / "scripts/check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.root / "scripts/check_cli.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.root / name
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        return path
+
+    def test_a_main_block_before_more_definitions_fails(self) -> None:
+        """The defect itself: everything after `unittest.main()` never runs directly."""
+        self.write("scripts/test_mid.py", """\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_a(self):
+                    pass
+
+            if __name__ == "__main__":
+                unittest.main()
+
+            class Second(unittest.TestCase):
+                def test_b(self):
+                    pass
+            """)
+        problems = suite.audit(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Second", problems[0])
+
+    def test_a_module_level_branch_cannot_hide_tests_after_main(self) -> None:
+        self.write("scripts/test_conditional.py", """\
+            import sys
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self):
+                    pass
+
+            if __name__ == "__main__":
+                unittest.main()
+            else:
+                class ImportOnly(unittest.TestCase):
+                    def test_imported(self):
+                        pass
+
+            if sys.platform == "win32":
+                class Windows(unittest.TestCase):
+                    def test_window(self):
+                        pass
+            else:
+                match sys.platform:
+                    case "darwin":
+                        class Darwin(unittest.TestCase):
+                            def test_darwin(self):
+                                pass
+            """)
+        problems = suite.audit(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ImportOnly, Windows, Darwin; that code never runs", problems[0])
+
+    def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
+        """`test_release_tools.py`'s shape must not come back as a passing module."""
+        self.write("scripts/test_empty.py", """\
+            #!/usr/bin/env python3
+            \"\"\"Release-tool tests are split by module.\"\"\"
+            """)
+        problems = suite.audit(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("declares no test cases", problems[0])
+        # A driver a stage names by hand is legitimate: that stage really runs it.
+        (self.root / "scripts/check_cli.sh").write_text(
+            "#!/bin/sh\npython scripts/test_empty.py\n", encoding="utf-8")
+        self.assertEqual(suite.audit(self.root), [])
+
+    def test_a_helper_another_test_imports_is_not_a_passing_suite(self) -> None:
+        """`test_search_semantics.py` is imported support code, not zero assertion."""
+        self.write("scripts/test_helper.py", """\
+            def helper():
+                return 1
+            """)
+        self.write("scripts/test_user.py", """\
+            import unittest
+            from test_helper import helper
+
+            class UsesHelper(unittest.TestCase):
+                def test_it(self):
+                    self.assertEqual(helper(), 1)
+            """)
+        self.assertEqual(suite.audit(self.root), [])
+
+    def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
+        """An unavailable toolchain skips a suite; it does not empty it."""
+        self.write("scripts/test_optional.py", """\
+            import unittest
+
+            class NeedsInput(unittest.TestCase):
+                def test_it(self):
+                    pass
+
+            def setUpModule():
+                raise unittest.SkipTest("no binary here")
+            """)
+        self.assertEqual(suite.audit(self.root), [])
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_optional"])
+
+    def test_the_collected_list_excludes_assertion_free_and_preflight_modules(self) -> None:
+        self.write("scripts/test_real.py", """\
+            import unittest
+
+            class Real(unittest.TestCase):
+                def test_it(self):
+                    pass
+            """)
+        self.write("scripts/test_empty.py", "\"\"\"Nothing here.\"\"\"\n")
+        self.write("scripts/test_install_cangjie_sdk.py", """\
+            import unittest
+
+            class Installer(unittest.TestCase):
+                def test_it(self):
+                    pass
+            """)
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_real"])
+
+    def test_a_case_nested_outside_module_scope_is_not_a_suite(self) -> None:
+        """`-m unittest` loads module attributes; a nested class is never one.
+
+        Each of these modules was counted by a whole-tree walk, so the collector
+        reported it as a passing suite while an actual collection ran nothing. The
+        assertion compares the guard with `unittest`'s own loader instead of with a
+        second opinion about the same source, so it cannot drift from the tool the
+        gate runs.
+        """
+        shapes = {
+            "test_uncalled_then_cases": """\
+                import unittest
+
+                class Cases(unittest.TestCase):
+                    def test_it(self):
+                        pass
+                """,
+            "test_case_in_function": """\
+                import unittest
+
+                def helper():
+                    class Nested(unittest.TestCase):
+                        def test_it(self):
+                            pass
+                """,
+            "test_case_in_main_guard": """\
+                import unittest
+
+                if __name__ == "__main__":
+                    class Guarded(unittest.TestCase):
+                        def test_it(self):
+                            pass
+                """,
+            "test_method_in_guard": """\
+                import unittest
+
+                class Cases(unittest.TestCase):
+                    if __name__ == "__main__":
+                        def test_it(self):
+                            pass
+                """,
+            "test_method_in_function": """\
+                import unittest
+
+                class Cases(unittest.TestCase):
+                    def factory(self):
+                        def test_it(self):
+                            pass
+                """,
+            "test_body_only_docstring": '''\
+                """The split-out placeholder the collector counted as a pass."""
+                ''',
+        }
+        for name, text in shapes.items():
+            self.write(f"scripts/{name}.py", text)
+        # Only the module-scope suite is collectable; every other shape is named as a
+        # problem rather than silently dropped from the list.
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_uncalled_then_cases"])
+        self.assertEqual(suite.audit(self.root), [
+            f"scripts/{name}.py: declares no test cases and no stage runs it; "
+            "collecting it reports zero assertions as a pass"
+            for name in ("test_body_only_docstring", "test_case_in_function",
+                         "test_case_in_main_guard", "test_method_in_function",
+                         "test_method_in_guard")
+        ])
+        loader = unittest.TestLoader()
+        for name in suite.collectable_modules(self.root):
+            self.assertGreater(self.load_count(loader, name), 0, name)
+
+    def test_the_gate_rejects_a_module_that_imports_with_no_cases(self) -> None:
+        self.write("scripts/test_active.py", """\
+            import unittest
+
+            class Active(unittest.TestCase):
+                def test_answer(self):
+                    self.assertEqual(sum([1, 2]), 3)
+            """)
+        for directory, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            with self.subTest(collector=directory):
+                inactive = self.write(f"{directory}/test_inactive.py", """\
+                    import unittest
+
+                    if False:
+                        class Inactive(unittest.TestCase):
+                            def test_unreachable(self):
+                                self.fail("unreachable")
+                    """)
+                result = subprocess.run(
+                    [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+                     "--run-registered", group], cwd=self.root, capture_output=True, text=True,
+                    timeout=20,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("test_inactive: unittest collected no tests", result.stderr)
+                inactive.unlink()
+
+    def load_count(self, loader: unittest.TestLoader, module: str) -> int:
+        """Cases `unittest` itself counts for a fixture module, imported by path."""
+        import importlib.util
+        path = self.root / "scripts" / f"{module.split('.')[-1]}.py"
+        specification = importlib.util.spec_from_file_location(f"fixture_{module}", path)
+        assert specification and specification.loader
+        loaded = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(loaded)
+        return loader.loadTestsFromModule(loaded).countTestCases()
+
+    def test_the_guard_agrees_with_the_unittest_loader_on_a_local_fixture(self) -> None:
+        """A module counts as a suite only when `unittest` really collects cases.
+
+        The guard decides collectability, not the exact case count: a base class
+        written in the module runs once by itself and again through each subclass,
+        so the loader reports more cases than the source declares. Truthiness is
+        the fact the gate acts on, and it must match the loader.
+        """
+        self.write("scripts/test_real.py", """\
+            import unittest
+
+            class Real(unittest.TestCase):
+                def test_it(self):
+                    pass
+            """)
+        self.write("scripts/test_helper.py", """\
+            import unittest
+
+            class Base(unittest.TestCase):
+                def test_shared(self):
+                    pass
+
+            class Derived(Base):
+                def test_own(self):
+                    pass
+            """)
+        self.write("scripts/test_nested_only.py", """\
+            import unittest
+
+            def build():
+                class Nested(unittest.TestCase):
+                    def test_it(self):
+                        pass
+            """)
+        loader = unittest.TestLoader()
+        for name in ("test_real", "test_helper"):
+            with self.subTest(module=name):
+                tree = ast.parse((self.root / f"scripts/{name}.py").read_text(encoding="utf-8"))
+                self.assertTrue(suite.declared_tests(tree))
+                self.assertGreater(self.load_count(loader, f"scripts.{name}"), 0)
+        with self.subTest(module="test_nested_only"):
+            tree = ast.parse((self.root / "scripts/test_nested_only.py").read_text(encoding="utf-8"))
+            self.assertEqual(suite.declared_tests(tree), 0)
+            self.assertEqual(self.load_count(loader, "scripts.test_nested_only"), 0)
+
+    def test_direct_collection_check_rejects_silent_exit_and_mismatched_counts(self) -> None:
+        source = textwrap.dedent("""\
+            import unittest
+
+            class Real(unittest.TestCase):
+                def test_one(self):
+                    self.assertEqual(int("12", 10), 12)
+
+                def test_two(self):
+                    self.assertEqual(int("12", 16), 18)
+            """)
+        main = 'if __name__ == "__main__":\n    unittest.main({})\n'
+        files = ("scripts/test_ci_stage.py", "scripts/test_ci_candidate_source.py",
+                 "tests/showcase_contract/test_build_integration.py")
+        for filename in files:
+            self.write(filename, source + main.format(""))
+        command = [sys.executable, suite.__file__, "--repo", str(self.root), "--verify-direct-collection"]
+        passing = subprocess.run(command, text=True, capture_output=True, timeout=30)
+        self.assertEqual(passing.returncode, 0, passing.stderr)
+        target = self.root / files[0]
+        for entry, diagnostic in (
+                ("", "direct run did not report exactly one positive unittest count"),
+                (main.format('defaultTest="Real.test_one"'), "direct ran 1 tests, discovery ran 2")):
+            with self.subTest(entry=entry):
+                target.write_text(source + entry, encoding="utf-8")
+                failing = subprocess.run(command, text=True, capture_output=True, timeout=30)
+                self.assertEqual(failing.returncode, 1, failing.stderr)
+                self.assertIn(diagnostic, failing.stderr)
+
+    def test_the_repository_itself_passes_the_guard(self) -> None:
+        """The live tree is the real subject; a clean fixture proves nothing."""
+        self.assertEqual(suite.audit(), [], "the checked-in test layout is not collectable")
+        # Every collected module must declare cases, so the gate cannot report a
+        # module that asserts nothing as one more pass.
+        for name in suite.collectable_modules():
+            with self.subTest(module=name):
+                path = Path(__file__).resolve().parent / f"{name.split('.')[-1]}.py"
+                self.assertTrue(suite.declared_tests(
+                    ast.parse(path.read_text(encoding="utf-8"))), name)
 
 
 if __name__ == "__main__":

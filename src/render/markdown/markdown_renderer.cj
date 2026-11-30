@@ -519,18 +519,18 @@ private func hasResolvedTypeNavigation(value: TypeRef): Bool {
     false
 }
 
-// Keep the source signature in a copyable fence; expose links where readers
-// inspect parameter, return and relationship types rather than rewriting code.
+// Keep the source signature copyable while exposing type links and the
+// ordinal labels that positional payloads do not spell in source.
 protected func appendMarkdownTypeDetails(out: RenderTextBuffer, symbol: SymbolDoc,
     pagePath: String, symbolIndex: HashMap<String, SymbolDoc>, locale: String): Unit {
     var linked = false
     for (parameter in symbol.parameters) { linked = linked || hasResolvedTypeNavigation(parameter.typeRef) }
     if (let Some(value) <- symbol.returnType) { linked = linked || hasResolvedTypeNavigation(value) }
     for (relationship in symbol.typeRelationships) { linked = linked || hasResolvedTypeNavigation(relationship.target) }
-    if (!linked) { return }
+    if (!linked && (!positionalPayloadKind(symbol.kind) || symbol.parameters.isEmpty())) { return }
     for (parameter in symbol.parameters) {
         out.append("- " + label(locale, "Parameter", "参数") + " ")
-        appendMarkdownCodeSpan(out, parameter.name); out.append(": ")
+        appendMarkdownCodeSpan(out, parameterDisplayName(symbol.kind, parameter.name)); out.append(": ")
         appendTypeRefMarkdown(out, parameter.typeRef, pagePath, symbolIndex); out.append("\n")
     }
     if (let Some(value) <- symbol.returnType) {

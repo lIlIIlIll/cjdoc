@@ -8,11 +8,14 @@ import cjdoc.documentation.comments.isAdmonitionKind
 import cjdoc.source.Diagnostic
 import cjdoc.documentation.comments.{DocComment, LocalizedCommentItem}
 import cjdoc.model as public_model
+import cjdoc.model.{parameterMatchesSubject, parameterSubjectDisplay}
 import std.collection.*
 import std.fs.*
 
 private func localizedParameterExists(symbol: SymbolDoc, name: String): Bool {
-    for (parameter in symbol.parameters) { if (parameter.name == name) { return true } }
+    for (parameter in symbol.parameters) {
+        if (parameterMatchesSubject(symbol.kind, parameter.name, name)) { return true }
+    }
     false
 }
 
@@ -42,13 +45,17 @@ internal func validateLocalizedItems(documentation: DocumentationSet, symbol: Sy
                 source: item.source, symbolId: Some(symbol.id)))
         }
         if (localizedSingleField(tag.name)) {
-            let key = item.fieldId + ":" + item.language.getOrDefault({ => "unknown" })
+            // Keep the authored field ID on the wire, but count aliases as one slot.
+            let subject = if (tag.name == "param") { parameterSubjectDisplay(symbol.kind, tag.subject) }
+                else { tag.subject }
+            let language = item.language.getOrDefault({ => "unknown" })
+            let key = tag.name + ":" + subject + ":" + language
             match (fields.get(key)) {
                 case Some(first) =>
                     first.state = "conflict"; item.state = "conflict"
                     documentation.diagnostics.add(Diagnostic("error", "CJDOC3106",
-                        "duplicate documentation field " + tag.name + " '" + tag.subject +
-                        "' for language " + item.language.getOrDefault({ => "unknown" }),
+                        "duplicate documentation field " + tag.name + " '" + subject +
+                        "' for language " + language,
                         source: item.source, symbolId: Some(symbol.id)))
                 case None => fields[key] = item
             }

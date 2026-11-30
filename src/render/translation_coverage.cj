@@ -1,7 +1,8 @@
 package cjdoc.render
 
 import cjdoc.render.publication.{
-    isAdmonitionOnlyLocalization, localizedTextFor, selectedDocumentationText, soleForeignThrowsText}
+    isAdmonitionOnlyLocalization, localizedTextFor, selectedDocumentationText,
+    selectedOrdinalParameterFor, soleForeignThrowsText}
 import cjdoc.render.reading.isUnitType
 import cjdoc.render.html.RenderProjection
 import cjdoc.render.codec.{escapeJsonString, nullableString}
@@ -84,8 +85,21 @@ private func admonitionCoverageFieldEntry(symbol: SymbolDoc, comment: DocComment
         requestedLanguage, source)
 }
 
+private func ordinalTranslationFieldEntry(symbol: SymbolDoc, comment: DocComment,
+    fieldId: String, ordinalFieldId: String, subject: String, locale: String): TranslationCoverageEntry {
+    let (state, selected, source) = selectedOrdinalParameterFor(comment, fieldId, ordinalFieldId, locale)
+    let actual: ?String = match (selected) {
+        case Some(text) => text.language
+        case None => None
+    }
+    let coverageState = if (state != "missing" || selected.isNone()) { state }
+        else if (actual.isNone()) { "unknown" } else { "fallback" }
+    TranslationCoverageEntry(symbol.id, fieldId, "param", subject, coverageState, actual,
+        if (source.isSome()) { source } else { Some(symbol.source) })
+}
+
 private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: String,
-    subject: String, locale: String): TranslationCoverageEntry {
+    subject: String, locale: String, ordinalFieldId!: String = ""): TranslationCoverageEntry {
     let comment = symbol.documentation
     var source: ?SourceRange = Some(symbol.source)
     var state = "missing"
@@ -96,6 +110,9 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
         }
         if (isAdmonitionLevel(kind)) {
             return admonitionCoverageFieldEntry(symbol, value, fieldId, kind, subject, locale)
+        }
+        if (!ordinalFieldId.isEmpty() && !value.localizedTexts.isEmpty()) {
+            return ordinalTranslationFieldEntry(symbol, value, fieldId, ordinalFieldId, subject, locale)
         }
         for (text in value.localizedTexts) {
             if (text.fieldId != fieldId) { continue }
@@ -119,7 +136,10 @@ private func translationFieldEntry(symbol: SymbolDoc, fieldId: String, kind: Str
             var exists = if (kind == "summary") { !value.summary.trimAscii().isEmpty() }
                 else if (kind == "description") { !value.description.trimAscii().isEmpty() } else { false }
             for (tag in value.tags) {
-                if (tag.name == kind && tag.subject == subject && !tag.description.trimAscii().isEmpty()) { exists = true }
+                if (tag.name != kind || tag.description.trimAscii().isEmpty()) { continue }
+                let tagSubject = if (kind == "param") { parameterSubjectDisplay(symbol.kind, tag.subject) }
+                    else { tag.subject }
+                if (tagSubject == subject) { exists = true }
             }
             if (exists) { state = "unknown" }
         }
@@ -136,12 +156,21 @@ public func translationCoverageFor(documentation: DocumentationSet, language: St
         report.add(translationFieldEntry(symbol, prefix + "summary:", "summary", "", locale))
         let authoredParameters = HashSet<String>()
         if (let Some(comment) <- symbol.documentation) {
-            for (text in comment.localizedTexts where text.kind == "param") { let _ = authoredParameters.add(text.subject) }
-            for (tag in comment.tags where tag.name == "param") { let _ = authoredParameters.add(tag.subject) }
+            for (text in comment.localizedTexts where text.kind == "param") {
+                let _ = authoredParameters.add(parameterSubjectDisplay(symbol.kind, text.subject))
+            }
+            for (tag in comment.tags where tag.name == "param") {
+                let _ = authoredParameters.add(parameterSubjectDisplay(symbol.kind, tag.subject))
+            }
         }
-        for (parameter in symbol.parameters where !parameter.name.startsWith("_") ||
-            parameter.documentation.isSome() || authoredParameters.contains(parameter.name)) {
-            report.add(translationFieldEntry(symbol, prefix + "param:" + parameter.name, "param", parameter.name, locale))
+        let parameterPrefix = prefix + "param:"
+        for (parameter in symbol.parameters) {
+            let name = parameterDisplayName(symbol.kind, parameter.name)
+            if (parameter.name.startsWith("_") && parameter.documentation.isNone() &&
+                !authoredParameters.contains(name)) { continue }
+            let ordinal = if (name == parameter.name) { "" } else { parameterPrefix + name }
+            report.add(translationFieldEntry(symbol, parameterPrefix + parameter.name,
+                "param", name, locale, ordinalFieldId: ordinal))
         }
         if (symbol.returnType.isSome() && !isUnitType(symbol.returnType.getOrThrow())) {
             report.add(translationFieldEntry(symbol, prefix + "return:", "return", "", locale))

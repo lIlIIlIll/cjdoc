@@ -141,6 +141,64 @@ private func missingDocumentationTag(kind: String, subject: String, id: String,
     DocTag(kind, subject, "", fieldId: id, translationState: if (state.isEmpty()) { "missing" } else { state })
 }
 
+// Both authored selectors claim the same slot, even if one record is empty.
+private func localizedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
+    language: ?String): (String, ?DocumentationText, ?SourceRange) {
+    var authored: ?DocumentationText = None
+    for (text in comment.localizedTexts) {
+        if (text.kind != "param" || text.language != language ||
+            (text.fieldId != stored && text.fieldId != ordinal)) { continue }
+        if (let Some(first) <- authored) {
+            return ("conflict", None, if (text.source.isSome()) { text.source } else { first.source })
+        }
+        if (text.state == "conflict" || text.state == "invalid") { return ("conflict", None, text.source) }
+        authored = Some(text)
+    }
+    if (let Some(text) <- authored) {
+        if (text.state == "valid" && !text.text.trimAscii().isEmpty()) {
+            return ("complete", authored, text.source)
+        }
+        return (if (text.state == "unpaired") { "unpaired" } else { "empty" }, None, text.source)
+    }
+    ("missing", None, None)
+}
+
+protected func selectedOrdinalParameterFor(comment: DocComment, stored: String, ordinal: String,
+    locale: String): (String, ?DocumentationText, ?SourceRange) {
+    let language = Some(locale)
+    let requested = localizedOrdinalParameterFor(comment, stored, ordinal, language)
+    let (state, selected, source) = requested
+    if (selected.isSome() || comment.defaultLanguage == language) { return requested }
+    let fallback = localizedOrdinalParameterFor(comment, stored, ordinal, comment.defaultLanguage)
+    let (fallbackState, original, originalSource) = fallback
+    if (original.isSome()) {
+        return (state, original, if (source.isSome()) { source } else { originalSource })
+    }
+    // An unusable original is a conflict, not an absent translation.
+    if (fallbackState == "conflict" && state != "conflict") { return fallback }
+    requested
+}
+
+private func selectedParameterTag(comment: DocComment, kind: String, prefix: String,
+    name: String, locale: String): DocTag {
+    let stored = prefix + name
+    let display = parameterDisplayName(kind, name)
+    if (display == name) {
+        return match (selectedDocumentationText(comment, stored, locale)) {
+            case Some(text) => selectedDocumentationTag(text, locale,
+                requestedState: requestedDocumentationState(comment, stored, locale))
+            case None => missingDocumentationTag("param", name, stored, comment, locale)
+        }
+    }
+    let ordinal = prefix + display
+    let (state, chosen, _) = selectedOrdinalParameterFor(comment, stored, ordinal, locale)
+    match (chosen) {
+        case Some(text) => selectedDocumentationTag(text, locale,
+            requestedState: if (state == "conflict" || state == "empty") { state } else { "" })
+        case None => DocTag("param", name, "", fieldId: stored, translationState: state)
+    }
+}
+
 private func selectedAdmonitionTags(value: DocComment, locale: String): Array<DocTag> {
     let tags = ArrayList<DocTag>()
     let seen = HashSet<String>()
@@ -205,15 +263,13 @@ private func selectedComment(value: DocComment, symbol: SymbolDoc, locale: Strin
         // languages, because membership is not a translated field.
         if (["since", "version", "author", "group", "tag", "replacement"].contains(tag.name)) { tags.add(tag) }
     }
-    let seen = HashSet<String>()
-    for (parameter in symbol.parameters) {
-        let id = symbol.id + ":doc:param:" + parameter.name
-        let _ = seen.add(id)
-        match (selectedDocumentationText(value, id, locale)) {
-            case Some(text) => tags.add(selectedDocumentationTag(text, locale, requestedState: requestedDocumentationState(value, id, locale)))
-            case None => tags.add(missingDocumentationTag("param", parameter.name, id, value, locale))
+    if (!symbol.parameters.isEmpty()) {
+        let prefix = symbol.id + ":doc:param:"
+        for (parameter in symbol.parameters) {
+            tags.add(selectedParameterTag(value, symbol.kind, prefix, parameter.name, locale))
         }
     }
+    let seen = HashSet<String>()
     for (text in value.localizedTexts) {
         if (["summary", "description", "param"].contains(text.kind)) { continue }
         if (isAdmonitionLevel(text.kind) && text.fieldId.isEmpty()) {
@@ -260,11 +316,14 @@ private func selectedSymbol(value: SymbolDoc, locale: String): SymbolDoc {
         for (parameter in value.parameters) {
             var text = parameter.documentation
             if (let Some(documentation) <- comment) {
-                for (tag in documentation.tags) {
-                    if (tag.name == "param" && tag.subject == parameter.name) {
+                // A positional enum payload is authored as `#<index>` while the
+                // signature stores `_<index>`; the shared selector rule decides
+                // which tag belongs to this payload. Named parameters keep an
+                // exact-name match, so `_0` on a function is never an ordinal.
+                match (findParameterTag(value.kind, documentation.tags, parameter.name)) {
+                    case Some(tag) =>
                         text = if (tag.description.isEmpty()) { None } else { Some(tag.description) }
-                        break
-                    }
+                    case None => ()
                 }
             }
             parameters.add(ParameterDoc(parameter.name, parameter.typeRef, documentation: text,

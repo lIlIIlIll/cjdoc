@@ -97,13 +97,13 @@ private func createExampleProjectWithPathDependencies(): Path {
 
 private func exampleRequest(root: Path, checkExamples: Bool): GenerationRequest {
     GenerationRequest(root.toString(), lintProfile: "off", audience: "all",
-        checkExamples: checkExamples, astPreflightExecutable: Some("target/release/bin/main"))
+        checkExamples: checkExamples, astPreflightExecutable: Some(nativeTestBinary()))
 }
 
 private func cachedExampleRequest(root: Path, cache: String): GenerationRequest {
     GenerationRequest(root.toString(), lintProfile: "off", audience: "all",
         checkExamples: true, cacheDirectory: Some(cache),
-        astPreflightExecutable: Some("target/release/bin/main"))
+        astPreflightExecutable: Some(nativeTestBinary()))
 }
 
 private func hasExampleDiagnostic(documentation: public_model.DocumentationSet, code: String): Bool {
@@ -152,12 +152,74 @@ private func exampleDiagnosticSummary(documentation: public_model.DocumentationS
     summary.toArray()
 }
 
-// A `cjc` static link may be unavailable on a host, in which case a run-mode example
-// legitimately degrades to CJDOC3074. Run assertions therefore tolerate that single
-// code and nothing else; the pre-spawn assertions stay unconditional.
-private func runOutcomeAccepted(documentation: public_model.DocumentationSet,
-    expected: String): Bool {
-    hasExampleDiagnostic(documentation, expected) || hasExampleDiagnostic(documentation, "CJDOC3074")
+// A `{run}` example either executes on this host or it does not. The documented
+// macOS fail-closed contract is one exact refusal from the address-space limiter:
+// cjdoc refuses to launch user code when no limit can be established. A build or
+// link failure also reports CJDOC3074 but proves nothing about that contract, so
+// the two are never collapsed into a single "example unavailable" outcome.
+private let EXAMPLE_LIMIT_REFUSAL = "address-space memory limit is unavailable on this platform"
+private let EXAMPLE_REFUSAL_PREFIX = "could not be executed (artifact extension"
+
+private enum ExampleRunAvailability {
+    /** The example ran; the caller asserts its output, exit code or timeout. */
+    | Executed
+    /** The documented platform refusal: no example code ran on this host. */
+    | RefusedByPlatform
+    /** Any other obstacle; the caller must not treat the behavior as verified. */
+    | Unavailable
+}
+
+private func exampleRunAvailability(documentation: public_model.DocumentationSet,
+    requirement: String): ExampleRunAvailability {
+    let failures = ArrayList<String>()
+    var exactRefusal = true
+    for (diagnostic in documentation.diagnostics) {
+        if (["CJDOC3030", "CJDOC3031", "CJDOC3070", "CJDOC3075"].contains(diagnostic.code)) {
+            reportNativeDegraded(requirement, "example run outcome could not be verified: ${diagnostic.code}")
+            return ExampleRunAvailability.Unavailable
+        }
+        if (diagnostic.code != "CJDOC3074") { continue }
+        failures.add(diagnostic.message)
+        if (!diagnostic.message.contains(EXAMPLE_REFUSAL_PREFIX) ||
+            !diagnostic.message.contains(EXAMPLE_LIMIT_REFUSAL)) {
+            exactRefusal = false
+        }
+    }
+    if (failures.isEmpty()) { return ExampleRunAvailability.Executed }
+    if (!exactRefusal) {
+        reportNativeDegraded(requirement,
+            "CJDOC3074 outside the address-space refusal: ${failures[0]}")
+        return ExampleRunAvailability.Unavailable
+    }
+    let host = nativeTestHost()
+    if (host != "macOS") {
+        // Only macOS documents this refusal (docs/maintainer/release-process.md). The
+        // limiter is provided on Linux (prlimit) and Windows (Job memory limit), so its
+        // absence there is an environment gap to fix, not a contract this suite accepts.
+        reportNativeDegraded(requirement,
+            "address-space refusal has no documented contract for ${host}")
+        return ExampleRunAvailability.Unavailable
+    }
+    // This host's documented fail-closed result. It is asserted at every call site
+    // and recorded separately from degradations, so a green macOS job proves the
+    // refusal happened instead of counting an unverified output comparison.
+    reportNativePlatformRefusal(requirement, EXAMPLE_LIMIT_REFUSAL)
+    ExampleRunAvailability.RefusedByPlatform
+}
+
+// The call-site assertion for the documented macOS contract: cjdoc refused before
+// launching user code, and it said so with the limiter's own reason.
+private func refusedExactlyAtTheAddressSpaceLimit(
+    documentation: public_model.DocumentationSet): Bool {
+    var seen = false
+    for (diagnostic in documentation.diagnostics where diagnostic.code == "CJDOC3074") {
+        if (!diagnostic.message.contains(EXAMPLE_REFUSAL_PREFIX) ||
+            !diagnostic.message.contains(EXAMPLE_LIMIT_REFUSAL)) {
+            return false
+        }
+        seen = true
+    }
+    seen
 }
 
 private func noRunOutcome(documentation: public_model.DocumentationSet): Bool {
@@ -411,8 +473,19 @@ class ExampleCompilerTest {
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(root, true))
             let unpinned = DocumentationEngine().generate(exampleRequest(withoutFlag, true))
-            @Expect(noRunOutcome(pinned) || hasExampleDiagnostic(pinned, "CJDOC3074"), true)
-            @Expect(runOutcomeAccepted(unpinned, "CJDOC3071"), true)
+            match (exampleRunAvailability(pinned, "acceptedCompilerOptionReachesCjc/wrapping")) {
+                case ExampleRunAvailability.Executed => @Expect(noRunOutcome(pinned), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(pinned), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
+            match (exampleRunAvailability(unpinned, "acceptedCompilerOptionReachesCjc/default")) {
+                case ExampleRunAvailability.Executed =>
+                    @Expect(hasExampleDiagnostic(unpinned, "CJDOC3071"), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(unpinned), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
             let _ = removeIfExists(withoutFlag, recursive: true)
@@ -443,9 +516,20 @@ class ExampleCompilerTest {
             """))
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(matching, true))
-            @Expect(noRunOutcome(pinned) || hasExampleDiagnostic(pinned, "CJDOC3074"), true)
+            match (exampleRunAvailability(pinned, "runExamplePinsItsStandardOutput/matching")) {
+                case ExampleRunAvailability.Executed => @Expect(noRunOutcome(pinned), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(pinned), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
             let mismatched = DocumentationEngine().generate(exampleRequest(differing, true))
-            @Expect(runOutcomeAccepted(mismatched, "CJDOC3072"), true)
+            match (exampleRunAvailability(mismatched, "runExamplePinsItsStandardOutput/mismatch")) {
+                case ExampleRunAvailability.Executed =>
+                    @Expect(hasExampleDiagnostic(mismatched, "CJDOC3072"), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(mismatched), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
         } finally {
             let _ = removeIfExists(matching, recursive: true)
             let _ = removeIfExists(differing, recursive: true)
@@ -464,6 +548,9 @@ class ExampleCompilerTest {
              * ```cangjie
              * println("example output")
              * ```
+             * ```output
+             * output probe
+             * ```
              */
             public func sample(): Unit { () }
 
@@ -475,6 +562,17 @@ class ExampleCompilerTest {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3030"))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3031"))
+            match (exampleRunAvailability(documentation, "existingMainKeywordIsReusedForRunExamples")) {
+                case ExampleRunAvailability.Executed =>
+                    // A mismatch proves the staged example ran instead of the
+                    // original main; neither the old entry point nor skipping
+                    // execution can produce this captured output.
+                    @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3072",
+                        "expected output probe, got example output"), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -491,8 +589,13 @@ class ExampleCompilerTest {
             """))
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
-            @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3071", "exit code 3") ||
-                hasExampleDiagnostic(documentation, "CJDOC3074"), true)
+            match (exampleRunAvailability(documentation, "runtimeFailureReportsCapturedEvidence")) {
+                case ExampleRunAvailability.Executed =>
+                    @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3071", "exit code 3"), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -536,18 +639,17 @@ class ExampleCompilerTest {
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
             let elapsed = (MonoTime.now() - start).toMilliseconds()
-            let timedOut = hasExampleDiagnostic(documentation, "CJDOC3073")
-            if (!timedOut && compilerBuiltinCfgValue("os") != Some("macOS")) {
-                for (diagnostic in documentation.diagnostics) {
-                    println("${diagnostic.severity}[${diagnostic.code}] ${diagnostic.message}")
-                }
-            }
-            if (compilerBuiltinCfgValue("os") == Some("macOS")) {
-                @Expect(hasExampleDiagnostic(documentation, "CJDOC3074"), true)
-                @Expect(exists(marker), false)
-            } else {
-                @Expect(timedOut, true)
-                @Expect(exists(marker), true)
+            match (exampleRunAvailability(documentation,
+                "timedOutExampleTerminatesDescendantProcesses")) {
+                case ExampleRunAvailability.Executed =>
+                    @Expect(hasExampleDiagnostic(documentation, "CJDOC3073"), true)
+                    @Expect(exists(marker), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    // Refused before launch: the example never wrote its marker, so the
+                    // documented fail-closed behavior is what this host establishes.
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
+                    @Expect(exists(marker), false)
+                case ExampleRunAvailability.Unavailable => ()
             }
             // Includes compilation while remaining below the descendant's 60s lifetime.
             @Expect(elapsed < 45000, true)
@@ -570,7 +672,14 @@ class ExampleCompilerTest {
             """))
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
-            @Expect(runOutcomeAccepted(documentation, "CJDOC3071"), true)
+            match (exampleRunAvailability(documentation,
+                "uncaughtPanicIsReportedAsARuntimeFailure")) {
+                case ExampleRunAvailability.Executed =>
+                    @Expect(hasExampleDiagnostic(documentation, "CJDOC3071"), true)
+                case ExampleRunAvailability.RefusedByPlatform =>
+                    @Expect(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
+                case ExampleRunAvailability.Unavailable => ()
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -657,7 +766,7 @@ class ExampleCompilerTest {
         let request = GenerationRequest(root.toString(), lintProfile: "off", audience: "all",
             checkExamples: true, includePathDependencies: true,
             cacheDirectory: Some(cache.toString()),
-            astPreflightExecutable: Some("target/release/bin/main"))
+            astPreflightExecutable: Some(nativeTestBinary()))
         try {
             let cold = DocumentationEngine().generate(request)
             @Expect(!hasExampleDiagnostic(cold, "CJDOC3030"))
@@ -829,7 +938,7 @@ class ExampleCompilerTest {
                 """.toArray())
             let documentation = DocumentationEngine().generate(GenerationRequest(root.toString(),
                 lintProfile: "off", audience: "all", checkExamples: true, includePathDependencies: true,
-                astPreflightExecutable: Some("target/release/bin/main")))
+                astPreflightExecutable: Some(nativeTestBinary())))
             @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3030", "On profile"), false)
             @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3030", "Off profile"), false)
             @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3030", "Wrong profile"), true)
@@ -866,7 +975,7 @@ class ExampleReleaseEntryPointTest {
         try {
             let documentation = DocumentationEngine().generate(GenerationRequest(root.toString(),
                 lintProfile: "off", checkExamples: true,
-                astPreflightExecutable: Some("target/release/bin/main")))
+                astPreflightExecutable: Some(nativeTestBinary())))
             @Expect(exampleDiagnosticSummary(documentation), [])
         } finally {
             let _ = removeIfExists(root, recursive: true)

@@ -719,6 +719,13 @@ test.describe('generated HTML reference', () => {
     const stateUrl = new URL(stateHref, packageUrl).href;
     await gotoFile(page, stateUrl);
     await expect(page.locator('.cj-external')).toHaveCount(0);
+    const docIR = JSON.parse(await readFile(path.resolve(fixtureRoot, '..', 'docs.json'), 'utf8'));
+    const invalidHref = docIR.diagnostics.filter(item => item.code === 'CJDOC2313');
+    expect(invalidHref).toHaveLength(1);
+    expect(invalidHref[0]).toMatchObject({
+      severity: 'warning',
+      message: "external documentation index 'docs/std-symbol-index.json': invalid href for record 'html_reference_core.ReferenceState'",
+    });
     await gotoFile(page, classUrl);
     await expect(page.locator('.cj-tree__link[aria-current="page"]')).toContainText('ReferenceBox');
     await expect(page.locator('.cj-toc .cj-toc__link').filter({hasText:'normalize'})).toHaveCount(1);
@@ -894,6 +901,14 @@ test.describe('generated HTML reference', () => {
     await expect(localTypeLink).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('.cj-page-header h1')).toHaveText('Token');
+    const tokenPage = page.locator('main');
+    await expect(tokenPage.locator('strong').filter({ hasText: /^bold$/ })).toBeVisible();
+    await expect(tokenPage.locator('code').filter({ hasText: /^inline code$/ })).toBeVisible();
+    await expect(tokenPage.getByRole('link', { name: 'safe link', exact: true }))
+      .toHaveAttribute('href', 'https://example.test/reference');
+    await expect(tokenPage.getByRole('heading', { name: 'Details', exact: true })).toBeVisible();
+    await expect(tokenPage.getByText('A documented item.', { exact: true })).toBeVisible();
+    await expect(tokenPage.locator('pre code[data-language="cangjie"]')).toContainText('let answer = 42');
     await page.goBack();
     await expect(page).toHaveURL(beforeTypeNavigation);
     await expect(useDetail).not.toHaveAttribute('open', '');
@@ -920,7 +935,7 @@ test.describe('generated HTML reference', () => {
     await expect(page.locator('[data-cjdoc-tree-item="type"] > .cj-tree__row > .cj-tree__link--ancestor')).toContainText('ReferenceBox');
     await expect(page.locator('.cj-breadcrumbs')).toContainText('ReferenceBox');
     await expect(page.locator('main h1')).toContainText('normalize');
-    await expect(page.locator('.cj-contracts h3')).toHaveText('Behavioral constraints');
+    await expect(page.locator('.cj-contracts h2')).toHaveText('Behavioral constraints');
     await expect(page.locator('.cj-contracts')).toContainText('precondition');
     await expect(page.locator('.cj-contracts')).toContainText('performance');
     const hiddenTarget = page.locator('dt').filter({ hasText: 'HiddenGuideTarget' });
@@ -1413,8 +1428,9 @@ test.describe('generated HTML reference', () => {
       await ownMember.locator('summary').click({position:{x:6,y:12}});
       await expect(ownMember.locator('.cj-member__body')).toBeVisible();
       await expect(ownMember).toContainText('Member supplied by an extension.');
-      await expect(memberActions(ownMember).locator('.cj-member-actions__item--standalone'))
-        .toHaveAttribute('href', /\/extensionMarker\/index\.html$/);
+      const standalone = memberActions(ownMember).locator('.cj-member-actions__item--standalone');
+      await expect(standalone).toHaveAttribute('href', /\/extensionMarker\/signature-no-args\/index\.html$/);
+      const standaloneUrl = declarationUrl(await standalone.getAttribute('href'), extensionUrl);
       const target = page.locator('.cj-relations a.cj-relations__target');
       await expect(target).toHaveCount(1);
       await target.click();
@@ -1429,8 +1445,12 @@ test.describe('generated HTML reference', () => {
       await expect(memberActions(ownMember)).toHaveCSS('pointer-events', 'auto');
       await expect(memberActions(ownMember).locator('.cj-member-actions__list'))
         .toHaveCSS('opacity', '1');
-      await memberActions(ownMember).locator('.cj-member-actions__item--standalone').click();
-      await expect(page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' })).toHaveCount(1);
+      await standalone.click();
+      await expect(page).toHaveURL(standaloneUrl);
+      const extensionCrumb = page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' });
+      await expect(extensionCrumb).toHaveCount(1);
+      expect(declarationUrl(await extensionCrumb.getAttribute('href'), page.url()))
+        .toBe(declarationUrl(extensionUrl));
       await page.goBack();
       await expectStable(page);
     }
@@ -1953,6 +1973,8 @@ test.describe('declaration tag navigation and filtering', () => {
     for (const transport of ['file', 'subpath']) {
       test(`${locale} ${transport}: scoped tag links, facets and member actions`,
         async ({page, browser}, testInfo) => {
+          // This scenario visits multiple generated pages and closes a separate touch context.
+          testInfo.setTimeout(60_000);
           await page.setViewportSize({width: 1440, height: 900});
           const indexUrl = declarationIndexUrl('tags', locale, transport);
           await openDeclarationPage(page, indexUrl, transport);
