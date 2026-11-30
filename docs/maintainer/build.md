@@ -259,6 +259,8 @@ Linux 锁回收先核对同一次 kernel boot、PID namespace 和一致的 procf
 
 私有 owner 记录使用 `cjdoc.output-lock/2`，包含可空的 `processDomainSha256`，不保存原始 boot/namespace 标识。缺少域证明的 Linux 记录及旧版 owner 不自动迁移或回收。处理这类遗留锁前，须在原运行环境确认持有者已经退出；`--force-owned` 不绕过锁活性和目录身份守卫。
 
+持有锁时，每次写入边界通过原文件句柄写入挑战字节，再从当前路径核对完整 owner 记录。一次有界读取同时校验文件身份和 owner 内容；暂存文件写入前后的路径与锁校验仍保留。
+
 ## 浏览器回归
 
 先按本文构建主程序与同目录的 CHIR worker，使用[主 CI](../../.github/workflows/ci.yml)固定的 Node 26.11.1，并安装 Chromium 所需的系统库。用与 Linux CI 相同的入口：

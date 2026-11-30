@@ -321,7 +321,7 @@ class OutputStaleLockAbsenceProofTest {
                 @Expect(String.fromUtf8(File.readFrom(output.join("html/index.html"))), "html")
                 @Expect(File.readFrom(output.join("CNAME")), "docs.example.test\n".toArray())
                 @Expect(!exists(lock.join("spool")))
-                @Expect(readOutputLockOwner(lock).pid, handle.pid)
+                @Expect(readOutputLockOwner(lock).pid, getProcessId())
                 @Expect(!exists(parent.join(OUTPUT_RETIRED_LOCK_NAME)))
             } finally { releaseOutputLock(handle) }
 

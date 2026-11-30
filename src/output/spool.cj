@@ -73,15 +73,11 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         if (disposed || sealedFiles.isSome()) {
             throw IllegalStateException("output spool is not open for rendering")
         }
-        ensureCurrent()
     }
 
     private func nextStorageName(ordinal: Int64): String {
         let name = "${ordinal}-${serial}.payload"
         serial++
-        if (exists(path.join(name))) {
-            throw IllegalStateException("output spool payload already exists")
-        }
         name
     }
 
@@ -193,6 +189,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         ensureWritable()
         let previous = textEntry(entry)
         budget.checkReplace(previous.path, previous.size, content.size)
+        ensureCurrent()
         verifyEntry(previous, OutputHashBudget())
         let name = nextStorageName(entry)
         let digest = writeTextPayload(name, content)

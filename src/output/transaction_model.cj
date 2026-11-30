@@ -99,9 +99,6 @@ internal class OutputLockHandle {
     let path: Path
     let parent: Path
     let parentCanonical: String
-    let pid: Int64
-    let startTime: String
-    let processDomainSha256: ?String
     let token: String
     let root: String
     let ownerFile: File
@@ -109,17 +106,13 @@ internal class OutputLockHandle {
     var ownerFileClosed: Bool = false
     var ownerChallengeIsSpace: Bool = false
 
-    init(path: Path, parent: Path, parentCanonical: String, pid: Int64,
-        startTime: String, processDomainSha256: ?String, token: String, root: String,
+    init(path: Path, parent: Path, parentCanonical: String, owner: OutputLockOwner,
         ownerFile: File, ownerText: String) {
         this.path = path
         this.parent = parent
         this.parentCanonical = parentCanonical
-        this.pid = pid
-        this.startTime = startTime
-        this.processDomainSha256 = processDomainSha256
-        this.token = token
-        this.root = root
+        this.token = owner.token
+        this.root = owner.root
         this.ownerFile = ownerFile
         this.ownerText = ownerText
     }
