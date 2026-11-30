@@ -196,6 +196,10 @@ jobs:
           CANGJIE_SDK_ROOT: ${{ steps.sdk.outputs.root }}
           CJDOC_RELEASE_TAG: ${{ github.ref_name }}
           CJDOC_RELEASE_COMMIT: ${{ github.sha }}
+          CJDOC_RELEASE_SDK_VERSION: ${{ steps.sdk.outputs.sdk_version }}
+          CJDOC_RELEASE_SDK_SHA256: ${{ steps.sdk.outputs.sdk_sha256 }}
+          CJDOC_RELEASE_STDX_VERSION: ${{ steps.sdk.outputs.stdx_version }}
+          CJDOC_RELEASE_STDX_SHA256: ${{ steps.sdk.outputs.stdx_sha256 }}
         run: |
           set -euo pipefail
           source "${CANGJIE_SDK_ROOT}/envsetup.sh"
@@ -224,10 +228,10 @@ jobs:
             --binary "${binary}" \
             --worker-binary "${worker}" \
             --build-manifest target/ci-build/build-manifest.json \
-            --sdk-version "${{ steps.sdk.outputs.sdk_version }}" \
-            --sdk-archive-sha256 "${{ steps.sdk.outputs.sdk_sha256 }}" \
-            --stdx-version "${{ steps.sdk.outputs.stdx_version }}" \
-            --stdx-archive-sha256 "${{ steps.sdk.outputs.stdx_sha256 }}" \
+            --sdk-version "${CJDOC_RELEASE_SDK_VERSION}" \
+            --sdk-archive-sha256 "${CJDOC_RELEASE_SDK_SHA256}" \
+            --stdx-version "${CJDOC_RELEASE_STDX_VERSION}" \
+            --stdx-archive-sha256 "${CJDOC_RELEASE_STDX_SHA256}" \
             ${gate_args[@]+"${gate_args[@]}"} \
             --output "target/release-candidate/cjdoc-release-candidate-${{ matrix.platform }}.json"
 
@@ -237,6 +241,10 @@ jobs:
           CANGJIE_SDK_ROOT: ${{ steps.sdk.outputs.root }}
           CJDOC_RELEASE_TAG: ${{ github.ref_name }}
           CJDOC_RELEASE_COMMIT: ${{ github.sha }}
+          CJDOC_RELEASE_SDK_VERSION: ${{ steps.sdk.outputs.sdk_version }}
+          CJDOC_RELEASE_SDK_SHA256: ${{ steps.sdk.outputs.sdk_sha256 }}
+          CJDOC_RELEASE_STDX_VERSION: ${{ steps.sdk.outputs.stdx_version }}
+          CJDOC_RELEASE_STDX_SHA256: ${{ steps.sdk.outputs.stdx_sha256 }}
         run: |
           set -euo pipefail
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
@@ -260,10 +268,10 @@ jobs:
             --candidate-receipt "target/release-candidate/cjdoc-release-candidate-${{ matrix.platform }}.json" \
             --source-commit "${CJDOC_RELEASE_COMMIT}" \
             --release-tag "${CJDOC_RELEASE_TAG}" \
-            --sdk-version "${{ steps.sdk.outputs.sdk_version }}" \
-            --sdk-sha256 "${{ steps.sdk.outputs.sdk_sha256 }}" \
-            --stdx-version "${{ steps.sdk.outputs.stdx_version }}" \
-            --stdx-sha256 "${{ steps.sdk.outputs.stdx_sha256 }}" \
+            --sdk-version "${CJDOC_RELEASE_SDK_VERSION}" \
+            --sdk-sha256 "${CJDOC_RELEASE_SDK_SHA256}" \
+            --stdx-version "${CJDOC_RELEASE_STDX_VERSION}" \
+            --stdx-sha256 "${CJDOC_RELEASE_STDX_SHA256}" \
             --sdk-root "${CANGJIE_SDK_ROOT}"
           python scripts/package_standalone.py \
             --binary "${binary}" \

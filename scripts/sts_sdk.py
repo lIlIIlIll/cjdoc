@@ -73,13 +73,18 @@ def export_github_environment() -> None:
     sdk_paths = [entry for entry in paths if entry.is_relative_to(root)]
     if root / "bin" not in sdk_paths or root / "tools" / "bin" not in sdk_paths:
         raise ValueError("envsetup did not put the pinned compiler and package manager on PATH")
+    # The SDK shell runs in the composite action; later macOS builds still
+    # need its Xcode sysroot to resolve the system libraries.
+    if platform.system() == "Darwin" and not os.environ.get("SDKROOT"):
+        raise ValueError("envsetup did not locate the macOS system SDK")
     append_lines(Path(os.environ["GITHUB_PATH"]), [str(entry) for entry in reversed(sdk_paths)])
-    loader_environment = [
-        f"{key}={os.environ[key]}" for key in ("LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
+    toolchain_environment = [
+        f"{key}={os.environ[key]}"
+        for key in ("LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "SDKROOT")
         if key in os.environ
     ]
     append_lines(Path(os.environ["GITHUB_ENV"]), [f"CANGJIE_SDK_ROOT={root.as_posix()}",
-                 f"CANGJIE_HOME={root.as_posix()}", *loader_environment])
+                 f"CANGJIE_HOME={root.as_posix()}", *toolchain_environment])
 
 
 def main() -> int:

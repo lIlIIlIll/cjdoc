@@ -8,6 +8,7 @@
 
 - **Cangjie 1.2.1 STS** 的 `cjc`/`cjpm` 以及 **静态 stdx 1.2.1.1**。`cjpm.toml` 使用固定 `commitId` 的 Git 依赖（`markdown`、`yjson`）和 `vendor/yjson_algorithms` path 依赖；`cjpm.lock` 必须与清单一致。
 - CI 和稳定发布从 [`scripts/sts_sdk.py`](../../scripts/sts_sdk.py) 读取同一套官方归档 URL 和 SHA-256。要在本地安装同样的归档，在仓库根目录运行 `python3 scripts/sts_sdk.py install --destination "$HOME/toolchains/sts-1.2.1"`，然后加载打印出的 SDK 根目录里的 `envsetup.sh`（PowerShell 用 `envsetup.ps1`）。已安装的目标会重新校验，不会覆盖不匹配的文件。
+- macOS 构建需要 Xcode 的系统 SDK。`envsetup.sh` 在未设置 `SDKROOT` 时通过 `xcrun --sdk macosx --show-sdk-path` 查找它；CI 将 `SDKROOT` 传到后续的编译和链接步骤。
 - 根 `cjpm.toml` 的 `link-option` 与 `bin-dependencies.path-option` 引用环境变量 `${CJDOC_STDX_LINK_OPTIONS}` 和 `${CANGJIE_STDX_PATH}`；没有经过 `scripts/with_stdx.py` 认证并导出这些变量时，构建不会链接到正确的 sidecar。
 - 产品单作业构建：`cjpm build -i --jobs 1`。增量判定仍由 `cjpm -i` 执行；验收与发布仅在构建成功后保存缓存。
 
