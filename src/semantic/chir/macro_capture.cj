@@ -534,8 +534,12 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
 
     for (declaration in created) { source.declarations.add(declaration) }
 
-    // The compiler proved these invocations expanded, so their fallback records
-    // are stale. Every other invocation and unsupported record is untouched.
+    retireChirMacroFallback(source, matched)
+}
+
+// Retire only frontend fallback for the captured call; an unrelated
+// unsupported declaration or unexpanded invocation still affects collection.
+private func retireChirMacroFallback(source: SourceSnapshot, matched: ArrayList<MacroInvocation>): Unit {
     var invocationIndex = source.macroInvocations.size - 1
     while (invocationIndex >= 0) {
         let invocation = source.macroInvocations[invocationIndex]
@@ -543,6 +547,15 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
             source.macroInvocations.remove(at: invocationIndex)
         }
         invocationIndex--
+    }
+    var unsupportedIndex = source.unsupportedDeclarations.size - 1
+    while (unsupportedIndex >= 0) {
+        let unsupported = source.unsupportedDeclarations[unsupportedIndex]
+        if (unsupported.kind == "macroInvocation" &&
+            chirMacroContainsInvocation(matched, unsupported.source, unsupported.name)) {
+            source.unsupportedDeclarations.remove(at: unsupportedIndex)
+        }
+        unsupportedIndex--
     }
     var diagnosticIndex = source.diagnostics.size - 1
     while (diagnosticIndex >= 0) {

@@ -164,7 +164,7 @@ public enum Kind {
             self.assertIn("True for matching kinds.", json.dumps(equal["documentation"]))
             self.assertIsNone(unequal["documentation"])
 
-    def test_real_chir_keeps_wrapped_members_under_their_authored_owner(self):
+    def test_real_chir_preserves_macro_owners_and_retires_captured_fallbacks(self):
         with tempfile.TemporaryDirectory(prefix="cjdoc-chir-member-expansion-") as directory:
             root = Path(directory).resolve()
             (root / "src").mkdir()
@@ -172,20 +172,36 @@ public enum Kind {
             macros.mkdir()
             (macros / "echo.cj").write_text(
                 "macro package echo_macro\nimport std.ast.*\n"
-                "public macro Echo(input: Tokens): Tokens { input }\n", encoding="utf-8")
+                "public macro Echo(input: Tokens): Tokens { input }\n"
+                "public macro Add(input: Tokens): Tokens {\n"
+                "    quote($(input); public func extra(): Int64 { 2 })\n"
+                "}\n"
+                "public macro Generate(_: Tokens): Tokens {\n"
+                "    quote(public func standalone(): Int64 { 3 })\n"
+                "}\n", encoding="utf-8")
             build = subprocess.run(["cjc", "--compile-macro", "echo.cj"], cwd=macros,
                                    capture_output=True, text=True, timeout=60)
             self.assertEqual(build.returncode, 0, build.stderr)
             (root / "cjpm.toml").write_text('[package]\nname = "member_capture"\n', encoding="utf-8")
             (root / "src/api.cj").write_text(
                 """package member_capture
-import echo_macro.Echo
+import echo_macro.*
 
 private class Owner {
     @Echo
     public func value(): Int64 { 1 }
 }
+
+public class Visible {
+    @Add
+    public func original(): Int64 { 1 }
+}
+
+@Generate()
 """, encoding="utf-8")
+            (root / "src/api.cj.generated.md").write_text(
+                "## Visible.extra\n\nAuthored documentation for the extra member.\n",
+                encoding="utf-8")
             result = subprocess.run([
                 str(self.binary), "generate", "--project", str(root), "--no-cache",
                 "--format", "json", "--stdout", "--semantic", "chir",
@@ -200,6 +216,15 @@ private class Owner {
             self.assertEqual(member["ownerId"], owner["id"])
             self.assertEqual(member["origin"]["kind"], "source")
             self.assertEqual(document["macroInvocations"], [])
+            self.assertEqual(document["unsupportedDeclarations"], [])
+            visible, = (d for d in document["declarations"] if d["name"] == "Visible")
+            extra, = (d for d in document["declarations"] if d["name"] == "extra")
+            self.assertEqual(extra["ownerId"], visible["id"])
+            self.assertEqual(extra["origin"]["kind"], "macro")
+            self.assertEqual(extra["documentation"]["summary"], "Authored documentation for the extra member.")
+            standalone, = (d for d in document["declarations"] if d["name"] == "standalone")
+            self.assertIsNone(standalone["ownerId"])
+            self.assertEqual(standalone["origin"]["kind"], "macro")
 
     def test_real_chir_disambiguates_same_arity_overloads(self):
         with tempfile.TemporaryDirectory(prefix="cjdoc-chir-overloads-") as directory:
