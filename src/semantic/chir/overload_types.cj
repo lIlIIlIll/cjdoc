@@ -38,10 +38,8 @@ private func chirMatchTypeSubtree(nodes: ArrayList<ChirTypeNode>, index: Int64, 
         case "optional" => canonical == "std.core.Option"
         case "function" => canonical == "function"
         case "tuple" => canonical == "tuple"
-        case "primitive" => canonical == shape.head || canonical == "std.core." + shape.head ||
-            (shape.head == "Byte" && (canonical == "UInt8" || canonical == "std.core.UInt8"))
-        case "named" => chirNamedTypeMatches(shape.head, canonical, packageName, imports) ||
-            (shape.head == "Byte" && (canonical == "UInt8" || canonical == "std.core.UInt8"))
+        case "primitive" => canonical == shape.head || canonical == "std.core." + shape.head
+        case "named" | "generic" => chirNamedTypeMatches(shape.head, canonical, packageName, imports)
         case _ => false
     }
     if (!matches) { return -1 }
@@ -77,7 +75,13 @@ private func chirNamedTypeMatches(head: String, canonical: String, packageName: 
             case _ => ()
         }
     }
-    false
+    let primitive = match (head) {
+        case "Byte" | "std.core.Byte" => "UInt8"
+        case "Int" | "std.core.Int" => "Int64"
+        case "UInt" | "std.core.UInt" => "UInt64"
+        case _ => return false
+    }
+    canonical == primitive || canonical == "std.core." + primitive
 }
 
 private func chirImportNamesType(localName: String, imported: String, head: String, canonical: String): Bool {
