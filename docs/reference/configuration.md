@@ -342,6 +342,8 @@ missing-translation = "warn"
 | `missing-symbol-doc` | 可见符号完全没有注释 |
 | `missing-param` | 参数缺少对应 `@param` |
 | `missing-return` | 有非 `Unit` 返回值的声明缺 `@return` |
+| `unknown-param` | `@param` 写了声明中不存在的参数或位置（`CJDOC3001`） |
+| `unexpected-return` | 没有值返回的声明写了 `@return`（`CJDOC3023`） |
 | `missing-throws` | `@throws` 没有说明 |
 | `missing-example` | 符号缺少 `@example` |
 | `empty-description` | 有摘要但没有详细说明 |

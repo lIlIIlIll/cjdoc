@@ -208,9 +208,11 @@ SOURCE_WITNESSES = {
     "AG-09": ('default-language = "zh-CN"', "原样追加一组条目", "public func addAll(entries: Array<String>): Unit"),
     "AG-10": ("macro package unsupported_fixture", "public macro Echo(input: Tokens)"),
     "AG-11": RETRY_WITNESSES,
-    "AG-12": ("@see pocket_support.SourceLabel.text", "本地标签 / Local stamp",
+    "AG-12": ("@see pocket_support.SourceLabel.text",
+              "本地标签 / Local stamp，与独立依赖中的 pocket_support.Stamp 身份不同。 */"
+              "\npublic struct Stamp {",
               "package pocket_support", "public struct SourceLabel {\n    /** 原样保存的标签文本。 */\n    public let text",
-              "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。"),
+              "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。 */\npublic struct Stamp {"),
 }
 
 

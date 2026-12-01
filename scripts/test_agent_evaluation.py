@@ -714,6 +714,22 @@ class SourceSliceTests(unittest.TestCase):
                     protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
                 self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
 
+    def test_stamp_citations_require_both_identity_comments_and_declarations(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-12",))
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-12")
+        catalog, dependency = task["source"].split(";")
+        for citation, missing in (
+                (f"{catalog.replace('424-430', '424')};{dependency}", "Local stamp"),
+                (f"{catalog.replace('424-430', '424,425-430')};{dependency}", "Local stamp"),
+                (f"{catalog};{dependency}:1-19", "外部 Stamp")):
+            with self.subTest(citation=citation):
+                task["source"] = citation
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, ("AG-12",))
+                self.assertIn("AG-12: source slice no longer contains", str(raised.exception))
+                self.assertIn(missing, str(raised.exception))
+
     def test_sparse_line_lists_cannot_splice_a_complete_body_or_example(self):
         # The previous guard joined every selected line, so listing single lines
         # that each carried one witness "proved" a declaration body and fenced

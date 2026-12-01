@@ -257,6 +257,36 @@ def lint_matrix(runner: Runner) -> None:
     assert "unknown [lint] setting 'trivial-summaries'" in unknown.stderr, unknown.stderr
 
 
+def tag_lint_severity(runner: Runner) -> None:
+    project = runner.project("tag-lint-severity", """package cli_diagnostics
+
+/**
+ * Starts the operation.
+ *
+ * @param missing a selector not declared as a parameter
+ * @return mentions a result despite a Unit declaration
+ */
+public func startOperation(): Unit {}
+""")
+    rules = {"unknown-param": "CJDOC3001", "unexpected-return": "CJDOC3023"}
+    default = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=1)
+    assert {code for severity, code, _ in diagnostics(default) if severity == "warning"} >= set(
+        rules.values()), default.stderr
+
+    config = project / "cjdoc.toml"
+    global_off = '[lint]\nseverity = "off"\n'
+    for profile in ("standard", "strict"):
+        config.write_text(global_off, encoding="utf-8")
+        suppressed = runner.check(project, "--lint-profile", profile, "--deny-warnings")
+        assert not diagnostics(suppressed), suppressed.stderr
+        for rule, code in rules.items():
+            for level in ("warning", "error"):
+                config.write_text(global_off + f'{rule} = "{level}"\n', encoding="utf-8")
+                flags = ("--deny-warnings",) if level == "warning" else ()
+                restored = runner.check(project, "--lint-profile", profile, *flags, expected=1)
+                assert [(s, c) for s, c, _ in diagnostics(restored)] == [(level, code)], restored.stderr
+
+
 def ordinal_markdown_replay(runner: Runner) -> None:
     project = runner.project("ordinal-markdown", """package cli_diagnostics
 
@@ -545,6 +575,7 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    tag_lint_severity(runner)
     ordinal_markdown_replay(runner)
     ordinal_translation_coverage(runner)
     ordinal_translation_conflicts(runner)
