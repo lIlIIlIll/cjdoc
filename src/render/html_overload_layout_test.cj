@@ -360,7 +360,7 @@ class HtmlOverloadContractLayoutTest {
             backward.add(PackageDoc(reversedName, reversedId))
         }
         let routes = { packages: ArrayList<PackageDoc>, projection: ApiRouteProjection =>
-            ApiHtmlRoutes(docs, ArrayList<SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
+            ApiHtmlRoutes(docs, HashMap<String, SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
                 packages.toArray(), projection)
         }
         let current = routes(forward, ReadablePackages)

@@ -143,6 +143,11 @@ class CompilePhaseTests(unittest.TestCase):
         self.assertEqual(record['exitCode'], 47)
         self.assertIsNone(record['binary'])
 
+    def test_a_green_native_run_without_ancestor_proof_is_rejected(self):
+        result = self.invoke('cjpm test --jobs 1', CJDOC_TEST_REQUIRE_LINK_ANCESTOR='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('did not prove rejection through a linked output ancestor', result.stderr)
+
     def test_each_unit_invocation_gets_a_new_target(self):
         result = self.invoke('cjpm test --jobs 1 && cjpm test --jobs 1')
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -143,7 +143,7 @@ bash scripts/check.sh
 
 `cjpm.toml` 的 `[profile.test]` 默认显示通过用例的输出。直接运行 `cjpm test` 时，测试逐条说明哪些行为未验证及原因；根包的每个测试进程结束时输出 `CJDOC_TEST_DEGRADED_TOTAL <n>`，多进程运行可将这些数字相加。STS wrapper 另外汇总整次运行的 `degraded: N`。Linux、Windows 与 macOS 的 CI 都准备 CHIR worker、Node 与锁定的 Highlight.js adapter，并通过 `CJDOC_TEST_REQUIRE_VERIFIED=1` 拒绝任何降级。
 
-降级计数只说明“没有记录未验证”，本身不证明某条行为真的跑过。输出祖先中的链接拒绝因此另有一条正向证据：`OutputSymlinkAncestorTest.symbolicLinkAncestorIsRejectedEvenWhenForceOwnedIsEnabled` 在 POSIX 上创建真实符号链接，在 Windows 上经 `cmd.exe mklink /J` 创建不需要 `SeCreateSymbolicLinkPrivilege` 或开发者模式的目录联接（它同样带 `FILE_ATTRIBUTE_REPARSE_POINT`，因此 `FileInfo.isSymbolicLink()` 为真）；两种 fixture 都用 `linked/cjdoc-output` 与 `missing/../linked/cjdoc-output` 两个路径断言产品以 `must not contain symbolic-link ancestor` 拒绝、链接目标未被写入、且没有留下锁或事务状态。用例通过后打印 `CJDOC_TEST_LINK_ANCESTOR`：出现该行才证明该平台的原生日志里这条真实链接 fixture 跑过并通过；平台无法创建链接时用例失败，不登记降级、不视为已验证。
+降级计数只说明“没有记录未验证”，本身不证明某条行为真的跑过。`OutputSymlinkAncestorTest.symbolicLinkAncestorIsRejectedEvenWhenForceOwnedIsEnabled` 在 POSIX 上创建真实符号链接，在 Windows 上创建不需要开发者模式的目录联接。用例断言 `linked/cjdoc-output` 和 `missing/../linked/cjdoc-output` 都被拒绝，链接目标、锁及事务状态均未被写入。`scripts/check.sh native` 要求用例在全部断言通过后留下凭证，再由 STS wrapper 输出 `CJDOC_TEST_LINK_ANCESTOR`。未创建真实链接、未执行该用例或缺少凭证都不能通过原生验收。
 
 示例运行只有两种可接受结果：本机真正执行，或 macOS 文档化的 fail-closed 拒绝。macOS 拒绝必须同时带有限制器给出的原因（`address-space memory limit is unavailable on this platform`），这类记录单独计为 `CJDOC_TEST_PLATFORM_REFUSAL`，不计入降级；其他主机出现该拒绝、或出现编译/链接失败形式的 `CJDOC3074`，都不算已验证。CI 用 `CJDOC_TEST_PLATFORM_REFUSALS=required`（macOS）与 `forbidden`（Linux、Windows）区分这两种要求。
 

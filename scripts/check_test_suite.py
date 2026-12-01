@@ -85,11 +85,14 @@ def _is_main_guard(test: ast.expr) -> bool:
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
     left, comparator = test.left, test.comparators[0]
+    operator = test.ops[0]
+    if isinstance(operator, ast.Eq) and isinstance(comparator, ast.Name):
+        left, comparator = comparator, left
     if not (isinstance(left, ast.Name) and left.id == "__name__"):
         return False
-    if isinstance(test.ops[0], ast.Eq):
+    if isinstance(operator, ast.Eq):
         return isinstance(comparator, ast.Constant) and comparator.value == "__main__"
-    if isinstance(test.ops[0], ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+    if isinstance(operator, ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
         return any(isinstance(element, ast.Constant) and element.value == "__main__"
                    for element in comparator.elts)
     return False

@@ -1815,23 +1815,27 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
     def test_a_main_block_before_more_definitions_fails(self) -> None:
         """The defect itself: everything after `unittest.main()` never runs directly."""
-        self.write("scripts/test_mid.py", """\
+        source = """\
             import unittest
 
             class First(unittest.TestCase):
                 def test_a(self):
                     pass
 
-            if __name__ == "__main__":
+            if {guard}:
                 unittest.main()
 
             class Second(unittest.TestCase):
                 def test_b(self):
                     pass
-            """)
-        problems = suite.audit(self.root)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("Second", problems[0])
+            """
+        for guard in ('__name__ == "__main__"', '"__main__" == __name__',
+                      '__name__ in ("__main__",)'):
+            with self.subTest(guard=guard):
+                self.write("scripts/test_mid.py", source.format(guard=guard))
+                problems = suite.audit(self.root)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("Second", problems[0])
 
     def test_a_module_level_branch_cannot_hide_tests_after_main(self) -> None:
         self.write("scripts/test_conditional.py", """\

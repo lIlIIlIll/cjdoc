@@ -242,6 +242,14 @@ def lint_matrix(runner: Runner) -> None:
     denied = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings",
                           expected=1, semantic="chir")
     assert {code for _, code, _ in diagnostics(denied)} == {"CJDOC3036"}, denied.stderr
+    (other_warning / "cjdoc.toml").write_text('[lint]\nseverity = "off"\n', encoding="utf-8")
+    disabled = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings", semantic="chir")
+    assert not diagnostics(disabled), disabled.stderr
+    (other_warning / "cjdoc.toml").write_text(
+        '[lint]\nseverity = "off"\nempty-description = "warning"\n', encoding="utf-8")
+    restored = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings",
+                            expected=1, semantic="chir")
+    assert [(s, c) for s, c, _ in diagnostics(restored)] == [("warning", "CJDOC3036")], restored.stderr
 
     (project / "cjdoc.toml").write_text('[lint]\ntrivial-summaries = "off"\n',
                                         encoding="utf-8")

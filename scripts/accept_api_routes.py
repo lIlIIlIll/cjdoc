@@ -143,6 +143,7 @@ extend Counter {
 BASE_SOURCE += "\npublic class Occupied { public func extensions(): Int64 { 0 } }\n"
 BASE_SOURCE += "\npublic class Neighbor {}\n"
 BASE_SOURCE += "\npublic class Int64_Int64 {}\n"
+BASE_SOURCE += "\npublic class Entry<T> {}\n"
 COLLIDING_EXTENSION = "\nextend Occupied {{ public func keep(): Int64 {{ 1 }}{extra} }}\n"
 SHARED_OVERLOAD_PREFIX = "commonVeryLongOverloadPrefix" + "X" * 70
 PRIOR_OVERLOAD = (SHARED_OVERLOAD_PREFIX + "Old", "Existing extension", False)
@@ -215,6 +216,12 @@ def write_sibling_extension(project: Path, package: str, value_type: str, summar
                       f"extend {ROUTES}.Counter {{\n"
                       f"    /** {summary} */\n"
                       f"    public func adjust(value: {value_type}): Unit {{}}\n"
+                      f"    /** Describe from {package}. */\n"
+                      "    public func describe(): Unit {}\n"
+                      "}\n\n"
+                      f"extend {ROUTES}.Entry<{value_type}> {{\n"
+                      f"    /** Inspect an entry of {value_type}. */\n"
+                      "    public func inspect(): Unit {}\n"
                       "}\n", encoding="utf-8")
 
 
@@ -321,21 +328,31 @@ def check_long_overloads(base: dict[str, str], extended: dict[str, str],
 
 def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, str],
                                   failures: list[str]) -> None:
-    family = f"{ROUTES}/Counter/adjust"
-    choice = f"{family}/index.html"
-    numeric = f"{family}/signature-Int64/index.html"
-    textual = f"{family}/signature-String/index.html"
-    before, after = (site.get(numeric, "") for site in (existing, extended))
-    ids, canonical = SYMBOL_PAGE.findall(before), CANONICAL.findall(before)
-    require(len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after) and
-            canonical == CANONICAL.findall(after) and
-            all("Adjust from an integer." in main_content(page) for page in (before, after)),
-            "adding an overload in a sibling package moved the original signature", failures)
-    candidates = {urljoin(f"/{choice}", link).lstrip("/")
-                  for link in API_LINK.findall(main_content(extended.get(choice, "")))}
-    require(choice not in existing and candidates == {numeric, textual} and
-            "Adjust from text." in main_content(extended.get(textual, "")),
-            "cross-package overloads on the same target did not publish one linked choice", failures)
+    for name, needles in (
+        ("Counter/adjust", (("Int64", "Adjust from an integer."), ("String", "Adjust from text."))),
+        ("Counter/describe", (("args", "Describe from numeric."), ("args", "Describe from earlier."))),
+        ("Entry/inspect", (("Int64", "Inspect an entry of Int64."), ("String", "Inspect an entry of String."))),
+    ):
+        family = f"{ROUTES}/{name}"
+        choice = f"{family}/index.html"
+        targets = []
+        for stem, note in needles:
+            matches = [path for path, body in extended.items()
+                       if path.startswith(f"{family}/signature-{stem}")
+                       and SYMBOL_PAGE.search(body) and note in main_content(body)]
+            require(len(matches) == 1, f"{family} has no distinct readable signature for {note}", failures)
+            targets.extend(matches)
+        if len(targets) != 2:
+            continue
+        before, after = (site.get(targets[0], "") for site in (existing, extended))
+        ids, canonical = SYMBOL_PAGE.findall(before), CANONICAL.findall(before)
+        require(len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after) and
+                canonical == CANONICAL.findall(after),
+                f"adding an earlier sibling package reassigned an existing {family} signature", failures)
+        links = {urljoin(f"/{choice}", link).lstrip("/")
+                 for link in API_LINK.findall(main_content(extended.get(choice, "")))}
+        require(choice not in existing and links == set(targets),
+                f"{family} did not publish one choice that opens both signatures", failures)
 
 
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
@@ -349,7 +366,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     extend_project = write_project(work / "projects" / "extended", EXTEND_SOURCE)
     for project in (existing_project, extend_project):
         write_sibling_extension(project, "numeric", "Int64", "Adjust from an integer.")
-    write_sibling_extension(extend_project, "textual", "String", "Adjust from text.")
+    write_sibling_extension(extend_project, "earlier", "String", "Adjust from text.")
     base_html = generate(binary, repo, base_project, work / "base-site", work)
     existing_html = generate(binary, repo, existing_project, work / "existing-site", work)
     extend_html = generate(binary, repo, extend_project, work / "extended-site", work)
