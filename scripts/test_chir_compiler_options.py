@@ -120,6 +120,87 @@ class ChirCompilerOptionsTest(unittest.TestCase):
                     self.assertTrue(navigation["url"].endswith(anchor), navigation)
                     self.assertIn('href="' + navigation["url"] + '"', html)
 
+    def test_real_chir_collects_derived_api_with_authored_documentation(self):
+        with tempfile.TemporaryDirectory(prefix="cjdoc-chir-collection-") as directory:
+            root = Path(directory).resolve()
+            (root / "src").mkdir()
+            (root / "cjpm.toml").write_text('[package]\nname = "chir_collection"\n', encoding="utf-8")
+            (root / "src/api.cj").write_text(
+                """package chir_collection
+import std.deriving.Derive
+
+/** The source enum's documentation. */
+@Derive[Equatable]
+public enum Kind {
+    | Empty
+    | Item
+}
+""", encoding="utf-8")
+            (root / "src/api.cj.generated.md").write_text(
+                "## Kind.==\n\nCompare with another kind.\n\n"
+                "@param other The right operand.\n@return True for matching kinds.\n",
+                encoding="utf-8")
+            result = subprocess.run([
+                str(self.binary), "generate", "--project", str(root), "--no-cache",
+                "--format", "json", "--stdout", "--semantic", "chir",
+                "--chir-worker", str(self.worker),
+            ], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            document = json.loads(result.stdout)
+            self.assertEqual(document["apiCollectionState"], "resolved", document["diagnostics"])
+            authored = [d for d in document["declarations"] if d["name"] == "Kind" and d["kind"] == "enum"]
+            self.assertEqual(len(authored), 1)
+            self.assertIn("The source enum's documentation.", json.dumps(authored[0]["documentation"]))
+            anchor = authored[0]["source"]["start"]["line"]
+            generated = [d for d in document["declarations"] if d["origin"]["kind"] == "macro"]
+            equality = [d for d in generated if d["kind"] == "function"]
+            self.assertEqual({d["name"] for d in equality}, {"==", "!="})
+            self.assertTrue(all(d["source"]["start"]["line"] == anchor for d in equality))
+            self.assertTrue(all(d["source"]["path"] == "src/api.cj" for d in equality))
+            equal = next(d for d in equality if d["name"] == "==")
+            unequal = next(d for d in equality if d["name"] == "!=")
+            self.assertIn("Compare with another kind.", json.dumps(equal["documentation"]))
+            self.assertIn("The right operand.", json.dumps(equal["parameters"][0]["documentation"]))
+            self.assertIn("True for matching kinds.", json.dumps(equal["documentation"]))
+            self.assertIsNone(unequal["documentation"])
+
+    def test_real_chir_disambiguates_same_arity_overloads(self):
+        with tempfile.TemporaryDirectory(prefix="cjdoc-chir-overloads-") as directory:
+            root = Path(directory).resolve()
+            (root / "src").mkdir()
+            (root / "cjpm.toml").write_text('[package]\nname = "chir_overloads"\n', encoding="utf-8")
+            (root / "src/api.cj").write_text(
+                """package chir_overloads
+public struct Values {
+    public func get(item: Int64): Int64 { item }
+    public func get(item: String): String { item }
+    public func nested(items: Array<Array<Byte>>): Array<Array<Byte>> { items }
+    public func nested(items: Array<Array<Rune>>): Array<Array<Rune>> { items }
+}
+""", encoding="utf-8")
+            result = subprocess.run([
+                str(self.binary), "generate", "--project", str(root), "--no-cache",
+                "--format", "json", "--stdout", "--semantic", "chir",
+                "--chir-worker", str(self.worker), "--lint-profile", "off",
+            ], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            document = json.loads(result.stdout)
+            self.assertEqual(document["apiCollectionState"], "resolved", document["diagnostics"])
+            overloads = [d for d in document["declarations"] if d["name"] == "get"]
+            self.assertEqual(len(overloads), 2)
+            identities = {
+                d["parameters"][0]["type"]["spelling"]: d["parameters"][0]["type"]["semanticCanonical"]
+                for d in overloads
+            }
+            self.assertEqual(identities, {"Int64": "Int64", "String": "std.core.String"})
+            nested = [d["parameters"][0]["type"] for d in document["declarations"] if d["name"] == "nested"]
+            self.assertEqual(len(nested), 2)
+            self.assertEqual({
+                t["arguments"][0]["arguments"][0]["spelling"]:
+                    t["arguments"][0]["arguments"][0]["semanticCanonical"]
+                for t in nested
+            }, {"Byte": "UInt8", "Rune": "Rune"})
+
     def test_package_string_and_empty_override(self):
         self.assert_forwarded(
             'compile-option = "--experimental --enable-local-mode"\n'

@@ -117,6 +117,7 @@ protected class SourceDeclaration {
     protected let source: SourceLocation
     protected let sourceSignature: String
     protected let sourceApiSignatureTokens = ArrayList<String>()
+    protected var origin = DeclarationOrigin("source")
     protected let isContainer: Bool
     // `Some(true)`/`Some(false)` is source truth for enum declarations.
     // Non-enum declarations use `None` so the fact cannot be mistaken for an

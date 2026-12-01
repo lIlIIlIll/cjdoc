@@ -1,6 +1,8 @@
 protected package cjdoc.semantic.chir
 
-import cjdoc.source.model.SourceSnapshot
+import cjdoc.source.model.{SourceFileOrigin, SourceImportFacts, SourceSnapshot}
+import cjdoc.source.MAX_SOURCE_FILE_BYTES
+import cjdoc.filesystem.readTextBounded
 import cjdoc.model as public_model
 import cjdoc.provider as public_provider
 import cjdoc.source.cfg.validateCompilerBuiltinCfg
@@ -20,9 +22,8 @@ protected struct ChirExecutionOptions {
     }
 }
 
-// CHIR remains an enrichment provider. Source declarations and comments remain
-// the binding boundary; this factory only returns records for declarations that
-// were present in the source view supplied by the public adapter.
+// Compiler-expanded declarations are admitted before the source view is
+// issued. The provider itself only binds declarations in that view.
 protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderFactory {
     private let source: SourceSnapshot
     private let options: ChirExecutionOptions
@@ -33,6 +34,8 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
     private let compiling = HashSet<String>()
     private let artifactRoots = HashMap<String, String>()
     private let retainedDirectories = ArrayList<Path>()
+    private let macroPaths = HashSet<String>()
+    private let sourceOnlyKeys = HashSet<String>()
     private var workerValidationAttempted = false
     private var workerValidationFailure: ?String = None
     private var validatedWorkerPath: ?String = None
@@ -40,6 +43,15 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
         this.source = source
         this.options = options
         this.identityVersion = identityVersion
+        for (invocation in source.macroInvocations) {
+            let _ = macroPaths.add(invocation.source.path)
+        }
+        // Macro definitions and external function declarations have no
+        // authored executable body in the package's raw CHIR.
+        for (declaration in source.declarations where declaration.kind == "macro" ||
+            (declaration.kind == "function" && declaration.modifiers.contains("foreign"))) {
+            let _ = sourceOnlyKeys.add(declaration.sourceKey)
+        }
     }
 
     public prop name: String { get() { "chir" } }
@@ -51,6 +63,43 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
     protected func dispose(): Unit {
         for (directory in retainedDirectories) {
             try { let _ = removeIfExists(directory, recursive: true) } catch (_: Exception) {}
+        }
+    }
+
+    private func needsMacroExpansion(origins: Array<SourceFileOrigin>): Bool {
+        for (origin in origins where macroPaths.contains(origin.logicalPath)) { return true }
+        false
+    }
+
+    protected func captureMacroExpansions(): Unit {
+        if (macroPaths.isEmpty() || identityVersion.contains("unknown-cjc")) { return }
+        for (pkg in source.packages) {
+            let origins = chirPackageOrigins(source, pkg.moduleId, pkg.name)
+            if (!needsMacroExpansion(origins)) { continue }
+            let key = pkg.moduleId + ":" + pkg.name
+            if (let Some(failure) <- compilePackage(pkg.moduleId, pkg.name)) {
+                failed[key] = failure
+                continue
+            }
+            let stage = Path(artifactRoots[key]).parent
+            var index: Int64 = 0
+            for (origin in origins) {
+                if (macroPaths.contains(origin.logicalPath)) {
+                    let stagedName = chirStagedSourceName(index)
+                    let path = stage.join(stagedName + ".macrocall")
+                    let expanded: ?String = try {
+                        let info = FileInfo(path)
+                        if (info.isSymbolicLink() || !info.isRegular()) { None }
+                        else { Some(readTextBounded(path, MAX_SOURCE_FILE_BYTES)) }
+                    } catch (_: Exception) { None }
+                    if (let Some(text) <- expanded) {
+                        let firstGenerated = source.declarations.size
+                        captureChirMacroExpansion(source, origin, stagedName, text)
+                        bindChirMacroDocumentation(source, origin, firstGenerated)
+                    }
+                }
+                index++
+            }
         }
     }
 
@@ -148,17 +197,26 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
         var unmatched: Int64 = 0
         var ambiguous: Int64 = 0
         var notReliablyMapped: Int64 = 0
+        let importsByFile = HashMap<String, Array<SourceImportFacts>>()
+        for (origin in source.sourceFileOrigins where origin.moduleId == moduleId) {
+            importsByFile[origin.logicalPath] = origin.importFacts
+        }
         for (view in declarations) {
+            let sourceOnly = sourceOnlyKeys.contains(view.id.serialize())
             let key = moduleId + ":" + view.packageName
             let summary = summaries[key]
-            let matchState = chirBacksDeclaration(summary, view, declarations)
+            let resolved: ?ChirResolvedSignature = if (sourceOnly) { None } else {
+                let imports = importsByFile.get(view.source.path).getOrDefault({ => [] })
+                chirResolvedSignature(summary, view, declarations, imports)
+            }
+            let preliminary = if (sourceOnly) { 1 } else { chirBacksDeclaration(summary, view, declarations) }
+            let matchState = if (preliminary == 2 && resolved.isSome()) { 1 } else { preliminary }
             let backed = matchState != 0
             if (matchState == 0) { unmatched++ }
             if (matchState == 2) { ambiguous++ }
             if (matchState == 3) { notReliablyMapped++ }
             let semanticState = if (matchState == 2) { "ambiguous" }
                 else if (backed) { "partial" } else { "unavailable" }
-            let resolved = chirResolvedSignature(summary, view, declarations)
             let parameters = ArrayList<public_provider.SemanticParameter>()
             if (backed) {
                 var parameterIndex: Int64 = 0
@@ -275,11 +333,14 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
             }
             let origins = chirPackageOrigins(source, moduleId, packageName)
             if (origins.isEmpty()) { return Some("captured source set is empty") }
+            let compilerOptions = chirManifestCompilerOptions(manifestForModule(moduleId))
+            if (needsMacroExpansion(origins)) {
+                compilerOptions.add("--debug-macro")
+            }
             match (chirRunWorker(validatedWorkerPath.getOrThrow(), normalizedChirCompiler(),
                 moduleName.getOrThrow(), packageName, origins,
                 chirDependencyImportPaths(source, options, moduleId, packageName, artifactRoots),
-                chirCfgValues(),
-                chirManifestCompilerOptions(manifestForModule(moduleId)),
+                chirCfgValues(), compilerOptions,
                 retainedDirectories)) {
                 case ChirWorkerRunOutcome.Failed(message) => return Some(message)
                 case ChirWorkerRunOutcome.Completed(summary, artifactRoot) =>

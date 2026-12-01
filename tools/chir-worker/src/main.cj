@@ -194,14 +194,20 @@ private func deserializeAndSummarizeChir(bytes: Array<Byte>, packageName: String
 // Pre-order flattening of a resolved CHIR type, keeping each node's depth so the
 // consumer can rebuild the argument tree without re-parsing any spelling.
 private func appendChirTypeNodes(nodes: ArrayList<ChirTypeNode>, value: Type, depth: Int64): Unit {
-    nodes.add(ChirTypeNode(depth, value.qualifiedName))
-    for (argument in value.typeArgs) { appendChirTypeNodes(nodes, argument, depth + 1) }
+    // RefType carries the same qualified identity as its wrapped type. Its
+    // representation is not an authored generic argument.
+    let sourceType = match (value) {
+        case reference: RefType => reference.baseType
+        case _ => value
+    }
+    nodes.add(ChirTypeNode(depth, sourceType.qualifiedName))
+    for (argument in sourceType.typeArgs) { appendChirTypeNodes(nodes, argument, depth + 1) }
 }
 
 private func chirCustomTypeIdentity(value: Type): (String, String) {
     match (value) {
         case custom: CustomType => (custom.def.packageName, custom.def.srcCodeName)
-        case _ => ("-", "-")
+        case _ => if (value.isPrimitiveType()) { ("std.core", value.qualifiedName) } else { ("-", "-") }
     }
 }
 

@@ -450,16 +450,16 @@ class ChirPublicContracts {
 
     @TestCase
     func sourceTypeArgumentsAreReadAtTheirOwnPositions(): Unit {
-        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Pair"), ChirTypeNode(1, "pkg.Pair"),
-            ChirTypeNode(2, "pkg.Token"), ChirTypeNode(2, "pkg.Token")])
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Pair"),
+            ChirTypeNode(1, "pkg.Token"), ChirTypeNode(1, "pkg.Token")])
         let pair = chirTypeRefFromNodes(nodes, 0, "Pair < dep.Token , Token >")
         @Expect(pair.arguments.size, 2)
         @Expect(pair.arguments[0].spelling, "dep.Token")
         @Expect(pair.arguments[1].spelling, "Token")
         @Expect(pair.arguments[0].semantic.canonical, pair.arguments[1].semantic.canonical)
-        let nestedNodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Map"), ChirTypeNode(1, "pkg.Map"),
-            ChirTypeNode(2, "std.core.String"), ChirTypeNode(2, "pkg.List"), ChirTypeNode(3, "pkg.List"),
-            ChirTypeNode(4, "std.core.Int64"), ChirTypeNode(4, "pkg.Token")])
+        let nestedNodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Map"),
+            ChirTypeNode(1, "std.core.String"), ChirTypeNode(1, "pkg.List"),
+            ChirTypeNode(2, "std.core.Int64"), ChirTypeNode(2, "pkg.Token")])
         let nested = chirTypeRefFromNodes(nestedNodes, 0, "Map < String , List < Int64 , dep.Token > >")
         @Expect(nested.arguments.size, 2)
         @Expect(nested.arguments[1].arguments.size, 2)
@@ -485,68 +485,19 @@ class ChirPublicContracts {
     }
 
     @TestCase
-    func chirSelfWrapperIsUnwrappedIntoOneArgument(): Unit {
-        // CHIR reports Box<Token> as Box, Box, Token. The repeated node is a
-        // self wrapper, so the single real argument is Token, not Box.
-        let nodes = ArrayList<ChirTypeNode>()
-        nodes.add(ChirTypeNode(0, "pkg.Box"))
-        nodes.add(ChirTypeNode(1, "pkg.Box"))
-        nodes.add(ChirTypeNode(2, "pkg.Token"))
-        let built = chirTypeRefFromNodes(nodes, 0, "Box < Token >")
-        @Expect(built.arguments.size, 1)
-        @Expect(built.arguments[0].spelling, "Token")
-        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Token"))
-    }
-
-    @TestCase
-    func chirSelfWrapperWithoutInnerNodeYieldsNoArgument(): Unit {
-        // A non-generic custom type arrives as the type followed by itself; the
-        // wrapper has no inner node, so there is no argument to claim.
-        let nodes = ArrayList<ChirTypeNode>()
-        nodes.add(ChirTypeNode(0, "pkg.TextReader"))
-        nodes.add(ChirTypeNode(1, "pkg.TextReader"))
-        let built = chirTypeRefFromNodes(nodes, 0, "TextReader")
-        @Expect(built.arguments.size, 0)
-        @Expect(built.semantic.canonical, Some("pkg.TextReader"))
-    }
-
-    @TestCase
     func nestedSameNamedArgumentIsPreserved(): Unit {
-        // Box<Box<Token>> arrives as Box, Box, Box, Box, Token. Unwrapping only
-        // the sole self wrapper keeps the genuine inner Box instead of
-        // swallowing it and attaching Token to the Box<Token> spelling.
+        // Protocol records contain only real type arguments, even when a nested
+        // argument and its outer type have the same canonical name.
         let nodes = ArrayList<ChirTypeNode>()
         nodes.add(ChirTypeNode(0, "p.Box"))
         nodes.add(ChirTypeNode(1, "p.Box"))
-        nodes.add(ChirTypeNode(2, "p.Box"))
-        nodes.add(ChirTypeNode(3, "p.Box"))
-        nodes.add(ChirTypeNode(4, "p.Token"))
+        nodes.add(ChirTypeNode(2, "p.Token"))
         let built = chirTypeRefFromNodes(nodes, 0, "Box < Box < Token >>")
         @Expect(built.arguments.size, 1)
         @Expect(built.arguments[0].spelling, "Box<Token>")
         @Expect(built.arguments[0].semantic.canonical, Some("p.Box"))
         @Expect(built.arguments[0].arguments.size, 1)
         @Expect(built.arguments[0].arguments[0].semantic.canonical, Some("p.Token"))
-    }
-
-    @TestCase
-    func severalTypeArgumentsStayUnderTheSingleSelfWrapper(): Unit {
-        // Measured against the SDK: `Pair<Int64, String>` arrives as
-        // `Pair, Pair(args=2), Int64, String` — several arguments still hang
-        // under ONE self node, so unwrapping exactly one level is sufficient and
-        // does not rely on the argument count.
-        let nodes = ArrayList<ChirTypeNode>()
-        nodes.add(ChirTypeNode(0, "pkg.Pair"))
-        nodes.add(ChirTypeNode(1, "pkg.Pair"))
-        nodes.add(ChirTypeNode(2, "pkg.Int64"))
-        nodes.add(ChirTypeNode(2, "std.core.String"))
-        let built = chirTypeRefFromNodes(nodes, 0, "Pair < Int64 , String >")
-        @Expect(built.spelling, "Pair<Int64,String>")
-        @Expect(built.arguments.size, 2)
-        @Expect(built.arguments[0].spelling, "Int64")
-        @Expect(built.arguments[1].spelling, "String")
-        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Int64"))
-        @Expect(built.arguments[1].semantic.canonical, Some("std.core.String"))
     }
 
     @TestCase
@@ -560,7 +511,7 @@ class ChirPublicContracts {
         @Expect(value.arguments[1].semantic.canonical, Some("std.core.Array"))
         @Expect(value.arguments[1].arguments[0].semantic.canonical, Some("pkg.Token"))
         let noParameters = ArrayList<ChirTypeNode>([ChirTypeNode(0, "function"), ChirTypeNode(1, "pkg.Box"),
-            ChirTypeNode(2, "pkg.Box"), ChirTypeNode(3, "pkg.Token")])
+            ChirTypeNode(2, "pkg.Token")])
         @Expect(chirTypeRefFromNodes(noParameters, 0, "() -> Box<Token>").arguments[0].arguments[0].spelling, "Token")
     }
 
