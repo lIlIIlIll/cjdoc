@@ -23,19 +23,16 @@ internal func bindChirMacroDocumentation(source: SourceSnapshot, origin: SourceF
         readTextBounded(path, GENERATED_DOCUMENTATION_LIMIT)
     } catch (_: Exception) { return }
 
-    let generatedNames = HashMap<String, String>()
-    for (i in firstGenerated..source.declarations.size) {
-        let declaration = source.declarations[i]
-        generatedNames[declaration.sourceKey] = declaration.name
-    }
     let targets = HashMap<String, Int64>()
     for (i in firstGenerated..source.declarations.size) {
         let declaration = source.declarations[i]
         let name = match (declaration.ownerSourceKey) {
             case Some(key) =>
-                match (generatedNames.get(key)) {
-                    case Some(owner) => owner + "." + declaration.name
-                    case None => continue
+                if (declaration.ownerIndex >= 0 && declaration.ownerIndex < source.declarations.size &&
+                    source.declarations[declaration.ownerIndex].sourceKey == key) {
+                    source.declarations[declaration.ownerIndex].name + "." + declaration.name
+                } else {
+                    continue
                 }
             case None => declaration.name
         }

@@ -291,6 +291,52 @@ private func chirMacroParseFailed(parsed: ParsedSourceFile): Bool {
     false
 }
 
+private func chirMacroRegionIndex(regions: ArrayList<ChirMacroRegion>, offset: Int64): Int64 {
+    var low: Int64 = 0
+    var high = regions.size
+    while (low < high) {
+        let middle = low + (high - low) / 2
+        let candidate = regions[middle]
+        if (offset < candidate.bodyStart) {
+            high = middle
+        } else if (offset >= candidate.bodyEnd) {
+            low = middle + 1
+        } else {
+            return middle
+        }
+    }
+    -1
+}
+
+// Parse the complete emitted file, not an isolated fragment. The frontend
+// can then identify a member's real enclosing declaration, even when its
+// header precedes the expansion marker.
+private func chirMacroParsedRegions(parsed: ParsedSourceFile, buffer: IndexedSourceBuffer,
+    regions: ArrayList<ChirMacroRegion>, matched: ArrayList<MacroInvocation>): ?ArrayList<ChirMacroParsedRegion> {
+    let result = ArrayList<ChirMacroParsedRegion>()
+    for (invocation in matched) { result.add(ChirMacroParsedRegion(invocation, ArrayList<SourceDeclaration>())) }
+    for (invocation in parsed.macroInvocations) {
+        let start = buffer.byteOffset(invocation.source.startLine, invocation.source.startColumn)
+        if (chirMacroRegionIndex(regions, start) >= 0) { return None }
+    }
+    for (unsupported in parsed.unsupportedDeclarations) {
+        let start = buffer.byteOffset(unsupported.source.startLine, unsupported.source.startColumn)
+        if (chirMacroRegionIndex(regions, start) >= 0) { return None }
+    }
+    var count: Int64 = 0
+    for (declaration in parsed.declarations) {
+        let start = buffer.byteOffset(declaration.source.startLine, declaration.source.startColumn)
+        let region = chirMacroRegionIndex(regions, start)
+        if (region < 0) { continue }
+        let end = buffer.byteOffset(declaration.source.endLine, declaration.source.endColumn)
+        if (end <= start || end > regions[region].bodyEnd) { return None }
+        count++
+        if (count > CHIR_MACRO_MAX_DECLARATIONS) { return None }
+        result[region].declarations.add(declaration)
+    }
+    Some(result)
+}
+
 // A logical path can be captured for more than one module. Macro declarations
 // carry a single module, so only an unambiguous origin is attributable.
 private func chirMacroUniqueOrigin(source: SourceSnapshot, origin: SourceFileOrigin): Bool {
@@ -378,30 +424,16 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
     if (matchedOption.isNone()) { return }
     let matched = matchedOption.getOrThrow()
 
-    // Parse each proven region with the same frontend the authored file used. The
-    // synthetic logical path keeps region-local ranges distinct; every admitted
-    // declaration is re-anchored to its invocation before it becomes visible.
-    let parsedRegions = ArrayList<ChirMacroParsedRegion>()
-    var declarationTotal: Int64 = 0
-    var regionOrdinal: Int64 = 0
-    for (region in regions) {
-        let bodyText = String.fromUtf8(emitted[region.bodyStart..region.bodyEnd])
-        if (bodyText.trimAscii().isEmpty()) { return }
-        let virtualPath = "${origin.logicalPath}#macro-expansion-${regionOrdinal}"
-        let input = SourceInputFile(origin.actualPath, origin.actualRoot, virtualPath, module,
-            bodyText.size)
-        let parsed = parseSourceTextWithAst(input, origin.packageName, bodyText)
-        if (chirMacroParseFailed(parsed)) { return }
-        // A nested invocation inside generated text is still unexpanded, so that
-        // region's declaration surface is not compiler-proven as complete.
-        if (!parsed.macroInvocations.isEmpty() || !parsed.unsupportedDeclarations.isEmpty()) {
-            return
-        }
-        declarationTotal += parsed.declarations.size
-        if (declarationTotal > CHIR_MACRO_MAX_DECLARATIONS) { return }
-        parsedRegions.add(ChirMacroParsedRegion(matched[regionOrdinal], parsed.declarations))
-        regionOrdinal++
+    let input = SourceInputFile(origin.actualPath, origin.actualRoot,
+        origin.logicalPath + "#macro-expansion", module, expanded.size)
+    let parsed = parseSourceTextWithAst(input, origin.packageName, expanded)
+    if (chirMacroParseFailed(parsed)) { return }
+    let buffer = IndexedSourceBuffer(expanded)
+    let parsedRegions = match (chirMacroParsedRegions(parsed, buffer, regions, matched)) {
+        case Some(value) => value
+        case None => return
     }
+    let generatedFormByKey = chirMacroForms(parsed.declarations)
 
     // Authored identity in this origin, captured before any admission so two
     // expansions of the same target cannot mask each other. Forms include the
@@ -417,15 +449,17 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
     let authoredFormByKey = chirMacroForms(authoredDeclarations)
     let authoredKeyByForm = HashMap<String, String>()
     for (declaration in authoredDeclarations) {
-        authoredKeyByForm[authoredFormByKey[declaration.sourceKey]] = declaration.sourceKey
+        let form = authoredFormByKey[declaration.sourceKey]
+        authoredKeyByForm[form] = if (authoredKeyByForm.contains(form)) { "" } else { declaration.sourceKey }
     }
 
     // An extension block is admitted only when it owns at least one admissible
     // new declaration. Everything private stays out of the documented surface.
     let admissibleChildrenByOwner = HashMap<String, Int64>()
+    let generatedKeysInRegions = HashSet<String>()
     for (parsedRegion in parsedRegions) {
-        let generatedFormByKey = chirMacroForms(parsedRegion.declarations)
         for (declaration in parsedRegion.declarations) {
+            let _ = generatedKeysInRegions.add(declaration.sourceKey)
             if (!chirMacroPubliclyAdmissible(declaration)) { continue }
             if (authoredKeyByForm.contains(generatedFormByKey[declaration.sourceKey])) {
                 continue
@@ -441,6 +475,13 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
     }
 
     let finalKeyByParsedKey = HashMap<String, String>()
+    for (declaration in parsed.declarations) {
+        let form = generatedFormByKey[declaration.sourceKey]
+        if (let Some(key) <- authoredKeyByForm.get(form)) {
+            if (key.isEmpty()) { return }
+            finalKeyByParsedKey[declaration.sourceKey] = key
+        }
+    }
     let indexByFinalKey = HashMap<String, Int64>()
     var authoredIndex: Int64 = 0
     for (declaration in source.declarations) {
@@ -448,25 +489,19 @@ internal func captureChirMacroExpansion(source: SourceSnapshot, origin: SourceFi
         authoredIndex++
     }
     let created = ArrayList<SourceDeclaration>()
-    regionOrdinal = 0
+    var regionOrdinal: Int64 = 0
     for (parsedRegion in parsedRegions) {
-        let generatedFormByKey = chirMacroForms(parsedRegion.declarations)
         let admittedGeneratedForm = HashSet<String>()
         for (declaration in parsedRegion.declarations) {
             let form = generatedFormByKey[declaration.sourceKey]
-            var alreadyAuthored = false
-            if (let Some(authoredKey) <- authoredKeyByForm.get(form)) {
-                // Compiler-proven, but already authored: keep the authored
-                // declaration and let generated members attach to it.
-                finalKeyByParsedKey[declaration.sourceKey] = authoredKey
-                alreadyAuthored = true
-            }
-            if (alreadyAuthored) { continue }
+            if (finalKeyByParsedKey.contains(declaration.sourceKey)) { continue }
             var ownerFinalKey: ?String = None
             if (let Some(ownerKey) <- declaration.ownerSourceKey) {
                 match (finalKeyByParsedKey.get(ownerKey)) {
                     case Some(value) => ownerFinalKey = Some(value)
-                    case None => continue
+                    case None =>
+                        if (!generatedKeysInRegions.contains(ownerKey)) { return }
+                        continue
                 }
             }
             let admitted = if (declaration.kind == "extend") {
