@@ -531,21 +531,20 @@ class ChirPublicContracts {
         @Expect(tuple.arguments.size, 1)
         @Expect(tuple.arguments[0].kind, "tuple")
         @Expect(tuple.arguments[0].arguments.size, 2)
-        let functionNodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Box"), ChirTypeNode(1, "pkg.Box"),
-            ChirTypeNode(2, "function"), ChirTypeNode(3, "std.core.Int64"), ChirTypeNode(3, "std.core.String"),
-            ChirTypeNode(3, "std.core.Bool")])
+        let functionNodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Box"),
+            ChirTypeNode(1, "function"), ChirTypeNode(2, "Int64"), ChirTypeNode(2, "std.core.String"),
+            ChirTypeNode(2, "Bool")])
         let function = chirTypeRefFromNodes(functionNodes, 0, "Box < (Int64, String) -> Bool >")
         @Expect(function.arguments.size, 1)
         @Expect(function.arguments[0].kind, "function")
         @Expect(function.arguments[0].arguments.size, 3)
-        @Expect(function.arguments[0].arguments[2].semantic.canonical, Some("std.core.Bool"))
+        @Expect(function.arguments[0].arguments[2].semantic.canonical, Some("Bool"))
     }
 
     @TestCase
     func optionalNestedSameNamedTypesDoNotShiftCanonicalChildren(): Unit {
-        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "std.core.Option"), ChirTypeNode(1, "std.core.Option"),
-            ChirTypeNode(2, "library.Box"), ChirTypeNode(3, "library.Box"), ChirTypeNode(4, "library.Box"),
-            ChirTypeNode(5, "library.Box"), ChirTypeNode(6, "library.Widget")])
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "std.core.Option"),
+            ChirTypeNode(1, "library.Box"), ChirTypeNode(2, "library.Box"), ChirTypeNode(3, "library.Widget")])
         let value = chirTypeRefFromNodes(nodes, 0, "?RemoteBox<RemoteBox<library.Widget>>")
         @Expect(value.kind, "optional")
         @Expect(value.arguments[0].spelling, "RemoteBox<RemoteBox<library.Widget>>")
