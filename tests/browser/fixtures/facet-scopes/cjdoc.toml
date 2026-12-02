@@ -1,0 +1,19 @@
+[[metadata.tags]]
+id = "a"
+title = "Stream"
+
+[[metadata.tags]]
+id = "b"
+title = "Stream"
+
+[[metadata.tags]]
+id = "c"
+title = "Stream [tag:a]"
+
+[[metadata.tags]]
+id = "compact"
+title = "Read only"
+
+[[metadata.tags]]
+id = "spaced"
+title = "Read  only"

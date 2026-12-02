@@ -113,18 +113,20 @@ class HtmlLocalizedDescriptionNoticeTest {
                     contentLanguage: Some("zh-CN"), translationState: "conflict"),
                 DocTag("param", "fallback", "Fallback parameter original text",
                     contentLanguage: Some("zh-CN"), translationState: "fallback"),
+                DocTag("param", "unknown", "Unclassified language text", translationState: "unknown"),
                 DocTag("return", "", "Return source fallback", contentLanguage: Some("zh-CN"),
                     translationState: "empty-fallback")
             ])
         let symbol = SymbolDoc(symbolId, "function", "run", "fixture.run", "fixture", moduleId,
             "public", source,
-            "public func run(missing: Int64, empty: Int64, conflict: Int64, fallback: Int64): Int64",
+            "public func run(missing: Int64, empty: Int64, conflict: Int64, fallback: Int64, unknown: Int64): Int64",
             SemanticInfo("partial", "ast"),
             parameters: [
                 ParameterDoc("missing", intType),
                 ParameterDoc("empty", intType),
                 ParameterDoc("conflict", intType),
-                ParameterDoc("fallback", intType)
+                ParameterDoc("fallback", intType),
+                ParameterDoc("unknown", intType)
             ],
             returnType: Some(intType), documentation: Some(comment))
         let document = DocumentationSet(GeneratorInfo("cjdoc", "test"), "partial",
@@ -151,6 +153,9 @@ class HtmlLocalizedDescriptionNoticeTest {
         @Expect(html.contains("data-translation-state=\"empty-fallback\""))
         @Expect(html.contains("Empty translation; original text: zh-CN"))
         @Expect(html.contains("Return source fallback"))
+        @Expect(html.contains("Unclassified language text"))
+        @Expect(html.contains("data-translation-state=\"unknown\" hidden></span>"))
+        @Expect(!html.contains("Unknown language"))
         @Expect(!html.contains("data-documentation-state="))
         @Expect(!html.contains("No description has been provided."))
         @Expect(!html.contains("Description is empty."))

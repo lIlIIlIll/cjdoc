@@ -1,9 +1,9 @@
 protected package cjdoc.render.browser
 
 // Start the shared Reader scope with DOM primitives and the on-page outline.
-// Outline clicks and fragments own the active highlight until reader input
-// releases it; overloads stay siblings. Settings, copy and members follow in
-// the same scope so initialization and TOC visibility stay in sync.
+// Explicit navigation reveals the destination's ancestors. Scroll tracking
+// only updates the active link and never changes disclosure state.
+// Settings, copy and member filtering share this scope.
 internal let HTML_READING_OUTLINE_SCRIPT = """
 (() => {
   const isChinese = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
@@ -47,18 +47,25 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
         role === "overload" || heading.tagName === "H2" || heading.tagName === "H3");
     });
     const usedIds = new Set(Array.from(all("[id]"), node => node.id));
-    const ensureId = (heading, index) => {
-      if (heading.id) return;
-      let id = (heading.textContent || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "section-" + index;
-      const base = id;
+    const reserveId = base => {
+      let id = base;
       let suffix = 2;
       while (usedIds.has(id)) { id = base + "-" + suffix; suffix += 1; }
-      heading.id = id;
       usedIds.add(id);
+      return id;
     };
-    const headingLabel = heading =>
-      (heading.dataset.cjdocTocLabel || heading.textContent || "").trim().replace(/\\s+/g, " ");
+    const ensureId = (heading, index) => {
+      if (heading.id) return;
+      const base = (heading.textContent || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "section-" + index;
+      heading.id = reserveId(base);
+    };
+    const headingLabel = heading => {
+      const name = (heading.dataset.cjdocTocLabel || heading.textContent || "").trim().replace(/\\s+/g, " ");
+      if (heading.dataset.cjdocTocRole !== "overload") return name;
+      const count = heading.querySelector("[data-cjdoc-overload-count]")?.textContent.trim();
+      return count ? name + text(" (" + count + ")", "（" + count + "）") : name;
+    };
     // Reuse the primary label's breaks without copying links, badges or markup.
     const appendEntryLabel = (link, entry) => {
       const code = entry.querySelector("a[data-cjdoc-api-link] > code");
@@ -83,9 +90,6 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
       if (role === "api-root" || role === "api") return "cj-toc__item cj-toc__item--api";
       return "cj-toc__item";
     };
-    const boundedTreeKey = value => String(value).replace(/[^A-Za-z0-9_-]+/g, "-");
-    // An overload label and its signatures are peers in the reading outline.
-    // Their semantic heading levels in the body do not set the outline depth.
     const depthOf = heading => {
       const parent = parentOf.get(heading);
       if (parent) return depthOf(parent) + 1;
@@ -102,100 +106,121 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
       link.dataset.tocTarget = id;
       return link;
     };
-    const createToggle = (label, children) => {
-      const button = element("button", "cj-toc__toggle");
-      button.type = "button";
-      button.setAttribute("aria-controls", children.id);
-      const apply = expanded => {
-        button.setAttribute("aria-expanded", expanded ? "true" : "false");
-        button.setAttribute("aria-label",
-          (expanded ? text("Collapse ", "收起 ") : text("Expand ", "展开 ")) + label);
-        children.hidden = !expanded;
-      };
-      button.addEventListener("click", () => {
-        apply(button.getAttribute("aria-expanded") !== "true");
-      });
-      apply(true);
-      return button;
+    const updateDisclosure = (control, expanded) => {
+      control.button.setAttribute("aria-expanded", String(expanded));
+      control.button.setAttribute("aria-label",
+        (expanded ? text("Collapse ", "收起 ") : text("Expand ", "展开 ")) + control.link.textContent);
+      control.children.hidden = !expanded;
     };
-    const buildChildren = prefix => {
-      const list = element("ol", "cj-toc__children");
-      list.id = "cjdoc-toc-children-" + boundedTreeKey(prefix);
-      return list;
+    const setExpanded = (heading, expanded) => {
+      const disclosure = disclosures.get(heading);
+      if (!disclosure || disclosure.expanded === expanded) return;
+      disclosure.expanded = expanded;
+      for (const control of disclosure.controls) updateDisclosure(control, expanded);
     };
     for (let index = 0; index < headings.length; index += 1) ensureId(headings[index], index);
-    tocList.replaceChildren();
     const headingSet = new Set(headings);
     const containerHeading = (heading, containerSelector, titleSelector) => {
-      const container = heading.closest(containerSelector);
-      const title = container && container.querySelector(titleSelector);
-      return title && headingSet.has(title) ? title : null;
+      const title = heading.closest(containerSelector)?.querySelector(titleSelector);
+      return title !== heading && headingSet.has(title) ? title : null;
     };
-    const enclosingGroup = heading =>
-      containerHeading(heading, "[data-cjdoc-member-group]", "[data-cjdoc-toc-role='group']") ||
+    const authoredGroup = heading =>
       containerHeading(heading, "[data-cjdoc-declaration-group]", ":scope > h2");
-    // A declaration entry belongs to the visible kind heading that states its
-    // kind; when that heading is merged into its author group, the group title is
-    // the parent. A choice page has neither, so its `#api-options` heading wins.
-    const enclosingEntry = heading =>
+    const memberGroup = heading =>
+      containerHeading(heading, "[data-cjdoc-member-group]", "[data-cjdoc-toc-role='group']");
+    const overloadGroup = heading =>
+      containerHeading(heading, "[data-cjdoc-overload-group]", ":scope > [data-cjdoc-toc-role='overload']");
+    const entryGroup = heading =>
       containerHeading(heading, ".cj-decl-group", ":scope > [data-cjdoc-toc-role='group']") ||
-      enclosingGroup(heading);
-    let section = null;
+      authoredGroup(heading);
+    const ungroupedDeclarations = document.getElementById("declarations");
     const parentOf = new Map();
+    let section = null;
+    let firstAuthoredGroup = null;
     for (const heading of headings) {
       const role = heading.dataset.cjdocTocRole;
-      if (role === "api-root" || role === "api" || role === "group") {
-        section = heading;
-      } else if (role === "overload" || role === "member" || role === "entry") {
-        const parent = (role === "entry" ? enclosingEntry(heading) : enclosingGroup(heading)) || section;
-        if (parent) parentOf.set(heading, parent);
+      let parent = null;
+      if (role === "group") {
+        parent = authoredGroup(heading);
+        if (!parent && heading.matches("[data-cjdoc-declaration-group] > h2")) {
+          if (!firstAuthoredGroup) firstAuthoredGroup = heading;
+        } else if (!parent && heading.matches(".cj-decl-group > h3") &&
+            headingSet.has(ungroupedDeclarations)) {
+          parent = ungroupedDeclarations;
+        }
+      } else if (role === "overload" || role === "member") {
+        parent = overloadGroup(heading) || memberGroup(heading) || authoredGroup(heading) || section;
+      } else if (role === "entry") {
+        parent = entryGroup(heading) || section;
       }
+      if (parent) parentOf.set(heading, parent);
+      if (role === "api-root" || role === "api" || role === "group") section = heading;
     }
-    const withChildren = new Set(parentOf.values());
-    const childLists = new Map();
-    for (const heading of headings) {
-      const item = element("li", itemClass(heading));
-      item.dataset.depth = String(depthOf(heading));
-      const link = createLink(heading);
-      if (withChildren.has(heading)) {
-        const children = buildChildren(targetId(heading));
-        const row = element("div", "cj-toc__row");
-        row.append(createToggle(headingLabel(heading), children), link);
-        item.append(row, children);
-        childLists.set(heading, children);
-      } else {
-        item.append(link);
-      }
-      const owner = parentOf.get(heading);
-      (owner && childLists.get(owner) || tocList).append(item);
+    const disclosures = new Map();
+    for (const heading of new Set(parentOf.values())) {
+      const isAuthored = heading.matches("[data-cjdoc-declaration-group] > h2");
+      disclosures.set(heading, {
+        expanded: heading.dataset.cjdocTocRole !== "overload" &&
+          (!isAuthored || heading === firstAuthoredGroup),
+        controls: []
+      });
     }
-    if (mobileList) {
-      mobileList.replaceChildren();
-      for (const heading of headings) {
+    const linksByTarget = new Map();
+    const views = [tocList, mobileList].filter(Boolean);
+    const buildOutline = (list, view) => {
+      const childLists = new Map();
+      const rows = [];
+      for (let index = 0; index < headings.length; index += 1) {
+        const heading = headings[index];
         const item = element("li", itemClass(heading));
-        item.append(createLink(heading));
-        mobileList.append(item);
+        item.dataset.depth = String(depthOf(heading));
+        const link = createLink(heading);
+        const disclosure = disclosures.get(heading);
+        let control;
+        if (disclosure) {
+          const children = element("ol", "cj-toc__children");
+          children.id = reserveId("cjdoc-toc-children-" + view + "-" + index);
+          const button = element("button", "cj-toc__toggle");
+          button.type = "button";
+          button.setAttribute("aria-controls", children.id);
+          control = {button, children, link};
+          disclosure.controls.push(control);
+          updateDisclosure(control, disclosure.expanded);
+          button.addEventListener("click", () => {
+            setExpanded(heading, !disclosure.expanded);
+            setActive(currentTarget);
+          });
+          const row = element("div", "cj-toc__row");
+          row.append(link, button);
+          item.append(row, children);
+          childLists.set(heading, children);
+        } else {
+          item.append(link);
+        }
+        (childLists.get(parentOf.get(heading)) || list).append(item);
+        const target = link.dataset.tocTarget;
+        const links = linksByTarget.get(target);
+        if (links) links.push(link); else linksByTarget.set(target, [link]);
+        rows.push({heading, item, link, control});
       }
-    }
+      return rows;
+    };
+    const outline = views.map(buildOutline);
     toc.hidden = headings.length === 0;
     if (mobileToc) mobileToc.hidden = headings.length === 0;
     layout?.classList.toggle("cj-layout--with-toc", !toc.hidden);
     if (!headings.length) return;
-    // One target can be listed by both the desktop and the mobile outline, so
-    // the active state and `aria-current` are applied to every copy.
-    const linksByTarget = new Map();
-    for (const list of [tocList, mobileList]) {
-      if (!list) continue;
-      for (const link of list.querySelectorAll("a[data-toc-target]")) {
-        const target = link.dataset.tocTarget;
-        const links = linksByTarget.get(target);
-        if (links) links.push(link); else linksByTarget.set(target, [link]);
-      }
-    }
+    const byTarget = new Map(headings.map(heading => [targetId(heading), heading]));
+    let currentTarget = null;
     let activeLinks = [];
-    const setActive = targetIdValue => {
-      const next = linksByTarget.get(targetIdValue) || [];
-      if (next.length && activeLinks.length && next[0] === activeLinks[0]) return;
+    const setActive = target => {
+      currentTarget = target;
+      let heading = byTarget.get(target);
+      for (let parent = parentOf.get(heading); parent; parent = parentOf.get(parent)) {
+        if (!disclosures.get(parent).expanded) heading = parent;
+      }
+      const next = heading ? linksByTarget.get(targetId(heading)) : [];
+      if (next === activeLinks) return;
       for (const link of activeLinks) {
         link.classList.remove("cj-toc__link--active");
         link.removeAttribute("aria-current");
@@ -215,19 +240,19 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
         window.removeEventListener(type, releaseClick, true);
       }
     };
-    for (const list of [tocList, mobileList]) {
-      if (!list) continue;
+    const lockActive = target => {
+      clickedTarget = target;
+      setActive(target);
+      for (const type of CLICK_RELEASE_EVENTS) {
+        window.addEventListener(type, releaseClick, {capture: true, passive: true});
+      }
+      if (releaseTimer) clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(releaseClick, 2500);
+    };
+    for (const list of views) {
       list.addEventListener("click", event => {
-        const link = event.target && event.target.closest
-          ? event.target.closest("a[data-toc-target]") : null;
-        if (!link) return;
-        clickedTarget = link.dataset.tocTarget;
-        setActive(clickedTarget);
-        for (const type of CLICK_RELEASE_EVENTS) {
-          window.addEventListener(type, releaseClick, {capture: true, passive: true});
-        }
-        if (releaseTimer) clearTimeout(releaseTimer);
-        releaseTimer = setTimeout(releaseClick, 2500);
+        const link = event.target?.closest?.("a[data-toc-target]");
+        if (link) lockActive(link.dataset.tocTarget);
       });
     }
     if ("IntersectionObserver" in window) {
@@ -244,37 +269,43 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
       if (!window.location.hash || window.location.hash.length <= 1) return;
       let id = window.location.hash.slice(1);
       try { id = decodeURIComponent(id); } catch (_) { /* keep raw */ }
-      if (linksByTarget.has(id)) setActive(id);
+      const anchor = document.getElementById(id);
+      const alias = anchor?.dataset.cjdocTocAlias;
+      const destination = alias ? document.getElementById(alias) : anchor;
+      const heading = byTarget.get(alias || id) || (destination && content.contains(destination) &&
+        (containerHeading(destination, "details.cj-member", ":scope > summary") || entryGroup(destination)));
+      if (!heading) return;
+      if (alias) setExpanded(heading, true);
+      for (let parent = parentOf.get(heading); parent; parent = parentOf.get(parent)) {
+        setExpanded(parent, true);
+      }
+      lockActive(targetId(heading));
     };
     syncHash();
     window.addEventListener("hashchange", syncHash);
-    const byTarget = new Map(headings.map(heading => [targetId(heading), heading]));
-    const outline = [tocList, mobileList].filter(Boolean).flatMap(list =>
-      [...list.querySelectorAll("[data-toc-target]")].map(link => ({
-        list, link, item: link.closest("li"), heading: byTarget.get(link.dataset.tocTarget)
-      })));
     syncTocVisibility = () => {
       const visible = headings.filter(heading => !heading.closest("[hidden]"));
       const visibleIds = new Set(visible.map(targetId));
       const activeList = mobileOutline.matches && mobileList || tocList;
-      for (const {list, link, item, heading} of outline) {
-        if (list !== activeList) continue;
+      for (const {heading, item, link, control} of outline[views.indexOf(activeList)]) {
         const hidden = !visibleIds.has(link.dataset.tocTarget);
-        if (item && item.hidden !== hidden) item.hidden = hidden;
-        const role = heading?.dataset.cjdocTocRole;
-        if (heading && role !== "member" && role !== "entry") {
+        if (item.hidden !== hidden) item.hidden = hidden;
+        const role = heading.dataset.cjdocTocRole;
+        if (role !== "member" && role !== "entry") {
           const label = headingLabel(heading);
-          if (link.textContent !== label) link.textContent = label;
+          if (link.textContent !== label) {
+            link.textContent = label;
+            if (control) updateDisclosure(control, disclosures.get(heading).expanded);
+          }
         }
       }
-      if (activeLinks.length && !visibleIds.has(activeLinks[0].dataset.tocTarget) && visible.length) {
-        setActive(targetId(visible[0]));
-      }
+      if (!visibleIds.has(currentTarget) && visible.length) setActive(targetId(visible[0]));
       toc.hidden = visible.length === 0;
       if (mobileToc) mobileToc.hidden = visible.length === 0;
       layout?.classList.toggle("cj-layout--with-toc", !toc.hidden);
     };
     mobileOutline.addEventListener("change", syncTocVisibility);
+    return syncHash;
   };
 
 """

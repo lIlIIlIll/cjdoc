@@ -180,6 +180,64 @@ class HtmlSidebarNavigationTest {
     }
 
     @TestCase
+    func authoredGroupOrderDrivesSidebarPreviewLazyPayloadAndCount(): Unit {
+        let moduleId = "cjdoc:module:v1:sidebar-authored-order"
+        let source = sidebarFixtureSource()
+        let metadata = DocumentationMetadata(groups: [
+            // The authored order contradicts both group-id and declaration-name
+            // order, so only the published group order can produce this preview.
+            DocumentationGroupDefinition(moduleId, "fixture", "zz-application",
+                "Application API", order: Some(10)),
+            DocumentationGroupDefinition(moduleId, "fixture", "aa-generated-spi",
+                "Generated SPI", order: Some(20))
+        ])
+        let application = SymbolDoc("sidebar-zz-application", "class", "ZApplication",
+            "fixture.ZApplication", "fixture", moduleId, "public", source,
+            "public class ZApplication", SemanticInfo("partial", "ast"),
+            documentation: Some(DocComment("raw", "Application entry.", "",
+                MarkdownNode("document"), tags: [DocTag("group", "zz-application", "Application API")])))
+        let generated = SymbolDoc("sidebar-aa-generated", "class", "AGenerated",
+            "fixture.AGenerated", "fixture", moduleId, "public", source,
+            "public class AGenerated", SemanticInfo("partial", "ast"),
+            documentation: Some(DocComment("raw", "Generated entry.", "",
+                MarkdownNode("document"), tags: [DocTag("group", "aa-generated-spi", "Generated SPI")])))
+        // A member is reachable through its owner and is not a package entry.
+        let member = SymbolDoc("sidebar-mm-member", "function", "render",
+            "fixture.ZApplication.render", "fixture", moduleId, "public", source,
+            "public func render(): Unit", SemanticInfo("partial", "ast"),
+            ownerId: Some(application.id))
+        let ids = ArrayList<String>()
+        // Publish in the order that contradicts the authored group order, so
+        // both insertion order and ASCII name order would put AGenerated first.
+        for (symbol in [generated, application, member]) { ids.add(symbol.id) }
+        let documentation = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+            ProjectInfo("sidebar-authored-order"), ConfigurationSnapshot(audience: "external"),
+            metadata: metadata,
+            modules: [ModuleDoc(moduleId, "sidebar-authored-order", "root", "",
+                packageNames: ["fixture"])],
+            packages: [PackageDoc("fixture", moduleId, symbolIds: ids.toArray())],
+            declarations: [generated, application, member])
+        let projection = RenderProjection(documentation, buildApiRoutes: true)
+        let packagePath = "packages/fixture/index.html"
+        let html = renderSidebarHtml(projection, Some(packagePath), None, Some(packagePath))
+
+        // The count is the package body's top-level entry count, never pkg.symbols
+        // (which also holds members) and never a nested member total.
+        @Expect(html.contains("<span class=\"cj-tree__count\" title=\"Top-level declarations\">2</span>"))
+        // The server preview lists the authored 10-application declaration
+        // before the alphabetically earlier 20-generated-spi one.
+        let applicationIndex = html.indexOf("data-cjdoc-tree-key=\"${application.id}\"")
+        let generatedIndex = html.indexOf("data-cjdoc-tree-key=\"${generated.id}\"")
+        @Expect(applicationIndex.isSome() && generatedIndex.isSome())
+        @Expect(applicationIndex.getOrThrow() < generatedIndex.getOrThrow())
+        @Expect(!html.contains("data-cjdoc-tree-key=\"${member.id}\""))
+
+        // The lazy payload expands in that same order, not a second sort.
+        let script = renderSidebarIndexScript(projection, "en")
+        @Expect(script.contains("\"types\":[\"${application.id}\",\"${generated.id}\"]"))
+    }
+
+    @TestCase
     func overloadedTopLevelDeclarationsKeepDistinctVisibleLabels(): Unit {
         let moduleId = "cjdoc:module:v1:sidebar-overloads"
         let source = sidebarFixtureSource()
