@@ -265,75 +265,46 @@ internal let HTML_SEARCH_CONTROLLER_SETUP_SCRIPT = """
       else active.add(id);
       return [...active].sort(kernel.compareBytes);
     };
-    let facetModules;
-    // Compare captions as the button displays them, without changing authored text.
-    const captionKey = value => value.replace(/[\\t\\n\\f\\r ]+/g, " ").replace(/^ | $/g, "");
-    const repeatedCaptions = captions => {
-      const seen = new Set();
-      const shared = new Set();
-      for (const caption of captions) {
-        const key = captionKey(caption);
-        if (seen.has(key)) shared.add(key);
-        seen.add(key);
-      }
-      return shared;
-    };
+    let facetModuleNames;
+    const facetKey = label => label.replace(/[\\t\\n\\f\\r ]+/g, " ").replace(/^ | $/g, "");
     const renderTagFacets = execution => {
-      if (!searchFacets) return;
-      const rows = execution.facets && Array.isArray(execution.facets.tags)
-        ? execution.facets.tags : null;
-      searchFacets.replaceChildren();
-      searchFacets.hidden = true;
-      if (!rows) { showError("search_index_invalid"); return; }
-      if (!rows.length) return;
-      const activeTags = currentRequest && Array.isArray(currentRequest.tags)
-        ? currentRequest.tags : urlSearchState.tags;
-      if (!facetModules) {
-        facetModules = new Map(index.modules.map(({moduleId, moduleName}, index) =>
-          [moduleId, {name: moduleName, position: index + 1}]));
+      const rows = execution.facets.tags;
+      if (!searchFacets || !rows.length) return;
+      const activeTags = currentRequest?.tags ?? urlSearchState.tags;
+      facetModuleNames ??= new Map(index.modules.map(m => [m.moduleId, m.moduleName]));
+      const captions = rows.map(facet => {
+        const name = facetModuleNames.get(facet.scope.moduleId);
+        return (name ? name + " · " : "") + facet.title;
+      });
+      const reserved = new Set();
+      const duplicates = new Set();
+      for (const caption of captions) {
+        const key = facetKey(caption);
+        if (reserved.has(key)) duplicates.add(key);
+        reserved.add(key);
       }
-      const captions = [];
-      for (const facet of rows) {
-        if (!facet || !facet.scope || typeof facet.scope.moduleId !== "string" ||
-            typeof facet.scope.snapshotId !== "string" || typeof facet.id !== "string" ||
-            typeof facet.title !== "string" || !Number.isSafeInteger(facet.count)) {
-          showError("search_index_invalid");
-          return;
-        }
-        const name = facetModules.get(facet.scope.moduleId)?.name;
-        captions.push((name ? name + " · " : "") + facet.title);
-      }
-      const sharedTitles = repeatedCaptions(captions);
-      // Use the public query syntax only when the authored titles collide.
-      const labels = captions.map((caption, index) => sharedTitles.has(captionKey(caption))
-        ? caption + " [tag:" + rows[index].id + "]" : caption);
-      const sharedLabels = repeatedCaptions(labels);
-      const reservedLabels = new Set(labels.map(captionKey));
-      for (let index = 0; index < rows.length; index += 1) {
-        const facet = rows[index];
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "cj-search__facet";
-        button.setAttribute("data-cjdoc-search-facet", "");
-        button.setAttribute("data-cjdoc-tag-id", facet.id);
-        button.setAttribute("data-cjdoc-facet-module-id", facet.scope.moduleId);
-        button.setAttribute("data-cjdoc-facet-snapshot-id", facet.scope.snapshotId);
-        button.setAttribute("aria-pressed",
-          activeTags.includes(facet.id) ? "true" : "false");
-        let label = labels[index];
-        if (sharedLabels.has(captionKey(label))) {
-          // Scope order is stable and reader-facing, unlike the internal IDs.
-          const position = facetModules.get(facet.scope.moduleId)?.position ?? index + 1;
-          label += " · " + text("Scope ", "范围 ") + position;
-          if (reservedLabels.has(captionKey(label))) {
-            const stem = label + " [tag:" + facet.id + "]";
-            label = stem;
-            let suffix = 2;
-            while (reservedLabels.has(captionKey(label))) { label = stem + " · " + suffix; suffix += 1; }
+      // Reserve authored labels first; identical stems share an ordinal cursor.
+      const nextOption = new Map();
+      for (const [i, facet] of rows.entries()) {
+        let label = captions[i];
+        if (duplicates.has(facetKey(label))) {
+          const stem = label + " [tag:" + facet.id + "]";
+          const key = facetKey(stem);
+          let n = nextOption.get(key) ?? 1;
+          label = stem;
+          while (reserved.has(facetKey(label))) {
+            label = stem + " · " + text("Option ", "选项 ") + n++;
           }
-          reservedLabels.add(captionKey(label));
+          nextOption.set(key, n);
+          reserved.add(facetKey(label));
         }
-        button.textContent = label + " (" + facet.count + ")";
+        const button = createElement("button", "cj-search__facet", label + " (" + facet.count + ")");
+        button.type = "button";
+        Object.assign(button.dataset, {
+          cjdocSearchFacet: "", cjdocTagId: facet.id,
+          cjdocFacetModuleId: facet.scope.moduleId, cjdocFacetSnapshotId: facet.scope.snapshotId
+        });
+        button.setAttribute("aria-pressed", String(activeTags.includes(facet.id)));
         button.addEventListener("click", () => toggleFacet(facet));
         searchFacets.append(button);
       }

@@ -8,5 +8,6 @@ package facet_demo
  * @tag c
  * @tag compact
  * @tag spaced
+ * @tag reserved
  */
 public func firstStream(): Unit {}

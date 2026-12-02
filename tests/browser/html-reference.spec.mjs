@@ -2077,26 +2077,30 @@ test.describe('declaration tag navigation and filtering', () => {
     await openSearchDialog(page);
     await page.locator('[data-cjdoc-search]').fill('Stream');
     const facets = page.locator('[data-cjdoc-search-facet][data-cjdoc-tag-id="stream"]');
-    await expect(facets).toHaveCount(2);
-    const names = await facets.allTextContents();
-    expect(new Set(names).size).toBe(2);
-    for (const name of names) expect(name).toMatch(/^facet_demo · stream \[tag:stream\] · Scope \d+ \(1\)$/);
+    await expect(facets).toHaveCount(3);
+    await expect(facets).toHaveText([
+      'facet_demo · stream [tag:stream] (1)',
+      'facet_demo · stream [tag:stream] · Option 2 (1)',
+      'facet_demo · stream [tag:stream] · Option 3 (1)'
+    ]);
     const ids = await facets.evaluateAll(nodes => nodes.map(node => node.dataset.cjdocFacetModuleId));
-    expect(new Set(ids).size).toBe(2);
+    expect(new Set(ids).size).toBe(3);
+    await expect(page.locator('[data-cjdoc-search-facet][data-cjdoc-tag-id="reserved"]'))
+      .toHaveText('facet_demo · stream [tag:stream] · Option 1 (1)');
     const variants = page.locator(
       '[data-cjdoc-search-facet]:is([data-cjdoc-tag-id="a"], [data-cjdoc-tag-id="b"], [data-cjdoc-tag-id="c"])');
     await expect(variants).toHaveCount(3);
     expect(new Set(await variants.allTextContents()).size).toBe(3);
-    await expect(variants.filter({hasText: '[tag:c]'})).toHaveCount(1);
+    await expect(variants.filter({hasText: 'Stream [tag:a] · Option 1'})).toHaveCount(1);
     await expect(page.getByRole('button', {name: 'facet_demo · Read only [tag:compact] (1)', exact: true}))
       .toHaveCount(1);
     const spaced = page.getByRole('button', {name: 'facet_demo · Read only [tag:spaced] (1)', exact: true});
     await expect(spaced).toHaveCount(1);
     expect(await spaced.textContent()).toContain('Read  only');
-    await facets.first().click();
-    await expect(page).toHaveURL(url => url.searchParams.get('moduleId') === ids[0]);
+    await facets.last().click();
+    await expect(page).toHaveURL(url => url.searchParams.get('moduleId') === ids[2]);
     const results = await expectSearchRows(page, 1);
-    expect(['firstStream', 'secondStream']).toContain(results[0].name);
+    expect(results[0].name).toBe('thirdStream');
   });
 
   for (const locale of declarationLocales) {

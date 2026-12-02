@@ -17,3 +17,7 @@ title = "Read only"
 [[metadata.tags]]
 id = "spaced"
 title = "Read  only"
+
+[[metadata.tags]]
+id = "reserved"
+title = "stream [tag:stream] · Option 1"
