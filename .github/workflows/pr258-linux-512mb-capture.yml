@@ -1,0 +1,218 @@
+name: PR 258 Linux 512MB crash capture
+
+# Diagnostic only. It replays the unchanged protected acceptance step for
+# PR #258's exact test merge with the exact hosted binary, at the same 512MB
+# heap, and publishes a sanitized stack if the process dies. It never changes
+# the acceptance gate, the product, or the frozen evidence, and its result is
+# not a pass for CI.
+#
+# Retained data is limited to the sanitized stack: the generator's stdout and
+# the identity receipt are not printed or uploaded.
+
+on:
+  push:
+    branches: [diagnostics/pr258-linux-512mb-capture]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr258-linux-512mb-capture-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CJDOC_PYTHON: python
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+  cjHeapSize: "512MB"
+  SUBJECT_COMMIT: f5c16846c810ff462f412619b6bae1b89dfa2b23
+  SUBJECT_TREE: 0ff7b870c7c6f7a687b09c0c8fa1cab42f2df850
+  CANDIDATE_RUN_ID: "46791114383"
+  TOOLCHAIN_FINGERPRINT: fa0a8e10fe046c731b02ff6914f8cb24481fc5e2017ccada14f65c6fa835fef4
+  STDX_DIGEST: 59dbd628d1d66727aacf5a16be7caa39259994b1d515b09bb707c23560147a8f
+  MAIN_BINARY_SHA256: 23bc36ac9e3ed4e62a2bbf0d4ce49d34f5a1b8c4a81c396b6141cbccc0120a40
+  WORKER_BINARY_SHA256: 8e2bb9e5441e302d279dad22cbc285dd17c0891d43c60c677edbee4f4d67ddd4
+
+jobs:
+  capture:
+    name: Unchanged 512MB identity step with a stack capture (not acceptance)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out the exact PR test merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Literal pins: the `env` context is not resolved inside `with`.
+          ref: f5c16846c810ff462f412619b6bae1b89dfa2b23
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0, same as acceptance
+        with:
+          python-version: "3.12"
+
+      - name: Set up the same pinned STS and stdx
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the original Linux candidate from the failing attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: "46791114383"
+          artifact-ids: "15562231581"
+          path: ${{ runner.temp }}/cjdoc-candidate
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify the exact worktree, toolchain and executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          echo "observed head=$(git rev-parse HEAD) expected=${SUBJECT_COMMIT}"
+          test "$(git rev-parse HEAD)" = "${SUBJECT_COMMIT}"
+          test "$(git rev-parse 'HEAD^{tree}')" = "${SUBJECT_TREE}"
+          test "$(git rev-parse --show-toplevel)" = "$(realpath -e "${GITHUB_WORKSPACE}")"
+          # Exactness is decided by the repository's own identity check below,
+          # which compares raw working bytes with HEAD. `git status` is not a
+          # substitute: the eol=crlf fixture is reported modified in every fresh
+          # checkout while its bytes still equal the committed blob.
+          archive="$RUNNER_TEMP/cjdoc-candidate/cjdoc-linux-candidate.tar"
+          printf '%s  %s\n' bf8142d63be1be56b5f34433510fb49530f81aa4bcea25207371dcecd73ed2e3 \
+            "$archive" | sha256sum --check --status
+          tar -xf "$archive"
+          PYTHONPATH=scripts python - <<'PY'
+          import os
+          from pathlib import Path
+          from perf_gate import sha256, strict_load
+          from source_identity import source_identity
+
+          root = Path.cwd()
+          source = source_identity(root, allow_dirty=False)
+          manifest = strict_load(Path('target/ci-build/build-manifest.json'),
+                                 description='hosted build manifest')
+          assert source['trustedCommit'] and not source['dirty']
+          assert source['headCommit'] == manifest['checkoutCommit'] == os.environ['SUBJECT_COMMIT']
+          assert source['tree'] == manifest['checkoutTree'] == os.environ['SUBJECT_TREE']
+          assert manifest['runId'] == os.environ['CANDIDATE_RUN_ID']
+          assert manifest['toolchain']['fingerprint'] == os.environ['TOOLCHAIN_FINGERPRINT']
+          assert manifest['toolchain']['stdxDigest'] == os.environ['STDX_DIGEST']
+          assert sha256(Path('target/release/bin/main')) == os.environ['MAIN_BINARY_SHA256']
+          assert sha256(Path('target/release/bin/chir-worker-main')) == os.environ['WORKER_BINARY_SHA256']
+          print('Exact hosted source, toolchain and both binaries verified.')
+          PY
+          mkdir -p target/ci-evidence
+
+      - name: Install the offline debugger
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gdb
+          gdb --version | head -1
+
+      - name: Route a crash core into a private spool
+        shell: bash
+        run: |
+          set -euo pipefail
+          spool="$(realpath -e "${RUNNER_TEMP}")/pr258-core-spool"
+          install -d -m 0700 "$spool"
+          sudo -n sysctl -q -w "kernel.core_pattern=${spool}/core.%p.%t"
+          test "$(sysctl -n kernel.core_pattern)" = "${spool}/core.%p.%t"
+          hard="$(ulimit -Hc)"
+          if [ "$hard" != "unlimited" ] && [ "$hard" -eq 0 ]; then
+            echo 'the hard core limit is zero, so no sample could drop a core' >&2
+            exit 1
+          fi
+
+      # The protected step is copied verbatim; the heap stays at the job-level
+      # 512MB the acceptance job uses. Nothing about the command is relaxed.
+      - name: Run the unchanged identity command
+        id: identities
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          printf 'Diagnostic heap: %s\n' "$cjHeapSize"
+          ulimit -S -c unlimited || true
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          set +e
+          python scripts/perf_gate.py identities \
+            --binary target/release/bin/main \
+            --evidence target/ci-evidence/perf-identities.json \
+            > "${RUNNER_TEMP}/identities-stdout.txt" 2>&1
+          status=$?
+          set -e
+          # Only the exit status is published here. The generator's stdout can
+          # name source paths and diagnostics the reviewer did not authorize
+          # for retention.
+          echo "IDENTITIES_EXIT_CODE=${status}" >> "${GITHUB_ENV}"
+          exit 0
+
+      - name: Extract a sanitized stack from the crash core
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=target/ci-evidence/crash-stack.txt
+          spool="$(realpath -e "${RUNNER_TEMP}")/pr258-core-spool"
+          {
+            echo "identity-exit-code=${IDENTITIES_EXIT_CODE:-not-started}"
+            echo "heap=${cjHeapSize}"
+            echo "kernel=$(uname -srm)"
+            echo "runner-image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "source-commit=${SUBJECT_COMMIT}"
+            echo "source-tree=${SUBJECT_TREE}"
+          } > "$out"
+          find "$spool" -maxdepth 1 -type f -name 'core.*' -print > "${RUNNER_TEMP}/cores.txt" || true
+          if [ -s "${RUNNER_TEMP}/cores.txt" ]; then
+            while IFS= read -r core; do
+              echo "=== core $(basename "$core") ($(stat -c '%s' "$core") bytes)" >> "$out"
+              gdb --batch --quiet -nx \
+                -ex 'set pagination off' \
+                -ex 'info threads' \
+                -ex 'thread apply all bt 40' \
+                target/release/bin/main "$core" >> "$out" 2>&1 || true
+            done < "${RUNNER_TEMP}/cores.txt"
+          else
+            echo 'no core captured; the process did not dump' >> "$out"
+          fi
+          # The published stack must not carry runner-specific paths or the
+          # private spool location.
+          sed -i -E \
+            -e "s#${RUNNER_TEMP}#<runner-temp>#g" \
+            -e "s#${GITHUB_WORKSPACE}#<workspace>#g" \
+            -e 's#/home/runner#<home>#g' "$out"
+          rm -rf "$spool"
+          head -c 200000 "$out" > "${out}.trimmed" && mv "${out}.trimmed" "$out"
+
+      - name: Summarize the outcome
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '### PR 258 Linux 512MB crash capture — diagnostic, not acceptance'
+            echo "Unchanged identity command exit status: ${IDENTITIES_EXIT_CODE:-not started}"
+            if [ -s target/ci-evidence/crash-stack.txt ]; then
+              printf '\n```text\n'
+              head -120 target/ci-evidence/crash-stack.txt
+              printf '\n```\n'
+            else
+              echo 'No stack artifact was produced.'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the sanitized stack only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr258-linux-512mb-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/crash-stack.txt
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 0
