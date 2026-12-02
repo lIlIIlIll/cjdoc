@@ -186,6 +186,21 @@ error[CJDOC3132]: @tag requires one ASCII identifier (1-64 letters, digits, '-' 
 
 标签只属于写了该注释的声明，不从包、类型、基类、扩展或重载族继承。标签不是行为契约，不进入契约质量分或翻译覆盖率分母，也不改变源码/API 身份。配置里的标题只用于显示；查询、HTML 搜索与 facets 都按大小写敏感的完整 ID 匹配，多个 ID 取交集。
 
+## 为宏生成的声明编写文档
+
+在包含宏调用的源码旁创建同名的 `.generated.md` 文件。例如，`connection.cj` 对应 `connection.cj.generated.md`。以 `##` 标题写生成声明名；成员名用 `扩展目标.成员名`。标题下使用普通文档注释的正文与标签。
+
+```markdown
+## ConnectionState.==
+
+比较两个连接状态。
+
+@param other 要比较的连接状态。
+@return 状态相同时返回 `true`。
+```
+
+只有 CHIR 模式下经编译器验证、且该文件的展开只有一个匹配声明时，cjdoc 才会绑定对应章节。源模式不读取此文件。生成的可见声明与手写声明使用同一覆盖率门槛。
+
 ## 项目注释字段
 
 项目可以在所属模块的 `cjdoc.toml` 用 `[comments]` 声明正式字段和别名（配置写法见[配置参考](configuration.md#comments项目注释规范)）。声明之后，同样的 `/** ... */` 注释里可以写字段标签：

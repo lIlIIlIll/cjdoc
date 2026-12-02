@@ -139,7 +139,7 @@ class ReleaseArchiveTest(ReleaseToolsTestSupport, unittest.TestCase):
                 self.assertEqual(
                     evidence["workerSmoke"],
                     {"version": "cjdoc-chir-worker 0.7.0",
-                     "protocol": "cjdoc-chir-worker/3"},
+                     "protocol": "cjdoc-chir-worker/4"},
                 )
                 self.assertEqual(
                     evidence["sdkEnvironment"],
