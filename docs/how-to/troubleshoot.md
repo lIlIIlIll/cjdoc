@@ -227,7 +227,7 @@ cjdoc check --project . --check-examples
 
 示例代码只能是函数体内的片段，需要的 `import` 写在所属源码文件中。每个示例最多运行 10 秒，stdout 和 stderr 各 64 KiB，内存上限 2048 MiB，单次检查最多 256 个示例。完整步骤见[检查示例](check-examples.md)。
 
-**想给别的平台出文档时**：`--cfg os=Windows` 一类改写只影响文档的条件选择，示例仍按真实编译目标编译。同一台 Linux 机器上带 `--check-examples` 传 `--cfg os=Windows` 会得到 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`），退出码 `1`。需要检查示例时，把这次生成拆成两步：一次按目标平台生成文档，一次不带内建条件改写地检查示例；参见[选择输入与依赖](select-inputs.md)里内建条件一节。
+**想给别的平台出文档时**：`--cfg os=Windows` 只改变文档的条件选择，不会切换编译目标。在 Linux 上同时传 `--check-examples` 和 `--cfg os=Windows`，如果有示例需要编译，就会报告 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`），退出码为 `1`。把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例。见[选择输入与依赖](select-inputs.md)中的内建条件一节。
 
 **恢复后**：`cjdoc check --project . --check-examples` 退出 `0`；带 `run` 的示例实际运行完成，有 `output` 围栏时其内容与实际输出一致。
 

@@ -41,7 +41,13 @@ LONG_OVERLOADS = (("Bounded" + "X" * 86, "Bounded", True),
                   ("Oversize" + "X" * 109, "Oversize", False))
 BASE_SOURCE = """package route_check
 
-/** A counter. */
+/**
+ * A counter.
+ *
+ * ## Counter details
+ *
+ * The type owns this section, not its methods.
+ */
 public class Counter {
     /** Current value. */
     public var value: Int64 = 0
@@ -51,7 +57,21 @@ public class Counter {
         this.value = value
     }
 
-    /** Read the value. */
+    /**
+     * Read the value.
+     *
+     * ## Member details
+     *
+     * Read without modifying the counter.
+     *
+     * ### Member usage
+     *
+     * Read after initialization.
+     *
+     * ## Member notes
+     *
+     * A peer of Member details.
+     */
     public func get(): Int64 {
         value
     }
@@ -529,6 +549,15 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
         check_headings(path, text, failures)
     for path, text in extend_pages.items():
         check_headings(path, text, failures)
+    type_page = main_content(extended.get(f"{ROUTES}/Counter", ""))
+    member_page = main_content(extended.get(f"{ROUTES}/Counter/get", ""))
+    require(">Counter details</h2>" in type_page,
+            "the class introduction did not retain its top-level section", failures)
+    require(all(marker in member_page for marker in (
+                'id="owner-context-heading"', ">Member details</h2>",
+                ">Member usage</h3>", ">Member notes</h2>")),
+            "a standalone member's authored sections did not stay peers of the owner context", failures)
+
     greet_route = next((path for path in extend_pages
                         if path.startswith(f"{ROUTES}/greet/signature-")
                         and ">Details</h2>" in extend_pages[path]), "")

@@ -447,9 +447,14 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertIn("cannot read worktree identity", output)
 
     def test_a_missing_repository_path_fails_the_same_way(self) -> None:
-        code, output = self.run_gate(self.manifest(), self.root / "absent")
-        self.assertEqual(code, 1)
-        self.assertIn("cannot read worktree identity", output)
+        result = subprocess.run(
+            [sys.executable, ci_stage.__file__, "verify-identity",
+             "--manifest", str(self.manifest()), "--main-binary", str(self.binary),
+             "--repo", str(self.root / "absent")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot read worktree identity", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_skipping_the_worktree_comparison_is_explicit(self) -> None:
         """The escape hatch is a named flag, not an unreadable `--repo` passing."""

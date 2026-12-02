@@ -217,6 +217,11 @@ protected class HtmlWriter {
         trackHeadings = true
     }
 
+    // The next section belongs to the page, not the previous section's descendants.
+    func startPageSections(): Unit {
+        headingRanks = headingRanks & 1
+    }
+
     protected func open(tag: String, attrs!: Array<HtmlAttr> = []): Unit {
         validateElement(tag)
         if (HTML_VOID_ELEMENTS.contains(tag)) {

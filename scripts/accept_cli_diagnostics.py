@@ -473,11 +473,12 @@ def cfg_selection(runner: Runner) -> None:
     default = runner.generate(project)
     names = declarations(default)
     assert {"linuxOnly", "archHost", "debugOnly"} & names == set(), names
-    messages = "\n".join(cfg_diagnostics(default))
-    for name in ("os", "arch", "debug"):
-        assert f"no {name} condition value was provided" in messages, messages
-    assert "available values: Linux, Windows, macOS, iOS" in messages, messages
-    assert "undefined condition 'missing'" in messages, messages
+    messages = cfg_diagnostics(default)
+    for name, options in (("os", "Linux, Windows, macOS, iOS"),
+                          ("arch", "x86_64, aarch64, arm"), ("debug", "true, false")):
+        hint = f"no {name} condition value was provided; available values: {options}"
+        assert any(hint in message for message in messages), messages
+    assert any("undefined condition 'missing'" in message for message in messages), messages
     assert default["status"] == "partial", default["status"]
 
     linux = runner.generate(project, "--cfg", "os=Linux")
@@ -535,10 +536,16 @@ public func available(): Int64 {{ 1 }}
     assert "does not match compiler target" in mismatch.stderr, mismatch.stderr
     assert ("error", "CJDOC3031") in [(s, c) for s, c, _ in diagnostics(mismatch)], mismatch.stderr
 
+    no_examples = runner.project("cfg-no-examples",
+                                 "package cli_diagnostics\npublic func common(): Int64 { 1 }\n")
+    unchecked = runner.check(no_examples, "--check-examples", "--cfg", f"os={non_host_os()}")
+    assert not any(code == "CJDOC3031" for _, code, _ in diagnostics(unchecked)), unchecked.stderr
+
 
 def external_index_diagnostics(runner: Runner) -> None:
     project = runner.project("external-index", QUALITY_SOURCE)
-    index = project / "partner-symbols.json"
+    index = project / "docs" / "partner-symbols.json"
+    index.parent.mkdir()
     invalid = {"BadType": 42, "BadPath": "entry.html\n#bad"}
     invalid.update({f"BadWhitespace{index}": "bad path.html" for index in range(10)})
     index.write_text(json.dumps({
@@ -551,17 +558,21 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"canonicalId": "private/record.cj", "href": "invalid path.html"},
         ],
     }), encoding="utf-8")
-    (project / "cjdoc.toml").write_text(
-        '[external-docs.partner]\n'
-        f'index = "{index.as_posix()}"\n'
-        'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
-    payload = runner.generate(project)
-    warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
-                if entry["code"] == "CJDOC2313"]
-    label = "external documentation index 'partner-symbols.json': invalid href for record"
     expected = [f"cli_diagnostics.{name}" for name in invalid]
     expected.extend(("legacy-identifier", "(unnamed record)"))
-    assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
+    for configured_path, display_name in (
+            (index.as_posix(), index.name),
+            ("docs/partner-symbols.json", "docs/partner-symbols.json"),
+            ("./docs/partner-symbols.json", "docs/partner-symbols.json")):
+        (project / "cjdoc.toml").write_text(
+            '[external-docs.partner]\n'
+            f'index = "{configured_path}"\n'
+            'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
+        payload = runner.generate(project)
+        warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
+                    if entry["code"] == "CJDOC2313"]
+        label = f"external documentation index '{display_name}': invalid href for record"
+        assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
 
 
 def main() -> None:
