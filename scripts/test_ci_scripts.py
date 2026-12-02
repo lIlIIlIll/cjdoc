@@ -2027,6 +2027,42 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertIn("test_inactive: unittest collected no tests", result.stderr)
                 inactive.unlink()
 
+    def test_direct_collection_rejects_a_zero_run_alongside_a_positive_summary(self) -> None:
+        self.write("scripts/test_ci_stage.py", """\
+            import unittest
+
+            class Active(unittest.TestCase):
+                def test_answer(self):
+                    self.assertEqual(1 + 2, 3)
+
+            if __name__ == "__main__":
+                unittest.TextTestRunner().run(unittest.TestSuite())
+                unittest.main()
+            """)
+        result = subprocess.run(
+            [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+             "--verify-direct-collection"], cwd=self.root, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("scripts/test_ci_stage.py: direct: unittest log contains a zero-test run",
+                      result.stderr)
+
+    def test_a_registered_suite_that_executes_no_cases_cannot_pass(self) -> None:
+        self.write("scripts/test_optional.py", """\
+            import unittest
+
+            def setUpModule():
+                raise unittest.SkipTest("optional dependency is unavailable")
+
+            class Optional(unittest.TestCase):
+                def test_answer(self):
+                    self.assertEqual(1 + 2, 3)
+            """)
+        result = subprocess.run(
+            [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+             "--run-registered", "scripts"], cwd=self.root, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("scripts: unittest ran no tests", result.stderr)
+
     def load_count(self, loader: unittest.TestLoader, module: str) -> int:
         """Cases `unittest` itself counts for a fixture module, imported by path."""
         import importlib.util

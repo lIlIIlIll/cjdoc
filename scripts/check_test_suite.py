@@ -54,7 +54,7 @@ DIRECT_COLLECTION_FILES = (
     "scripts/test_ci_candidate_source.py",
     "tests/showcase_contract/test_build_integration.py",
 )
-RUN_TEST_TOTAL = re.compile(r"^Ran ([1-9][0-9]*) tests? in ", re.MULTILINE)
+RUN_TEST_TOTAL = re.compile(r"^[ \t]*Ran ([0-9]+) tests?\b", re.MULTILINE)
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
@@ -261,7 +261,19 @@ def run_registered(root: Path, group: str) -> int:
         tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")
-    return 0 if unittest.TextTestRunner().run(tests).wasSuccessful() else 1
+    result = unittest.TextTestRunner().run(tests)
+    if result.testsRun == 0:
+        print(f"{group}: unittest ran no tests", file=sys.stderr)
+        return 1
+    return 0 if result.wasSuccessful() else 1
+
+
+def positive_unittest_counts(output: str) -> list[int]:
+    """Read unittest summaries without letting a positive count hide a zero run."""
+    counts = [int(value) for value in RUN_TEST_TOTAL.findall(output)]
+    if 0 in counts:
+        raise ValueError("unittest log contains a zero-test run")
+    return counts
 
 
 def verify_direct_collection(root: Path) -> None:
@@ -280,10 +292,13 @@ def verify_direct_collection(root: Path) -> None:
             )
             if result.returncode != 0:
                 raise ValueError(f"{filename}: {mode} unittest exited {result.returncode}")
-            totals = RUN_TEST_TOTAL.findall(result.stdout)
+            try:
+                totals = positive_unittest_counts(result.stdout)
+            except ValueError as error:
+                raise ValueError(f"{filename}: {mode}: {error}") from error
             if len(totals) != 1:
                 raise ValueError(f"{filename}: {mode} run did not report exactly one positive unittest count")
-            counts.append(int(totals[0]))
+            counts.append(totals[0])
         direct, discovery = counts
         if direct != discovery:
             raise ValueError(f"{filename}: direct ran {direct} tests, discovery ran {discovery}")
