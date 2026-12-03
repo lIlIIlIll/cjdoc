@@ -3,7 +3,7 @@ package cjdoc_chir_protocol
 import std.collection.*
 import std.fs.*
 
-public let CHIR_WORKER_PROTOCOL = "cjdoc-chir-worker/3"
+public let CHIR_WORKER_PROTOCOL = "cjdoc-chir-worker/4"
 public let CJDOC_PRODUCT_VERSION = "0.7.9"
 public let CHIR_WORKER_BASENAME = "chir-worker-main"
 public let MAX_CHIR_REQUEST_BYTES: Int64 = 4 * 1024 * 1024
@@ -244,7 +244,7 @@ public func readChirWorkerRequest(text: String): HashMap<String, ArrayList<Strin
         match (key) {
             case "compiler" | "module" | "package" | "import" | "cfg" | "source" => ()
             case "compiler-option" =>
-                if (value != "--experimental" && value != "--enable-local-mode") {
+                if (value != "--experimental" && value != "--enable-local-mode" && value != "--debug-macro") {
                     throw IllegalArgumentException("CHIR worker request contains unsupported compiler option")
                 }
             case _ => throw IllegalArgumentException("CHIR worker request contains unknown field")

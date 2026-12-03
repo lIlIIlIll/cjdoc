@@ -2,6 +2,7 @@ protected package cjdoc.semantic.chir
 
 import cjdoc.model as public_model
 import cjdoc.provider as public_provider
+import cjdoc.source.model.{SourceDeclaration, SourceImportFacts}
 import cjdoc_chir_protocol.*
 import std.collection.*
 
@@ -88,6 +89,71 @@ private func chirOwnerIdentity(view: public_provider.SourceDeclarationView,
     ("unknown", "", "", "")
 }
 
+// The one resolved signature record that is compiler-proven to belong to the
+// declaration, or None when no record or no unique record qualifies.
+private func chirSelectSignature(summary: ChirWorkerSummary,
+    view: public_provider.SourceDeclarationView, owner: (String, String, String, String),
+    targetPackageName: String, imports: Array<SourceImportFacts>,
+    declarations: ReadOnlyList<public_provider.SourceDeclarationView>,
+    sourceByKey: HashMap<String, SourceDeclaration>): ?ChirWorkerSignatureRecord {
+    var first: ?ChirWorkerSignatureRecord = None
+    var multiple: ?ArrayList<ChirWorkerSignatureRecord> = None
+    for (record in summary.signatureRecords) {
+        if (record.packageName != view.packageName || record.name != view.name) { continue }
+        if (!chirOwnerMatches(record.ownerKind, record.ownerPackageName, record.ownerName,
+            record.targetPackageName, record.targetName, owner, targetPackageName)) { continue }
+        if (record.genericArity != view.genericArity) { continue }
+        if (record.paramCount != view.parameters.size) { continue }
+        match (first) {
+            case Some(value) =>
+                match (multiple) {
+                    case Some(candidates) => candidates.add(record)
+                    case None => multiple = Some(ArrayList<ChirWorkerSignatureRecord>([value, record]))
+                }
+            case None => first = Some(record)
+        }
+    }
+    let candidates = match (multiple) {
+        case Some(value) => value
+        case None => return first
+    }
+    let shapes = match (chirOverloadTypeShapes(view, sourceByKey)) {
+        case Some(value) => value
+        case None => return None
+    }
+    let localTypeNames = ArrayList<String>()
+    for (candidate in declarations where candidate.packageName == view.packageName) {
+        if (candidate.kind == "typeAlias" || candidate.kind == "class" ||
+            candidate.kind == "interface" || candidate.kind == "struct" || candidate.kind == "enum") {
+            localTypeNames.add(candidate.name)
+        }
+    }
+    let names = localTypeNames.toArray()
+    var selected: ?ChirWorkerSignatureRecord = None
+    for (record in candidates where chirOverloadParametersMatch(record, shapes, view.packageName,
+        imports, names)) {
+        if (selected.isSome()) { return None }
+        selected = Some(record)
+    }
+    selected
+}
+
+// The same owner comparison the declaration binding applies, so a signature
+// record can only back the declaration its function record backed.
+private func chirOwnerMatches(ownerKind: String, ownerPackageName: String, ownerName: String,
+    targetPackageName: String, targetName: String, owner: (String, String, String, String),
+    resolvedTargetPackage: String): Bool {
+    if (owner[0] == "none") { return ownerKind == "none" }
+    if (owner[0] == "type") {
+        return ownerKind == "type" && ownerPackageName == owner[1] && ownerName == owner[2]
+    }
+    if (owner[0] == "extend") {
+        return ownerKind == "extend" && ownerPackageName == owner[1] &&
+            targetPackageName == resolvedTargetPackage && targetName == owner[2]
+    }
+    false
+}
+
 internal func chirBacksDeclaration(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView,
     declarations: ReadOnlyList<public_provider.SourceDeclarationView>): Int64 {
@@ -140,18 +206,8 @@ private func chirHasFunction(summary: ChirWorkerSummary,
     var shaped: Int64 = 0
     for (record in summary.functionRecords) {
         if (record.packageName != view.packageName || record.name != view.name) { continue }
-        let ownerMatches = if (owner[0] == "none") {
-            record.ownerKind == "none"
-        } else if (owner[0] == "type") {
-            record.ownerKind == "type" && record.ownerPackageName == owner[1] &&
-                record.ownerName == owner[2]
-        } else if (owner[0] == "extend") {
-            record.ownerKind == "extend" && record.ownerPackageName == owner[1] &&
-                record.targetPackageName == targetPackageName && record.targetName == owner[2]
-        } else {
-            false
-        }
-        if (!ownerMatches) { continue }
+        if (!chirOwnerMatches(record.ownerKind, record.ownerPackageName, record.ownerName,
+            record.targetPackageName, record.targetName, owner, targetPackageName)) { continue }
         candidates++
         if (record.genericArity == view.genericArity &&
             record.parameterCount == view.parameters.size) {
@@ -163,9 +219,8 @@ private func chirHasFunction(summary: ChirWorkerSummary,
     2
 }
 
-// A CHIR-resolved signature for one declaration: the pre-order node list plus
-// the top-level node index of each parameter and of the return type. Nodes are
-// matched positionally by owner/name, never by spelling.
+// A uniquely identified signature carries the actual parameter and return
+// trees. Defaults and their original spellings remain source facts.
 internal class ChirResolvedSignature {
     private let nodes: ArrayList<ChirTypeNode>
     private let parameters: ArrayList<Int64>
@@ -194,7 +249,8 @@ internal class ChirResolvedSignature {
 
 internal func chirResolvedSignature(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView,
-    declarations: ReadOnlyList<public_provider.SourceDeclarationView>): ?ChirResolvedSignature {
+    declarations: ReadOnlyList<public_provider.SourceDeclarationView>,
+    imports: Array<SourceImportFacts>, sourceByKey: HashMap<String, SourceDeclaration>): ?ChirResolvedSignature {
     // Match the same owner and shape constraints the declaration binding uses, so
     // two same-named declarations (or equal-shaped overloads) in one package
     // cannot take each other's resolved types.
@@ -205,18 +261,8 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
         if (targetMatch[0] != 1) { return None }
         targetPackageName = targetMatch[1]
     }
-    var matched: ?ChirWorkerSignatureRecord = None
-    for (record in summary.signatureRecords) {
-        if (record.packageName != view.packageName || record.name != view.name) { continue }
-        if (!chirSignatureOwnerMatches(record, owner, targetPackageName)) { continue }
-        if (record.genericArity != view.genericArity) { continue }
-        if (record.paramCount != view.parameters.size) { continue }
-        // More than one record fits: the identity is ambiguous, so no resolved
-        // type is claimed at all.
-        if (matched.isSome()) { return None }
-        matched = Some(record)
-    }
-    let record = match (matched) {
+    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations,
+        sourceByKey)) {
         case Some(value) => value
         case None => return None
     }
@@ -237,22 +283,6 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
         None
     }
     Some(ChirResolvedSignature(record.types, parameters, returnNode))
-}
-
-// The same owner comparison the declaration binding applies, so a signature
-// record can only back the declaration its function record backed.
-private func chirSignatureOwnerMatches(record: ChirWorkerSignatureRecord,
-    owner: (String, String, String, String), targetPackageName: String): Bool {
-    if (owner[0] == "none") { return record.ownerKind == "none" }
-    if (owner[0] == "type") {
-        return record.ownerKind == "type" && record.ownerPackageName == owner[1] &&
-            record.ownerName == owner[2]
-    }
-    if (owner[0] == "extend") {
-        return record.ownerKind == "extend" && record.ownerPackageName == owner[1] &&
-            record.targetPackageName == targetPackageName && record.targetName == owner[2]
-    }
-    false
 }
 
 // Top-level node index of the (count)th depth-0 entry.

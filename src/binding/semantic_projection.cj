@@ -298,7 +298,7 @@ internal func copySemanticToDoc(source: SourceDeclaration, semantic: SemanticDec
     let symbol = SymbolDoc(semantic.kind, semantic.name, semantic.packageName, semantic.moduleId, semantic.visibility,
         source.source, source.sourceSignature, isContainer: semantic.isContainer, semanticState: semantic.state,
         semanticProvider: semantic.provider, canonicalSignature: semantic.canonicalSignature,
-        enumNonExhaustive: semantic.enumNonExhaustive,
+        enumNonExhaustive: semantic.enumNonExhaustive, origin: source.origin,
         sourceApiSignatureTokens: source.sourceApiSignatureTokens.toArray())
     symbol.genericParameters.add(all: semantic.genericParameters)
     var parameterIndex: Int64 = 0

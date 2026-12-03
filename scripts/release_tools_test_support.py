@@ -129,7 +129,7 @@ class ReleaseToolsTestSupport:
                 "if sys.argv[1:] == ['--version']:\n"
                 "    print('cjdoc-chir-worker 0.7.0')\n"
                 "elif sys.argv[1:] == ['--protocol-version']:\n"
-                "    print('cjdoc-chir-worker/3')\n"
+                "    print('cjdoc-chir-worker/4')\n"
                 "else:\n"
                 "    raise SystemExit(2)\n",
                 encoding="utf-8",
@@ -170,7 +170,7 @@ class ReleaseToolsTestSupport:
             "worker": {"path": f"target/release/bin/{worker.name}",
                        "sha256": worker_digest, "size": worker.stat().st_size,
                        "versionOutput": "cjdoc-chir-worker 0.7.0",
-                       "protocolVersion": "cjdoc-chir-worker/3"},
+                       "protocolVersion": "cjdoc-chir-worker/4"},
             "buildManifest": {
                 "path": "target/ci-build/build-manifest.json",
                 "sha256": "f" * 64,
