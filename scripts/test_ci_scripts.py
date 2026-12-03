@@ -1816,6 +1816,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     def test_a_main_block_before_more_definitions_fails(self) -> None:
         """The defect itself: everything after `unittest.main()` never runs directly."""
         source = """\
+            import sys
             import unittest
 
             class First(unittest.TestCase):
@@ -1829,13 +1830,33 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 def test_b(self):
                     pass
             """
-        for guard in ('__name__ == "__main__"', '"__main__" == __name__',
-                      '__name__ in ("__main__",)'):
+        for guard in (
+            '__name__ == "__main__"',
+            '"__main__" == __name__',
+            '__name__ in ("__main__",)',
+            '__name__ == "__main__" and sys.version_info >= (3, 12)',
+            'sys.version_info >= (3, 12) and ("__main__" == __name__)',
+            '(__name__ == "__main__" and sys.platform == "win32") or '
+            '("__main__" == __name__ and sys.platform != "win32")',
+        ):
             with self.subTest(guard=guard):
                 self.write("scripts/test_mid.py", source.format(guard=guard))
                 problems = suite.audit(self.root)
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn("Second", problems[0])
+
+    def test_disjunction_can_still_define_tests_at_import(self) -> None:
+        self.write("scripts/test_importable.py", """\
+            import sys
+            import unittest
+
+            if __name__ == "__main__" or sys.version_info >= (3, 12):
+                class Importable(unittest.TestCase):
+                    def test_version(self):
+                        self.assertGreaterEqual(sys.version_info, (3, 12))
+            """)
+        self.assertEqual(suite.audit(self.root), [])
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_importable"])
 
     def test_a_module_level_branch_cannot_hide_tests_after_main(self) -> None:
         self.write("scripts/test_conditional.py", """\

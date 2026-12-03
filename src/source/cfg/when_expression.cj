@@ -123,7 +123,7 @@ private class CfgExpressionParser {
         String.fromUtf8(bytes[start..offset])
     }
 
-    func expectedValue(): ?String {
+    func expectedValue(requiresStringLiteral: Bool): ?String {
         skipSpaces()
         if (offset >= bytes.size) { return None }
         if (bytes[offset] == b'"' || bytes[offset] == b'\'') {
@@ -144,6 +144,7 @@ private class CfgExpressionParser {
             offset++
             return Some(String.fromUtf8(value.toArray()))
         }
+        if (requiresStringLiteral) { return None }
         let value = identifier()
         if (value == "true" || value == "false") { Some(value) } else { None }
     }
@@ -163,6 +164,7 @@ private class CfgExpressionParser {
         }
         let name = identifier()
         if (!valid) { return None }
+        let isPlatformSelector = name == "os" || name == "arch"
         var equals = true
         let hasComparison = if (consume(b'=', b'=')) {
             true
@@ -175,7 +177,7 @@ private class CfgExpressionParser {
         if (!hasComparison) {
             // These compiler selectors are strings; supplying a value cannot
             // make one a Boolean condition. `debug` remains a Boolean flag.
-            if (name == "os" || name == "arch") {
+            if (isPlatformSelector) {
                 valid = false
                 return None
             }
@@ -190,7 +192,7 @@ private class CfgExpressionParser {
                     None
             }
         }
-        let expected = expectedValue()
+        let expected = expectedValue(isPlatformSelector)
         if (expected.isNone()) {
             valid = false
             return None

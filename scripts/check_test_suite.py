@@ -66,7 +66,7 @@ def test_files(root: Path = ROOT) -> list[Path]:
 
 
 def main_guard_position(tree: ast.Module) -> int | None:
-    """Index in `tree.body` of the `if __name__ == "__main__":` block, if any."""
+    """Index in `tree.body` of the direct-execution guard, if any."""
     for index, node in enumerate(tree.body):
         if isinstance(node, ast.If) and _is_main_guard(node.test):
             return index
@@ -82,6 +82,10 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
 
 
 def _is_main_guard(test: ast.expr) -> bool:
+    if isinstance(test, ast.BoolOp):
+        # One guarded conjunct suffices; every disjunct must require main.
+        guarded = (_is_main_guard(value) for value in test.values)
+        return any(guarded) if isinstance(test.op, ast.And) else all(guarded)
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
     left, comparator = test.left, test.comparators[0]

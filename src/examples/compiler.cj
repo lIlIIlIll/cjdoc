@@ -10,13 +10,6 @@ import std.fs.*
 private let MAX_EXAMPLE_COMPILER_OUTPUT_BYTES: Int64 = 8192
 internal let EXAMPLE_COMPILER_OUTPUT_TRUNCATED = "... compiler output truncated"
 
-private func exampleFailureSeverity(config: DocumentationQualityConfig): ?String {
-    match (config.ruleSeverity("example-not-compiling")) {
-        case Some(value) => if (value == "off") { None } else { Some(value) }
-        case None => Some("error")
-    }
-}
-
 internal func decodedCompilerOutput(bytes: Array<Byte>): String {
     try { String.fromUtf8(bytes) } catch (_: Exception) { "<compiler output was not valid UTF-8>" }
 }
@@ -229,7 +222,8 @@ private func compileExampleUnit(documentation: DocumentationSet,
 
 protected func compileDocumentationExamples(documentation: DocumentationSet,
     audience: String, qualityConfig: DocumentationQualityConfig): Unit {
-    let failureSeverity = exampleFailureSeverity(qualityConfig)
+    let severity = qualityConfig.severity("example-not-compiling")
+    let failureSeverity: ?String = if (severity == "off") { None } else { Some(severity) }
     for (unit in collectExampleUnits(documentation, audience)) {
         compileExampleUnit(documentation, unit, failureSeverity)
     }

@@ -334,6 +334,8 @@ missing-translation = "warn"
 | `severity` | `off`、`warning`、`error` | `warning` |
 | 任一下列规则名 | `off`、`warning`、`error` | 跟随 `severity`，`example-not-compiling` 例外默认为 `error` |
 
+显式设置 `severity = "off"` 也关闭 `example-not-compiling`；单规则设置优先。
+
 未知键报 `unknown [lint] setting '<键>'`，非法严重级别报 `lint severity must be off, warning, or error`，同名规则重复报 `duplicate quality configuration setting 'lint:<键>'`。三条模板规则（`trivial-*`）与其它规则同源控制：`severity = "off"` 时一并关闭，也可按规则名单独设为 `off`、`warning` 或 `error`。
 
 | 规则 | 检查内容 |

@@ -575,6 +575,47 @@ def external_index_diagnostics(runner: Runner) -> None:
         assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
 
 
+def example_lint_severity(runner: Runner) -> None:
+    source = """package cli_diagnostics
+
+/**
+ * Return the answer.
+ * @return The answer.
+ * @example Type failure
+ * ```cangjie
+ * let invalid: Int64 = "not an integer"
+ * ```
+ */
+public func answer(): Int64 { 42 }
+"""
+    global_off = '[lint]\nseverity = "off"\n'
+    for label, config, exit_code, severity in (
+        ("default", None, 1, "error"),
+        ("global-off", global_off, 0, None),
+        ("rule-off", '[lint]\nexample-not-compiling = "off"\n', 0, None),
+        ("rule-warning", global_off + 'example-not-compiling = "warning"\n', 0, "warning"),
+    ):
+        project = runner.project(f"example-lint-{label}", source, config=config)
+        result = runner.check(project, "--check-examples", expected=exit_code)
+        assert [level for level, code, _ in diagnostics(result) if code == "CJDOC3030"] == (
+            [] if severity is None else [severity]), result.stderr
+
+
+def cfg_platform_literal_types(runner: Runner) -> None:
+    for selector, condition, value in (("os", "os == true", "Linux"),
+                                       ("arch", "arch != false", "x86_64")):
+        project = runner.project(f"cfg-{selector}-bool", f"""package cli_diagnostics
+
+@When[{condition}]
+public func platformOnly(): Int64 {{ 1 }}
+""")
+        for arguments in ((), ("--cfg", f"{selector}={value}")):
+            payload = runner.generate(project, *arguments)
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == 1 and "its @When expression is unsupported or malformed" in messages[0], messages
+            assert payload["status"] == "partial" and "platformOnly" not in declarations(payload), payload
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
@@ -586,12 +627,14 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    example_lint_severity(runner)
     tag_lint_severity(runner)
     ordinal_markdown_replay(runner)
     ordinal_translation_coverage(runner)
     ordinal_translation_conflicts(runner)
     numeric_messages(runner)
     cfg_selection(runner)
+    cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
     print(f"CLI diagnostics: {runner.calls} checks passed")
 

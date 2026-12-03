@@ -81,14 +81,8 @@ protected class DocumentationQualityConfig {
         for (entry in ruleSeverities) {
             if (entry.rule == rule) { return entry.severityValue }
         }
+        if (rule == "example-not-compiling" && defaultSeverity != "off") { return "error" }
         defaultSeverity
-    }
-
-    protected func ruleSeverity(rule: String): ?String {
-        for (entry in ruleSeverities) {
-            if (entry.rule == rule) { return Some(entry.severityValue) }
-        }
-        None
     }
 
     protected func packageThreshold(packageName: String, metric: String): ?Int64 {
