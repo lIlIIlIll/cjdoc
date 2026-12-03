@@ -139,7 +139,7 @@ class ReleaseCandidateTests(ReleaseCandidateFixture, unittest.TestCase):
         self.assertEqual(
             manifest["chirWorker"],
             {"versionOutput": "cjdoc-chir-worker 0.7.0",
-             "protocolVersion": "cjdoc-chir-worker/3"})
+             "protocolVersion": "cjdoc-chir-worker/4"})
         with tarfile.open(asset, "r:gz") as archive:
             names = set(archive.getnames())
             member = archive.extractfile("cjdoc-0.7.0/release-candidate.json")

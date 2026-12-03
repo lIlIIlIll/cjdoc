@@ -25,24 +25,15 @@ protected func chirTypeRefFromNodes(nodes: ArrayList<ChirTypeNode>, start: Int64
             public_model.SemanticType("resolved", canonical: Some(head.qualifiedName),
                 provider: Some("chir")))
     }
-    let rawChildren = ArrayList<Int64>()
+    let children = ArrayList<Int64>()
     let childDepth = head.depth + 1
     var index = start + 1
     while (index < nodes.size && nodes[index].depth >= childDepth) {
-        if (nodes[index].depth == childDepth) { rawChildren.add(index) }
+        if (nodes[index].depth == childDepth) { children.add(index) }
         // Skip the whole child subtree.
         var cursor = index + 1
         while (cursor < nodes.size && nodes[cursor].depth > nodes[index].depth) { cursor++ }
         index = cursor
-    }
-    // CHIR wraps a custom type's arguments in a sole node repeating the type's
-    // own name (`Box<Token>` becomes Box, Box, Token; `Box<Box<Token>>` nests the
-    // pattern). Shift exactly one level through that wrapper, so a genuine
-    // same-named argument, such as the inner Box of Box<Box<Token>>, is preserved
-    // instead of being swallowed.
-    var children = rawChildren
-    if (rawChildren.size == 1 && nodes[rawChildren[0]].qualifiedName == head.qualifiedName) {
-        children = chirDirectChildren(nodes, rawChildren[0])
     }
     // Align semantic children with the actual AST role. In particular ?Box<T>
     // has an optional child Box<T>, not the generic child T; functions and tuples
@@ -90,25 +81,6 @@ protected func chirCompactSpelling(display: String): String {
         kept.add(byte)
     }
     String.fromUtf8(kept.toArray())
-}
-
-// The direct children of a node in the flattened pre-order list.
-private func chirDirectChildren(nodes: ArrayList<ChirTypeNode>, index: Int64): ArrayList<Int64> {
-    let result = ArrayList<Int64>()
-    let childDepth = nodes[index].depth + 1
-    var cursor = index + 1
-    while (cursor < nodes.size) {
-        if (nodes[cursor].depth < childDepth) { break }
-        if (nodes[cursor].depth == childDepth) {
-            result.add(cursor)
-            var skip = cursor + 1
-            while (skip < nodes.size && nodes[skip].depth > nodes[cursor].depth) { skip++ }
-            cursor = skip
-            continue
-        }
-        cursor++
-    }
-    result
 }
 
 private func chirUnqualifiedName(qualifiedName: String): String {

@@ -18,6 +18,8 @@ internal enum ChirWorkerRunOutcome {
     | Failed(String)
 }
 
+internal func chirStagedSourceName(index: Int64): String { "source-${index}.cj" }
+
 // The private staging directory is handed to the caller's retention list as soon
 // as it exists, so a partly staged failure is still cleaned up by dispose.
 internal func chirRunWorker(workerPath: String, compiler: String, moduleName: String,
@@ -33,7 +35,7 @@ internal func chirRunWorker(workerPath: String, compiler: String, moduleName: St
     let sourcePaths = ArrayList<String>()
     var index: Int64 = 0
     for (origin in origins) {
-        let staged = temporary.join("source-${index}.cj")
+        let staged = temporary.join(chirStagedSourceName(index))
         File.writeTo(staged, origin.capturedSource.toArray())
         sourcePaths.add(staged.toString())
         index++

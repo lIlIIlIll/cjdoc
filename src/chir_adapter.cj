@@ -5,9 +5,8 @@ import cjdoc.toolchain.ToolchainIdentity
 import cjdoc.source.model.SourceSnapshot
 import cjdoc.semantic.chir.{ChirExecutionOptions, ChirSemanticProviderFactory}
 
-// CHIR remains an enrichment provider. Source declarations and comments remain
-// the binding boundary; this factory only returns records for declarations that
-// were present in the source view supplied by the public adapter.
+// Keep authored declarations and comments from the source snapshot. Add only
+// compiler-proven macro declarations before issuing source declaration IDs.
 internal class AutoChirSemanticProvider <: SemanticProvider {
     private let options: ChirOptions
 
@@ -26,6 +25,7 @@ internal class AutoChirSemanticProvider <: SemanticProvider {
             options.importPaths)
         let factory = ChirSemanticProviderFactory(source, execution, providerVersion())
         try {
+            factory.captureMacroExpansions()
             return FactorySemanticProviderAdapter(factory).analyze(source)
         } finally {
             factory.dispose()

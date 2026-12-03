@@ -204,7 +204,7 @@ bash scripts/check.sh build --repo . \
 
 ## 可选 CHIR worker
 
-CLI 的 `generate`、`check`、`serve` 默认通过配套 worker 使用 `stdx.chir` 做结构化语义补充；`--semantic source` 禁用该路径。只有 `tools/chir-worker` 包导入 `stdx.chir`，core 通过受限文件协议调用它；协议常量 `CHIR_WORKER_PROTOCOL = "cjdoc-chir-worker/3"` 与共享产品版本定义在 `tools/chir-protocol`。
+CLI 的 `generate`、`check`、`serve` 默认通过配套 worker 使用 `stdx.chir` 补充结构化语义；`--semantic source` 禁用该路径。只有 `tools/chir-worker` 包导入 `stdx.chir`。主程序与 worker 共用 `tools/chir-protocol` 中的内部协议 `cjdoc-chir-worker/4`。
 
 在已认证 stdx 的同一环境构建：
 
@@ -225,6 +225,7 @@ cjdoc generate --project . --format json --stdout
 - `generate`、`check`、`serve` 接受语义选项，默认 `chir`。项目 `[semantic].mode` 和显式 `--semantic` 可选择 `source`；`--cjc`、`--chir-worker`、`--chir-import-path` 与显式源码模式互斥。`render` 只消费已有 Doc IR，不接受这些选项。
 - `--chir-worker` 只在开发或特殊部署时覆盖自动定位。worker 缺失产生 `CJDOC2101`，产品版本或协议不匹配产生 `CJDOC2104`，两者都保留源码声明；普通项目不配置 worker 路径。
 - CHIR 编译或读取失败时保留 AST/source fallback，并产生 `CJDOC2101`–`CJDOC2106` warning；CHIR 不覆盖源码/注释真值，也不把 `partial` 语义升级为 resolved。
+- 有宏调用时，worker 在私有编译目录请求编译器生成展开源码。只有能绑定到原始宏调用的新声明才进入文档；原始声明和注释仍来自捕获的源码。展开缺失或无法验证时，保留 `CJDOC1009` 和 `partial`。
 - 仓颉单测用环境变量 `CJDOC_CHIR_WORKER` 指向 worker 可执行文件；未设置时相关用例跳过 CHIR 路径。
 - CHIR capability 调查与历史结论见 [../research/api-capability-matrix.md](../research/api-capability-matrix.md)、[../research/stdx-chir-findings.md](../research/stdx-chir-findings.md)。当前内置 provider 只提供保守补充，不替代源码/AST fallback。
 
