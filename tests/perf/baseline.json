@@ -6,7 +6,7 @@
       "minDeclarations": 1,
       "name": "basic",
       "project": "tests/fixtures/projects/basic",
-      "referenceDocsSha256": "7c4b6c6bedbdbf80f55b80ffba74b996889baf8b713fd4bb806062a5c3550579",
+      "referenceDocsSha256": "ae3bb0e0dae15fa05c221daa1b58cdb96cfc3b0a741f0a5ea6754a28366441ea",
       "variants": {
         "cold": {
           "baselineMedianElapsedMs": 1056,
@@ -26,7 +26,7 @@
       "minDeclarations": 1,
       "name": "self",
       "project": ".",
-      "referenceDocsSha256": "7588e227d9d511cca115676f2c2f4a85c2d2abeb7194e669abd08926a8b71025",
+      "referenceDocsSha256": "8d2d4a6aa5a45c5b0665857133f4de0fbbb7816388661d6a75f33f65a741d1b9",
       "variants": {
         "cold": {
           "baselineMedianElapsedMs": 98320,

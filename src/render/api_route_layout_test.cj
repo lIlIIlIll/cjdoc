@@ -174,7 +174,7 @@ class ApiRouteLayoutTest {
         @Expect(html.contains("href=\"" + expected + "\""), true)
     }
 
-    // Overloads use readable ordinal directories rather than opaque digests.
+    // Overloads use the parameter spelling rather than their source order.
     @TestCase
     func overloadSignaturesUseReadableStableDirectories(): Unit {
         let single = routeTestDocumentation(routeTestCounter(false, false, false))
@@ -184,8 +184,8 @@ class ApiRouteLayoutTest {
         let overloadedPaths = routePaths(overloaded)
         let setInt = overloaded.declarations[2]
         let setOverload = overloaded.declarations[3]
-        @Expect(overloadedPaths[setInt.id], "fixture/set/signature-1/index.html")
-        @Expect(overloadedPaths[setOverload.id], "fixture/set/signature-2/index.html")
+        @Expect(overloadedPaths[setInt.id], "fixture/set/signature-Int64/index.html")
+        @Expect(overloadedPaths[setOverload.id], "fixture/set/signature-2-Int64-Int64/index.html")
         // Reversed input order and an added extension both leave them in place.
         let symbols = routeTestCounter(false, false, true)
         let reversed = routePaths(routeTestDocumentation(
