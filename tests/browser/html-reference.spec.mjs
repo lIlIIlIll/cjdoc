@@ -1803,10 +1803,15 @@ test.describe('authored declaration groups', () => {
       // Recreate the document to exercise initial fragment navigation as well as click/history.
       await page.goto(`${packageUrl}#${kind}`);
       await page.reload();
+      await expect(link(kind)).toHaveAttribute('aria-current', 'location');
+      const settleOutlineLayout = () => page.evaluate(
+        () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await openMobile();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'true');
+      await settleOutlineLayout();
       await expect(link(kind)).toHaveAttribute('aria-current', 'location');
       await toggle(spi).press('Space');
+      await settleOutlineLayout();
       await expect(link(spi)).toHaveAttribute('aria-current', 'location');
       await page.locator(`[id="${kind}"]`).scrollIntoViewIfNeeded();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'false');
