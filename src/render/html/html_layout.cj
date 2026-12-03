@@ -1,6 +1,6 @@
 protected package cjdoc.render.html
 
-import cjdoc.render.routes.{boundedHtmlSlug, routeKey, symbolAnchor, label}
+import cjdoc.render.routes.{boundedHtmlSlug, symbolAnchor, label}
 import cjdoc.render.codec.isDocIrContainerKind
 import cjdoc.model.*
 import std.collection.*
@@ -210,11 +210,9 @@ private func appendSidebarType(w: HtmlWriter, projection: RenderProjection,
 private func appendSidebarPackageChildren(w: HtmlWriter, projection: RenderProjection,
     pkg: ProjectedPackage, rootPrefix: String, locale: String, currentId: String,
     currentPagePath: ?String): Unit {
-    let symbols = match (projection.topLevelByPackage.get(
-        routeKey(pkg.source.moduleId, pkg.source.name))) {
-        case Some(values) => values
-        case None => return
-    }
+    // Same order as the package body: authored groups first, then any
+    // ungrouped declarations, never a second alphabetical sequence.
+    let symbols = sidebarPackageOrder(projection, pkg.source.moduleId, pkg.source.name)
     if (symbols.isEmpty()) { return }
     let labels = sidebarPackageLabels(projection, pkg.source.moduleId, pkg.source.name)
     let packagePath = projection.packageFileHref(pkg.source.moduleId, pkg.source.name)
@@ -247,6 +245,10 @@ private func appendSidebarPackage(w: HtmlWriter, projection: RenderProjection,
         case None => false
     }
     let isCurrent = sidebarPageIsCurrent(packagePath, currentPagePath)
+    // The count is the package body's own entry count, so it excludes members
+    // and nested declarations that are reachable through their owner instead.
+    let declarationCount = sidebarPackageOrder(projection, pkg.source.moduleId,
+        pkg.source.name).size
     w.open("li", attrs: [htmlClass("cj-tree__item"),
         htmlAttr("data-cjdoc-tree-item", "package"),
         htmlAttr("data-cjdoc-tree-key", packagePath)])
@@ -255,8 +257,9 @@ private func appendSidebarPackage(w: HtmlWriter, projection: RenderProjection,
         row.open("a", attrs: treeLinkAttrs(treeLinkClass(isContext && !isCurrent),
             isCurrent, rootPrefix + packagePath, apiLink: true))
         row.textElement("span", pkg.source.name, attrs: [htmlClass("cj-tree__label")])
-        row.textElement("span", pkg.symbols.size.toString(),
-            attrs: [htmlClass("cj-tree__count")])
+        row.textElement("span", declarationCount.toString(), attrs: [
+            htmlClass("cj-tree__count"),
+            htmlAttr("title", label(locale, "Top-level declarations", "顶层声明"))])
         row.close("a")
     })
     if (isContext) {

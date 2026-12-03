@@ -189,7 +189,13 @@ def member_action(member, selector: str):
 
 
 def member_toc_link(page, anchor: str):
-    """Locate the exact rendered member link in the page outline."""
+    """Locate the exact rendered member link in the page outline.
+
+    The outline keeps overload children folded, so a nested member link is
+    present but not clickable until a reader opens only its own branch. Open
+    that branch through the real disclosure buttons, outermost first; collapsed
+    siblings stay folded.
+    """
     from playwright.sync_api import expect
     desktop = page.locator("[data-cjdoc-toc]")
     compact = not desktop.is_visible()
@@ -198,6 +204,20 @@ def member_toc_link(page, anchor: str):
         toc.locator(":scope > summary").click()
     link = toc.locator(f'[data-toc-target="{anchor}"]')
     expect(link).to_have_count(1)
+    collapsed = link.evaluate("""node => {
+      const selector = 'ol.cj-toc__children[hidden]';
+      const ids = [];
+      for (let list = node.closest(selector); list; list = list.parentElement.closest(selector)) {
+        ids.unshift(list.id);
+      }
+      return ids;
+    }""")
+    for control_id in collapsed:
+        toggle = toc.locator(f'button[aria-controls="{control_id}"]')
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(link).to_be_visible()
     return link
 
 

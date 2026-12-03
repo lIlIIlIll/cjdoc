@@ -249,12 +249,15 @@ internal let HTML_READING_MEMBERS_SCRIPT = """
       let target;
       try { target = new URL(link.href, window.location.href); } catch (_) { return; }
       if (target.href !== window.location.href) return;
-      requestAnimationFrame(() => revealHashTarget(true));
+      requestAnimationFrame(() => {
+        revealHashTarget(true);
+        revealTocHash?.();
+      });
     });
   };
 
   initSettings();
-  initToc();
+  const revealTocHash = initToc();
   initCopy();
   initMembers();
 })();

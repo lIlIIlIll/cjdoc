@@ -404,13 +404,14 @@ class HtmlMemberSectionMarkupTest {
             HashMap<String, String>(), HtmlTypeLinkIndex(documentation, projection))
         @Expect(html.contains("<section class=\"cj-member-group cj-member-group--plain\" " +
             "data-cjdoc-member-group>"), true)
-        // No empty heading shell and no group TOC node, but the historical kind
-        // anchor still resolves inside the container.
-        @Expect(!html.contains("data-cjdoc-toc-role=\"group\""), true)
+        // The authored group owns the TOC entry; a redundant kind heading is
+        // still omitted, and its historical anchor resolves inside it.
+        @Expect(html.contains("id=\"api-group-shared\" class=\"cj-api-group__title\" " +
+            "data-cjdoc-toc-role=\"group\""), true)
         @Expect(html.contains("<span class=\"cj-anchor-alias\" id=\"api-kind-6-shared-functions\" " +
             "aria-hidden=\"true\"></span>"), true)
         @Expect(html.contains("<span class=\"cj-anchor-alias\" id=\"functions\" " +
-            "aria-hidden=\"true\"></span>"), true)
+            "data-cjdoc-toc-alias=\"api-kind-6-shared-functions\" aria-hidden=\"true\"></span>"), true)
     }
 }
 
