@@ -54,38 +54,35 @@ private func chirMatchTypeSubtree(nodes: ArrayList<ChirTypeNode>, index: Int64, 
     cursor
 }
 
-// Resolve the source spelling of a named type to the compiler record it denotes.
-// A type declared in the same package shadows an imported one, so an import fact
-// may only justify a match when no local declaration of that name exists: the
-// wildcard branch would otherwise claim an unrelated record that happens to end
-// with the same simple name.
+// A local declaration takes precedence over implicit core and imported names.
+// Without a same-package compiler identity, do not guess the target of an alias.
 private func chirNamedTypeMatches(head: String, canonical: String, packageName: String,
     imports: Array<SourceImportFacts>, localTypeNames: Array<String>): Bool {
-    if (canonical == head || canonical == packageName + "." + head || canonical == "std.core." + head) {
-        return true
+    if (canonical == packageName + "." + head) { return true }
+    let firstComponent = match (head.indexOf(".")) {
+        case Some(index) => head[..index]
+        case None => head
     }
-    var localShadow = false
     for (name in localTypeNames) {
-        if (name == head) { localShadow = true; break }
+        if (name == firstComponent) { return false }
     }
-    if (!localShadow) {
-        for (fact in imports) {
-            let prefix = fact.packagePath()
-            let base = if (prefix.isEmpty()) { "" } else { prefix + "." }
-            match (fact.kind) {
-                case "all" =>
-                    if (canonical == base + head) { return true }
-                case "single" | "alias" =>
-                    let localName = fact.alias.getOrDefault({ => fact.member })
-                    if (chirImportNamesType(localName, base + fact.member, head, canonical)) { return true }
-                case "multi" =>
-                    for (item in fact.items) {
-                        let components = item.name.split(".")
-                        let localName = item.alias.getOrDefault({ => components[components.size - 1] })
-                        if (chirImportNamesType(localName, base + item.name, head, canonical)) { return true }
-                    }
-                case _ => ()
-            }
+    if (canonical == head || canonical == "std.core." + head) { return true }
+    for (fact in imports) {
+        let prefix = fact.packagePath()
+        let base = if (prefix.isEmpty()) { "" } else { prefix + "." }
+        match (fact.kind) {
+            case "all" =>
+                if (canonical == base + head) { return true }
+            case "single" | "alias" =>
+                let localName = fact.alias.getOrDefault({ => fact.member })
+                if (chirImportNamesType(localName, base + fact.member, head, canonical)) { return true }
+            case "multi" =>
+                for (item in fact.items) {
+                    let components = item.name.split(".")
+                    let localName = item.alias.getOrDefault({ => components[components.size - 1] })
+                    if (chirImportNamesType(localName, base + item.name, head, canonical)) { return true }
+                }
+            case _ => ()
         }
     }
     let primitive = match (head) {

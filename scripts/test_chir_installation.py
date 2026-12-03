@@ -66,6 +66,53 @@ class InstalledChirWorkerTest(unittest.TestCase):
         shutil.copy2(self.worker, self.companion)
         self.assert_chir_resolved(*self.generate())
 
+    def test_local_alias_prevents_binding_the_imported_overload(self):
+        shutil.copy2(self.worker, self.companion)
+        source = self.project / "src"
+        dependency = source / "dep"
+        dependency.mkdir()
+        (dependency / "api.cj").write_text(
+            "package installed_chir.dep\npublic class Token { public init() {} }\n",
+            encoding="utf-8")
+        (source / "overloads.cj").write_text(
+            "package installed_chir\n"
+            "import installed_chir.dep.*\n"
+            "import installed_chir.dep.Token as DepToken\n"
+            "public type Token = Int64\n"
+            "public func pick(value: Token): Int64 { value }\n"
+            "public func pick(value: DepToken): String { \"imported\" }\n", encoding="utf-8")
+        _, document, _ = self.generate()
+        overloads = {item["parameters"][0]["type"]["spelling"]: item
+                     for item in document["declarations"]
+                     if item["packageName"] == "installed_chir" and item["name"] == "pick"}
+        self.assertEqual(overloads.keys(), {"Token", "DepToken"})
+        local, imported = overloads["Token"], overloads["DepToken"]
+        self.assertEqual(local["semantic"]["state"], "ambiguous")
+        self.assertEqual(local["returnType"]["spelling"], "Int64")
+        self.assertIsNone(local["returnType"]["semanticCanonical"])
+        self.assertEqual(imported["parameters"][0]["type"]["semanticCanonical"],
+                         "installed_chir.dep.Token")
+        self.assertEqual(imported["returnType"]["semanticCanonical"], "std.core.String")
+
+    def test_local_alias_prevents_binding_the_implicit_core_overload(self):
+        shutil.copy2(self.worker, self.companion)
+        (self.project / "src" / "overloads.cj").write_text(
+            "package installed_chir\n"
+            "import std.core.String as CoreString\n"
+            "public type String = Int64\n"
+            "public func pick(value: String): Int64 { value }\n"
+            "public func pick(value: CoreString): Bool { true }\n", encoding="utf-8")
+        _, document, _ = self.generate()
+        overloads = {item["parameters"][0]["type"]["spelling"]: item
+                     for item in document["declarations"]
+                     if item["packageName"] == "installed_chir" and item["name"] == "pick"}
+        self.assertEqual(overloads.keys(), {"String", "CoreString"})
+        local, core = overloads["String"], overloads["CoreString"]
+        self.assertEqual(local["semantic"]["state"], "ambiguous")
+        self.assertIsNone(local["returnType"]["semanticCanonical"])
+        self.assertEqual(core["parameters"][0]["type"]["semanticCanonical"], "std.core.String")
+        self.assertEqual(core["returnType"]["semanticCanonical"], "Bool")
+
     def test_default_and_unavailable_chir_preserve_public_extension_navigation(self):
         fixture = REPO / "tests/fixtures/projects/extend_visibility"
         shutil.copy2(fixture / "cjpm.toml", self.project / "cjpm.toml")

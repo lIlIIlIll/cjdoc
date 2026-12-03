@@ -94,7 +94,7 @@ private func chirOwnerIdentity(view: public_provider.SourceDeclarationView,
 private func chirSelectSignature(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView, owner: (String, String, String, String),
     targetPackageName: String, imports: Array<SourceImportFacts>,
-    localTypeNames: Array<String>): ?ChirWorkerSignatureRecord {
+    declarations: ReadOnlyList<public_provider.SourceDeclarationView>): ?ChirWorkerSignatureRecord {
     var first: ?ChirWorkerSignatureRecord = None
     var multiple: ?ArrayList<ChirWorkerSignatureRecord> = None
     for (record in summary.signatureRecords) {
@@ -120,9 +120,17 @@ private func chirSelectSignature(summary: ChirWorkerSummary,
         case Some(value) => value
         case None => return None
     }
+    let localTypeNames = ArrayList<String>()
+    for (candidate in declarations where candidate.packageName == view.packageName) {
+        if (candidate.kind == "typeAlias" || candidate.kind == "class" ||
+            candidate.kind == "interface" || candidate.kind == "struct" || candidate.kind == "enum") {
+            localTypeNames.add(candidate.name)
+        }
+    }
+    let names = localTypeNames.toArray()
     var selected: ?ChirWorkerSignatureRecord = None
     for (record in candidates where chirOverloadParametersMatch(record, shapes, view.packageName,
-        imports, localTypeNames)) {
+        imports, names)) {
         if (selected.isSome()) { return None }
         selected = Some(record)
     }
@@ -252,20 +260,7 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
         if (targetMatch[0] != 1) { return None }
         targetPackageName = targetMatch[1]
     }
-    // A type declared in this package shadows an imported one, so import facts
-    // cannot resolve the head of a locally declared type. Collect the package's
-    // type names once so the overload matcher can refuse that evidence.
-    let localTypeNames = ArrayList<String>()
-    for (candidate in declarations) {
-        if (candidate.packageName != view.packageName) { continue }
-        if (candidate.kind == "typeAlias" || candidate.kind == "class" ||
-            candidate.kind == "interface" || candidate.kind == "struct" ||
-            candidate.kind == "enum") {
-            let _ = localTypeNames.add(candidate.name)
-        }
-    }
-    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports,
-        localTypeNames.toArray())) {
+    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations)) {
         case Some(value) => value
         case None => return None
     }
