@@ -7,7 +7,9 @@ import std.collection.*
 
 internal func appendContentLanguageHtml(w: HtmlWriter, tag: DocTag, locale: String): Unit {
     if (tag.translationState.isEmpty()) { return }
-    let text = contentLanguageLabel(tag, locale)
+    let text = if (tag.translationState == "unknown") { "" } else {
+        contentLanguageLabel(tag, locale)
+    }
     let attrs = ArrayList<HtmlAttr>([htmlClass("cj-content-language"),
         htmlAttr("data-translation-state", tag.translationState)])
     if (text.isEmpty()) { attrs.add(htmlFlag("hidden")) }

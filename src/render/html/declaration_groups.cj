@@ -2,7 +2,7 @@ protected package cjdoc.render.html
 
 import cjdoc.render.foundation.escapeHtml
 import cjdoc.render.publication.{DeclarationGroupCatalog, DeclarationGroupClassification}
-import cjdoc.render.routes.{stableFileHash, label}
+import cjdoc.render.routes.{stableFileHash, routeKey, label}
 import cjdoc.render.foundation.{RenderTextBuffer, appendEscapedMarkdownText}
 import cjdoc.model.*
 import std.collection.*
@@ -169,6 +169,51 @@ protected func partitionDeclarationGroups(symbols: ArrayList<SymbolDoc>,
 protected func hasGroupedDeclarations(groups: ArrayList<DeclarationGroup>): Bool {
     for (group in groups where !group.id.isEmpty()) { return true }
     false
+}
+
+/**
+ * Package declarations in the order the package body reads them.
+ *
+ * The body renders authored group partitions when the package is grouped and
+ * its per-kind tables otherwise; the sidebar follows the same order so a
+ * reader never meets two different sequences for one package. Only visible
+ * top-level declarations participate, and the result is cached per package:
+ * navigation renders on every page and must not re-partition per page.
+ */
+internal func sidebarPackageOrder(projection: RenderProjection,
+    moduleId: String, packageName: String): ArrayList<SymbolDoc> {
+    let key = routeKey(moduleId, packageName)
+    match (projection.sidebarOrderByPackage.get(key)) {
+        case Some(order) => return order
+        case None => ()
+    }
+    let symbols = match (projection.topLevelByPackage.get(key)) {
+        case Some(values) => values
+        case None => ArrayList<SymbolDoc>()
+    }
+    let order = ArrayList<SymbolDoc>()
+    let roles = partitionDeclarationGroups(symbols, projection.catalog)
+    if (!hasGroupedDeclarations(roles)) {
+        // An ungrouped package renders one table per declaration category in a
+        // fixed order; navigation repeats that order rather than insertion order.
+        let (categories, _) = packageDeclarationCategories(symbols)
+        for (entry in categories) {
+            for (symbol in entry[1]) { order.add(symbol) }
+        }
+        projection.sidebarOrderByPackage[key] = order
+        return order
+    }
+    for (role in roles) {
+        // Within a group the body renders one table per declaration category in
+        // a fixed order, not the catalog insertion order; repeat it so a reader
+        // comparing the sidebar with the package body sees one sequence.
+        let (categories, _) = packageDeclarationCategories(role.symbols)
+        for (entry in categories) {
+            for (symbol in entry[1]) { order.add(symbol) }
+        }
+    }
+    projection.sidebarOrderByPackage[key] = order
+    order
 }
 
 internal func declarationGroupDisplayTitle(group: DeclarationGroup, locale: String): String {

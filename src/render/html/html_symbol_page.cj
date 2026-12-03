@@ -572,45 +572,50 @@ private func appendSymbolSourceAction(w: HtmlWriter, projection: RenderProjectio
 }
 
 private func appendKindAliasesForRole(w: HtmlWriter, sections: HtmlMemberSections,
-    role: DeclarationGroup, kindIdsByGroup: HashMap<String, HashSet<String>>,
+    role: DeclarationGroup, kindTargetsByGroup: HashMap<String, HashMap<String, String>>,
     kindAliases: HashSet<String>): Unit {
     let kinds = sections.kinds(role)
     if (kinds.isEmpty()) { return }
     if (!role.isPrimary && !role.id.isEmpty()) { return }
     let ownKindIds = HashSet<String>()
     for (title in kinds) { let _ = ownKindIds.add(memberSectionAnchor(title)) }
-    match (kindIdsByGroup.get(role.id)) {
+    match (kindTargetsByGroup.get(role.id)) {
         case Some(values) =>
             for (title in MEMBER_SECTION_TITLES) {
                 let kindId = memberSectionAnchor(title)
-                if (!values.contains(kindId)) { continue }
-                if (role.isPrimary && !ownKindIds.contains(kindId)) {
-                    appendAnchorAlias(w, role.kindPrefix + kindId)
+                let ownTarget = role.kindPrefix + kindId
+                let target = match (values.get(kindId)) {
+                    case Some(fallback) => if (ownKindIds.contains(kindId)) { ownTarget } else { fallback }
+                    case None => continue
                 }
-                if (kindAliases.add(kindId)) { appendAnchorAlias(w, kindId) }
+                if (role.isPrimary && target != ownTarget) {
+                    appendAnchorAlias(w, ownTarget, target)
+                }
+                if (kindAliases.add(kindId)) { appendAnchorAlias(w, kindId, target) }
             }
         case None => ()
     }
 }
 
 private func appendSymbolKindAliases(w: HtmlWriter, sections: HtmlMemberSections,
-    roles: ArrayList<DeclarationGroup>, kindIdsByGroup: HashMap<String, HashSet<String>>,
+    roles: ArrayList<DeclarationGroup>, kindTargetsByGroup: HashMap<String, HashMap<String, String>>,
     grouped: Bool): Unit {
     if (!grouped) { return }
     let kindAliases = HashSet<String>()
     for (role in roles) {
-        appendKindAliasesForRole(w, sections, role, kindIdsByGroup, kindAliases)
+        appendKindAliasesForRole(w, sections, role, kindTargetsByGroup, kindAliases)
     }
 }
 
-private func appendAnchorAlias(w: HtmlWriter, id: String): Unit {
+private func appendAnchorAlias(w: HtmlWriter, id: String, target: String): Unit {
     w.open("span", attrs: [htmlClass("cj-anchor-alias"), htmlAttr("id", id),
-        htmlAttr("aria-hidden", "true")])
+        htmlAttr("data-cjdoc-toc-alias", target), htmlAttr("aria-hidden", "true")])
     w.close("span")
 }
 
 private func appendGroupHeading(w: HtmlWriter, role: DeclarationGroup, locale: String): Unit {
-    w.open("h2", attrs: [htmlAttr("id", role.anchor), htmlClass("cj-api-group__title")])
+    w.open("h2", attrs: [htmlAttr("id", role.anchor), htmlClass("cj-api-group__title"),
+        htmlAttr("data-cjdoc-toc-role", "group")])
     w.text(declarationGroupDisplayTitle(role, locale))
     w.textElement("span", label(locale, " (${role.symbols.size})", "（${role.symbols.size}）"),
         attrs: [htmlFlag("data-cjdoc-group-count"),
@@ -637,21 +642,23 @@ internal func appendMemberBrowser(w: HtmlWriter, documentation: DocumentationSet
     if (grouped) {
         prepareDeclarationGroupAnchors(roles, symbol.moduleId, symbol.packageName, Some(symbol.id))
     }
-    let kindIdsByGroup = HashMap<String, HashSet<String>>()
+    let kindTargetsByGroup = HashMap<String, HashMap<String, String>>()
     for (role in roles) {
         for (title in sections.kinds(role)) {
             let kindId = memberSectionAnchor(title)
-            match (kindIdsByGroup.get(role.id)) {
-                case Some(values) => let _ = values.add(kindId)
+            let target = role.kindPrefix + kindId
+            match (kindTargetsByGroup.get(role.id)) {
+                case Some(values) =>
+                    if (!values.contains(kindId)) { values[kindId] = target }
                 case None =>
-                    let values = HashSet<String>()
-                    let _ = values.add(kindId)
-                    kindIdsByGroup[role.id] = values
+                    let values = HashMap<String, String>()
+                    values[kindId] = target
+                    kindTargetsByGroup[role.id] = values
             }
         }
     }
     appendSymbolMemberRoles(w, documentation, projection, index, sections, roles, grouped,
-        kindIdsByGroup, assetLookup, typeLinkIndex, rootPrefix, locale)
+        kindTargetsByGroup, assetLookup, typeLinkIndex, rootPrefix, locale)
     w.close("section")
     w.newline()
 }
@@ -659,10 +666,10 @@ internal func appendMemberBrowser(w: HtmlWriter, documentation: DocumentationSet
 private func appendSymbolMemberRoles(w: HtmlWriter, documentation: DocumentationSet,
     projection: RenderProjection, index: HashMap<String, SymbolDoc>,
     sections: HtmlMemberSections, roles: ArrayList<DeclarationGroup>, grouped: Bool,
-    kindIdsByGroup: HashMap<String, HashSet<String>>,
+    kindTargetsByGroup: HashMap<String, HashMap<String, String>>,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     rootPrefix: String, locale: String): Unit {
-    appendSymbolKindAliases(w, sections, roles, kindIdsByGroup, grouped)
+    appendSymbolKindAliases(w, sections, roles, kindTargetsByGroup, grouped)
     for (role in roles) {
         let kinds = sections.kinds(role)
         if (kinds.isEmpty()) { continue }

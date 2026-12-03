@@ -196,6 +196,7 @@ internal func appendPackageDeclarationGroups(w: HtmlWriter,
             let (alias, _) = packageDeclarationHeading(packageDeclarationCategory(symbol.kind), locale)
             if (aliases.add(alias)) {
                 w.textElement("span", "", attrs: [htmlClass("cj-anchor-alias"),
+                    htmlAttr("data-cjdoc-toc-alias", role.kindPrefix + alias),
                     htmlAttr("id", alias), htmlAttr("aria-hidden", "true")])
             }
         }
