@@ -2,7 +2,7 @@ protected package cjdoc.semantic.chir
 
 import cjdoc.model as public_model
 import cjdoc.provider as public_provider
-import cjdoc.source.model.SourceImportFacts
+import cjdoc.source.model.{SourceDeclaration, SourceImportFacts}
 import cjdoc_chir_protocol.*
 import std.collection.*
 
@@ -94,7 +94,8 @@ private func chirOwnerIdentity(view: public_provider.SourceDeclarationView,
 private func chirSelectSignature(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView, owner: (String, String, String, String),
     targetPackageName: String, imports: Array<SourceImportFacts>,
-    declarations: ReadOnlyList<public_provider.SourceDeclarationView>): ?ChirWorkerSignatureRecord {
+    declarations: ReadOnlyList<public_provider.SourceDeclarationView>,
+    sourceByKey: HashMap<String, SourceDeclaration>): ?ChirWorkerSignatureRecord {
     var first: ?ChirWorkerSignatureRecord = None
     var multiple: ?ArrayList<ChirWorkerSignatureRecord> = None
     for (record in summary.signatureRecords) {
@@ -116,7 +117,7 @@ private func chirSelectSignature(summary: ChirWorkerSummary,
         case Some(value) => value
         case None => return first
     }
-    let shapes = match (chirOverloadTypeShapes(view)) {
+    let shapes = match (chirOverloadTypeShapes(view, sourceByKey)) {
         case Some(value) => value
         case None => return None
     }
@@ -249,7 +250,7 @@ internal class ChirResolvedSignature {
 internal func chirResolvedSignature(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView,
     declarations: ReadOnlyList<public_provider.SourceDeclarationView>,
-    imports: Array<SourceImportFacts>): ?ChirResolvedSignature {
+    imports: Array<SourceImportFacts>, sourceByKey: HashMap<String, SourceDeclaration>): ?ChirResolvedSignature {
     // Match the same owner and shape constraints the declaration binding uses, so
     // two same-named declarations (or equal-shaped overloads) in one package
     // cannot take each other's resolved types.
@@ -260,7 +261,8 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
         if (targetMatch[0] != 1) { return None }
         targetPackageName = targetMatch[1]
     }
-    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations)) {
+    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations,
+        sourceByKey)) {
         case Some(value) => value
         case None => return None
     }

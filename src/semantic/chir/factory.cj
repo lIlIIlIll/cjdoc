@@ -1,6 +1,6 @@
 protected package cjdoc.semantic.chir
 
-import cjdoc.source.model.{SourceFileOrigin, SourceImportFacts, SourceSnapshot}
+import cjdoc.source.model.{SourceDeclaration, SourceFileOrigin, SourceImportFacts, SourceSnapshot}
 import cjdoc.source.MAX_SOURCE_FILE_BYTES
 import cjdoc.filesystem.readTextBounded
 import cjdoc.model as public_model
@@ -201,13 +201,17 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
         for (origin in source.sourceFileOrigins where origin.moduleId == moduleId) {
             importsByFile[origin.logicalPath] = origin.importFacts
         }
+        let sourceByKey = HashMap<String, SourceDeclaration>()
+        for (declaration in source.declarations where declaration.moduleId == moduleId) {
+            sourceByKey[declaration.sourceKey] = declaration
+        }
         for (view in declarations) {
             let sourceOnly = sourceOnlyKeys.contains(view.id.serialize())
             let key = moduleId + ":" + view.packageName
             let summary = summaries[key]
             let resolved: ?ChirResolvedSignature = if (sourceOnly) { None } else {
                 let imports = importsByFile.get(view.source.path).getOrDefault({ => [] })
-                chirResolvedSignature(summary, view, declarations, imports)
+                chirResolvedSignature(summary, view, declarations, imports, sourceByKey)
             }
             let preliminary = if (sourceOnly) { 1 } else { chirBacksDeclaration(summary, view, declarations) }
             let matchState = if (preliminary == 2 && resolved.isSome()) { 1 } else { preliminary }

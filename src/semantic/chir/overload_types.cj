@@ -2,14 +2,15 @@ protected package cjdoc.semantic.chir
 
 import cjdoc.dependency.navigation.{DependencyTypeShape, dependencyTypeShape}
 import cjdoc.provider.SourceDeclarationView
-import cjdoc.source.model.SourceImportFacts
+import cjdoc.source.model.{SourceDeclaration, SourceImportFacts}
 import cjdoc_chir_protocol.*
 import std.collection.*
 
 // Compare AST type roles with the worker's structured tree. This is not a type
 // checker: if the written spelling and source imports do not identify one
 // compiler record, the caller must continue to report ambiguity.
-internal func chirOverloadTypeShapes(view: SourceDeclarationView): ?Array<DependencyTypeShape> {
+internal func chirOverloadTypeShapes(view: SourceDeclarationView,
+    sourceByKey: HashMap<String, SourceDeclaration>): ?Array<DependencyTypeShape> {
     let shapes = ArrayList<DependencyTypeShape>()
     for (parameter in view.parameters) {
         match (dependencyTypeShape(parameter.typeSpelling)) {
@@ -17,7 +18,42 @@ internal func chirOverloadTypeShapes(view: SourceDeclarationView): ?Array<Depend
             case None => return None
         }
     }
+    // The worker records names, not generic binder identities. Do not use a
+    // generic parameter's spelling as evidence for a concrete overload.
+    var scopeKey = view.id.serialize()
+    while (true) {
+        let declaration = match (sourceByKey.get(scopeKey)) {
+            case Some(value) => value
+            case None => return None
+        }
+        if (!declaration.genericParameters.isEmpty()) {
+            for (shape in shapes) {
+                if (chirShapeUsesGenericParameter(shape, declaration.genericParameters)) { return None }
+            }
+        }
+        match (declaration.ownerSourceKey) {
+            case Some(ownerKey) => scopeKey = ownerKey
+            case None => break
+        }
+    }
     Some(shapes.toArray())
+}
+
+private func chirTypeHeadComponent(head: String): String {
+    match (head.indexOf(".")) {
+        case Some(index) => head[..index]
+        case None => head
+    }
+}
+
+private func chirShapeUsesGenericParameter(shape: DependencyTypeShape,
+    parameters: ArrayList<String>): Bool {
+    if ((shape.kind == "named" || shape.kind == "generic") &&
+        parameters.contains(chirTypeHeadComponent(shape.head))) { return true }
+    for (child in shape.children) {
+        if (chirShapeUsesGenericParameter(child, parameters)) { return true }
+    }
+    false
 }
 
 internal func chirOverloadParametersMatch(record: ChirWorkerSignatureRecord, shapes: Array<DependencyTypeShape>, packageName: String, imports: Array<SourceImportFacts>, localTypeNames: Array<String>): Bool {
@@ -59,10 +95,7 @@ private func chirMatchTypeSubtree(nodes: ArrayList<ChirTypeNode>, index: Int64, 
 private func chirNamedTypeMatches(head: String, canonical: String, packageName: String,
     imports: Array<SourceImportFacts>, localTypeNames: Array<String>): Bool {
     if (canonical == packageName + "." + head) { return true }
-    let firstComponent = match (head.indexOf(".")) {
-        case Some(index) => head[..index]
-        case None => head
-    }
+    let firstComponent = chirTypeHeadComponent(head)
     for (name in localTypeNames) {
         if (name == firstComponent) { return false }
     }
