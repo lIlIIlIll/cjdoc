@@ -179,14 +179,9 @@ jobs:
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           RUNNER_TEMP: ${{ runner.temp }}
-          # This checksum-only step generates this repository's own documentation
-          # with `--no-cache`. On the Linux hosted runner the self profile died at
-          # the job-wide 512MB heap inside the runtime collector
-          # (`MapleRuntime::BaseObject::GetSize`, exit -11) before any checksum was
-          # compared. The unchanged local identity command passes at 1GB with the
-          # same hosted binary. This raises only this stage; the release ceiling
-          # check is untouched.
-          cjHeapSize: "1GB"
+          # Match the real-repository smoke heap for the checksum-only self
+          # profile. Keep the job-wide heap and release ceilings unchanged.
+          cjHeapSize: "2GB"
         run: |
           set -euo pipefail
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
