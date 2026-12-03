@@ -62,8 +62,12 @@ for locale in en zh-CN; do
 done
 "${binary}" generate --project "${fixtures}/declaration-groups" \
     --format html --all-languages --output "${out}/groups" --no-cache
+# Only the browser fixture intentionally gives distinct tag keys the same display title.
+cat "${harness}/fixtures/tag-facet-titles.toml" >> "${fixtures}/declaration-tags/cjdoc.toml"
 "${binary}" generate --project "${fixtures}/declaration-tags" \
     --format html --all-languages "${repository[@]}" --output "${out}/tags" --no-cache
+"${binary}" generate --project "${harness}/fixtures/facet-scopes" \
+    --semantic source --format html --locale en --output "${out}/facet-scopes" --no-cache
 for version in 1.2.0 1.3.0; do
     "${binary}" generate --project "${fixtures}/basic" --format html --locale en \
         --doc-version "${version}" --output "${out}/version-${version}" --no-cache
@@ -100,6 +104,7 @@ export CJDOC_HTML_FIXTURE="${out}/reference-en/html"
 export CJDOC_HTML_FIXTURE_ZH="${out}/reference-zh-CN/html"
 export CJDOC_DECLARATION_GROUPS_FIXTURE="${out}/groups/html"
 export CJDOC_DECLARATION_TAGS_FIXTURE="${out}/tags/html"
+export CJDOC_FACET_SCOPES_FIXTURE="${out}/facet-scopes/html"
 export CJDOC_VERSION_FIXTURE="${out}/versions"
 export CJDOC_READING_FIXTURE="${out}/pocketkit/native/demo-v2/html"
 export CJDOC_I18N_SITE="${out}/i18n/multi"

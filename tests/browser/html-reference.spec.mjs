@@ -1762,6 +1762,73 @@ for (const chinese of [false, true]) {
   });
 }
 test.describe('authored declaration groups', () => {
+  for (const width of [1440, 390]) {
+    test(`package outline disclosures and deep links at ${width}px`, async ({page}) => {
+      await page.setViewportSize({width, height: 844});
+      const mobile = width < 1180;
+      const root = declarationIndexUrl('groups', 'zh-CN', 'subpath');
+      await openDeclarationPage(page, root, 'subpath');
+      const packageHref = new URL(
+        await page.locator('ul.cj-package-index > li > a').first().getAttribute('href'), root).href;
+      await openDeclarationPage(page, packageHref, 'subpath');
+      const packageUrl = page.url();
+      const toc = page.locator(mobile ? '[data-cjdoc-mobile-toc]' : '[data-cjdoc-toc]');
+      const link = id => toc.locator(`[data-toc-target="${id}"]`);
+      const toggle = id => link(id).locator('xpath=..').getByRole('button');
+      const primary = 'api-group-10-application';
+      const spi = 'api-group-20-generated-spi';
+      const kind = 'api-kind-16-20-generated-spi-functions';
+      const openMobile = async () => {
+        if (mobile && await toc.getAttribute('open') === null) {
+          await toc.locator(':scope > summary').press('Enter');
+        }
+      };
+      await openMobile();
+      await expect(toggle(primary)).toHaveAttribute('aria-expanded', 'true');
+      await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'false');
+      await expect(link(kind)).toBeHidden();
+      const controlled = await toggle(spi).getAttribute('aria-controls');
+      expect(await link(kind).evaluate((node, id) => node.closest(`ol[id="${id}"]`) !== null, controlled))
+        .toBe(true);
+
+      await toggle(spi).press('Space');
+      await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'true');
+      await expect(link(kind)).toBeVisible();
+      expect((await link(kind).boundingBox()).x).toBeGreaterThan((await link(spi).boundingBox()).x);
+      await expect(page).toHaveURL(packageUrl);
+      await toggle(spi).press('Enter');
+      await expect(link(kind)).toBeHidden();
+
+      // Recreate the document to exercise initial fragment navigation as well as click/history.
+      await page.goto(`${packageUrl}#${kind}`);
+      await page.reload();
+      await openMobile();
+      await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'true');
+      await expect(link(kind)).toHaveAttribute('aria-current', 'location');
+      await toggle(spi).press('Space');
+      await expect(link(spi)).toHaveAttribute('aria-current', 'location');
+      await page.locator(`[id="${kind}"]`).scrollIntoViewIfNeeded();
+      await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'false');
+      await expect(link(kind)).toBeHidden();
+      await expect(page).toHaveURL(`${packageUrl}#${kind}`);
+
+      // A body ID can coincide with the outline's usual control ID. It must
+      // still be the sole owner of the old fragment after the tree is built.
+      await page.route(packageUrl, async route => {
+        const response = await route.fetch();
+        const html = await response.text();
+        await route.fulfill({status: response.status(), contentType: 'text/html',
+          body: html.replace('</main>', `<span id="${controlled}">Existing anchor</span></main>`)});
+      });
+      await page.reload();
+      await openMobile();
+      await expect(page.locator(`[id="${controlled}"]`)).toHaveText('Existing anchor');
+      await expect(toggle(spi)).not.toHaveAttribute('aria-controls', controlled);
+      const reserved = await toggle(spi).getAttribute('aria-controls');
+      await expect(toc.locator(`ol[id="${reserved}"] [data-toc-target="${kind}"]`)).toHaveCount(1);
+    });
+  }
+
   for (const locale of ['en', 'zh-CN']) {
     for (const transport of ['file', 'subpath']) {
       for (const [width, height] of [[1440, 900], [960, 900], [390, 844]]) {
@@ -1864,8 +1931,9 @@ test.describe('authored declaration groups', () => {
               }
               const classLink = page.locator(
                 '.cj-decl-table__row[data-member-name="Application"] .cj-decl-table__link');
-              const classUrl = new URL(await classLink.getAttribute('href'), packageUrl).href;
-              await openDeclarationPage(page, classUrl, transport);
+              const classHref = new URL(await classLink.getAttribute('href'), packageUrl).href;
+              await openDeclarationPage(page, classHref, transport);
+              const classUrl = page.url();
               const single = page.locator('section[data-cjdoc-declaration-group="10-application"]');
               const mixed = page.locator('section[data-cjdoc-declaration-group="20-generated-spi"]');
               await expect(page.locator('[data-cjdoc-member]')).toHaveCount(6);
@@ -1878,6 +1946,10 @@ test.describe('authored declaration groups', () => {
               await expect(plain.locator('summary')).toHaveAttribute('data-cjdoc-toc-depth', '3');
               await expect(page.locator(`[data-cjdoc-toc] [data-toc-target="${plainId}"]`)
                 .locator('xpath=..')).toHaveAttribute('data-depth', '3');
+              const overloadId = await single.locator('[data-cjdoc-toc-role="overload"]').getAttribute('id');
+              const overloadLink = page.locator(
+                `[data-cjdoc-toc] [data-toc-target="${overloadId}"]`);
+              await expect(overloadLink).toHaveText(/^\w+\s*[（(]2/);
               const levels = await single.evaluate(section => {
                 const overloads = section.querySelector('[data-cjdoc-overload-group]');
                 const ids = [overloads.querySelector('[data-cjdoc-toc-role="overload"]').id,
@@ -1887,12 +1959,41 @@ test.describe('authored declaration groups', () => {
                   .map(link => [link.dataset.tocTarget, link.closest('li')]));
                 return ids.map(id => {
                   const item = links.get(id);
-                  return [item?.parentElement.id, item?.dataset.depth];
+                  const owner = item?.parentElement.closest('li');
+                  return [owner?.querySelector(':scope > .cj-toc__row > a')?.dataset.tocTarget,
+                    item?.dataset.depth];
                 });
               });
-              expect(levels.length).toBeGreaterThanOrEqual(4);
-              expect(levels[0][0]).toBeTruthy();
-              expect(levels.every(level => level[0] === levels[0][0] && level[1] === '3')).toBe(true);
+              expect(levels.length).toBe(4);
+              expect(levels[0]).toEqual(['api-group-10-application', '3']);
+              expect(levels.slice(1, 3)).toEqual([[overloadId, '4'], [overloadId, '4']]);
+              expect(levels[3]).toEqual(levels[0]);
+              const overloadToggle = overloadLink.locator('xpath=..').getByRole('button', {includeHidden: true});
+              await expect(overloadToggle).toHaveAttribute('aria-expanded', 'false');
+              if (width === 1440 && theme === 'light') {
+                const signature = single.locator('[data-cjdoc-overload-group] details').first();
+                const signatureId = await signature.getAttribute('id');
+                await page.goto(`${classUrl}#${signatureId}`);
+                await expect(overloadToggle).toHaveAttribute('aria-expanded', 'true');
+                await expect(page.locator(`[data-cjdoc-toc] [data-toc-target="${signatureId}"]`))
+                  .toHaveAttribute('aria-current', 'location');
+                await overloadToggle.press('Space');
+                await expect(overloadLink).toHaveAttribute('aria-current', 'location');
+                const sameLink = page.locator(`#cjdoc-sidebar a[href="#${signatureId}"]`);
+                await sameLink.click();
+                await expect(overloadToggle).toHaveAttribute('aria-expanded', 'true');
+                await expect(page.locator(`[data-cjdoc-toc] [data-toc-target="${signatureId}"]`))
+                  .toHaveAttribute('aria-current', 'location');
+                await expect(page).toHaveURL(`${classUrl}#${signatureId}`);
+                await openDeclarationPage(page, classUrl, transport);
+                await page.goto(`${classUrl}#properties`);
+                await expect(page.locator('[data-cjdoc-toc] [data-toc-target="api-kind-16-20-generated-spi-properties"]'))
+                  .toHaveAttribute('aria-current', 'location');
+                await expect(page.locator('[data-cjdoc-toc] [data-toc-target="api-kind-16-20-generated-spi-properties"]'))
+                  .toBeVisible();
+                await expect(page).toHaveURL(`${classUrl}#properties`);
+                await openDeclarationPage(page, classUrl, transport);
+              }
               for (const anchor of ['functions', 'properties',
                 'api-kind-14-10-application-functions',
                 'api-kind-16-20-generated-spi-functions']) {
@@ -1969,6 +2070,39 @@ test.describe('authored declaration groups', () => {
 });
 
 test.describe('declaration tag navigation and filtering', () => {
+  test('same-named modules expose distinct scopes for an identical facet', async ({page}) => {
+    const fixture = process.env.CJDOC_FACET_SCOPES_FIXTURE;
+    if (!fixture) throw new Error('CJDOC_FACET_SCOPES_FIXTURE is required');
+    await openDeclarationPage(page, pathToFileURL(path.join(fixture, 'index.html')).href, 'file');
+    await openSearchDialog(page);
+    await page.locator('[data-cjdoc-search]').fill('Stream');
+    const facets = page.locator('[data-cjdoc-search-facet][data-cjdoc-tag-id="stream"]');
+    await expect(facets).toHaveCount(3);
+    await expect(facets).toHaveText([
+      'facet_demo · stream [tag:stream] (1)',
+      'facet_demo · stream [tag:stream] · Option 2 (1)',
+      'facet_demo · stream [tag:stream] · Option 3 (1)'
+    ]);
+    const ids = await facets.evaluateAll(nodes => nodes.map(node => node.dataset.cjdocFacetModuleId));
+    expect(new Set(ids).size).toBe(3);
+    await expect(page.locator('[data-cjdoc-search-facet][data-cjdoc-tag-id="reserved"]'))
+      .toHaveText('facet_demo · stream [tag:stream] · Option 1 (1)');
+    const variants = page.locator(
+      '[data-cjdoc-search-facet]:is([data-cjdoc-tag-id="a"], [data-cjdoc-tag-id="b"], [data-cjdoc-tag-id="c"])');
+    await expect(variants).toHaveCount(3);
+    expect(new Set(await variants.allTextContents()).size).toBe(3);
+    await expect(variants.filter({hasText: 'Stream [tag:a] · Option 1'})).toHaveCount(1);
+    await expect(page.getByRole('button', {name: 'facet_demo · Read only [tag:compact] (1)', exact: true}))
+      .toHaveCount(1);
+    const spaced = page.getByRole('button', {name: 'facet_demo · Read only [tag:spaced] (1)', exact: true});
+    await expect(spaced).toHaveCount(1);
+    expect(await spaced.textContent()).toContain('Read  only');
+    await facets.last().click();
+    await expect(page).toHaveURL(url => url.searchParams.get('moduleId') === ids[2]);
+    const results = await expectSearchRows(page, 1);
+    expect(results[0].name).toBe('thirdStream');
+  });
+
   for (const locale of declarationLocales) {
     for (const transport of ['file', 'subpath']) {
       test(`${locale} ${transport}: scoped tag links, facets and member actions`,
@@ -2044,6 +2178,10 @@ test.describe('declaration tag navigation and filtering', () => {
             'button[data-cjdoc-search-facet][data-cjdoc-tag-id="stable"]');
           await expect(streamFacet).toHaveAttribute('aria-pressed', 'true');
           await expect(stableFacet).toHaveAttribute('aria-pressed', 'false');
+          const caption = 'declaration_tags · Reader option <em>contract</em>';
+          await expect(streamFacet).toHaveText(`${caption} [tag:stream] (4)`);
+          await expect(stableFacet).toHaveText(`${caption} [tag:stable] (2)`);
+          await expect(facets.locator('em')).toHaveCount(0);
           for (const facet of [streamFacet, stableFacet]) {
             await expect(facet).toHaveAttribute('data-cjdoc-facet-module-id', moduleId);
             await expect(facet).toHaveAttribute('data-cjdoc-facet-snapshot-id', snapshotId);

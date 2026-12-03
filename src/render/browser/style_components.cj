@@ -237,13 +237,17 @@ button.cj-tree__more { border: 0; background: none; text-align: start; cursor: p
 
 .cj-toc__title { margin: 0 0 .5rem; color: var(--cj-muted); font-size: .75rem; font-weight: 600; }
 .cj-toc__list, .cj-toc__children { margin: 0; padding: 0; list-style: none; }
-.cj-toc__children { padding-left: .7rem; }
+.cj-toc__list .cj-toc__children { margin: 0; padding: 0 0 0 .8rem; }
+.cj-content .cj-toc__list :where(li + li) { margin-top: 0; }
 .cj-toc__row { display: flex; align-items: flex-start; }
 .cj-toc__link {
   display: block; flex: 1; min-width: 0; padding: .2rem 0 .2rem .7rem;
   border-left: 1px solid var(--cj-border); color: var(--cj-muted); font-size: .8125rem; line-height: 1.4; overflow-wrap: anywhere;
 }
 .cj-toc__link:hover { color: var(--cj-fg); text-decoration: none; }
+.cj-toc__list > .cj-toc__item--group > :is(.cj-toc__link, .cj-toc__row > .cj-toc__link) {
+  font-weight: 600;
+}
 .cj-toc__link--active { border-left-color: var(--cj-accent); color: var(--cj-accent); font-weight: 600; }
 .cj-toc__item--member .cj-toc__link, .cj-toc__item--api .cj-toc__link,
 .cj-toc__item--entry .cj-toc__link { font-family: var(--cj-font-mono); font-size: .75rem; }

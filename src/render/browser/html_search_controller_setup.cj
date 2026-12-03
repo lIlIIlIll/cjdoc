@@ -265,38 +265,50 @@ internal let HTML_SEARCH_CONTROLLER_SETUP_SCRIPT = """
       else active.add(id);
       return [...active].sort(kernel.compareBytes);
     };
+    let facetModuleNames;
+    const facetKey = label => label.replace(/[\\t\\n\\f\\r ]+/g, " ").replace(/^ | $/g, "");
     const renderTagFacets = execution => {
-      if (!searchFacets) return;
-      const rows = execution.facets && Array.isArray(execution.facets.tags)
-        ? execution.facets.tags : null;
-      searchFacets.replaceChildren();
-      searchFacets.hidden = true;
-      if (!rows) { showError("search_index_invalid"); return; }
-      const activeTags = currentRequest && Array.isArray(currentRequest.tags)
-        ? currentRequest.tags : urlSearchState.tags;
-      for (const facet of rows) {
-        if (!facet || !facet.scope || typeof facet.scope.moduleId !== "string" ||
-            typeof facet.scope.snapshotId !== "string" || typeof facet.id !== "string" ||
-            typeof facet.title !== "string" || !Number.isSafeInteger(facet.count)) {
-          showError("search_index_invalid");
-          searchFacets.replaceChildren();
-          return;
+      const rows = execution.facets.tags;
+      if (!searchFacets || !rows.length) return;
+      const activeTags = currentRequest?.tags ?? urlSearchState.tags;
+      facetModuleNames ??= new Map(index.modules.map(m => [m.moduleId, m.moduleName]));
+      const captions = rows.map(facet => {
+        const name = facetModuleNames.get(facet.scope.moduleId);
+        return (name ? name + " · " : "") + facet.title;
+      });
+      const reserved = new Set();
+      const duplicates = new Set();
+      for (const caption of captions) {
+        const key = facetKey(caption);
+        if (reserved.has(key)) duplicates.add(key);
+        reserved.add(key);
+      }
+      // Reserve authored labels first; identical stems share an ordinal cursor.
+      const nextOption = new Map();
+      for (const [i, facet] of rows.entries()) {
+        let label = captions[i];
+        if (duplicates.has(facetKey(label))) {
+          const stem = label + " [tag:" + facet.id + "]";
+          const key = facetKey(stem);
+          let n = nextOption.get(key) ?? 1;
+          label = stem;
+          while (reserved.has(facetKey(label))) {
+            label = stem + " · " + text("Option ", "选项 ") + n++;
+          }
+          nextOption.set(key, n);
+          reserved.add(facetKey(label));
         }
-        const button = document.createElement("button");
+        const button = createElement("button", "cj-search__facet", label + " (" + facet.count + ")");
         button.type = "button";
-        button.className = "cj-search__facet";
-        button.setAttribute("data-cjdoc-search-facet", "");
-        button.setAttribute("data-cjdoc-tag-id", facet.id);
-        button.setAttribute("data-cjdoc-facet-module-id", facet.scope.moduleId);
-        button.setAttribute("data-cjdoc-facet-snapshot-id", facet.scope.snapshotId);
-        button.setAttribute("aria-pressed",
-          activeTags.includes(facet.id) ? "true" : "false");
-        button.textContent = facet.scope.moduleId + " · " + facet.title + " [" + facet.id +
-          "] (" + facet.count + ")";
+        Object.assign(button.dataset, {
+          cjdocSearchFacet: "", cjdocTagId: facet.id,
+          cjdocFacetModuleId: facet.scope.moduleId, cjdocFacetSnapshotId: facet.scope.snapshotId
+        });
+        button.setAttribute("aria-pressed", String(activeTags.includes(facet.id)));
         button.addEventListener("click", () => toggleFacet(facet));
         searchFacets.append(button);
       }
-      searchFacets.hidden = rows.length === 0;
+      searchFacets.hidden = false;
     };
     const toggleFacet = facet => {
       if (!currentRequest) return;

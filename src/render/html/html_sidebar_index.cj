@@ -124,16 +124,15 @@ private class SidebarIndexInventory {
             let labels = sidebarPackageLabels(projection, pkg.source.moduleId,
                 pkg.source.name)
             let ids = ArrayList<String>()
-            match (projection.topLevelByPackage.get(
-                routeKey(pkg.source.moduleId, pkg.source.name))) {
-                case Some(symbols) =>
-                    for (symbol in symbols) {
-                        ids.add(symbol.id)
-                        typeLabels[symbol.id] = labels.get(symbol.id).getOrDefault({ => htmlContextLabel(symbol) })
-                    }
-                    collectMembers(projection, symbols)
-                case None => ()
+            // The lazy payload must expand into the same sequence the server
+            // preview shows, so it follows the package body's group order too.
+            let symbols = sidebarPackageOrder(projection, pkg.source.moduleId,
+                pkg.source.name)
+            for (symbol in symbols) {
+                ids.add(symbol.id)
+                typeLabels[symbol.id] = labels.get(symbol.id).getOrDefault({ => htmlContextLabel(symbol) })
             }
+            collectMembers(projection, symbols)
             packages.add(projection.packageFileHref(pkg.source.moduleId, pkg.source.name))
             packageTypes.add(ids)
         }

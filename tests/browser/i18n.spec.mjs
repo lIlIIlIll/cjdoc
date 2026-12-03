@@ -350,8 +350,13 @@ for (const mode of ['file', 'http']) {
       await page.goto(destination(mode, context.href.split('#')[0]));
       const directory = width === 390 ? page.locator('[data-cjdoc-mobile-toc]') : page.locator('.cj-toc');
       if (width === 390) await directory.locator('summary').click();
+      const overload = directory.getByRole('link', {name: /^increment[（ (]/});
+      const disclosure = overload.locator('xpath=..').getByRole('button');
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+      await disclosure.press('Enter');
       const link = directory.locator(`a[data-toc-target="${memberId}"]`);
       await expect(link).toHaveAttribute('href', `#${memberId}`);
+      await expect(link).toBeVisible();
       await link.click();
       await expect(page.locator(`details[id="${memberId}"]`)).toHaveJSProperty('open', true);
       await page.locator('.cj-lang-toggle__current').click();

@@ -74,7 +74,12 @@ private func verifySubjectReferenceProvenance(documentation: DocumentationSet, s
         @Expect(row.contains("<code>fixture.api</code>"))
         if (!state.isEmpty()) {
             @Expect(row.contains("data-translation-state=\"" + state + "\""))
-            @Expect(row.contains(provenance))
+            if (state == "unknown") {
+                @Expect(row.contains("class=\"cj-content-language\" data-translation-state=\"unknown\" hidden></span>"))
+                @Expect(!row.contains(provenance))
+            } else {
+                @Expect(row.contains(provenance))
+            }
             @Expect(row.contains("id=\"" + SUBJECT_REFERENCE_ANCHOR + "\""))
         } else {
             @Expect(!row.contains("content-language"))

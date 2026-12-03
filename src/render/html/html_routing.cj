@@ -136,6 +136,9 @@ protected class RenderProjection {
     protected let membersByOwner = HashMap<String, ArrayList<SymbolDoc>>()
     protected let topLevelByPackage = HashMap<String, ArrayList<SymbolDoc>>()
     let sidebarLabelsByPackage = HashMap<String, HashMap<String, String>>()
+    // The package body orders declarations by authored group; the sidebar reuses
+    // that order, cached so a page never re-partitions a package for navigation.
+    let sidebarOrderByPackage = HashMap<String, ArrayList<SymbolDoc>>()
     private let memberBrowsers = HashMap<String, HtmlMemberBrowser>()
     private let documentation: DocumentationSet
     private var deprecationIndex: ?DeprecationProjection = None
