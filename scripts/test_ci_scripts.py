@@ -1887,7 +1887,64 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             """)
         problems = suite.audit(self.root)
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("ImportOnly, Windows, Darwin; that code never runs", problems[0])
+        self.assertIn("ImportOnly, Windows, Darwin; direct execution can omit", problems[0])
+
+    def test_a_nested_main_guard_can_hide_later_definitions(self) -> None:
+        source = """\
+            import sys
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self):
+                    pass
+
+            if {selector}:
+                if __name__ == "__main__":
+                    unittest.main()
+
+                class SameBranch(unittest.TestCase):
+                    def test_same(self):
+                        pass
+            else:
+                class OtherBranch(unittest.TestCase):
+                    def test_other(self):
+                        pass
+
+            class Later(unittest.TestCase):
+                def test_later(self):
+                    pass
+            """
+        for selector in ('sys.version_info >= (3, 12)', 'sys.platform == "win32"'):
+            with self.subTest(selector=selector):
+                self.write("scripts/test_nested_main.py", source.format(selector=selector))
+                self.assertEqual(suite.audit(self.root), [
+                    'scripts/test_nested_main.py: defined after `if __name__ == "__main__"`: '
+                    'SameBranch, Later; direct execution can omit those definitions'
+                ])
+
+    def test_a_nested_final_main_guard_leaves_sibling_branches_alone(self) -> None:
+        self.write("scripts/test_nested_main.py", """\
+            import sys
+            import unittest
+
+            def local_helper():
+                if __name__ == "__main__":
+                    unittest.main()
+
+            if sys.version_info >= (3, 12):
+                class NewPython(unittest.TestCase):
+                    def test_new(self):
+                        pass
+                if __name__ == "__main__":
+                    unittest.main()
+            else:
+                class OlderPython(unittest.TestCase):
+                    def test_old(self):
+                        pass
+                if __name__ == "__main__":
+                    unittest.main()
+            """)
+        self.assertEqual(suite.audit(self.root), [])
 
     def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
         """`test_release_tools.py`'s shape must not come back as a passing module."""

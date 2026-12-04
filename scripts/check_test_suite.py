@@ -65,20 +65,27 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
-def main_guard_position(tree: ast.Module) -> int | None:
-    """Index in `tree.body` of the direct-execution guard, if any."""
-    for index, node in enumerate(tree.body):
-        if isinstance(node, ast.If) and _is_main_guard(node.test):
-            return index
-    return None
-
-
 def trailing_definitions(tree: ast.Module) -> list[str]:
-    """Classes and functions defined after the module's main guard."""
-    position = main_guard_position(tree)
-    if position is None:
-        return []
-    return [node.name for node in module_definitions(tree.body[position:])]
+    """Module definitions a direct-execution guard can leave unexecuted."""
+    trailing: list[str] = []
+
+    def scan(body: list[ast.stmt]) -> bool:
+        guarded = False
+        for node in body:
+            if guarded:
+                trailing.extend(definition.name for definition in module_definitions([node]))
+            elif isinstance(node, ast.If) and _is_main_guard(node.test):
+                guarded = True
+                trailing.extend(definition.name for definition in module_definitions(node.orelse))
+            else:
+                # A guard can cut off the rest of its block and the enclosing
+                # continuation, not definitions in a mutually exclusive branch.
+                for block in module_blocks(node):
+                    guarded = scan(block) or guarded
+        return guarded
+
+    scan(tree.body)
+    return trailing
 
 
 def _is_main_guard(test: ast.expr) -> bool:
@@ -102,36 +109,39 @@ def _is_main_guard(test: ast.expr) -> bool:
     return False
 
 
+def module_blocks(node: ast.stmt) -> Iterator[list[ast.stmt]]:
+    """Child blocks that can bind at import, without entering a new scope."""
+    if isinstance(node, ast.If):
+        if not (_is_main_guard(node.test)
+                or isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+            yield node.body
+        yield node.orelse
+    elif isinstance(node, (ast.Try, ast.TryStar)):
+        yield node.body
+        for handler in node.handlers:
+            yield handler.body
+        yield node.orelse
+        yield node.finalbody
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        yield node.body
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        yield node.body
+        yield node.orelse
+    elif isinstance(node, ast.Match):
+        for case in node.cases:
+            yield case.body
+
+
 def module_definitions(body: list[ast.stmt]) -> Iterator[
     ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 ]:
-    """Definitions that can bind at module import, excluding main and typing guards.
-    Do not attempt to predict which platform-dependent branch executes. The
-    acceptance runner separately checks the real unittest collection.
-    """
-    definition_types = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    """Definitions that can bind at module import, excluding main and typing guards."""
     for node in body:
-        if isinstance(node, ast.If):
-            guarded = _is_main_guard(node.test) or (
-                isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
-            if not guarded:
-                yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, (ast.Try, ast.TryStar)):
-            blocks = [node.body, node.orelse, node.finalbody]
-            blocks += [handler.body for handler in node.handlers]
-            for block in blocks:
-                yield from module_definitions(block)
-        elif isinstance(node, (ast.With, ast.AsyncWith)):
-            yield from module_definitions(node.body)
-        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, ast.Match):
-            for case in node.cases:
-                yield from module_definitions(case.body)
-        elif isinstance(node, definition_types):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             yield node
+        else:
+            for block in module_blocks(node):
+                yield from module_definitions(block)
 
 
 def declared_tests(tree: ast.Module) -> int:
@@ -212,8 +222,7 @@ def audit(root: Path = ROOT) -> list[str]:
         trailing = trailing_definitions(tree)
         if trailing:
             problems.append(f"{relative}: defined after `if __name__ == \"__main__\"`: "
-                            f"{', '.join(trailing)}; that code never runs when the file is "
-                            "executed directly")
+                            f"{', '.join(trailing)}; direct execution can omit those definitions")
         tests = declared_tests(tree)
         if tests:
             continue
