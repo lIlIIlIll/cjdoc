@@ -271,7 +271,7 @@ protected class RenderProjection {
         this.apiRoutes = if (buildApiRoutes) {
             let packageSources = ArrayList<PackageDoc>()
             for (projected in packages) { packageSources.add(projected.source) }
-            Some(ApiHtmlRoutes(documentation, visibleSymbols, membersByOwner,
+            Some(ApiHtmlRoutes(documentation, visibleIndex, membersByOwner,
                 packageSources.toArray(), routeProjection))
         } else { apiRoutes }
 

@@ -181,6 +181,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     index: HashMap<String, SymbolDoc>, entry: HtmlMemberEntry,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     rootPrefix: String, locale: String, sectionHeadingLevel!: Int64 = 3): Unit {
+    let enclosingHeadingRanks = w.enterHeadingScope(sectionHeadingLevel)
     let member = entry.symbol
     let anchor = symbolAnchor(member)
     let deprecations = projection.deprecations()
@@ -228,6 +229,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     appendInlineMemberActions(w, projection, member, rootPrefix, locale)
     w.close("div")
     w.newline()
+    w.leaveHeadingScope(enclosingHeadingRanks)
 }
 
 protected func memberSectionTitle(symbol: SymbolDoc): String {
@@ -714,11 +716,8 @@ private func appendSymbolPageBody(w: HtmlWriter, documentation: DocumentationSet
     projection: RenderProjection, index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     hasMemberPage: Bool, assetLookup: HashMap<String, String>,
     typeLinkIndex: HtmlTypeLinkIndex, rootPrefix: String, locale: String): Unit {
-    // A declaration's own sections sit directly below its h1 on every page
-    // shape. The member area of a type page is not their parent: its kind
-    // headings are h2 and a member body is h3, so a class-level "Examples"
-    // emitted at h3 would read as a child of "Methods". The same body base
-    // applies to standalone member and ownerless declaration pages.
+    // A declaration's own sections are peers of the owning context and member browser.
+    w.startPageSections()
     appendDocumentationHtml(w, index, symbol, rootPrefix, assetLookup,
         typeLinkIndex, headingBase: 2, locale: locale, includeContracts: !hasMemberPage,
         includeIntroduction: !hasMemberPage, projection: projection,

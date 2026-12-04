@@ -203,14 +203,18 @@ SOURCE_WITNESSES = {
     "AG-06": ("@since 0.2.0", "public func nonEmpty(): Array<String>", 'version = "0.1.0"'),
     "AG-07": ("Instances do not synchronize access internally.", "首条文本；空目录返回 None",
               "public func first(): ?String { tryAt(0) }"),
-    "AG-08": ("public import reexport_dep.make as create",
-              "public import acme::reexport_dep.make as orgCreate", "public import reexport_dep.conflict.*"),
+    "AG-08": ("package reexport_root", "public import reexport_dep.make as create",
+              "public import acme::reexport_dep.make as orgCreate", "public import reexport_dep.conflict.*",
+              "public let collision = 7",
+              "package reexport_dep.conflict", "public let collision = 2"),
     "AG-09": ('default-language = "zh-CN"', "原样追加一组条目", "public func addAll(entries: Array<String>): Unit"),
     "AG-10": ("macro package unsupported_fixture", "public macro Echo(input: Tokens)"),
     "AG-11": RETRY_WITNESSES,
-    "AG-12": ("@see pocket_support.SourceLabel.text", "本地标签 / Local stamp",
+    "AG-12": ("@see pocket_support.SourceLabel.text",
+              "本地标签 / Local stamp，与独立依赖中的 pocket_support.Stamp 身份不同。 */"
+              "\npublic struct Stamp {",
               "package pocket_support", "public struct SourceLabel {\n    /** 原样保存的标签文本。 */\n    public let text",
-              "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。"),
+              "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。 */\npublic struct Stamp {"),
 }
 
 

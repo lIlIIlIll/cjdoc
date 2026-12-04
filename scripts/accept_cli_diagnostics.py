@@ -242,11 +242,49 @@ def lint_matrix(runner: Runner) -> None:
     denied = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings",
                           expected=1, semantic="chir")
     assert {code for _, code, _ in diagnostics(denied)} == {"CJDOC3036"}, denied.stderr
+    (other_warning / "cjdoc.toml").write_text('[lint]\nseverity = "off"\n', encoding="utf-8")
+    disabled = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings", semantic="chir")
+    assert not diagnostics(disabled), disabled.stderr
+    (other_warning / "cjdoc.toml").write_text(
+        '[lint]\nseverity = "off"\nempty-description = "warning"\n', encoding="utf-8")
+    restored = runner.check(other_warning, "--lint-profile", "standard", "--deny-warnings",
+                            expected=1, semantic="chir")
+    assert [(s, c) for s, c, _ in diagnostics(restored)] == [("warning", "CJDOC3036")], restored.stderr
 
     (project / "cjdoc.toml").write_text('[lint]\ntrivial-summaries = "off"\n',
                                         encoding="utf-8")
     unknown = runner.check(project, "--lint-profile", "standard", expected=2)
     assert "unknown [lint] setting 'trivial-summaries'" in unknown.stderr, unknown.stderr
+
+
+def tag_lint_severity(runner: Runner) -> None:
+    project = runner.project("tag-lint-severity", """package cli_diagnostics
+
+/**
+ * Starts the operation.
+ *
+ * @param missing a selector not declared as a parameter
+ * @return mentions a result despite a Unit declaration
+ */
+public func startOperation(): Unit {}
+""")
+    rules = {"unknown-param": "CJDOC3001", "unexpected-return": "CJDOC3023"}
+    default = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=1)
+    assert {code for severity, code, _ in diagnostics(default) if severity == "warning"} >= set(
+        rules.values()), default.stderr
+
+    config = project / "cjdoc.toml"
+    global_off = '[lint]\nseverity = "off"\n'
+    for profile in ("standard", "strict"):
+        config.write_text(global_off, encoding="utf-8")
+        suppressed = runner.check(project, "--lint-profile", profile, "--deny-warnings")
+        assert not diagnostics(suppressed), suppressed.stderr
+        for rule, code in rules.items():
+            for level in ("warning", "error"):
+                config.write_text(global_off + f'{rule} = "{level}"\n', encoding="utf-8")
+                flags = ("--deny-warnings",) if level == "warning" else ()
+                restored = runner.check(project, "--lint-profile", profile, *flags, expected=1)
+                assert [(s, c) for s, c, _ in diagnostics(restored)] == [(level, code)], restored.stderr
 
 
 def ordinal_markdown_replay(runner: Runner) -> None:
@@ -435,11 +473,12 @@ def cfg_selection(runner: Runner) -> None:
     default = runner.generate(project)
     names = declarations(default)
     assert {"linuxOnly", "archHost", "debugOnly"} & names == set(), names
-    messages = "\n".join(cfg_diagnostics(default))
-    for name in ("os", "arch", "debug"):
-        assert f"no {name} condition value was provided" in messages, messages
-    assert "available values: Linux, Windows, macOS, iOS" in messages, messages
-    assert "undefined condition 'missing'" in messages, messages
+    messages = cfg_diagnostics(default)
+    for name, options in (("os", "Linux, Windows, macOS, iOS"),
+                          ("arch", "x86_64, aarch64, arm"), ("debug", "true, false")):
+        hint = f"no {name} condition value was provided; available values: {options}"
+        assert any(hint in message for message in messages), messages
+    assert any("undefined condition 'missing'" in message for message in messages), messages
     assert default["status"] == "partial", default["status"]
 
     linux = runner.generate(project, "--cfg", "os=Linux")
@@ -497,10 +536,16 @@ public func available(): Int64 {{ 1 }}
     assert "does not match compiler target" in mismatch.stderr, mismatch.stderr
     assert ("error", "CJDOC3031") in [(s, c) for s, c, _ in diagnostics(mismatch)], mismatch.stderr
 
+    no_examples = runner.project("cfg-no-examples",
+                                 "package cli_diagnostics\npublic func common(): Int64 { 1 }\n")
+    unchecked = runner.check(no_examples, "--check-examples", "--cfg", f"os={non_host_os()}")
+    assert not any(code == "CJDOC3031" for _, code, _ in diagnostics(unchecked)), unchecked.stderr
+
 
 def external_index_diagnostics(runner: Runner) -> None:
     project = runner.project("external-index", QUALITY_SOURCE)
-    index = project / "partner-symbols.json"
+    index = project / "docs" / "partner-symbols.json"
+    index.parent.mkdir()
     invalid = {"BadType": 42, "BadPath": "entry.html\n#bad"}
     invalid.update({f"BadWhitespace{index}": "bad path.html" for index in range(10)})
     index.write_text(json.dumps({
@@ -513,17 +558,99 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"canonicalId": "private/record.cj", "href": "invalid path.html"},
         ],
     }), encoding="utf-8")
-    (project / "cjdoc.toml").write_text(
-        '[external-docs.partner]\n'
-        f'index = "{index.as_posix()}"\n'
-        'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
-    payload = runner.generate(project)
-    warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
-                if entry["code"] == "CJDOC2313"]
-    label = "external documentation index 'partner-symbols.json': invalid href for record"
     expected = [f"cli_diagnostics.{name}" for name in invalid]
     expected.extend(("legacy-identifier", "(unnamed record)"))
-    assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
+    for configured_path, display_name in (
+            (index.as_posix(), index.name),
+            ("docs/partner-symbols.json", "docs/partner-symbols.json"),
+            ("./docs/partner-symbols.json", "docs/partner-symbols.json")):
+        (project / "cjdoc.toml").write_text(
+            '[external-docs.partner]\n'
+            f'index = "{configured_path}"\n'
+            'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
+        payload = runner.generate(project)
+        warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
+                    if entry["code"] == "CJDOC2313"]
+        label = f"external documentation index '{display_name}': invalid href for record"
+        assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
+
+
+def example_lint_severity(runner: Runner) -> None:
+    source = """package cli_diagnostics
+
+/**
+ * Return the answer.
+ * @return The answer.
+ * @example Type failure
+ * ```cangjie
+ * let invalid: Int64 = "not an integer"
+ * ```
+ */
+public func answer(): Int64 { 42 }
+"""
+    global_off = '[lint]\nseverity = "off"\n'
+    for label, config, exit_code, severity in (
+        ("default", None, 1, "error"),
+        ("global-off", global_off, 0, None),
+        ("rule-off", '[lint]\nexample-not-compiling = "off"\n', 0, None),
+        ("rule-warning", global_off + 'example-not-compiling = "warning"\n', 0, "warning"),
+    ):
+        project = runner.project(f"example-lint-{label}", source, config=config)
+        result = runner.check(project, "--check-examples", expected=exit_code)
+        assert [level for level, code, _ in diagnostics(result) if code == "CJDOC3030"] == (
+            [] if severity is None else [severity]), result.stderr
+
+
+def cfg_mixed_unresolved_causes(runner: Runner) -> None:
+    unsupported = "its @When expression is unsupported or unresolved"
+    missing_os = "no os condition value was provided"
+    for label, expression in (
+        ("unsupported-first", 'feature && os == "Linux"'),
+        ("missing-first", 'os == "Linux" && feature'),
+        ("resolved-or", '(feature || debug) && os == "Linux"'),
+        ("resolved-and", '(feature && !debug) || os == "Linux"'),
+    ):
+        project = runner.project(f"cfg-mixed-{label}", f"""package cli_diagnostics
+
+@When[{expression}]
+public func available(): Int64 {{ 1 }}
+""")
+        if label.startswith("resolved-"):
+            payload = runner.generate(project, "--cfg", "feature=extra", "--cfg", "debug=true")
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == 1 and missing_os in messages[0], messages
+            assert unsupported not in messages[0] and "available" not in declarations(payload), payload
+            continue
+        for feature, os_value, has_unsupported, has_missing in (
+            ("extra", None, True, True), ("extra", "Linux", True, False),
+            ("true", None, False, True), ("true", "Linux", False, False),
+        ):
+            args = ["--cfg", f"feature={feature}"]
+            if os_value:
+                args += ["--cfg", f"os={os_value}"]
+            payload = runner.generate(project, *args)
+            selected = not has_unsupported and not has_missing
+            assert ("available" in declarations(payload)) == selected, payload
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == int(not selected), messages
+            message = " ".join(messages)
+            assert (unsupported in message) == has_unsupported, messages
+            assert (missing_os in message) == has_missing, messages
+
+
+def cfg_platform_literal_types(runner: Runner) -> None:
+    for selector, condition, value in (("os", "os == true", "Linux"),
+                                       ("arch", "arch != false", "x86_64")):
+        project = runner.project(f"cfg-{selector}-bool", f"""package cli_diagnostics
+
+@When[{condition}]
+public func platformOnly(): Int64 {{ 1 }}
+""")
+        for arguments in ((), ("--cfg", f"{selector}={value}")):
+            payload = runner.generate(project, *arguments)
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == 1 and "its @When expression is unsupported or malformed" in messages[0], messages
+            assert payload["status"] == "partial" and "platformOnly" not in declarations(payload), payload
 
 
 def main() -> None:
@@ -537,11 +664,15 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    example_lint_severity(runner)
+    tag_lint_severity(runner)
     ordinal_markdown_replay(runner)
     ordinal_translation_coverage(runner)
     ordinal_translation_conflicts(runner)
     numeric_messages(runner)
     cfg_selection(runner)
+    cfg_mixed_unresolved_causes(runner)
+    cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
     print(f"CLI diagnostics: {runner.calls} checks passed")
 

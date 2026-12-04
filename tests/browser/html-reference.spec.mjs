@@ -1429,7 +1429,7 @@ test.describe('generated HTML reference', () => {
       await expect(ownMember.locator('.cj-member__body')).toBeVisible();
       await expect(ownMember).toContainText('Member supplied by an extension.');
       const standalone = memberActions(ownMember).locator('.cj-member-actions__item--standalone');
-      await expect(standalone).toHaveAttribute('href', /\/extensionMarker\/signature-no-args\/index\.html$/);
+      await expect(standalone).toHaveAttribute('href', /\/ReferenceBox\/extensionMarker\/signature-[^/]+\/index\.html$/);
       const standaloneUrl = declarationUrl(await standalone.getAttribute('href'), extensionUrl);
       const target = page.locator('.cj-relations a.cj-relations__target');
       await expect(target).toHaveCount(1);
@@ -1447,6 +1447,7 @@ test.describe('generated HTML reference', () => {
         .toHaveCSS('opacity', '1');
       await standalone.click();
       await expect(page).toHaveURL(standaloneUrl);
+      await expect(page.locator('main h1')).toContainText('extensionMarker');
       const extensionCrumb = page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' });
       await expect(extensionCrumb).toHaveCount(1);
       expect(declarationUrl(await extensionCrumb.getAttribute('href'), page.url()))
@@ -1802,10 +1803,15 @@ test.describe('authored declaration groups', () => {
       // Recreate the document to exercise initial fragment navigation as well as click/history.
       await page.goto(`${packageUrl}#${kind}`);
       await page.reload();
+      await expect(link(kind)).toHaveAttribute('aria-current', 'location');
+      const settleOutlineLayout = () => page.evaluate(
+        () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await openMobile();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'true');
+      await settleOutlineLayout();
       await expect(link(kind)).toHaveAttribute('aria-current', 'location');
       await toggle(spi).press('Space');
+      await settleOutlineLayout();
       await expect(link(spi)).toHaveAttribute('aria-current', 'location');
       await page.locator(`[id="${kind}"]`).scrollIntoViewIfNeeded();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'false');

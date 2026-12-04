@@ -206,7 +206,7 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
 }
 
 internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
-    let path = resolver.indexPath
+    let path = resolver.indexPath.removePrefix("./")
     if (path.size <= 512 && safeLocalExternalPath(path)) { return path }
     "configured index"
 }

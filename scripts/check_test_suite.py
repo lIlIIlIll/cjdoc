@@ -54,7 +54,7 @@ DIRECT_COLLECTION_FILES = (
     "scripts/test_ci_candidate_source.py",
     "tests/showcase_contract/test_build_integration.py",
 )
-RUN_TEST_TOTAL = re.compile(r"^Ran ([1-9][0-9]*) tests? in ", re.MULTILINE)
+RUN_TEST_TOTAL = re.compile(r"^[ \t]*Ran ([0-9]+) tests?\b", re.MULTILINE)
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
@@ -65,66 +65,83 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
-def main_guard_position(tree: ast.Module) -> int | None:
-    """Index in `tree.body` of the `if __name__ == "__main__":` block, if any."""
-    for index, node in enumerate(tree.body):
-        if isinstance(node, ast.If) and _is_main_guard(node.test):
-            return index
-    return None
-
-
 def trailing_definitions(tree: ast.Module) -> list[str]:
-    """Classes and functions defined after the module's main guard."""
-    position = main_guard_position(tree)
-    if position is None:
-        return []
-    return [node.name for node in module_definitions(tree.body[position:])]
+    """Module definitions a direct-execution guard can leave unexecuted."""
+    trailing: list[str] = []
+
+    def scan(body: list[ast.stmt]) -> bool:
+        guarded = False
+        for node in body:
+            if guarded:
+                trailing.extend(definition.name for definition in module_definitions([node]))
+            elif isinstance(node, ast.If) and _is_main_guard(node.test):
+                guarded = True
+                trailing.extend(definition.name for definition in module_definitions(node.orelse))
+            else:
+                # A guard can cut off the rest of its block and the enclosing
+                # continuation, not definitions in a mutually exclusive branch.
+                for block in module_blocks(node):
+                    guarded = scan(block) or guarded
+        return guarded
+
+    scan(tree.body)
+    return trailing
 
 
 def _is_main_guard(test: ast.expr) -> bool:
+    if isinstance(test, ast.BoolOp):
+        # One guarded conjunct suffices; every disjunct must require main.
+        guarded = (_is_main_guard(value) for value in test.values)
+        return any(guarded) if isinstance(test.op, ast.And) else all(guarded)
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
     left, comparator = test.left, test.comparators[0]
+    operator = test.ops[0]
+    if isinstance(operator, ast.Eq) and isinstance(comparator, ast.Name):
+        left, comparator = comparator, left
     if not (isinstance(left, ast.Name) and left.id == "__name__"):
         return False
-    if isinstance(test.ops[0], ast.Eq):
+    if isinstance(operator, ast.Eq):
         return isinstance(comparator, ast.Constant) and comparator.value == "__main__"
-    if isinstance(test.ops[0], ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+    if isinstance(operator, ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
         return any(isinstance(element, ast.Constant) and element.value == "__main__"
                    for element in comparator.elts)
     return False
 
 
+def module_blocks(node: ast.stmt) -> Iterator[list[ast.stmt]]:
+    """Child blocks that can bind at import, without entering a new scope."""
+    if isinstance(node, ast.If):
+        if not (_is_main_guard(node.test)
+                or isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+            yield node.body
+        yield node.orelse
+    elif isinstance(node, (ast.Try, ast.TryStar)):
+        yield node.body
+        for handler in node.handlers:
+            yield handler.body
+        yield node.orelse
+        yield node.finalbody
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        yield node.body
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        yield node.body
+        yield node.orelse
+    elif isinstance(node, ast.Match):
+        for case in node.cases:
+            yield case.body
+
+
 def module_definitions(body: list[ast.stmt]) -> Iterator[
     ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 ]:
-    """Definitions that can bind at module import, excluding main and typing guards.
-    Do not attempt to predict which platform-dependent branch executes. The
-    acceptance runner separately checks the real unittest collection.
-    """
-    definition_types = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    """Definitions that can bind at module import, excluding main and typing guards."""
     for node in body:
-        if isinstance(node, ast.If):
-            guarded = _is_main_guard(node.test) or (
-                isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
-            if not guarded:
-                yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, (ast.Try, ast.TryStar)):
-            blocks = [node.body, node.orelse, node.finalbody]
-            blocks += [handler.body for handler in node.handlers]
-            for block in blocks:
-                yield from module_definitions(block)
-        elif isinstance(node, (ast.With, ast.AsyncWith)):
-            yield from module_definitions(node.body)
-        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, ast.Match):
-            for case in node.cases:
-                yield from module_definitions(case.body)
-        elif isinstance(node, definition_types):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             yield node
+        else:
+            for block in module_blocks(node):
+                yield from module_definitions(block)
 
 
 def declared_tests(tree: ast.Module) -> int:
@@ -205,8 +222,7 @@ def audit(root: Path = ROOT) -> list[str]:
         trailing = trailing_definitions(tree)
         if trailing:
             problems.append(f"{relative}: defined after `if __name__ == \"__main__\"`: "
-                            f"{', '.join(trailing)}; that code never runs when the file is "
-                            "executed directly")
+                            f"{', '.join(trailing)}; direct execution can omit those definitions")
         tests = declared_tests(tree)
         if tests:
             continue
@@ -258,7 +274,19 @@ def run_registered(root: Path, group: str) -> int:
         tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")
-    return 0 if unittest.TextTestRunner().run(tests).wasSuccessful() else 1
+    result = unittest.TextTestRunner().run(tests)
+    if result.testsRun == 0:
+        print(f"{group}: unittest ran no tests", file=sys.stderr)
+        return 1
+    return 0 if result.wasSuccessful() else 1
+
+
+def positive_unittest_counts(output: str) -> list[int]:
+    """Read unittest summaries without letting a positive count hide a zero run."""
+    counts = [int(value) for value in RUN_TEST_TOTAL.findall(output)]
+    if 0 in counts:
+        raise ValueError("unittest log contains a zero-test run")
+    return counts
 
 
 def verify_direct_collection(root: Path) -> None:
@@ -277,10 +305,13 @@ def verify_direct_collection(root: Path) -> None:
             )
             if result.returncode != 0:
                 raise ValueError(f"{filename}: {mode} unittest exited {result.returncode}")
-            totals = RUN_TEST_TOTAL.findall(result.stdout)
+            try:
+                totals = positive_unittest_counts(result.stdout)
+            except ValueError as error:
+                raise ValueError(f"{filename}: {mode}: {error}") from error
             if len(totals) != 1:
                 raise ValueError(f"{filename}: {mode} run did not report exactly one positive unittest count")
-            counts.append(int(totals[0]))
+            counts.append(totals[0])
         direct, discovery = counts
         if direct != discovery:
             raise ValueError(f"{filename}: direct ran {direct} tests, discovery ran {discovery}")

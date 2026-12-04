@@ -285,8 +285,8 @@ class HtmlOverloadContractLayoutTest {
         let stringPath = paths[stringAdd.id]
         @Expect(intPath != stringPath, true)
         // Overload signatures are readable directories, not opaque digests.
-        @Expect(intPath, "fixture/add/signature-1/index.html")
-        @Expect(stringPath, "fixture/add/signature-2/index.html")
+        @Expect(intPath, "fixture/add/signature-Int64/index.html")
+        @Expect(stringPath, "fixture/add/signature-String/index.html")
         var choiceFile = ""
         var choiceSymbols = 0
         for (choice in projection.apiRoutes.getOrThrow().selectionPages where
@@ -360,7 +360,7 @@ class HtmlOverloadContractLayoutTest {
             backward.add(PackageDoc(reversedName, reversedId))
         }
         let routes = { packages: ArrayList<PackageDoc>, projection: ApiRouteProjection =>
-            ApiHtmlRoutes(docs, ArrayList<SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
+            ApiHtmlRoutes(docs, HashMap<String, SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
                 packages.toArray(), projection)
         }
         let current = routes(forward, ReadablePackages)

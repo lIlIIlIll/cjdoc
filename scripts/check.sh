@@ -463,7 +463,8 @@ stage_native() {
     # fresh --target-dir cannot seed the product's -O2 target/cache or receipt.
     # STS 1.2's animated collector can throw after every assertion has passed.
     # Plain reporting retains case results and the real failing process status.
-    native_bound=("${python_cmd}" scripts/run_with_timeout.py "${native_timeout}" -- \
+    native_bound=(env CJDOC_TEST_REQUIRE_LINK_ANCESTOR=1 \
+        "${python_cmd}" scripts/run_with_timeout.py "${native_timeout}" -- \
         "${BASH:-bash}" -c 'exec cjpm "$@"' cjdoc-native-test test --jobs 1 --parallel 1 --no-progress)
     # The suite has wedged on runners more than once, always the same way: one
     # case parks on futexes with no runnable thread and the log stops mid-suite.

@@ -220,12 +220,33 @@ set +e
 if [[ "${run_unit_tests}" == "1" ]]; then
   if [[ -n "${unit_progress_flag}" ]]; then set -- "$@" "${unit_progress_flag}"; fi
   if [[ -n "${unit_capture_flag}" ]]; then set -- "$@" "${unit_capture_flag}"; fi
-  "${CJDOC_REAL_CJPM}" "$@" 2>&1 | tee "${backup_dir}/native-tests.log"
+  ancestor_receipt=""
+  ancestor_native_path=""
+  ancestor_kind=symbolic-link
+  if [[ "${CJDOC_TEST_REQUIRE_LINK_ANCESTOR:-0}" == "1" ]]; then
+    ancestor_receipt="${backup_dir}/link-ancestor-proof"
+    ancestor_native_path="${ancestor_receipt}"
+    if command -v cygpath >/dev/null 2>&1; then
+      ancestor_native_path="$(cygpath -m "${ancestor_receipt}")"
+      ancestor_kind=directory-junction
+    fi
+  fi
+  CJDOC_TEST_LINK_ANCESTOR_RECEIPT="${ancestor_native_path}" \
+    "${CJDOC_REAL_CJPM}" "$@" 2>&1 | tee "${backup_dir}/native-tests.log"
   outcomes=("${PIPESTATUS[@]}")
   status="${outcomes[0]}"
   if [[ "${status}" == "0" && "${outcomes[1]}" != "0" ]]; then status="${outcomes[1]}"; fi
   if [[ "${status}" == "0" ]]; then
     log="${backup_dir}/native-tests.log"
+    if [[ -n "${ancestor_receipt}" ]]; then
+      ancestor_marker="CJDOC_TEST_LINK_ANCESTOR fixture=${ancestor_kind} targetIntact=true refused=linked-output,missing-normalized form=force-owned"
+      if [[ -f "${ancestor_receipt}" && "$(< "${ancestor_receipt}")" == "${ancestor_marker}" ]]; then
+        printf '%s\n' "${ancestor_marker}"
+      else
+        echo "native suite did not prove rejection through a linked output ancestor" >&2
+        status=1
+      fi
+    fi
     degraded="$(count_marker 'CJDOC_TEST_DEGRADED ' "${log}")"
     refused="$(count_marker 'CJDOC_TEST_PLATFORM_REFUSAL ' "${log}")"
     printf 'Native test requirements — degraded: %s\n' "${degraded}"
@@ -263,6 +284,7 @@ if [[ "${run_unit_tests}" == "1" ]]; then
       set +e
       env -u CJDOC_CHIR_WORKER CJDOC_TEST_MISSING_WORKER_CONTROL=1 \
         CJDOC_TEST_REQUIRE_VERIFIED=1 CJDOC_TEST_PLATFORM_REFUSALS= \
+        CJDOC_TEST_REQUIRE_LINK_ANCESTOR=0 \
         CJDOC_TEST_WRAPPER_UNIT_TARGET="${test_target}" \
         "${CJDOC_STS_WRAPPER_CJPM}" test --skip-build --jobs 1 --parallel 1 \
         --no-progress --no-capture-output \

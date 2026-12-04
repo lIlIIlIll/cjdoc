@@ -11,12 +11,11 @@ adding an earlier block and another member. The check proves:
 * types near the path limit retain their addresses and still publish extensions;
 * an overload in a sibling package keeps the existing signature URL when a
   second package adds a different signature to the same resolved target;
-* readable `signature-<n>/` URLs still resolve to the same declarations when
-  inserting an extension moves only one source offset across a decimal digit boundary;
-* an overload choice that fits alone stays in place; even when its whole family
-  needs compact paths, both real signature links stay readable and stable;
+* adding an earlier overload does not reassign existing signature URLs;
+* a fitting extension signature stays readable, even when a new sibling needs
+  a shorter address, and a fitting choice page stays in place;
 * an opaque `~<hex>` segment appears only for a genuine portable collision;
-* every generated page has exactly one h1 and never skips a heading level.
+* every generated page has one h1, never skips levels, and keeps member outlines independent.
 
 Nothing inside the repository is written: both projects, their build trees and
 the generated sites live under a new --workdir.
@@ -36,12 +35,20 @@ ROUTES = "route_check"
 NESTED_EXTENSION_TYPE = "Medium" + "T" * 54
 COMPACT_EXTENSION_TYPE = "Large" + "T" * 86
 EARLIER_COMPACT_TYPE = "Large" + "T" * 81 + "First"
+FITTING_SIGNATURE_TYPE = "F" + "i" * (116 - len(f"{ROUTES}/Counter/encode/signature-/index.html") - 1)
+OVERSIZE_SIGNATURE_TYPE = f"Array<{FITTING_SIGNATURE_TYPE}>"
 # route_check/<name>/index.html fits exactly for Bounded, but not for Oversize.
 LONG_OVERLOADS = (("Bounded" + "X" * 86, "Bounded", True),
                   ("Oversize" + "X" * 109, "Oversize", False))
 BASE_SOURCE = """package route_check
 
-/** A counter. */
+/**
+ * A counter.
+ *
+ * ## Counter details
+ *
+ * The type owns this section, not its methods.
+ */
 public class Counter {
     /** Current value. */
     public var value: Int64 = 0
@@ -51,7 +58,21 @@ public class Counter {
         this.value = value
     }
 
-    /** Read the value. */
+    /**
+     * Read the value.
+     *
+     * ## Member details
+     *
+     * Read without modifying the counter.
+     *
+     * ### Member usage
+     *
+     * Read after initialization.
+     *
+     * ## Member notes
+     *
+     * A peer of Member details.
+     */
     public func get(): Int64 {
         value
     }
@@ -118,8 +139,10 @@ extend Counter {
     public func classify(value: sketch): Unit {}
     /** Extensions with a value. */
     public func extensions(detail: Int64): Int64 { detail }
+    /** A longer encoding overload. */
+    public func encode(value: %s): Unit {}
 }
-"""
+""" % OVERSIZE_SIGNATURE_TYPE
 EXISTING_EXTENSIONS = """
 
 /** Existing extension block. */
@@ -137,12 +160,57 @@ extend Counter {
     public func classify(value: Sketch): Unit {}
     /** Extensions with no values. */
     public func extensions(): Int64 { 1 }
+    /** A fitting encoding signature. */
+    public func encode(value: %s): Unit {}
 }
-"""
+""" % FITTING_SIGNATURE_TYPE
 
 BASE_SOURCE += "\npublic class Occupied { public func extensions(): Int64 { 0 } }\n"
 BASE_SOURCE += "\npublic class Neighbor {}\n"
 BASE_SOURCE += "\npublic class Int64_Int64 {}\n"
+BASE_SOURCE += "\npublic class Entry<T> {}\n"
+BASE_SOURCE += f"\npublic class {FITTING_SIGNATURE_TYPE} {{}}\n"
+BASE_SOURCE += """
+public class HeadingOwner {
+    /** Save an integer.
+     * @param value an integer
+     */
+    public func aaa(value: Int64): Unit {}
+
+    /** Read the summary.
+     *
+     * ## Sibling details
+     *
+     * [Safe heading link](https://example.test/heading)
+     * [Unsafe heading link](javascript:alert%281%29)
+     *
+     * ### Sibling usage
+     *
+     * ## Sibling notes
+     */
+    public func bbb(): Unit {}
+
+    /** Read the integer overload.
+     *
+     * ## Numeric overload details
+     *
+     * @param value an integer
+     */
+    public func read(value: Int64): Unit {}
+
+    /** Read the text overload.
+     *
+     * ## Text overload details
+     */
+    public func read(value: String): Unit {}
+
+    /** Read the last member.
+     *
+     * ## After the overloads
+     */
+    public func zzz(): Unit {}
+}
+"""
 COLLIDING_EXTENSION = "\nextend Occupied {{ public func keep(): Int64 {{ 1 }}{extra} }}\n"
 SHARED_OVERLOAD_PREFIX = "commonVeryLongOverloadPrefix" + "X" * 70
 PRIOR_OVERLOAD = (SHARED_OVERLOAD_PREFIX + "Old", "Existing extension", False)
@@ -178,14 +246,20 @@ EARLIER_COMPACT_EXTENSION = (f"\n/** Earlier compact extension. */\nextend {EARL
 for name, label, _ in LONG_OVERLOADS:
     BASE_SOURCE += overload_source(name, label)
 
-# Place the second overload just below byte 1000. Only the second overload
-# crosses 1000 when the first extension is inserted before the type.
+# Put a baseline overload near byte 1000 so the expanded source also
+# exercises changes across a decimal source-offset boundary.
 PACKAGE_LINE, BODY = BASE_SOURCE.split("\n", 1)
 PADDING = "//" + " " * (980 - BASE_SOURCE.index("public func set(text: String)") - 3) + "\n"
 BASE_SOURCE = PACKAGE_LINE + "\n" + PADDING + BODY
 EXISTING_SOURCE = (BASE_SOURCE + EXISTING_EXTENSIONS + EXISTING_OVERLOAD_EXTENSION
                    + COLLIDING_EXTENSION.format(extra="") + EXISTING_COMPACT_EXTENSION)
-EXTEND_SOURCE = (PACKAGE_LINE + "\n" + EXTENSION_PREFIX + PADDING + BODY + EXISTING_EXTENSIONS
+EARLIER_ORDINARY_OVERLOAD = """    /** Set a Boolean value. */
+    public func set(flag: Bool): Unit { value = if (flag) { 1 } else { 0 } }
+
+"""
+EXTENDED_BODY = BODY.replace("    /**\n     * Set a numeric value.",
+                             EARLIER_ORDINARY_OVERLOAD + "    /**\n     * Set a numeric value.", 1)
+EXTEND_SOURCE = (PACKAGE_LINE + "\n" + EXTENSION_PREFIX + PADDING + EXTENDED_BODY + EXISTING_EXTENSIONS
                  + EARLIER_OVERLOAD_EXTENSIONS + EXISTING_OVERLOAD_EXTENSION
                  + COLLIDING_EXTENSION.format(extra="\n    public func added(): Int64 { 2 }\n")
                  + NESTED_EXTENSION + EARLIER_COMPACT_EXTENSION + EXISTING_COMPACT_EXTENSION)
@@ -215,6 +289,12 @@ def write_sibling_extension(project: Path, package: str, value_type: str, summar
                       f"extend {ROUTES}.Counter {{\n"
                       f"    /** {summary} */\n"
                       f"    public func adjust(value: {value_type}): Unit {{}}\n"
+                      f"    /** Describe from {package}. */\n"
+                      "    public func describe(): Unit {}\n"
+                      "}\n\n"
+                      f"extend {ROUTES}.Entry<{value_type}> {{\n"
+                      f"    /** Inspect an entry of {value_type}. */\n"
+                      "    public func inspect(): Unit {}\n"
                       "}\n", encoding="utf-8")
 
 
@@ -287,10 +367,30 @@ def require(condition: bool, message: str, failures: list[str]) -> None:
         failures.append(message)
 
 
+def check_member_outline(pages: dict[str, str], failures: list[str]) -> None:
+    owner = f"{ROUTES}/HeadingOwner"
+    inline = main_content(pages.get(f"{owner}/index.html", ""))
+    standalone = main_content(pages.get(f"{owner}/bbb/index.html", ""))
+    for page, headings in (
+        (inline, ((3, "参数"), (3, "Sibling details"), (4, "Sibling usage"),
+                  (3, "Sibling notes"), (4, "Numeric overload details"), (4, "参数"),
+                  (4, "Text overload details"), (4, "参数"), (3, "After the overloads"))),
+        (standalone, ((2, "Sibling details"), (3, "Sibling usage"), (2, "Sibling notes"))),
+    ):
+        seen = re.findall(r"<h([1-6])[^>]*>([^<]+)</h\1>", page)
+        matches = {label for _, label in headings}
+        selected = tuple((int(rank), label) for rank, label in seen if label in matches)
+        require(selected == headings, f"member outline: expected {headings}, got {selected}", failures)
+        for url, label in (("https://example.test/heading", "Safe heading link"),
+                           ("", "Unsafe heading link")):
+            target = re.findall(r'<a\b[^>]*\bhref="([^"]*)"[^>]*>' + label + r"</a>", page)
+            require(target == ([url] if url else []) and label in page,
+                    f"unexpected destination for {label}: {target}", failures)
+
+
 def check_long_overloads(base: dict[str, str], extended: dict[str, str],
                          failures: list[str],
-                         families: tuple[tuple[str, str, bool], ...] = LONG_OVERLOADS,
-                         *, typed_signatures: bool = False) -> None:
+                         families: tuple[tuple[str, str, bool], ...] = LONG_OVERLOADS) -> None:
     for name, label, fits in families:
         choices = [path for path, page in base.items()
                    if 'data-cjdoc-route="api-choice"' in page and name in main_content(page)]
@@ -308,11 +408,10 @@ def check_long_overloads(base: dict[str, str], extended: dict[str, str],
         require(len(links) == 2 and links == after_links,
                 f"{label} overload destinations changed after adding extensions: {links} → {after_links}",
                 failures)
-        for ordinal, (href, kind) in enumerate(zip(links, ("numeric", "text")), 1):
+        for href, suffix, kind in zip(links, ("Int64", "String"), ("numeric", "text")):
             target = urljoin(f"/{choice}", href).lstrip("/")
             before, after = (site.get(target, "") for site in (base, extended))
             ids = SYMBOL_PAGE.findall(before)
-            suffix = ("Int64", "String")[ordinal - 1] if typed_signatures else str(ordinal)
             require(target.endswith(f"/signature-{suffix}/index.html") and
                     len(ids) == 1 and ids == SYMBOL_PAGE.findall(after) and
                     all(f"{label} {kind} overload." in main_content(page) for page in (before, after)),
@@ -321,21 +420,33 @@ def check_long_overloads(base: dict[str, str], extended: dict[str, str],
 
 def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, str],
                                   failures: list[str]) -> None:
-    family = f"{ROUTES}/Counter/adjust"
-    choice = f"{family}/index.html"
-    numeric = f"{family}/signature-Int64/index.html"
-    textual = f"{family}/signature-String/index.html"
-    before, after = (site.get(numeric, "") for site in (existing, extended))
-    ids, canonical = SYMBOL_PAGE.findall(before), CANONICAL.findall(before)
-    require(len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after) and
-            canonical == CANONICAL.findall(after) and
-            all("Adjust from an integer." in main_content(page) for page in (before, after)),
-            "adding an overload in a sibling package moved the original signature", failures)
-    candidates = {urljoin(f"/{choice}", link).lstrip("/")
-                  for link in API_LINK.findall(main_content(extended.get(choice, "")))}
-    require(choice not in existing and candidates == {numeric, textual} and
-            "Adjust from text." in main_content(extended.get(textual, "")),
-            "cross-package overloads on the same target did not publish one linked choice", failures)
+    for name, needles in (
+        ("Counter/adjust", (("Int64", "Adjust from an integer."), ("String", "Adjust from text."))),
+        ("Counter/describe", (("no-args-from-", "Describe from numeric."),
+                              ("no-args-from-", "Describe from earlier."))),
+        ("Entry/inspect", (("no-args-on-Int64-from-", "Inspect an entry of Int64."),
+                           ("no-args-on-String-from-", "Inspect an entry of String."))),
+    ):
+        family = f"{ROUTES}/{name}"
+        choice = f"{family}/index.html"
+        targets = []
+        for stem, note in needles:
+            matches = [path for path, body in extended.items()
+                       if path.startswith(f"{family}/signature-{stem}")
+                       and SYMBOL_PAGE.search(body) and note in main_content(body)]
+            require(len(matches) == 1, f"{family} has no distinct readable signature for {note}", failures)
+            targets.extend(matches)
+        if len(targets) != 2:
+            continue
+        before, after = (site.get(targets[0], "") for site in (existing, extended))
+        ids, canonical = SYMBOL_PAGE.findall(before), CANONICAL.findall(before)
+        require(len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after) and
+                canonical == CANONICAL.findall(after),
+                f"adding an earlier sibling package reassigned an existing {family} signature", failures)
+        links = {urljoin(f"/{choice}", link).lstrip("/")
+                 for link in API_LINK.findall(main_content(extended.get(choice, "")))}
+        require(choice not in existing and links == set(targets),
+                f"{family} did not publish one choice that opens both signatures", failures)
 
 
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
@@ -349,7 +460,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     extend_project = write_project(work / "projects" / "extended", EXTEND_SOURCE)
     for project in (existing_project, extend_project):
         write_sibling_extension(project, "numeric", "Int64", "Adjust from an integer.")
-    write_sibling_extension(extend_project, "textual", "String", "Adjust from text.")
+    write_sibling_extension(extend_project, "earlier", "String", "Adjust from text.")
     base_html = generate(binary, repo, base_project, work / "base-site", work)
     existing_html = generate(binary, repo, existing_project, work / "existing-site", work)
     extend_html = generate(binary, repo, extend_project, work / "extended-site", work)
@@ -481,20 +592,40 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
             failures)
 
     signatures = sorted(route for route in extend_routes if "/set/signature-" in route)
-    require(signatures == [f"{ROUTES}/Counter/set/signature-1", f"{ROUTES}/Counter/set/signature-2"],
+    require(signatures == [f"{ROUTES}/Counter/set/signature-{label}" for label in ("Bool", "Int64", "String")],
             f"overload signature directories are {signatures}", failures)
-    require(f"{ROUTES}/Counter/set" in extend_routes,
-            "missing overload selection page", failures)
-    for ordinal, summary in enumerate(("Set a numeric value.", "Set a textual value."), 1):
-        route = f"{ROUTES}/Counter/set/signature-{ordinal}"
+    selection = f"{ROUTES}/Counter/set"
+    destinations = {urljoin(f"/{selection}/index.html", link).lstrip("/")
+                    for link in API_LINK.findall(main_content(extended.get(selection, "")))}
+    require(destinations == {f"{route}/index.html" for route in signatures},
+            "the ordinary overload choice does not open all three signatures", failures)
+    for label, summary in (("Int64", "Set a numeric value."), ("String", "Set a textual value.")):
+        route = f"{ROUTES}/Counter/set/signature-{label}"
         before, after = (site.get(route, "") for site in (canonical, extended))
         identifiers = SYMBOL_PAGE.findall(before), SYMBOL_PAGE.findall(after)
         require(len(identifiers[0]) == 1 and identifiers[0] == identifiers[1] and
                 all(summary in main_content(page) for page in (before, after)),
                 f"{route} no longer resolves to its original declaration: {summary}", failures)
+    require("Set a Boolean value." in main_content(extended.get(f"{ROUTES}/Counter/set/signature-Bool", "")),
+            "the earlier Boolean overload does not have its own signature", failures)
+    fitting_route = f"{ROUTES}/Counter/encode/signature-{FITTING_SIGNATURE_TYPE}/index.html"
+    before, after = (site.get(fitting_route, "") for site in (existing_pages, extend_pages))
+    ids = SYMBOL_PAGE.findall(before)
+    require(len(fitting_route.encode()) == 116 and len(ids) == 1 and ids == SYMBOL_PAGE.findall(after) and
+            all("A fitting encoding signature." in main_content(page) for page in (before, after)),
+            "a fitting extension signature was shortened or reassigned by the longer overload", failures)
+    encoding_choice = f"{ROUTES}/Counter/encode/index.html"
+    links = {urljoin(f"/{encoding_choice}", link).lstrip("/")
+             for link in API_LINK.findall(main_content(extend_pages.get(encoding_choice, "")))}
+    shortened = [path for path in links if SYMBOL_PAGE.search(extend_pages.get(path, ""))
+                 and "A longer encoding overload." in main_content(extend_pages[path])]
+    require(len(shortened) == 1 and len(shortened[0].encode()) <= 116 and
+            re.search(r"--[0-9a-f]{12}/index\.html$", shortened[0]) is not None,
+            f"the overlong encoding signature is missing or not bounded: {shortened}", failures)
+    require(len(links) == 2 and fitting_route in links,
+            "the encoding choice does not open both signatures", failures)
     check_long_overloads(base_pages, extend_pages, failures)
-    check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE),
-                         typed_signatures=True)
+    check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
 
     # A portable fallback is a `~<hex>` segment, whether it replaces a whole
     # name or is appended after a readable stem (`Sketch~<hex>`).
@@ -512,6 +643,16 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
         check_headings(path, text, failures)
     for path, text in extend_pages.items():
         check_headings(path, text, failures)
+    check_member_outline(extend_pages, failures)
+    type_page = main_content(extended.get(f"{ROUTES}/Counter", ""))
+    member_page = main_content(extended.get(f"{ROUTES}/Counter/get", ""))
+    require(">Counter details</h2>" in type_page,
+            "the class introduction did not retain its top-level section", failures)
+    require(all(marker in member_page for marker in (
+                'id="owner-context-heading"', ">Member details</h2>",
+                ">Member usage</h3>", ">Member notes</h2>")),
+            "a standalone member's authored sections did not stay peers of the owner context", failures)
+
     greet_route = next((path for path in extend_pages
                         if path.startswith(f"{ROUTES}/greet/signature-")
                         and ">Details</h2>" in extend_pages[path]), "")

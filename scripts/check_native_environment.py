@@ -67,9 +67,9 @@ def test_binaries(target: Path) -> list[Path]:
     raise ValueError(f"no unittest_bin under {target}")
 
 
-def run_tests(binary: Path, cwd: Path, env: dict[str, str], *flags: str):
+def run_tests(binary: Path, cwd: Path, env: dict[str, str]):
     result = subprocess.run([str(binary), "--parallel=1", "--no-progress", "--no-color",
-                             "--no-capture-output", *flags],
+                             "--no-capture-output"],
                             cwd=cwd, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     matches = SUMMARY.findall(result.stdout)
@@ -83,7 +83,8 @@ def run_tests(binary: Path, cwd: Path, env: dict[str, str], *flags: str):
     # recorder prints none, so absence is allowed here and the totals are checked
     # against the records once every binary has run.
     totals = [int(value) for value in SUITE_TOTAL.findall(result.stdout)]
-    return int(matches[-1][0]), degradations, refusals, totals
+    passed, skipped, _ = map(int, matches[-1])
+    return (passed, skipped), degradations, refusals, totals
 
 
 def degrade_free_environment() -> dict[str, str]:
@@ -99,17 +100,24 @@ def degrade_free_environment() -> dict[str, str]:
 
 
 def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
-    """Every unit executable, run from an unrelated working directory."""
+    """Compare each native suite from the checkout and an unrelated working directory."""
     worker = executable(repo / "target/release/bin", "chir-worker-main")
     environment = dict(degrade_free_environment(), CJDOC_CHIR_WORKER=str(worker))
     passed = 0
+    skipped = 0
     degradations = []
     refusals = []
     reported = 0
     recorded_by_suite = 0
     for test in test_binaries(target):
-        total, records, refused, totals = run_tests(test, elsewhere, environment)
-        passed += total
+        baseline, _, _, _ = run_tests(test, repo, environment)
+        counts, records, refused, totals = run_tests(test, elsewhere, environment)
+        if counts != baseline:
+            raise ValueError(f"{test.name}: unrelated cwd reported {counts[0]} passed, "
+                             f"{counts[1]} skipped; repo cwd reported {baseline[0]} passed, "
+                             f"{baseline[1]} skipped")
+        passed += counts[0]
+        skipped += counts[1]
         degradations.extend(records)
         refusals.extend(refused)
         reported += sum(totals)
@@ -123,7 +131,7 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
         print(record, file=sys.stderr)
     print(f"unrelated cwd: {passed} passed; degraded: {len(degradations)}; "
           f"suite reported: {reported} from {recorded_by_suite} binary(ies); "
-          f"platform refusals: {len(refusals)}")
+          f"platform refusals: {len(refusals)}; skipped: {skipped} (matches repo cwd)")
     if passed <= 1:
         raise ValueError("the unrelated-cwd run did not exercise the native suite")
     if recorded_by_suite < 1:

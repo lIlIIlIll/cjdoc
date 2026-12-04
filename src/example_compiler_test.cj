@@ -169,12 +169,17 @@ private enum ExampleRunAvailability {
     | Unavailable
 }
 
+private func exampleRunUnverified(code: String): Bool {
+    code == "CJDOC3030" || code == "CJDOC3031" || code == "CJDOC3032" || code == "CJDOC3033" ||
+        code == "CJDOC3070" || code == "CJDOC3075"
+}
+
 private func exampleRunAvailability(documentation: public_model.DocumentationSet,
     requirement: String): ExampleRunAvailability {
     let failures = ArrayList<String>()
     var exactRefusal = true
     for (diagnostic in documentation.diagnostics) {
-        if (["CJDOC3030", "CJDOC3031", "CJDOC3070", "CJDOC3075"].contains(diagnostic.code)) {
+        if (exampleRunUnverified(diagnostic.code)) {
             reportNativeDegraded(requirement, "example run outcome could not be verified: ${diagnostic.code}")
             return ExampleRunAvailability.Unavailable
         }
@@ -222,13 +227,13 @@ private func refusedExactlyAtTheAddressSpaceLimit(
     seen
 }
 
-private func noRunOutcome(documentation: public_model.DocumentationSet): Bool {
-    !hasExampleDiagnostic(documentation, "CJDOC3030") &&
-        !hasExampleDiagnostic(documentation, "CJDOC3070") &&
-        !hasExampleDiagnostic(documentation, "CJDOC3071") &&
-        !hasExampleDiagnostic(documentation, "CJDOC3072") &&
-        !hasExampleDiagnostic(documentation, "CJDOC3073") &&
-        !hasExampleDiagnostic(documentation, "CJDOC3075")
+private func noExampleCheckDiagnostics(documentation: public_model.DocumentationSet): Bool {
+    for (diagnostic in documentation.diagnostics) {
+        if (exampleRunUnverified(diagnostic.code) || diagnostic.code.startsWith("CJDOC307")) {
+            return false
+        }
+    }
+    true
 }
 
 private let arithmeticSource = """
@@ -338,8 +343,7 @@ class ExampleCompilerTest {
             """))
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
-            @Expect(noRunOutcome(documentation))
-            @Expect(!hasExampleDiagnostic(documentation, "CJDOC3031"))
+            @Expect(noExampleCheckDiagnostics(documentation))
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -418,7 +422,7 @@ class ExampleCompilerTest {
     func invalidDirectivesStopBeforeAnyCompilation(): Unit {
         let root = createExampleProject(sourceWith(
             """
-             * @example Nonsense {bogus}
+             * @example Nonsense {run bogus}
              * ```cangjie
              * let result = add(1, 2)
              * ```
@@ -426,6 +430,7 @@ class ExampleCompilerTest {
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
             @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3033", "unknown directive"))
+            @Expect(!noExampleCheckDiagnostics(documentation))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3030"))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3031"))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3070"))
@@ -474,7 +479,7 @@ class ExampleCompilerTest {
             let pinned = DocumentationEngine().generate(exampleRequest(root, true))
             let unpinned = DocumentationEngine().generate(exampleRequest(withoutFlag, true))
             match (exampleRunAvailability(pinned, "acceptedCompilerOptionReachesCjc/wrapping")) {
-                case ExampleRunAvailability.Executed => @Expect(noRunOutcome(pinned), true)
+                case ExampleRunAvailability.Executed => @Expect(noExampleCheckDiagnostics(pinned), true)
                 case ExampleRunAvailability.RefusedByPlatform =>
                     @Expect(refusedExactlyAtTheAddressSpaceLimit(pinned), true)
                 case ExampleRunAvailability.Unavailable => ()
@@ -517,7 +522,7 @@ class ExampleCompilerTest {
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(matching, true))
             match (exampleRunAvailability(pinned, "runExamplePinsItsStandardOutput/matching")) {
-                case ExampleRunAvailability.Executed => @Expect(noRunOutcome(pinned), true)
+                case ExampleRunAvailability.Executed => @Expect(noExampleCheckDiagnostics(pinned), true)
                 case ExampleRunAvailability.RefusedByPlatform =>
                     @Expect(refusedExactlyAtTheAddressSpaceLimit(pinned), true)
                 case ExampleRunAvailability.Unavailable => ()
