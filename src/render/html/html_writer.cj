@@ -222,6 +222,17 @@ protected class HtmlWriter {
         headingRanks = headingRanks & 1
     }
 
+    // A member owns its descendants, but must leave the group's outline intact.
+    func enterHeadingScope(firstRank: Int64): UInt8 {
+        let previous = headingRanks
+        headingRanks = headingRanks & ((UInt8(1) << (firstRank - 1)) - 1)
+        previous
+    }
+
+    func leaveHeadingScope(previous: UInt8): Unit {
+        headingRanks = previous
+    }
+
     protected func open(tag: String, attrs!: Array<HtmlAttr> = []): Unit {
         validateElement(tag)
         if (HTML_VOID_ELEMENTS.contains(tag)) {

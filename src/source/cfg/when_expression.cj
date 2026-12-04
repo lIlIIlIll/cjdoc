@@ -66,6 +66,7 @@ private class CfgExpressionParser {
     let profile: CfgProfile
     var offset: Int64 = 0
     var valid = true
+    var unsupportedOperand = false
     let missing = ArrayList<String>()
 
     init(expression: String, profile: CfgProfile) {
@@ -85,8 +86,9 @@ private class CfgExpressionParser {
 
     // A short-circuited subexpression cannot contribute an unresolved cause
     // to its parent. Preserve causes from siblings outside this parse span.
-    func discardResolvedCauses(from: Int64, value: ?Bool): Unit {
+    func discardResolvedCauses(from: Int64, hadUnsupportedOperand: Bool, value: ?Bool): Unit {
         if (value.isNone()) { return }
+        unsupportedOperand = hadUnsupportedOperand
         while (missing.size > from) { missing.remove(at: missing.size - 1) }
     }
 
@@ -185,6 +187,7 @@ private class CfgExpressionParser {
                 case Some(value) => if (value == "true") { Some(true) } else if (value == "false") {
                     Some(false)
                 } else {
+                    unsupportedOperand = true
                     None
                 }
                 case None =>
@@ -222,17 +225,19 @@ private class CfgExpressionParser {
 
     func parseAnd(): ?Bool {
         let start = missing.size
+        let hadUnsupportedOperand = unsupportedOperand
         var value = unary()
         while (consume(b'&', b'&')) { value = cfgAnd(value, unary()) }
-        discardResolvedCauses(start, value)
+        discardResolvedCauses(start, hadUnsupportedOperand, value)
         value
     }
 
     func parseOr(): ?Bool {
         let start = missing.size
+        let hadUnsupportedOperand = unsupportedOperand
         var value = parseAnd()
         while (consume(b'|', b'|')) { value = cfgOr(value, parseAnd()) }
-        discardResolvedCauses(start, value)
+        discardResolvedCauses(start, hadUnsupportedOperand, value)
         value
     }
 
@@ -311,11 +316,9 @@ protected func diagnoseCfgSelection(annotations: ArrayList<String>,
                 malformed = true
                 continue
             }
+            unsupported = unsupported || parser.unsupportedOperand
             let conditions = parser.missingConditions()
-            if (conditions.isEmpty()) {
-                unsupported = true
-                continue
-            }
+            if (conditions.isEmpty()) { continue }
             let names = missing.getOrDefault({ => ArrayList<String>() })
             for (name in conditions where !names.contains(name)) { names.add(name) }
             missing = Some(names)

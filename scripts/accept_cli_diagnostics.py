@@ -601,6 +601,43 @@ public func answer(): Int64 { 42 }
             [] if severity is None else [severity]), result.stderr
 
 
+def cfg_mixed_unresolved_causes(runner: Runner) -> None:
+    unsupported = "its @When expression is unsupported or unresolved"
+    missing_os = "no os condition value was provided"
+    for label, expression in (
+        ("unsupported-first", 'feature && os == "Linux"'),
+        ("missing-first", 'os == "Linux" && feature'),
+        ("resolved-or", '(feature || debug) && os == "Linux"'),
+        ("resolved-and", '(feature && !debug) || os == "Linux"'),
+    ):
+        project = runner.project(f"cfg-mixed-{label}", f"""package cli_diagnostics
+
+@When[{expression}]
+public func available(): Int64 {{ 1 }}
+""")
+        if label.startswith("resolved-"):
+            payload = runner.generate(project, "--cfg", "feature=extra", "--cfg", "debug=true")
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == 1 and missing_os in messages[0], messages
+            assert unsupported not in messages[0] and "available" not in declarations(payload), payload
+            continue
+        for feature, os_value, has_unsupported, has_missing in (
+            ("extra", None, True, True), ("extra", "Linux", True, False),
+            ("true", None, False, True), ("true", "Linux", False, False),
+        ):
+            args = ["--cfg", f"feature={feature}"]
+            if os_value:
+                args += ["--cfg", f"os={os_value}"]
+            payload = runner.generate(project, *args)
+            selected = not has_unsupported and not has_missing
+            assert ("available" in declarations(payload)) == selected, payload
+            messages = cfg_diagnostics(payload)
+            assert len(messages) == int(not selected), messages
+            message = " ".join(messages)
+            assert (unsupported in message) == has_unsupported, messages
+            assert (missing_os in message) == has_missing, messages
+
+
 def cfg_platform_literal_types(runner: Runner) -> None:
     for selector, condition, value in (("os", "os == true", "Linux"),
                                        ("arch", "arch != false", "x86_64")):
@@ -634,6 +671,7 @@ def main() -> None:
     ordinal_translation_conflicts(runner)
     numeric_messages(runner)
     cfg_selection(runner)
+    cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
     print(f"CLI diagnostics: {runner.calls} checks passed")

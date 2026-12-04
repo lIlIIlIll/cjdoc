@@ -181,6 +181,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     index: HashMap<String, SymbolDoc>, entry: HtmlMemberEntry,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     rootPrefix: String, locale: String, sectionHeadingLevel!: Int64 = 3): Unit {
+    let enclosingHeadingRanks = w.enterHeadingScope(sectionHeadingLevel)
     let member = entry.symbol
     let anchor = symbolAnchor(member)
     let deprecations = projection.deprecations()
@@ -228,6 +229,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     appendInlineMemberActions(w, projection, member, rootPrefix, locale)
     w.close("div")
     w.newline()
+    w.leaveHeadingScope(enclosingHeadingRanks)
 }
 
 protected func memberSectionTitle(symbol: SymbolDoc): String {

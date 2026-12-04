@@ -15,7 +15,7 @@ adding an earlier block and another member. The check proves:
 * a fitting extension signature stays readable, even when a new sibling needs
   a shorter address, and a fitting choice page stays in place;
 * an opaque `~<hex>` segment appears only for a genuine portable collision;
-* every generated page has exactly one h1 and never skips a heading level.
+* every generated page has one h1, never skips levels, and keeps member outlines independent.
 
 Nothing inside the repository is written: both projects, their build trees and
 the generated sites live under a new --workdir.
@@ -170,6 +170,47 @@ BASE_SOURCE += "\npublic class Neighbor {}\n"
 BASE_SOURCE += "\npublic class Int64_Int64 {}\n"
 BASE_SOURCE += "\npublic class Entry<T> {}\n"
 BASE_SOURCE += f"\npublic class {FITTING_SIGNATURE_TYPE} {{}}\n"
+BASE_SOURCE += """
+public class HeadingOwner {
+    /** Save an integer.
+     * @param value an integer
+     */
+    public func aaa(value: Int64): Unit {}
+
+    /** Read the summary.
+     *
+     * ## Sibling details
+     *
+     * [Safe heading link](https://example.test/heading)
+     * [Unsafe heading link](javascript:alert%281%29)
+     *
+     * ### Sibling usage
+     *
+     * ## Sibling notes
+     */
+    public func bbb(): Unit {}
+
+    /** Read the integer overload.
+     *
+     * ## Numeric overload details
+     *
+     * @param value an integer
+     */
+    public func read(value: Int64): Unit {}
+
+    /** Read the text overload.
+     *
+     * ## Text overload details
+     */
+    public func read(value: String): Unit {}
+
+    /** Read the last member.
+     *
+     * ## After the overloads
+     */
+    public func zzz(): Unit {}
+}
+"""
 COLLIDING_EXTENSION = "\nextend Occupied {{ public func keep(): Int64 {{ 1 }}{extra} }}\n"
 SHARED_OVERLOAD_PREFIX = "commonVeryLongOverloadPrefix" + "X" * 70
 PRIOR_OVERLOAD = (SHARED_OVERLOAD_PREFIX + "Old", "Existing extension", False)
@@ -324,6 +365,27 @@ def main_content(page: str) -> str:
 def require(condition: bool, message: str, failures: list[str]) -> None:
     if not condition:
         failures.append(message)
+
+
+def check_member_outline(pages: dict[str, str], failures: list[str]) -> None:
+    owner = f"{ROUTES}/HeadingOwner"
+    inline = main_content(pages.get(f"{owner}/index.html", ""))
+    standalone = main_content(pages.get(f"{owner}/bbb/index.html", ""))
+    for page, headings in (
+        (inline, ((3, "参数"), (3, "Sibling details"), (4, "Sibling usage"),
+                  (3, "Sibling notes"), (4, "Numeric overload details"), (4, "参数"),
+                  (4, "Text overload details"), (4, "参数"), (3, "After the overloads"))),
+        (standalone, ((2, "Sibling details"), (3, "Sibling usage"), (2, "Sibling notes"))),
+    ):
+        seen = re.findall(r"<h([1-6])[^>]*>([^<]+)</h\1>", page)
+        matches = {label for _, label in headings}
+        selected = tuple((int(rank), label) for rank, label in seen if label in matches)
+        require(selected == headings, f"member outline: expected {headings}, got {selected}", failures)
+        for url, label in (("https://example.test/heading", "Safe heading link"),
+                           ("", "Unsafe heading link")):
+            target = re.findall(r'<a\b[^>]*\bhref="([^"]*)"[^>]*>' + label + r"</a>", page)
+            require(target == ([url] if url else []) and label in page,
+                    f"unexpected destination for {label}: {target}", failures)
 
 
 def check_long_overloads(base: dict[str, str], extended: dict[str, str],
@@ -581,6 +643,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
         check_headings(path, text, failures)
     for path, text in extend_pages.items():
         check_headings(path, text, failures)
+    check_member_outline(extend_pages, failures)
     type_page = main_content(extended.get(f"{ROUTES}/Counter", ""))
     member_page = main_content(extended.get(f"{ROUTES}/Counter/get", ""))
     require(">Counter details</h2>" in type_page,
