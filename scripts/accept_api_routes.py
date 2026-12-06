@@ -259,10 +259,11 @@ EARLIER_ORDINARY_OVERLOAD = """    /** Set a Boolean value. */
 """
 EXTENDED_BODY = BODY.replace("    /**\n     * Set a numeric value.",
                              EARLIER_ORDINARY_OVERLOAD + "    /**\n     * Set a numeric value.", 1)
-EXTEND_SOURCE = (PACKAGE_LINE + "\n" + EXTENSION_PREFIX + PADDING + EXTENDED_BODY + EXISTING_EXTENSIONS
-                 + EARLIER_OVERLOAD_EXTENSIONS + EXISTING_OVERLOAD_EXTENSION
-                 + COLLIDING_EXTENSION.format(extra="\n    public func added(): Int64 { 2 }\n")
-                 + NESTED_EXTENSION + EARLIER_COMPACT_EXTENSION + EXISTING_COMPACT_EXTENSION)
+EXTENSION_SUFFIX = (EXISTING_EXTENSIONS + EARLIER_OVERLOAD_EXTENSIONS + EXISTING_OVERLOAD_EXTENSION
+                    + COLLIDING_EXTENSION.format(extra="\n    public func added(): Int64 { 2 }\n")
+                    + NESTED_EXTENSION + EARLIER_COMPACT_EXTENSION + EXISTING_COMPACT_EXTENSION)
+EXTEND_ONLY_SOURCE = PACKAGE_LINE + "\n" + EXTENSION_PREFIX + PADDING + BODY + EXTENSION_SUFFIX
+EXTEND_SOURCE = PACKAGE_LINE + "\n" + EXTENSION_PREFIX + PADDING + EXTENDED_BODY + EXTENSION_SUFFIX
 
 PACKAGE_MANIFEST = """[package]
   cjc-version = "1.2.0"
@@ -449,6 +450,19 @@ def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, 
                 f"{family} did not publish one choice that opens both signatures", failures)
 
 
+def check_preserved_paths(before: dict[str, str], after: dict[str, str],
+                          change: str, failures: list[str]) -> None:
+    # Page bodies may include new declarations; the published paths and
+    # canonical addresses are the stable contract.
+    for path, text in before.items():
+        updated = after.get(path)
+        if updated is None:
+            failures.append(f"{change} removed {path}")
+        else:
+            require(CANONICAL.findall(text) == CANONICAL.findall(updated),
+                    f"{change} changed the canonical address of {path}", failures)
+
+
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
     root = workdir.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -456,28 +470,26 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     work.mkdir()
 
     base_project = write_project(work / "projects" / "base", BASE_SOURCE)
+    extension_only_project = write_project(work / "projects" / "extension-only", EXTEND_ONLY_SOURCE)
     existing_project = write_project(work / "projects" / "existing", EXISTING_SOURCE)
     extend_project = write_project(work / "projects" / "extended", EXTEND_SOURCE)
     for project in (existing_project, extend_project):
         write_sibling_extension(project, "numeric", "Int64", "Adjust from an integer.")
     write_sibling_extension(extend_project, "earlier", "String", "Adjust from text.")
     base_html = generate(binary, repo, base_project, work / "base-site", work)
+    extension_only_html = generate(binary, repo, extension_only_project, work / "extension-only-site", work)
     existing_html = generate(binary, repo, existing_project, work / "existing-site", work)
     extend_html = generate(binary, repo, extend_project, work / "extended-site", work)
 
     failures: list[str] = []
     base_pages = page_paths(base_html)
+    extension_only_pages = page_paths(extension_only_html)
     extend_pages = page_paths(extend_html)
-    # Every published address survives unchanged. Page bodies may list the new
-    # declarations (sidebar, package page, home), so the stable unit is the
-    # route and its canonical address rather than the whole body.
-    for path in base_pages:
-        require(path in extend_pages, f"adding an extension removed {path}", failures)
-    for path, text in base_pages.items():
-        before_canonical = CANONICAL.findall(text)
-        after_canonical = CANONICAL.findall(extend_pages.get(path, ""))
-        require(before_canonical == after_canonical,
-                f"adding an extension changed the canonical address of {path}", failures)
+    check_preserved_paths(base_pages, extension_only_pages, "adding only extensions", failures)
+    check_preserved_paths(base_pages, extend_pages, "adding extensions and an ordinary overload", failures)
+    extension_route = f"{ROUTES}/Counter/extensions/index.html"
+    require(extension_route not in base_pages and extension_route in extension_only_pages,
+            f"the extension-only variant did not publish {extension_route}", failures)
 
     base_routes = route_directories(base_html)
     extend_routes = set(route_directories(extend_html))
@@ -668,6 +680,8 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
         print(f"{len(failures)} API route acceptance failures", file=sys.stderr)
         return 1
     print(f"accepted {len(base_pages)} base pages, {len(extend_pages)} extended pages")
+    print(f"extension-only route stability: all {len(base_pages)} original pages in "
+          f"{len(extension_only_pages)} published pages")
     print("extension routes:", ", ".join(route for route in sorted(extend_routes)
                                          if "/extensions" in route))
     print("overload routes:", ", ".join(signatures))

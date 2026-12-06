@@ -726,6 +726,13 @@ test.describe('generated HTML reference', () => {
       severity: 'warning',
       message: "external documentation index 'docs/std-symbol-index.json': invalid href for record 'html_reference_core.ReferenceState'",
     });
+    const rejectedDeclaration = docIR.declarations.find(
+      item => item.qualifiedName === 'html_reference_core.ReferenceState'
+    );
+    expect(rejectedDeclaration).toBeDefined();
+    expect(docIR.externalDocumentation).not.toContainEqual(
+      expect.objectContaining({ symbolId: rejectedDeclaration.id })
+    );
     await gotoFile(page, classUrl);
     await expect(page.locator('.cj-tree__link[aria-current="page"]')).toContainText('ReferenceBox');
     await expect(page.locator('.cj-toc .cj-toc__link').filter({hasText:'normalize'})).toHaveCount(1);

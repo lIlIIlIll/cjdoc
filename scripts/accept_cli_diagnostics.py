@@ -26,6 +26,7 @@ import platform
 import re
 import subprocess
 from pathlib import Path
+from shutil import copytree
 
 DIAGNOSTIC = re.compile(r"^(warning|error)\[(CJDOC\d+)\]: (.*)$", re.MULTILINE)
 TRIVIAL_RULES = {
@@ -575,6 +576,23 @@ def external_index_diagnostics(runner: Runner) -> None:
         assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
 
 
+def external_index_original_fixture(runner: Runner, repo: Path) -> None:
+    fixture = copytree(repo / "tests/fixtures/projects/html_reference", runner.root / "external-index-original")
+    payload = runner.generate(fixture)
+    warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]
+                if entry["code"] == "CJDOC2313"]
+    assert warnings == [("warning", "external documentation index 'docs/std-symbol-index.json': "
+                        "invalid href for record 'html_reference_core.ReferenceState'")], warnings
+    ids = {decl["qualifiedName"]: decl["id"] for decl in payload["declarations"]}
+    references = payload["externalDocumentation"]
+    rejected_id = ids["html_reference_core.ReferenceState"]
+    available_id = ids["html_reference_core.ReferenceBox"]
+    assert all(ref["symbolId"] != rejected_id for ref in references), references
+    assert any(ref["symbolId"] == available_id and ref["state"] == "available"
+               and ref["url"] == "https://docs.example.test/1.1.3/libs/std/core/reference-box.html#referencebox"
+               for ref in references), references
+
+
 def example_lint_severity(runner: Runner) -> None:
     source = """package cli_diagnostics
 
@@ -660,7 +678,7 @@ def main() -> None:
     parser.add_argument("--workdir", type=Path, required=True)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    args.repo.resolve(strict=True)
+    repo = args.repo.resolve(strict=True)
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
@@ -674,6 +692,7 @@ def main() -> None:
     cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
+    external_index_original_fixture(runner, repo)
     print(f"CLI diagnostics: {runner.calls} checks passed")
 
 
