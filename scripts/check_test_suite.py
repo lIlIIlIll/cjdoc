@@ -77,6 +77,9 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
             elif isinstance(node, ast.If) and _is_main_guard(node.test):
                 guarded = True
                 trailing.extend(definition.name for definition in module_definitions(node.orelse))
+            elif isinstance(node, ast.If) and node.orelse and _is_main_guard(node.test, when_true=False):
+                guarded = True
+                trailing.extend(definition.name for definition in module_definitions(node.body))
             else:
                 # A guard can cut off the rest of its block and the enclosing
                 # continuation, not definitions in a mutually exclusive branch.
@@ -88,24 +91,32 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     return trailing
 
 
-def _is_main_guard(test: ast.expr) -> bool:
+def _is_main_guard(test: ast.expr, *, when_true: bool = True) -> bool:
+    """Whether taking the selected branch requires direct execution."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _is_main_guard(test.operand, when_true=not when_true)
     if isinstance(test, ast.BoolOp):
-        # One guarded conjunct suffices; every disjunct must require main.
-        guarded = (_is_main_guard(value) for value in test.values)
-        return any(guarded) if isinstance(test.op, ast.And) else all(guarded)
+        # A conjunction needs every operand, while a disjunction can take any
+        # one. For the false branch the roles reverse (De Morgan's laws).
+        guarded = (_is_main_guard(value, when_true=when_true) for value in test.values)
+        return any(guarded) if isinstance(test.op, ast.And) == when_true else all(guarded)
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
     left, comparator = test.left, test.comparators[0]
     operator = test.ops[0]
-    if isinstance(operator, ast.Eq) and isinstance(comparator, ast.Name):
+    equality = ast.Eq if when_true else ast.NotEq
+    if isinstance(operator, equality) and isinstance(comparator, ast.Name):
         left, comparator = comparator, left
     if not (isinstance(left, ast.Name) and left.id == "__name__"):
         return False
-    if isinstance(operator, ast.Eq):
+    if isinstance(operator, equality):
         return isinstance(comparator, ast.Constant) and comparator.value == "__main__"
-    if isinstance(operator, ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
-        return any(isinstance(element, ast.Constant) and element.value == "__main__"
-                   for element in comparator.elts)
+    membership = ast.In if when_true else ast.NotIn
+    if isinstance(operator, membership) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+        return bool(comparator.elts) and all(
+            isinstance(element, ast.Constant) and element.value == "__main__"
+            for element in comparator.elts
+        )
     return False
 
 
@@ -115,7 +126,8 @@ def module_blocks(node: ast.stmt) -> Iterator[list[ast.stmt]]:
         if not (_is_main_guard(node.test)
                 or isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
             yield node.body
-        yield node.orelse
+        if not _is_main_guard(node.test, when_true=False):
+            yield node.orelse
     elif isinstance(node, (ast.Try, ast.TryStar)):
         yield node.body
         for handler in node.handlers:

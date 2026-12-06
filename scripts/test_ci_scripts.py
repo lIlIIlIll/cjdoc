@@ -1845,6 +1845,31 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn("Second", problems[0])
 
+    def test_an_inverted_guard_still_cannot_run_before_later_tests(self) -> None:
+        source = """\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self): pass
+
+            if {guard}:
+                pass
+            else:
+                unittest.main()
+            """
+        later = "class Later(unittest.TestCase):\n    def test_later(self): pass"
+        for guard in ('__name__ != "__main__"', '"__main__" != __name__',
+                      '__name__ not in ("__main__",)', 'not (__name__ == "__main__")'):
+            with self.subTest(guard=guard):
+                path = "scripts/test_inverted.py"
+                good = textwrap.dedent(source).format(guard=guard)
+                self.write(path, good)
+                self.assertEqual(suite.audit(self.root), [])
+                self.write(path, good + later)
+                problems = suite.audit(self.root)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("Later; direct execution can omit", problems[0])
+
     def test_disjunction_can_still_define_tests_at_import(self) -> None:
         self.write("scripts/test_importable.py", """\
             import sys

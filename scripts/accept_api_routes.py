@@ -463,6 +463,41 @@ def check_preserved_paths(before: dict[str, str], after: dict[str, str],
                     f"{change} changed the canonical address of {path}", failures)
 
 
+def check_case_only_extension_routes(binary: Path, repo: Path, work: Path,
+                                     failures: list[str]) -> None:
+    owner = f"{ROUTES}/Counter"
+    base = f"package {ROUTES}\npublic class Counter {{}}\n"
+    lower = overload_extension("ping", "Lowercase") + "\nextend Counter { public func tap(): Unit {} }\n"
+    upper = overload_extension("Ping", "Uppercase") + "\nextend Counter { public func Tap(): Unit {} }\n"
+
+    def publish(label: str, source: str) -> dict[str, str]:
+        project = write_project(work / "projects" / label, base + source)
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+
+    lower_pages = publish("case-lower", lower)
+    upper_pages = publish("case-upper", upper)
+    first_lower = publish("case-lower-then-upper", lower + upper)
+    first_upper = publish("case-upper-then-lower", upper + lower)
+    for before, overload, singleton in ((lower_pages, "ping", "tap"),
+                                         (upper_pages, "Ping-case-0", "Tap-case-0")):
+        paths = [f"{owner}/{overload}/{suffix}index.html"
+                 for suffix in ("", "signature-Int64/", "signature-String/")]
+        paths.append(f"{owner}/{singleton}/signature-no-args/index.html")
+        require(all(path in before for path in paths),
+                f"missing readable extension member or choice for {overload}", failures)
+        original = {path: before[path] for path in paths if path in before}
+        for after in (first_lower, first_upper):
+            check_preserved_paths(original, after, "adding a case-only extension", failures)
+            for path in paths[1:]:
+                old = SYMBOL_PAGE.findall(before.get(path, ""))
+                require(len(old) == 1 and old == SYMBOL_PAGE.findall(after.get(path, "")),
+                        f"adding a case-only extension reassigned {path}", failures)
+            choice = paths[0]
+            links = {urljoin(f"/{choice}", link).lstrip("/")
+                     for link in API_LINK.findall(main_content(after.get(choice, "")))}
+            require(links == set(paths[1:3]), f"{choice} no longer selects its two signatures", failures)
+
+
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
     root = workdir.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -638,6 +673,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
             "the encoding choice does not open both signatures", failures)
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
+    check_case_only_extension_routes(binary, repo, work, failures)
 
     # A portable fallback is a `~<hex>` segment, whether it replaces a whole
     # name or is appended after a readable stem (`Sketch~<hex>`).

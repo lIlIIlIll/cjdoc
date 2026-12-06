@@ -141,6 +141,25 @@ private func apiEscapedName(name: String): String {
     "~" + contractFingerprint(name)
 }
 
+private func extensionMemberStem(name: String): String {
+    if (!portableApiName(name)) { return apiEscapedName(name) }
+    if (portableFileNameKey(name) == name) { return name }
+    let out = StringBuilder()
+    out.append(name)
+    // Keep the name readable, but distinguish portable spellings even before
+    // a second extension exists. Hyphens cannot occur in the source name.
+    for (index in 0..name.size where name[index] >= 0x80) {
+        out.append("-utf8-")
+        for (offset in 0..name.size) { appendSlugByte(out, name[offset]) }
+        return out.toString()
+    }
+    out.append("-case")
+    for (index in 0..name.size where name[index] >= b'A' && name[index] <= b'Z') {
+        out.append("-${index}")
+    }
+    out.toString()
+}
+
 private func compactApiStem(name: String, bytes!: Int64 = 24): String {
     var end = if (name.size > bytes) { bytes } else { name.size }
     while (end < name.size && (name[end] & 0xC0) == 0x80) { end-- }
@@ -162,6 +181,10 @@ private func compactOverloadStem(name: String, bytes: Int64): String {
 
 private func boundedOverloadStem(name: String, bytes: Int64): String {
     if (name.size <= bytes && portableApiName(name)) { return name }
+    hashedOverloadStem(name, bytes)
+}
+
+private func hashedOverloadStem(name: String, bytes: Int64): String {
     // Keep the readable ends but encode the omitted bytes too. Otherwise two
     // distinct long names can exchange URLs just by changing allocation order.
     let key = contractFingerprint(name)
@@ -530,10 +553,12 @@ private class ApiRouteAllocator {
 
     private func candidateOf(symbol: SymbolDoc): String {
         let parent: String
+        var extensionMember = false
         if (let Some(owner) <- symbol.ownerId) {
             parent = match (extensionsById.get(owner)) {
                 case Some(scope) =>
                     if (scope.memberParent.isEmpty()) { return "" }
+                    extensionMember = true
                     scope.memberParent
                 case _ => files[owner].removeSuffix("index.html")
             }
@@ -548,7 +573,9 @@ private class ApiRouteAllocator {
             if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         }
         if (parent.size + symbol.name.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
-        parent + apiEscapedName(symbol.name)
+        let stem = if (extensionMember) { extensionMemberStem(symbol.name) } else { apiEscapedName(symbol.name) }
+        if (parent.size + stem.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
+        parent + stem
     }
 
     private func extensionScope(symbol: SymbolDoc): ?ApiExtensionScope {
@@ -779,7 +806,11 @@ private class ApiRouteAllocator {
             API_HTML_COMPACT_SIGNATURE_BYTES - API_HTML_INDEX.size
         let name = symbol.name
         let bytes = if (available < 49) { available } else { 49 }
-        let readable = root + boundedOverloadStem(name, bytes)
+        let stem = if (family.extensionSignatures) {
+            let portable = extensionMemberStem(name)
+            if (portable.size <= bytes) { portable } else { hashedOverloadStem(name, bytes) }
+        } else { boundedOverloadStem(name, bytes) }
+        let readable = root + stem
         if (claims.free(readable)) { return readable }
         // A suffix is justified only when the compact directory is actually
         // occupied. Use the family identity, not its position in a traversal.

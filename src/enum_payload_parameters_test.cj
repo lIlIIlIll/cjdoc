@@ -106,6 +106,7 @@ private func enumPayloadHtml(documentation: api_model.DocumentationSet,
     let pages = HashMap<String, String>()
     for (artifact in api_render.renderDocumentationFormatsWithOptions(documentation, ["html"],
         locale: locale)) {
+        if (artifact.path.endsWith("/search-index.json")) { pages["search-index"] = artifact.content }
         for (name in ["Origin", "Circle", "Rect"]) {
             if (artifact.path.endsWith("/${name}/index.html")) { pages[name] = artifact.content }
         }
@@ -317,6 +318,12 @@ class EnumPayloadParameterTest {
             let romanPages = enumPayloadHtml(documentation)
             @Expect(romanPages["Rect"].contains("width in English"))
             @Expect(romanPages["Rect"].contains("height in English"))
+            let searchIndex = romanPages["search-index"]
+            @Expect(searchIndex.contains("#0 width in English"))
+            @Expect(searchIndex.contains("#1 height in English"))
+            @Expect(!searchIndex.contains("_0 width in English"))
+            @Expect(!searchIndex.contains("_1 height in English"))
+            @Expect(searchIndex.contains("_0 the author name"))
             let localizedPages = enumPayloadHtml(documentation, locale: "zh-CN")
             @Expect(localizedPages["Rect"].contains("宽"))
             @Expect(localizedPages["Rect"].contains("高"))

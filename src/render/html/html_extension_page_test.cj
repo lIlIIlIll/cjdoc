@@ -128,7 +128,7 @@ class HtmlExtensionPageTest {
         // A stable signature page lives under the type; its breadcrumb still links
         // back to the declaring extension rather than a type-owned member group.
         @Expect(projection.symbolFileHref(extension.id), "fixture/Entry/extensions/index.html")
-        @Expect(projection.symbolFileHref(member.id).startsWith("fixture/Entry/byteLength/signature-"), true)
+        @Expect(projection.symbolFileHref(member.id).startsWith("fixture/Entry/byteLength-case-4/signature-"), true)
         let ownerCrumb = "<li class=\"cj-breadcrumbs__item\"><a " +
             "href=\"../../../../fixture/Entry/extensions/index.html\"><code>"
         for (locale in ["en", "zh-CN"]) {

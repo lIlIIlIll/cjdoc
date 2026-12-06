@@ -4,7 +4,7 @@
 
 ## 事前固定输入
 
-- [evaluation-protocol-v2.json](../../tests/agent/evaluation-protocol-v2.json)：当前事实协议，修正了 v1 的源码引用，包括 AG-01 `add(Int64, radix!)` 的声明与完整函数体。12 个任务、判分事实、对照路径、顺序、客户端/模型和预算不变。
+- [evaluation-protocol-v2.json](../../tests/agent/evaluation-protocol-v2.json)：当前事实协议修正了源码引用。AG-01 引用 `add(Int64, radix!)` 的完整声明和函数体；AG-06 同时引用新版声明、旧版清单与旧版完整目录源码，以核对 `nonEmpty` 在 0.1.0 中不可用。12 个任务、判分事实、对照路径、顺序、客户端/模型和预算不变。
   v2 单独固定 `sourceCitationBaseline`：它记录本轮源码快照的提交和每个被引用文件的 UTF-8 文本 SHA-256（统一 LF）。`baselineRevision` 标识旧路径所使用的产品基线，不是本轮引用的源码快照。
 - [evaluation-protocol.json](../../tests/agent/evaluation-protocol.json)：只读的历史 v1 字节。它的 AG-01 `source`（`catalog.cj:64-74`）指向 String 重载的示例块。`scripts/agent_evaluation_protocol.py` 核对每个 v2 引用实际包含所指的代码或注释证据，并检查 AG-01 的五条事实及完整函数体。快照、重试等答题要求仍由评分表判定。
 - [evaluation-client-transport-v3.json](../../tests/agent/evaluation-client-transport-v3.json)：当前客户端配置，按 SHA 引用事实协议 v2。它沿用 [历史 transport v2](../../tests/agent/evaluation-client-transport-v2.json) 的接入配置，不覆盖任务、预算或模型；旧 transport v2 及其事实协议的 SHA 原样保留。

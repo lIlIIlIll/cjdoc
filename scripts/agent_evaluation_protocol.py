@@ -216,6 +216,7 @@ SOURCE_WITNESSES = {
               "package pocket_support", "public struct SourceLabel {\n    /** 原样保存的标签文本。 */\n    public let text",
               "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。 */\npublic struct Stamp {"),
 }
+AG06_OLD_CATALOG = "examples/pocketkit/demo-v1/src/catalog.cj"
 
 
 def digest_of(path: Path) -> str:
@@ -415,6 +416,17 @@ def verify_source_slices(protocol: dict, project_root: Path,
             _require(bool(selected) and all(selected),
                      f"{identifier}: cannot read cited source slice {name!r}")
             spans.extend(selected)
+        if identifier == "AG-06":
+            _require(any(item["reference"] == AG06_OLD_CATALOG and item["range"] is None
+                         for item in parts),
+                     "AG-06: cite the complete PocketKit 0.1.0 catalogue source")
+            old_catalog = observed[AG06_OLD_CATALOG]
+            _require("public class TextCatalog {" in old_catalog,
+                     "AG-06: PocketKit 0.1.0 source must declare TextCatalog")
+            # Absence of the identifier in the complete frozen source proves
+            # the version difference; a manifest alone cannot establish it.
+            _require(re.search(r"\bnonEmpty\b", old_catalog) is None,
+                     "AG-06: PocketKit 0.1.0 catalogue source contains nonEmpty")
         fragments = SOURCE_WITNESSES[identifier]
         if identifier == "AG-01":
             # Report a swapped radix guard before the body-completeness witness.

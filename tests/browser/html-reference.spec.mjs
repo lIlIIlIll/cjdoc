@@ -1436,7 +1436,7 @@ test.describe('generated HTML reference', () => {
       await expect(ownMember.locator('.cj-member__body')).toBeVisible();
       await expect(ownMember).toContainText('Member supplied by an extension.');
       const standalone = memberActions(ownMember).locator('.cj-member-actions__item--standalone');
-      await expect(standalone).toHaveAttribute('href', /\/ReferenceBox\/extensionMarker\/signature-[^/]+\/index\.html$/);
+      await expect(standalone).toHaveAttribute('href', /\/ReferenceBox\/extensionMarker-case-9\/signature-[^/]+\/index\.html$/);
       const standaloneUrl = declarationUrl(await standalone.getAttribute('href'), extensionUrl);
       const target = page.locator('.cj-relations a.cj-relations__target');
       await expect(target).toHaveCount(1);

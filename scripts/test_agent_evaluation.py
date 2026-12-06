@@ -714,6 +714,38 @@ class SourceSliceTests(unittest.TestCase):
                     protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
                 self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
 
+    def test_missing_older_api_requires_the_entire_older_catalogue(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-06",))
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-06")
+        citation = task["source"]
+        older = "examples/pocketkit/demo-v1/src/catalog.cj"
+        for replacement in ("", f";{older}:27-261"):
+            with self.subTest(replacement=replacement):
+                task["source"] = citation.replace(f";{older}", replacement)
+                with self.assertRaisesRegex(evaluation.ProtocolError, "AG-06: cite the complete"):
+                    protocol_module.verify_source_slices(protocol, REPO, ("AG-06",))
+
+    def test_ag06_rejects_non_empty_in_the_older_api_even_with_a_valid_pin(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-06")
+        older = "examples/pocketkit/demo-v1/src/catalog.cj"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for item in protocol_module.source_slices(task["source"], REPO):
+                name = item["reference"]
+                text = item["path"].read_text(encoding="utf-8")
+                if name == older:
+                    text = text.replace("public class TextCatalog {\n",
+                                        "public class TextCatalog {\n"
+                                        "    public func nonEmpty(): Array<String> { [] }\n", 1)
+                write(root / name, text)
+                protocol["sourceCitationBaseline"]["utf8TextSha256"][name] = (
+                    hashlib.sha256(text.encode("utf-8")).hexdigest()
+                )
+            with self.assertRaisesRegex(evaluation.ProtocolError, "AG-06: .*contains nonEmpty"):
+                protocol_module.verify_source_slices(protocol, root, ("AG-06",))
+
     def test_stamp_citations_require_both_identity_comments_and_declarations(self):
         protocol = self.load(protocol_module.FACT_PROTOCOL)
         protocol_module.verify_source_slices(protocol, REPO, ("AG-12",))
