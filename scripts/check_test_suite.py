@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 from collections.abc import Iterator
 import os
 from pathlib import Path
@@ -64,30 +65,91 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
-def _unittest_names(tree: ast.Module) -> tuple[set[str], set[str]]:
-    modules: set[str] = set()
-    runners: set[str] = set()
-    for node in tree.body:
+_Bindings = dict[str, tuple[tuple[int, int], str | bool]]
+
+
+def _module_nodes(node: ast.AST) -> Iterator[ast.AST]:
+    yield node
+    if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        for child in ast.iter_child_nodes(node):
+            yield from _module_nodes(child)
+
+
+def _bound_names(node: ast.AST) -> Iterator[str]:
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield node.name
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        yield node.id
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        for item in node.names:
+            yield item.asname or item.name.split(".", 1)[0]
+    elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name is not None:
+        yield node.name
+    elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+        yield node.rest
+
+
+def _binding_value(expression: ast.expr | None, bindings: _Bindings | None) -> str | bool | None:
+    if isinstance(expression, ast.Constant) and isinstance(expression.value, bool):
+        return expression.value
+    if bindings is None:
+        return None
+    if isinstance(expression, ast.Name):
+        binding = bindings.get(expression.id)
+        if binding is not None and binding[0] < (expression.lineno, expression.col_offset):
+            return binding[1]
+    elif isinstance(expression, ast.Attribute) and expression.attr == "main":
+        if _binding_value(expression.value, bindings) == "unittest":
+            return "runner"
+    return None
+
+
+def _unittest_bindings(tree: ast.Module) -> _Bindings:
+    # Only follow simple bindings at module execution time. Do not assume a
+    # name still refers to unittest or a literal flag after another write.
+    nodes = list(_module_nodes(tree))
+    writes = Counter(name for node in nodes for name in _bound_names(node))
+    top_level = set(tree.body)
+    bindings: _Bindings = {}
+
+    def record(node: ast.stmt, name: str, value: str | bool) -> None:
+        if writes[name] == 1:
+            bindings[name] = ((node.lineno, node.col_offset), value)
+
+    for node in nodes:
         if isinstance(node, ast.Import):
-            modules.update(item.asname or item.name for item in node.names if item.name == "unittest")
+            for item in node.names:
+                if item.name == "unittest":
+                    record(node, item.asname or item.name, "unittest")
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "unittest":
-            runners.update(item.asname or item.name for item in node.names if item.name == "main")
-    return modules, runners
+            for item in node.names:
+                if item.name == "main":
+                    record(node, item.asname or item.name, "runner")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = _binding_value(node.value, bindings)
+            if value is None or isinstance(value, bool) and node not in top_level:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    record(node, target.id, value)
+    return bindings
 
 
-def _collects_unittest(node: ast.stmt, modules: set[str], runners: set[str]) -> bool:
+def _collects_unittest(node: ast.stmt, bindings: _Bindings) -> bool:
     """Look in evaluated expressions, not in nested statement blocks or deferred bodies."""
     pending: list[ast.AST] = [node]
     while pending:
         item = pending.pop()
-        if isinstance(item, ast.Call):
-            target = item.func
-            if isinstance(target, ast.Name) and target.id in runners:
-                return True
-            if (isinstance(target, ast.Attribute) and target.attr == "main"
-                    and isinstance(target.value, ast.Name) and target.value.id in modules):
-                return True
-        if not isinstance(item, (ast.Lambda, ast.GeneratorExp)):
+        if isinstance(item, ast.Call) and _binding_value(item.func, bindings) == "runner":
+            return True
+        if isinstance(item, ast.BoolOp):
+            for operand in item.values:
+                pending.append(operand)
+                if not _can_take_branch(operand, direct=True, when_true=isinstance(item.op, ast.And),
+                                        bindings=bindings):
+                    break
+        elif not isinstance(item, (ast.Lambda, ast.GeneratorExp)):
             pending.extend(child for child in ast.iter_child_nodes(item)
                            if isinstance(child, (ast.expr, ast.keyword)))
     return False
@@ -96,14 +158,14 @@ def _collects_unittest(node: ast.stmt, modules: set[str], runners: set[str]) -> 
 def trailing_definitions(tree: ast.Module) -> list[str]:
     """Import-visible definitions a direct unittest invocation can miss."""
     trailing: list[str] = []
-    modules, runners = _unittest_names(tree)
+    bindings = _unittest_bindings(tree)
 
     def scan(body: list[ast.stmt], collected: bool = False, *, importable: bool = True) -> bool:
         for node in body:
             if collected:
                 if importable:
                     trailing.extend(definition.name for definition in module_definitions([node]))
-            elif _collects_unittest(node, modules, runners):
+            elif _collects_unittest(node, bindings):
                 collected = True
             elif isinstance(node, ast.If):
                 collected = scan_if(node, importable)
@@ -124,7 +186,7 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     def scan_if(node: ast.If, importable: bool) -> bool:
         collected = False
         for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
-            if not _can_take_branch(node.test, direct=True, when_true=when_true):
+            if not _can_take_branch(node.test, direct=True, when_true=when_true, bindings=bindings):
                 continue
             visible = importable and _can_take_branch(node.test, direct=False, when_true=when_true)
             ran = scan(body, importable=visible)
@@ -137,16 +199,18 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     return trailing
 
 
-def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool) -> bool:
+def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
+                     bindings: _Bindings | None = None) -> bool:
     """Conservatively evaluate module-name conditions for direct runs or imports."""
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        return _can_take_branch(test.operand, direct=direct, when_true=not when_true)
+        return _can_take_branch(test.operand, direct=direct, when_true=not when_true, bindings=bindings)
     if isinstance(test, ast.BoolOp):
-        possible = (_can_take_branch(value, direct=direct, when_true=when_true) for value in test.values)
+        possible = (_can_take_branch(value, direct=direct, when_true=when_true, bindings=bindings)
+                    for value in test.values)
         return all(possible) if isinstance(test.op, ast.And) == when_true else any(possible)
     # Import inventory keeps candidates for the loader's zero-test check.
-    if direct and isinstance(test, ast.Constant) and isinstance(test.value, bool):
-        return test.value == when_true
+    if direct and isinstance(value := _binding_value(test, bindings), bool):
+        return value == when_true
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return not when_true
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:

@@ -177,11 +177,19 @@ RETRY_WITNESSES = (
     WINDOW_BODY,
     WINDOW_EXAMPLE,
 )
+ADD_ALL_AUTHOR_CONTRACT = """    /**
+     * 原样追加一组条目。
+     * @param entries 逐项复制的输入数组。
+     */
+    public func addAll(entries: Array<String>): Unit"""
+
+
 BLOCK_WITNESSES = {
     STRING_ADD: "complete String overload declaration",
     STRING_ADD_EXAMPLE: "complete String overload example with its expected output",
     INTEGER_BODY: "complete integer overload body",
     REWIND_BODY: "complete rewind body, including the cursor reset",
+    ADD_ALL_AUTHOR_CONTRACT: "complete addAll author comment and declaration",
     WINDOW_BODY: "complete window declaration body",
     WINDOW_EXAMPLE: "complete start/limit example with its expected output",
     WINDOW_EXAMPLE_DEFAULTS: "complete default-parameter example with its expected output",
@@ -207,7 +215,7 @@ SOURCE_WITNESSES = {
               "public import acme::reexport_dep.make as orgCreate", "public import reexport_dep.conflict.*",
               "public let collision = 7",
               "package reexport_dep.conflict", "public let collision = 2"),
-    "AG-09": ('default-language = "zh-CN"', "原样追加一组条目", "public func addAll(entries: Array<String>): Unit"),
+    "AG-09": ('default-language = "zh-CN"', ADD_ALL_AUTHOR_CONTRACT),
     "AG-10": ("macro package unsupported_fixture", "public macro Echo(input: Tokens)"),
     "AG-11": RETRY_WITNESSES,
     "AG-12": ("@see pocket_support.SourceLabel.text",

@@ -1903,12 +1903,21 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         later = ('class Later(unittest.TestCase):\n'
                  '    def test_later(self): self.assertIn(__name__, ("__main__", "test_direct_runner"))\n')
         setup = ('if __name__ == "__main__":\n    unittest.installHandler()\n'
-                 '    deferred = lambda: unittest.main()\n    if False:\n        unittest.main()\n')
+                 '    deferred = lambda: unittest.main()\n    if False:\n        unittest.main()\n'
+                 '    RUN_DIRECT and unittest.main()\n')
         runner = 'if __name__ == "__main__":\n    unittest.main()\n'
         for label, middle, end, expected in (
             ("assigned", 'if __name__ == "__main__" or RUN_DIRECT:\n    runner = unittest.main()\n', "", 1),
             ("module_alias", 'if __name__ == "__main__":\n    raise SystemExit(ut.main())\n', "", 1),
+            ("branch_import", 'if __name__ == "__main__":\n'
+             '    import unittest as branch_unittest\n    branch_unittest.main()\n', "", 1),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
+            ("assigned_alias", 'first_alias = ut.main\n'
+             'if __name__ == "__main__":\n    last_alias = first_alias\n    last_alias()\n', "", 1),
+            ("shadowed_alias", 'candidate = ut.main\n'
+             'candidate = unittest.installHandler\n'
+             'if __name__ == "__main__":\n    candidate()\n', runner, 2),
+            ("disabled_runner", 'if __name__ == "__main__" and RUN_DIRECT:\n    unittest.main()\n', runner, 2),
             ("mixed_guard_else", 'if __name__ == "__main__" and RUN_DIRECT:\n    pass\n'
              'else:\n    if __name__ == "__main__":\n        run_tests()\n', "", 1),
             ("setup", setup, runner, 2),

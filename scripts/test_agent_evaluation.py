@@ -714,6 +714,17 @@ class SourceSliceTests(unittest.TestCase):
                     protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
                 self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
 
+    def test_language_fallback_cites_the_complete_author_comment(self):
+        protocol = self.load(protocol_module.FACT_PROTOCOL)
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-09")
+        source = task["source"]
+        protocol_module.verify_source_slices(protocol, REPO, ("AG-09",))
+        for ranges in ("107,110", "106-107,109-110", "107-110", "106-108,110"):
+            with self.subTest(ranges=ranges):
+                task["source"] = source.replace(":106-110", f":{ranges}")
+                with self.assertRaisesRegex(evaluation.ProtocolError, "complete addAll author comment"):
+                    protocol_module.verify_source_slices(protocol, REPO, ("AG-09",))
+
     def test_missing_older_api_requires_the_entire_older_catalogue(self):
         older = "examples/pocketkit/demo-v1/src/catalog.cj"
         for identifier in ("AG-02", "AG-06"):
