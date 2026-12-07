@@ -421,6 +421,60 @@ def check_long_overloads(base: dict[str, str], extended: dict[str, str],
                     f"{href} does not point to a stable readable {label} {kind} signature", failures)
 
 
+def check_compact_ordinary_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    families = (("Extra" + "X" * 108, "compact-choice", False),
+                ("Near" + "Y" * 84, "readable-choice", True))
+
+    def publish(label: str, scopes: tuple[str, ...], members: bool) -> dict[str, str]:
+        root_source = f"package {ROUTES}\npublic class Marker {{}}\n"
+        project = write_project(work / label, root_source)
+        for scope in scopes:
+            body = "".join(overload_source(name, f"{scope} {kind}") for name, kind, _ in families)
+            if members:
+                root_source += f"\npublic class {scope} {{\n{body}}}\n"
+            else:
+                folder = project / "src" / scope
+                folder.mkdir()
+                (folder / "api.cj").write_text(f"package {ROUTES}.{scope}\n{body}", encoding="utf-8")
+        if members:
+            (project / "src/api.cj").write_text(root_source, encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+
+    def check_scope(solo: dict[str, str], combined: dict[str, str], scope: str) -> None:
+        for name, kind, choice_fits in families:
+            choices = [path for path, body in solo.items()
+                       if 'data-cjdoc-route="api-choice"' in body and name in main_content(body)]
+            if len(choices) != 1:
+                failures.append(f"{scope} {kind}: expected one overload choice, got {choices}")
+                continue
+            choice = choices[0]
+            route = f"{ROUTES}/{scope}/{name}/index.html"
+            require((choice == route) if choice_fits else choice.startswith("~api/overloads/"),
+                    f"{scope} {kind}: unexpected choice path {choice}", failures)
+            after = combined.get(choice, "")
+            links = API_LINK.findall(main_content(solo[choice]))
+            require(len(links) == 2 and links == API_LINK.findall(main_content(after)) and
+                    CANONICAL.findall(solo[choice]) == CANONICAL.findall(after),
+                    f"{scope} {kind}: choice or its links changed after adding the other scope", failures)
+            for link, type_name, example in zip(links, ("Int64", "String"), ("numeric", "text")):
+                target = urljoin(f"/{choice}", link).lstrip("/")
+                before_body, after_body = solo.get(target, ""), combined.get(target, "")
+                ids, canonical = SYMBOL_PAGE.findall(before_body), CANONICAL.findall(before_body)
+                require(target.startswith("~api/overloads/") and target.endswith(f"/signature-{type_name}/index.html")
+                        and len(target.encode()) <= 116 and re.search(r"~[0-9a-f]{12,}/", target) is None
+                        and len(ids) == len(canonical) == 1 and ids == SYMBOL_PAGE.findall(after_body)
+                        and canonical == CANONICAL.findall(after_body)
+                        and all(f"{scope} {kind} {example} overload." in main_content(body)
+                                for body in (before_body, after_body)),
+                        f"{scope} {kind}: {type_name} compact signature changed: {target}", failures)
+
+    for label, scopes, members in (("packages", ("a", "z"), False), ("owners", ("A", "Z"), True)):
+        combined = publish(f"compact-ordinary-{label}-both", scopes, members)
+        for scope in scopes:
+            solo = publish(f"compact-ordinary-{label}-{scope}", (scope,), members)
+            check_scope(solo, combined, scope)
+
+
 def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, str],
                                   failures: list[str]) -> None:
     for name, needles in (
@@ -705,6 +759,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
             "the encoding choice does not open both signatures", failures)
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
+    check_compact_ordinary_overloads(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
     check_qualified_extension_routes(binary, repo, work, failures)
 

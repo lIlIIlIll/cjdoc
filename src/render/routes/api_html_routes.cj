@@ -179,15 +179,8 @@ private func compactOverloadStem(name: String, bytes: Int64): String {
     if (portableApiName(tail)) { "${head}-${tail}" } else { head }
 }
 
-private func boundedOverloadStem(name: String, bytes: Int64): String {
-    if (name.size <= bytes && portableApiName(name)) { return name }
-    hashedOverloadStem(name, bytes)
-}
-
-private func hashedOverloadStem(name: String, bytes: Int64): String {
-    // Keep the readable ends but encode the omitted bytes too. Otherwise two
-    // distinct long names can exchange URLs just by changing allocation order.
-    let key = contractFingerprint(name)
+private func hashedOverloadStem(name: String, bytes: Int64, identity: String): String {
+    let key = contractFingerprint(identity)
     let stem = compactOverloadStem(name, bytes - API_HTML_DIGEST_START - 1)
     "${stem}-${key[..API_HTML_DIGEST_START]}"
 }
@@ -820,8 +813,12 @@ private class ApiRouteAllocator {
         let bytes = if (available < 49) { available } else { 49 }
         let stem = if (family.extensionSignatures) {
             let portable = extensionMemberStem(name)
-            if (portable.size <= bytes) { portable } else { hashedOverloadStem(name, bytes) }
-        } else { boundedOverloadStem(name, bytes) }
+            if (portable.size <= bytes) { portable } else { hashedOverloadStem(name, bytes, name) }
+        } else {
+            // The compact root no longer contains the package or owner.
+            // Encode the family identity before checking for collisions.
+            hashedOverloadStem(name, bytes, family.key)
+        }
         let readable = root + stem
         if (claims.free(readable)) { return readable }
         // A suffix is justified only when the compact directory is actually
