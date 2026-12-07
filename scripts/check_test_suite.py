@@ -4,10 +4,9 @@
 Two defects this refuses, both of which stayed invisible because CI collects with
 `-m unittest` while a developer runs a file directly:
 
-* **A `unittest.main()` block in the middle of a file.** Everything defined after it
-  is never collected when the file is executed, so a local run reported "OK" with
-  fewer cases than CI ran. A module's main block must therefore be its last
-  statement.
+* **A `unittest.main()` invocation before later definitions.** The runner can
+  report "OK" before the later tests are defined. A direct-only setup block is
+  fine as long as it does not collect tests.
 * **A module collected as a passing suite that asserts nothing.** A file with no
   `TestCase` counted as one more green module while contributing zero checks, so
   "modules collected" stopped meaning anything. A module is collectable only if it
@@ -65,85 +64,120 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
-def _collects_unittest(node: ast.stmt) -> bool:
-    """A module-level runner collects now, even when its guard is indirect."""
-    if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
-        return False
-    target = node.value.func
-    return (isinstance(target, ast.Attribute) and target.attr == "main"
-            and isinstance(target.value, ast.Name) and target.value.id == "unittest")
+def _unittest_names(tree: ast.Module) -> tuple[set[str], set[str]]:
+    modules: set[str] = set()
+    runners: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            modules.update(item.asname or item.name for item in node.names if item.name == "unittest")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "unittest":
+            runners.update(item.asname or item.name for item in node.names if item.name == "main")
+    return modules, runners
+
+
+def _collects_unittest(node: ast.stmt, modules: set[str], runners: set[str]) -> bool:
+    """Look in evaluated expressions, not in nested statement blocks or deferred bodies."""
+    pending: list[ast.AST] = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, ast.Call):
+            target = item.func
+            if isinstance(target, ast.Name) and target.id in runners:
+                return True
+            if (isinstance(target, ast.Attribute) and target.attr == "main"
+                    and isinstance(target.value, ast.Name) and target.value.id in modules):
+                return True
+        if not isinstance(item, (ast.Lambda, ast.GeneratorExp)):
+            pending.extend(child for child in ast.iter_child_nodes(item)
+                           if isinstance(child, (ast.expr, ast.keyword)))
+    return False
 
 
 def trailing_definitions(tree: ast.Module) -> list[str]:
-    """Module definitions a direct-execution guard can leave unexecuted."""
+    """Import-visible definitions a direct unittest invocation can miss."""
     trailing: list[str] = []
+    modules, runners = _unittest_names(tree)
 
-    def scan(body: list[ast.stmt], guarded: bool = False) -> bool:
+    def scan(body: list[ast.stmt], collected: bool = False, *, importable: bool = True) -> bool:
         for node in body:
-            if guarded:
-                trailing.extend(definition.name for definition in module_definitions([node]))
-            elif isinstance(node, ast.If) and _is_main_guard(node.test):
-                guarded = True
-                trailing.extend(definition.name for definition in module_definitions(node.orelse))
-            elif isinstance(node, ast.If) and node.orelse and _is_main_guard(node.test, when_true=False):
-                guarded = True
-                trailing.extend(definition.name for definition in module_definitions(node.body))
-            elif _collects_unittest(node):
-                guarded = True
+            if collected:
+                if importable:
+                    trailing.extend(definition.name for definition in module_definitions([node]))
+            elif _collects_unittest(node, modules, runners):
+                collected = True
+            elif isinstance(node, ast.If):
+                collected = scan_if(node, importable)
             elif isinstance(node, (ast.Try, ast.TryStar)):
                 # A successful body continues into else; every exit also
                 # reaches finally. None can change a suite already collected.
-                normal = scan(node.orelse, scan(node.body))
+                normal = scan(node.orelse, scan(node.body, importable=importable), importable=importable)
                 for handler in node.handlers:
-                    normal = scan(handler.body) or normal
-                guarded = scan(node.finalbody, normal)
+                    normal = scan(handler.body, importable=importable) or normal
+                collected = scan(node.finalbody, normal, importable=importable)
             else:
-                # A guard can cut off the rest of its block and the enclosing
-                # continuation, not definitions in a mutually exclusive branch.
+                # Collection can cut off an enclosing continuation, but not
+                # definitions in a mutually exclusive branch.
                 for block in module_blocks(node):
-                    guarded = scan(block) or guarded
-        return guarded
+                    collected = scan(block, importable=importable) or collected
+        return collected
+
+    def scan_if(node: ast.If, importable: bool) -> bool:
+        collected = False
+        for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
+            if not _can_take_branch(node.test, direct=True, when_true=when_true):
+                continue
+            visible = importable and _can_take_branch(node.test, direct=False, when_true=when_true)
+            ran = scan(body, importable=visible)
+            if ran and importable and not visible:
+                trailing.extend(definition.name for definition in module_definitions(other))
+            collected = ran or collected
+        return collected
 
     scan(tree.body)
     return trailing
 
 
-def _is_main_guard(test: ast.expr, *, when_true: bool = True) -> bool:
-    """Whether taking the selected branch requires direct execution."""
+def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool) -> bool:
+    """Conservatively evaluate module-name conditions for direct runs or imports."""
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        return _is_main_guard(test.operand, when_true=not when_true)
+        return _can_take_branch(test.operand, direct=direct, when_true=not when_true)
     if isinstance(test, ast.BoolOp):
-        # A conjunction needs every operand, while a disjunction can take any
-        # one. For the false branch the roles reverse (De Morgan's laws).
-        guarded = (_is_main_guard(value, when_true=when_true) for value in test.values)
-        return any(guarded) if isinstance(test.op, ast.And) == when_true else all(guarded)
+        possible = (_can_take_branch(value, direct=direct, when_true=when_true) for value in test.values)
+        return all(possible) if isinstance(test.op, ast.And) == when_true else any(possible)
+    # Import inventory keeps candidates for the loader's zero-test check.
+    if direct and isinstance(test, ast.Constant) and isinstance(test.value, bool):
+        return test.value == when_true
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return not when_true
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
-        return False
+        return True
     left, comparator = test.left, test.comparators[0]
     operator = test.ops[0]
-    equality = ast.Eq if when_true else ast.NotEq
-    if isinstance(operator, equality) and isinstance(comparator, ast.Name):
-        left, comparator = comparator, left
+    if isinstance(operator, (ast.Eq, ast.NotEq)):
+        if isinstance(comparator, ast.Name):
+            left, comparator = comparator, left
+        candidates = [comparator]
+    elif isinstance(operator, (ast.In, ast.NotIn)) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+        candidates = comparator.elts
+    else:
+        return True
     if not (isinstance(left, ast.Name) and left.id == "__name__"):
-        return False
-    if isinstance(operator, equality):
-        return isinstance(comparator, ast.Constant) and comparator.value == "__main__"
-    membership = ast.In if when_true else ast.NotIn
-    if isinstance(operator, membership) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
-        return bool(comparator.elts) and all(
-            isinstance(element, ast.Constant) and element.value == "__main__"
-            for element in comparator.elts
-        )
-    return False
+        return True
+    if not all(isinstance(element, ast.Constant) and isinstance(element.value, str) for element in candidates):
+        return True
+    if not direct and any(element.value != "__main__" for element in candidates):
+        return True
+    matches = direct and any(element.value == "__main__" for element in candidates)
+    negated = isinstance(operator, (ast.NotEq, ast.NotIn))
+    return (matches != negated) == when_true
 
 
 def module_blocks(node: ast.stmt) -> Iterator[list[ast.stmt]]:
     """Child blocks that can bind at import, without entering a new scope."""
     if isinstance(node, ast.If):
-        if not (_is_main_guard(node.test)
-                or isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+        if _can_take_branch(node.test, direct=False, when_true=True):
             yield node.body
-        if not _is_main_guard(node.test, when_true=False):
+        if _can_take_branch(node.test, direct=False, when_true=False):
             yield node.orelse
     elif isinstance(node, (ast.Try, ast.TryStar)):
         yield node.body
@@ -250,7 +284,7 @@ def audit(root: Path = ROOT) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
         trailing = trailing_definitions(tree)
         if trailing:
-            problems.append(f"{relative}: defined after `if __name__ == \"__main__\"`: "
+            problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
         tests = declared_tests(tree)
         if tests:

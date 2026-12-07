@@ -1890,6 +1890,44 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.write("scripts/test_indirect.py", source + later + runner)
                 self.assertEqual(suite.audit(self.root), [])
 
+    def test_direct_scan_distinguishes_runner_calls_from_setup(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+            import unittest as ut
+            from unittest import main as run_tests
+            RUN_DIRECT = False
+
+            class First(unittest.TestCase):
+                def test_first(self): self.assertIn(__name__, ("__main__", "test_direct_runner"))
+            """)
+        later = ('class Later(unittest.TestCase):\n'
+                 '    def test_later(self): self.assertIn(__name__, ("__main__", "test_direct_runner"))\n')
+        setup = ('if __name__ == "__main__":\n    unittest.installHandler()\n'
+                 '    deferred = lambda: unittest.main()\n    if False:\n        unittest.main()\n')
+        runner = 'if __name__ == "__main__":\n    unittest.main()\n'
+        for label, middle, end, expected in (
+            ("assigned", 'if __name__ == "__main__" or RUN_DIRECT:\n    runner = unittest.main()\n', "", 1),
+            ("module_alias", 'if __name__ == "__main__":\n    raise SystemExit(ut.main())\n', "", 1),
+            ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
+            ("mixed_guard_else", 'if __name__ == "__main__" and RUN_DIRECT:\n    pass\n'
+             'else:\n    if __name__ == "__main__":\n        run_tests()\n', "", 1),
+            ("setup", setup, runner, 2),
+        ):
+            with self.subTest(label=label):
+                path = self.write("scripts/test_direct_runner.py", before + middle + later + end)
+                direct = subprocess.run([sys.executable, path.name], cwd=path.parent,
+                                        capture_output=True, text=True, check=True)
+                discovery = subprocess.run([sys.executable, "-m", "unittest", "discover"],
+                                           cwd=path.parent, capture_output=True, text=True, check=True)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [expected])
+                self.assertEqual(suite.positive_unittest_counts(discovery.stderr), [2])
+                problems = suite.audit(self.root)
+                if expected == 1:
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn("Later; direct execution can omit", problems[0])
+                else:
+                    self.assertEqual(problems, [])
+
     def test_try_continuations_cannot_define_tests_after_collection(self) -> None:
         before = "import unittest\nclass First(unittest.TestCase):\n    def test_first(self): pass\n"
         runner = '    if __name__ == "__main__":\n        unittest.main()\n'
@@ -1988,7 +2026,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.write("scripts/test_nested_main.py", source.format(selector=selector))
                 self.assertEqual(suite.audit(self.root), [
-                    'scripts/test_nested_main.py: defined after `if __name__ == "__main__"`: '
+                    'scripts/test_nested_main.py: unittest runner can collect before: '
                     'SameBranch, Later; direct execution can omit those definitions'
                 ])
 
