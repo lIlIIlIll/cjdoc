@@ -216,7 +216,9 @@ SOURCE_WITNESSES = {
               "package pocket_support", "public struct SourceLabel {\n    /** 原样保存的标签文本。 */\n    public let text",
               "外部 Stamp。与 pocketkit.Stamp 同名，但身份和文档集不同。 */\npublic struct Stamp {"),
 }
-AG06_OLD_CATALOG = "examples/pocketkit/demo-v1/src/catalog.cj"
+POCKETKIT_OLD_SOURCE = "examples/pocketkit/demo-v1/src/"
+POCKETKIT_OLD_CATALOG = POCKETKIT_OLD_SOURCE + "catalog.cj"
+POCKETKIT_OLD_ABSENT_NAMES = {"AG-02": "radix", "AG-06": "nonEmpty"}
 
 
 def digest_of(path: Path) -> str:
@@ -416,17 +418,24 @@ def verify_source_slices(protocol: dict, project_root: Path,
             _require(bool(selected) and all(selected),
                      f"{identifier}: cannot read cited source slice {name!r}")
             spans.extend(selected)
-        if identifier == "AG-06":
-            _require(any(item["reference"] == AG06_OLD_CATALOG and item["range"] is None
-                         for item in parts),
-                     "AG-06: cite the complete PocketKit 0.1.0 catalogue source")
-            old_catalog = observed[AG06_OLD_CATALOG]
-            _require("public class TextCatalog {" in old_catalog,
-                     "AG-06: PocketKit 0.1.0 source must declare TextCatalog")
-            # Absence of the identifier in the complete frozen source proves
-            # the version difference; a manifest alone cannot establish it.
-            _require(re.search(r"\bnonEmpty\b", old_catalog) is None,
-                     "AG-06: PocketKit 0.1.0 catalogue source contains nonEmpty")
+        if identifier in POCKETKIT_OLD_ABSENT_NAMES:
+            complete = {item["reference"] for item in parts
+                        if item["reference"].startswith(POCKETKIT_OLD_SOURCE) and item["range"] is None}
+            inventory = {file.relative_to(project_root).as_posix()
+                         for file in (project_root / POCKETKIT_OLD_SOURCE).rglob("*.cj") if file.is_file()}
+            _require(POCKETKIT_OLD_CATALOG in complete and complete == inventory,
+                     f"{identifier}: cite the complete PocketKit 0.1.0 package source")
+            if pinned is not None:
+                _require(complete == {name for name in pinned if name.startswith(POCKETKIT_OLD_SOURCE)},
+                         f"{identifier}: PocketKit 0.1.0 source inventory differs from the frozen baseline")
+            _require("public class TextCatalog {" in observed[POCKETKIT_OLD_CATALOG],
+                     f"{identifier}: PocketKit 0.1.0 source must declare TextCatalog")
+            # An extension in another file can invalidate this negative fact.
+            name = POCKETKIT_OLD_ABSENT_NAMES[identifier]
+            identifier_token = re.compile(rf"\b{name}\b")
+            for source in sorted(complete):
+                _require(identifier_token.search(observed[source]) is None,
+                         f"{identifier}: PocketKit 0.1.0 source {source} contains {name}")
         fragments = SOURCE_WITNESSES[identifier]
         if identifier == "AG-01":
             # Report a swapped radix guard before the body-completeness witness.

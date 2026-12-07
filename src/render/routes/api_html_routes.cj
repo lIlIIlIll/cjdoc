@@ -700,9 +700,15 @@ private class ApiRouteAllocator {
         }
         if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         let head = extensionTargetHead(symbol)
-        let separator = head.lastIndexOf(".")
-        let tail = if (separator.isSome()) { head[separator.getOrThrow() + 1..] } else { head }
-        let escaped = apiEscapedName(tail.trimAscii())
+        if (let Some(separator) <- head.lastIndexOf(".")) {
+            let tail = head[separator + 1..]
+            if (tail.isEmpty()) { return "" }
+            // Without a rendered owner, the qualifier still distinguishes
+            // targets. Reserve that distinction even before a second exists.
+            let digest = contractFingerprint(head)
+            return parent + compactApiStem(tail) + "~" + digest[..API_HTML_DIGEST_START]
+        }
+        let escaped = apiEscapedName(head)
         if (escaped.isEmpty()) { "" } else { parent + escaped }
     }
 

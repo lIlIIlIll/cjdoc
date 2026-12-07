@@ -715,36 +715,46 @@ class SourceSliceTests(unittest.TestCase):
                 self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
 
     def test_missing_older_api_requires_the_entire_older_catalogue(self):
-        protocol = self.load(protocol_module.FACT_PROTOCOL)
-        protocol_module.verify_source_slices(protocol, REPO, ("AG-06",))
-        task = next(task for task in protocol["tasks"] if task["id"] == "AG-06")
-        citation = task["source"]
         older = "examples/pocketkit/demo-v1/src/catalog.cj"
-        for replacement in ("", f";{older}:27-261"):
-            with self.subTest(replacement=replacement):
-                task["source"] = citation.replace(f";{older}", replacement)
-                with self.assertRaisesRegex(evaluation.ProtocolError, "AG-06: cite the complete"):
-                    protocol_module.verify_source_slices(protocol, REPO, ("AG-06",))
+        for identifier in ("AG-02", "AG-06"):
+            protocol = self.load(protocol_module.FACT_PROTOCOL)
+            protocol_module.verify_source_slices(protocol, REPO, (identifier,))
+            task = next(task for task in protocol["tasks"] if task["id"] == identifier)
+            citation = task["source"].split(";")
+            sibling = "examples/pocketkit/demo-v1/src/checks.cj"
+            for omitted, replacement in ((older, []), (older, [f"{older}:63-63"]), (sibling, [])):
+                with self.subTest(identifier=identifier, omitted=omitted, replacement=replacement):
+                    task["source"] = ";".join([item for item in citation if item != omitted] + replacement)
+                    with self.assertRaisesRegex(evaluation.ProtocolError, f"{identifier}: cite the complete"):
+                        protocol_module.verify_source_slices(protocol, REPO, (identifier,))
 
-    def test_ag06_rejects_non_empty_in_the_older_api_even_with_a_valid_pin(self):
-        protocol = self.load(protocol_module.FACT_PROTOCOL)
-        task = next(task for task in protocol["tasks"] if task["id"] == "AG-06")
+    def test_negative_older_api_facts_fail_even_with_a_valid_pin(self):
         older = "examples/pocketkit/demo-v1/src/catalog.cj"
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for item in protocol_module.source_slices(task["source"], REPO):
-                name = item["reference"]
-                text = item["path"].read_text(encoding="utf-8")
-                if name == older:
-                    text = text.replace("public class TextCatalog {\n",
-                                        "public class TextCatalog {\n"
-                                        "    public func nonEmpty(): Array<String> { [] }\n", 1)
-                write(root / name, text)
-                protocol["sourceCitationBaseline"]["utf8TextSha256"][name] = (
-                    hashlib.sha256(text.encode("utf-8")).hexdigest()
-                )
-            with self.assertRaisesRegex(evaluation.ProtocolError, "AG-06: .*contains nonEmpty"):
-                protocol_module.verify_source_slices(protocol, root, ("AG-06",))
+        other = "examples/pocketkit/demo-v1/src/checks.cj"
+        for identifier, name, changed_source, declaration in (
+                ("AG-02", "radix", older,
+                 "public func add(value: Int64, radix!: Int64): Unit { values.add(value.toString()) }"),
+                ("AG-06", "nonEmpty", other,
+                 "public func nonEmpty(): Array<String> { [] }")):
+            with self.subTest(identifier=identifier), tempfile.TemporaryDirectory() as temporary:
+                protocol = self.load(protocol_module.FACT_PROTOCOL)
+                task = next(task for task in protocol["tasks"] if task["id"] == identifier)
+                root = Path(temporary)
+                for item in protocol_module.source_slices(task["source"], REPO):
+                    reference = item["reference"]
+                    text = item["path"].read_text(encoding="utf-8")
+                    if reference == changed_source:
+                        if reference == older:
+                            text = text.replace("public class TextCatalog {\n",
+                                                f"public class TextCatalog {{\n    {declaration}\n", 1)
+                        else:
+                            text += f"\nextend TextCatalog {{\n    {declaration}\n}}\n"
+                    write(root / reference, text)
+                    protocol["sourceCitationBaseline"]["utf8TextSha256"][reference] = (
+                        hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    )
+                with self.assertRaisesRegex(evaluation.ProtocolError, f"{identifier}: .*contains {name}"):
+                    protocol_module.verify_source_slices(protocol, root, (identifier,))
 
     def test_stamp_citations_require_both_identity_comments_and_declarations(self):
         protocol = self.load(protocol_module.FACT_PROTOCOL)

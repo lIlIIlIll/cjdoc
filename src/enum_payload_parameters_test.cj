@@ -219,6 +219,7 @@ class EnumPayloadParameterTest {
             @Expect(markdown.contains("- `#1`: "))
             @Expect(!markdown.contains("- `_0`: "))
             @Expect(markdown.contains("width of the rectangle"))
+            @Expect(markdown.contains("height of the rectangle"))
 
             let site = enumPayloadMarkdown(documentation, circle)
             let originSite = enumPayloadMarkdownMember(site, origin)
@@ -237,10 +238,15 @@ class EnumPayloadParameterTest {
             @Expect(queryParameters.size(), 2)
             @Expect(queryParameters[0].asObject().get("name").getOrThrow().asString(), "#0")
             @Expect(queryParameters[1].asObject().get("name").getOrThrow().asString(), "#1")
+            @Expect(queryParameters[0].asObject().get("documentation").getOrThrow().asString(),
+                "width of the rectangle")
+            @Expect(queryParameters[1].asObject().get("documentation").getOrThrow().asString(),
+                "height of the rectangle")
             @Expect(queryEnumCaseParameters(documentation, origin.id).size(), 0)
             let circleParameters = queryEnumCaseParameters(documentation, circle.id)
             @Expect(circleParameters.size(), 1)
             @Expect(circleParameters[0].asObject().get("name").getOrThrow().asString(), "#0")
+            @Expect(circleParameters[0].asObject().get("documentation").getOrThrow().isNull, true)
         } finally { let _ = removeIfExists(root, recursive: true) }
     }
 
@@ -282,6 +288,10 @@ class EnumPayloadParameterTest {
                 }
                 @Expect(duplicates, 1)
                 @Expect(rect.parameters[0].documentation, Some(description))
+                let unlinted = enumPayloadGenerate(root, "off")
+                let unlintedRect = enumCaseDeclaration(unlinted, "Rect")
+                let ordinal = queryEnumCaseParameters(unlinted, unlintedRect.id)[0].asObject()
+                @Expect(ordinal.get("documentation").getOrThrow().asString(), description)
                 let html = enumPayloadHtml(documentation)["Rect"]
                 @Expect(!html.contains("conflicting width"))
                 if (!description.isEmpty()) {

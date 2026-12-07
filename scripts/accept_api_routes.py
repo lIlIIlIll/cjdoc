@@ -299,10 +299,12 @@ def write_sibling_extension(project: Path, package: str, value_type: str, summar
                       "}\n", encoding="utf-8")
 
 
-def generate(binary: Path, repo: Path, project: Path, site: Path, work: Path) -> Path:
+def generate(binary: Path, repo: Path, project: Path, site: Path, work: Path,
+             *, audience: str = "external") -> Path:
     environment = {**os.environ, "TMPDIR": str(work), "TMP": str(work), "TEMP": str(work)}
     command = [str(binary), "generate", "--project", str(project),
-               "--semantic", "source", "--no-cache", "--format", "html", "--output", str(site)]
+               "--semantic", "source", "--no-cache", "--audience", audience,
+               "--format", "html", "--output", str(site)]
     result = subprocess.run(command, text=True, capture_output=True, cwd=str(repo), env=environment)
     html = site / "html"
     if result.returncode != 0 or not html.is_dir():
@@ -498,6 +500,38 @@ def check_case_only_extension_routes(binary: Path, repo: Path, work: Path,
             require(links == set(paths[1:3]), f"{choice} no longer selects its two signatures", failures)
 
 
+def check_qualified_extension_routes(binary: Path, repo: Path, work: Path,
+                                      failures: list[str]) -> None:
+    a = overload_extension("extra", "From a", target="a.Foo")
+    b = overload_extension("extra", "From b", target="b.Foo")
+
+    def publish(label: str, source: str) -> dict[str, str]:
+        project = write_project(work / "projects" / label, f"package {ROUTES}\n" + source)
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work, audience="all"))
+
+    before = (publish("qualifier-a", a), publish("qualifier-b", b))
+    after = (publish("qualifier-ab", a + b), publish("qualifier-ba", b + a))
+    for original in before:
+        choices = [path for path, page in original.items()
+                   if 'data-cjdoc-route="api-choice"' in page and path.endswith("/extra/index.html")]
+        require(len(choices) == 1, "unresolved qualified target needs one overload choice", failures)
+        if len(choices) != 1:
+            continue
+        choice = choices[0]
+        signatures = set()
+        for suffix in ("Int64", "String"):
+            signatures.add(choice.removesuffix("index.html") + f"signature-{suffix}/index.html")
+        for merged in after:
+            check_preserved_paths(original, merged, "adding a differently qualified extension", failures)
+            links = {urljoin(f"/{choice}", link).lstrip("/")
+                     for link in API_LINK.findall(main_content(merged.get(choice, "")))}
+            require(links == signatures, f"{choice} no longer selects its own two signatures", failures)
+            for path in signatures:
+                identity = SYMBOL_PAGE.findall(original.get(path, ""))
+                require(len(identity) == 1 and identity == SYMBOL_PAGE.findall(merged.get(path, "")),
+                        f"adding a differently qualified extension reassigned {path}", failures)
+
+
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
     root = workdir.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -674,6 +708,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_case_only_extension_routes(binary, repo, work, failures)
+    check_qualified_extension_routes(binary, repo, work, failures)
 
     # A portable fallback is a `~<hex>` segment, whether it replaces a whole
     # name or is appended after a readable stem (`Sketch~<hex>`).

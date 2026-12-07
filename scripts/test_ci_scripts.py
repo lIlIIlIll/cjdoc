@@ -1870,6 +1870,26 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn("Later; direct execution can omit", problems[0])
 
+    def test_indirect_or_alternate_main_guard_cannot_collect_before_later_tests(self) -> None:
+        source = textwrap.dedent("""\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self): pass
+
+            running_directly = __name__ == "__main__"
+            """)
+        for guard in ("running_directly", '__name__ in ("__main__", "__mp_main__")'):
+            with self.subTest(guard=guard):
+                runner = f'if {guard}:\n    unittest.main()\n'
+                later = 'class Later(unittest.TestCase):\n    def test_later(self): pass\n'
+                self.write("scripts/test_indirect.py", source + runner + later)
+                problems = suite.audit(self.root)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("Later; direct execution can omit", problems[0])
+                self.write("scripts/test_indirect.py", source + later + runner)
+                self.assertEqual(suite.audit(self.root), [])
+
     def test_disjunction_can_still_define_tests_at_import(self) -> None:
         self.write("scripts/test_importable.py", """\
             import sys

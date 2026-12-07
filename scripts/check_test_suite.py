@@ -65,6 +65,15 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
+def _collects_unittest(node: ast.stmt) -> bool:
+    """A module-level runner collects now, even when its guard is indirect."""
+    if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
+        return False
+    target = node.value.func
+    return (isinstance(target, ast.Attribute) and target.attr == "main"
+            and isinstance(target.value, ast.Name) and target.value.id == "unittest")
+
+
 def trailing_definitions(tree: ast.Module) -> list[str]:
     """Module definitions a direct-execution guard can leave unexecuted."""
     trailing: list[str] = []
@@ -80,6 +89,8 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
             elif isinstance(node, ast.If) and node.orelse and _is_main_guard(node.test, when_true=False):
                 guarded = True
                 trailing.extend(definition.name for definition in module_definitions(node.body))
+            elif _collects_unittest(node):
+                guarded = True
             else:
                 # A guard can cut off the rest of its block and the enclosing
                 # continuation, not definitions in a mutually exclusive branch.
