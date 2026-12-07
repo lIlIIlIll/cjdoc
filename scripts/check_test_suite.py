@@ -78,8 +78,7 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     """Module definitions a direct-execution guard can leave unexecuted."""
     trailing: list[str] = []
 
-    def scan(body: list[ast.stmt]) -> bool:
-        guarded = False
+    def scan(body: list[ast.stmt], guarded: bool = False) -> bool:
         for node in body:
             if guarded:
                 trailing.extend(definition.name for definition in module_definitions([node]))
@@ -91,6 +90,13 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                 trailing.extend(definition.name for definition in module_definitions(node.body))
             elif _collects_unittest(node):
                 guarded = True
+            elif isinstance(node, (ast.Try, ast.TryStar)):
+                # A successful body continues into else; every exit also
+                # reaches finally. None can change a suite already collected.
+                normal = scan(node.orelse, scan(node.body))
+                for handler in node.handlers:
+                    normal = scan(handler.body) or normal
+                guarded = scan(node.finalbody, normal)
             else:
                 # A guard can cut off the rest of its block and the enclosing
                 # continuation, not definitions in a mutually exclusive branch.

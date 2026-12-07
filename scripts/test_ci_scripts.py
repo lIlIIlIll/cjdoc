@@ -1890,6 +1890,31 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.write("scripts/test_indirect.py", source + later + runner)
                 self.assertEqual(suite.audit(self.root), [])
 
+    def test_try_continuations_cannot_define_tests_after_collection(self) -> None:
+        before = "import unittest\nclass First(unittest.TestCase):\n    def test_first(self): pass\n"
+        runner = '    if __name__ == "__main__":\n        unittest.main()\n'
+        later = '    class Later(unittest.TestCase):\n        def test_later(self): pass\n'
+        for continuation in ("finally:\n", "except Exception:\n    raise\nelse:\n"):
+            with self.subTest(continuation=continuation):
+                source = "scripts/test_try_continuation.py"
+                for early in (True, False):
+                    with self.subTest(early=early):
+                        first = runner if early else "    pass\n"
+                        last = later if early else later + runner
+                        path = self.write(source, before + "try:\n" + first + continuation + last)
+                        direct = subprocess.run([sys.executable, str(path)], cwd=path.parent,
+                                                capture_output=True, text=True, check=True)
+                        discovery = subprocess.run([sys.executable, "-m", "unittest", "discover"],
+                                                   cwd=path.parent, capture_output=True, text=True, check=True)
+                        self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if early else 2])
+                        self.assertEqual(suite.positive_unittest_counts(discovery.stderr), [2])
+                        problems = suite.audit(self.root)
+                        if early:
+                            self.assertEqual(len(problems), 1, problems)
+                            self.assertIn("Later; direct execution can omit", problems[0])
+                        else:
+                            self.assertEqual(problems, [])
+
     def test_disjunction_can_still_define_tests_at_import(self) -> None:
         self.write("scripts/test_importable.py", """\
             import sys

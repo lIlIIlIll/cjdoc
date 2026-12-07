@@ -511,16 +511,14 @@ def check_qualified_extension_routes(binary: Path, repo: Path, work: Path,
 
     before = (publish("qualifier-a", a), publish("qualifier-b", b))
     after = (publish("qualifier-ab", a + b), publish("qualifier-ba", b + a))
-    for original in before:
-        choices = [path for path, page in original.items()
-                   if 'data-cjdoc-route="api-choice"' in page and path.endswith("/extra/index.html")]
-        require(len(choices) == 1, "unresolved qualified target needs one overload choice", failures)
-        if len(choices) != 1:
-            continue
-        choice = choices[0]
-        signatures = set()
-        for suffix in ("Int64", "String"):
-            signatures.add(choice.removesuffix("index.html") + f"signature-{suffix}/index.html")
+    for qualifier, original in zip(("a", "b"), before, strict=True):
+        target = f"{ROUTES}/{qualifier}.Foo-case-0"
+        block = f"{target}/extensions/index.html"
+        choice = f"{target}/extra/index.html"
+        signatures = {f"{target}/extra/signature-{suffix}/index.html" for suffix in ("Int64", "String")}
+        require(block in original, f"no readable extension block for {qualifier}.Foo", failures)
+        require('data-cjdoc-route="api-choice"' in original.get(choice, ""),
+                f"no readable overload choice for {qualifier}.Foo", failures)
         for merged in after:
             check_preserved_paths(original, merged, "adding a differently qualified extension", failures)
             links = {urljoin(f"/{choice}", link).lstrip("/")
