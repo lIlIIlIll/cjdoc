@@ -247,10 +247,10 @@ if [[ "${run_unit_tests}" == "1" ]]; then
         status=1
       fi
     fi
-    degradation_args=()
+    degradation_args=(--degradation-log "${log}")
     if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" ]]; then degradation_args+=(--require-total); fi
     if degraded="$("${CJDOC_PYTHON:-python}" "${CJDOC_STS_OVERRIDE_MODULE}/check_native_environment.py" \
-        --degradation-log "${log}" "${degradation_args[@]}")"; then
+        "${degradation_args[@]}")"; then
       printf 'Native test requirements — degraded: %s\n' "${degraded}"
       if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
         echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2

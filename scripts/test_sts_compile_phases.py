@@ -105,6 +105,11 @@ class CompilePhaseTests(unittest.TestCase):
     def records(self, path):
         return [json.loads(line) for line in path.read_text().splitlines()]
 
+    def test_strict_unit_run_refuses_absent_suite_tally(self):
+        result = self.invoke('cjpm test --jobs 1', CJDOC_TEST_REQUIRE_VERIFIED='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('no native suite reported its own degradation count', result.stderr)
+
     def test_warning_suppression_is_product_only(self):
         self.assertEqual(UNIT_OPTION, '-O1')
         self.assertIn('-Woff', OPTION)
