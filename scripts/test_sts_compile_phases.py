@@ -61,7 +61,8 @@ class CompilePhaseTests(unittest.TestCase):
         self.repo = Path(self.temporary.name).resolve() / 'repo'
         scripts = self.repo / 'scripts'
         scripts.mkdir(parents=True)
-        for name in ['with_sts_cjpm.sh', 'sts_compile_override.py', 'apply_sts_override.py', 'log_invocation.py', 'verify_build_invocations.py']:
+        for name in ('with_sts_cjpm.sh', 'sts_compile_override.py', 'apply_sts_override.py',
+                     'log_invocation.py', 'verify_build_invocations.py', 'check_native_environment.py'):
             shutil.copy2(ROOT / 'scripts' / name, scripts / name)
         self.manifest = self.repo / 'cjpm.toml'
         self.original = b'[package]\nname = "cjdoc"\noverride-compile-option = ""\n'
