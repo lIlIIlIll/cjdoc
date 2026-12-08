@@ -167,48 +167,60 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
 
     def scan(body: list[ast.stmt], bindings: _Bindings, collected: bool = False, *,
-             importable: bool = True) -> bool:
+             importable: bool = True, class_globals: _Bindings | None = None) -> bool:
         for node in body:
             if collected:
                 if importable:
                     add_definitions([node])
             elif _collects_unittest(node, bindings):
                 collected = True
+            elif isinstance(node, ast.ClassDef):
+                # The class body executes now, but its names are not module
+                # bindings. A nested class looks up globals in the module.
+                globals_ = bindings if class_globals is None else class_globals
+                collected = scan(node.body, globals_.copy(), importable=False, class_globals=globals_)
+                if collected and importable:
+                    if any(candidate is node for candidate, _ in _test_case_classes(tree)):
+                        add_definitions([node])
+                _update_bindings(node, bindings)
             elif isinstance(node, ast.If):
-                collected = scan_if(node, bindings, importable)
+                collected = scan_if(node, bindings, importable, class_globals)
             elif isinstance(node, (ast.Try, ast.TryStar)):
                 normal = bindings.copy()
                 # A successful body continues into else; every exit also
                 # reaches finally. None can change a suite already collected.
-                collected = scan(node.body, normal, importable=importable)
-                collected = scan(node.orelse, normal, collected, importable=importable)
+                collected = scan(node.body, normal, importable=importable, class_globals=class_globals)
+                collected = scan(node.orelse, normal, collected, importable=importable, class_globals=class_globals)
                 branches = [normal]
                 for handler in node.handlers:
                     branch = bindings.copy()
                     if handler.name is not None:
                         branch.pop(handler.name, None)
-                    collected = scan(handler.body, branch, importable=importable) or collected
+                    ran = scan(handler.body, branch, importable=importable, class_globals=class_globals)
+                    collected = ran or collected
                     if handler.name is not None:
                         branch.pop(handler.name, None)
                     branches.append(branch)
                 _merge_bindings(bindings, branches)
-                collected = scan(node.finalbody, bindings, collected, importable=importable)
+                collected = scan(node.finalbody, bindings, collected,
+                                 importable=importable, class_globals=class_globals)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
                 if (not isinstance(node, ast.While) or
                         _can_take_branch(node.test, direct=True, when_true=True, bindings=bindings)):
                     iteration = bindings.copy()
                     if isinstance(node, (ast.For, ast.AsyncFor)):
                         _bind_target(node.target, iteration)
-                    collected = scan(node.body, iteration, importable=importable)
+                    collected = scan(node.body, iteration, importable=importable, class_globals=class_globals)
                     _merge_bindings(bindings, [bindings, iteration])
                 if (not isinstance(node, ast.While) or
                         _can_take_branch(node.test, direct=True, when_true=False, bindings=bindings)):
-                    collected = scan(node.orelse, bindings, collected, importable=importable)
+                    collected = scan(node.orelse, bindings, collected,
+                                     importable=importable, class_globals=class_globals)
             elif isinstance(node, (ast.With, ast.AsyncWith)):
                 for item in node.items:
                     if item.optional_vars is not None:
                         _bind_target(item.optional_vars, bindings)
-                collected = scan(node.body, bindings, importable=importable)
+                collected = scan(node.body, bindings, importable=importable, class_globals=class_globals)
             elif isinstance(node, ast.Match):
                 branches = [bindings]
                 for case in node.cases:
@@ -218,14 +230,16 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                             branch.pop(pattern.name, None)
                         elif isinstance(pattern, ast.MatchMapping) and pattern.rest is not None:
                             branch.pop(pattern.rest, None)
-                    collected = scan(case.body, branch, importable=importable) or collected
+                    ran = scan(case.body, branch, importable=importable, class_globals=class_globals)
+                    collected = ran or collected
                     branches.append(branch)
                 _merge_bindings(bindings, branches)
             else:
                 _update_bindings(node, bindings)
         return collected
 
-    def scan_if(node: ast.If, bindings: _Bindings, importable: bool) -> bool:
+    def scan_if(node: ast.If, bindings: _Bindings, importable: bool,
+                class_globals: _Bindings | None) -> bool:
         collected = False
         branches = []
         for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
@@ -234,7 +248,7 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
             visible = importable and _can_take_branch(node.test, direct=False, when_true=when_true,
                                                        bindings={})
             branch = bindings.copy()
-            ran = scan(body, branch, importable=visible)
+            ran = scan(body, branch, importable=visible, class_globals=class_globals)
             if ran and importable and not visible:
                 add_definitions(other)
             collected = ran or collected
@@ -328,12 +342,11 @@ def _module_statements(body: list[ast.stmt], *, inventory: bool) -> Iterator[ast
             yield from _module_statements(block, inventory=inventory)
 
 
-def declared_tests(tree: ast.Module) -> int:
-    """Count declared test candidates, independently of environment-dependent code.
+def _test_case_classes(tree: ast.Module) -> Iterator[tuple[ast.ClassDef, int]]:
+    """Find module-level TestCase classes and count their declared cases.
 
-    Only `TestCase` subclasses count, and only their `test*` methods: a module-level
-    helper named `test_something` is not a test, and a fixture base class such as
-    `CaptureTestCase` declares setup for its children rather than cases of its own.
+    Only module-level `TestCase` subclasses count; the test loader does not
+    recurse into classes or functions.
     A module whose own `setUpModule` skips keeps its declared tests -- an optional
     suite that is skipped without its input is not an empty one, and forcing it to
     run would only make the gate depend on an unavailable toolchain.
@@ -361,12 +374,16 @@ def declared_tests(tree: ast.Module) -> int:
                 return True
         return False
 
-    return sum(
-        sum(1 for item in node.body
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
-        for name, node in classes.items()
-        if is_case(node, frozenset({name}))
-    )
+    for name, node in classes.items():
+        if is_case(node, frozenset({name})):
+            count = sum(1 for item in node.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
+            if count:
+                yield node, count
+
+
+def declared_tests(tree: ast.Module) -> int:
+    return sum(count for _, count in _test_case_classes(tree))
 
 
 def gate_text(root: Path = ROOT) -> str:

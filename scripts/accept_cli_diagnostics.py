@@ -572,7 +572,7 @@ public func available(): Int64 {{ 1 }}
 
 def external_index_diagnostics(runner: Runner) -> None:
     project = runner.project("external-index", QUALITY_SOURCE)
-    index = project / "docs" / "partner-symbols.json"
+    index = project / "docs" / "partner symbols.json"
     index.parent.mkdir()
     invalid = {"BadType": 42, "BadPath": "entry.html\n#bad"}
     invalid.update({f"BadWhitespace{index}": "bad path.html" for index in range(10)})
@@ -586,12 +586,18 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"canonicalId": "private/record.cj", "href": "invalid path.html"},
         ],
     }), encoding="utf-8")
+    unsafe_label = "partner\u2028symbols.json"
+    (index.parent / unsafe_label).write_bytes(index.read_bytes())
+    sibling_index = runner.root / index.name
+    sibling_index.write_bytes(index.read_bytes())
     expected = [f"cli_diagnostics.{name}" for name in invalid]
     expected.extend(("legacy-identifier", "(unnamed record)"))
     for configured_path, display_name in (
             (index.as_posix(), index.name),
-            ("docs/partner-symbols.json", "docs/partner-symbols.json"),
-            ("./docs/partner-symbols.json", "docs/partner-symbols.json")):
+            ("docs/partner symbols.json", "docs/partner symbols.json"),
+            ("./docs/partner symbols.json", "docs/partner symbols.json"),
+            (f"../{sibling_index.name}", sibling_index.name),
+            (f"docs/{unsafe_label}", "configured index")):
         (project / "cjdoc.toml").write_text(
             '[external-docs.partner]\n'
             f'index = "{configured_path}"\n'

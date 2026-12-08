@@ -3,6 +3,7 @@ protected package cjdoc.dependency.navigation
 import cjdoc.dependency.graph.DependencyGraphIndex
 
 import cjdoc.filesystem.readTextBounded
+import cjdoc.filesystem.safeSourceRepositoryPath
 import std.collection.*
 import std.fs.*
 import yjson.*
@@ -146,9 +147,7 @@ internal func safeExternalHref(baseUrl: String, href: String): ?String {
 
 private func externalIndexLabel(value: String): String {
     if (value.startsWith("/") || value.startsWith("\\") || value.contains(":")) {
-        let name = Path(value).fileName
-        if (name.size <= 512 && safeLocalExternalPath(name)) { return name }
-        return "configured index"
+        return Path(value).fileName
     }
     value
 }
@@ -180,8 +179,10 @@ private func externalRecordLabel(object: JsonObject): String {
 }
 
 private func hasExternalDiagnosticControl(value: String): Bool {
-    for (index in 0..value.size) {
-        if (value[index] < 0x20 || value[index] == 0x7f) { return true }
+    for (rune in value.runes()) {
+        let code = UInt32(rune)
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+            code == 0x2028 || code == 0x2029) { return true }
     }
     false
 }
@@ -205,9 +206,19 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     url
 }
 
+private func safeExternalDiagnosticPath(path: String): Bool {
+    // This label is text, not an href: filenames can contain spaces or Unicode.
+    path.size <= 512 && !path.contains(":") && safeSourceRepositoryPath(path) &&
+        !hasExternalDiagnosticControl(path)
+}
+
 internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
     let path = resolver.indexPath.removePrefix("./")
-    if (path.size <= 512 && safeLocalExternalPath(path)) { return path }
+    if (safeExternalDiagnosticPath(path)) { return path }
+    if (!path.isEmpty()) {
+        let name = Path(path).fileName
+        if (safeExternalDiagnosticPath(name)) { return name }
+    }
     "configured index"
 }
 

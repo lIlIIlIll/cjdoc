@@ -1953,6 +1953,17 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("reachable_while_else", 'if __name__ == "__main__":\n'
              '    while False:\n        unittest.installHandler()\n'
              '    else:\n        ut.main()\n', "", 1),
+            ("class_body", 'class Bootstrap:\n'
+             '    if __name__ == "__main__":\n        unittest.main()\n', "", 1),
+            ("class_body_alias", 'class Bootstrap:\n    if __name__ == "__main__":\n'
+             '        from unittest import main as collect\n        launch = collect\n        launch()\n', "", 1),
+            ("class_body_shadow", 'class Bootstrap:\n    ut = unittest.installHandler\n'
+             '    if __name__ == "__main__":\n        ut()\n', runner, 2),
+            ("class_body_short_circuit", 'class Bootstrap:\n    if __name__ == "__main__":\n'
+             '        RUN_DIRECT and ut.main()\n        setup = unittest.installHandler()\n'
+             '        def deferred(self): ut.main()\n', runner, 2),
+            ("nested_class_scope", 'class Bootstrap:\n    ut = unittest.installHandler\n'
+             '    class Nested:\n        if __name__ == "__main__":\n            ut.main()\n', "", 1),
             ("setup", setup, runner, 2),
         ):
             with self.subTest(label=label):
@@ -1970,6 +1981,28 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("Later; direct execution can omit", audit.stderr)
                 else:
                     self.assertEqual(audit.returncode, 0, audit.stderr)
+
+    def test_class_body_collection_omits_its_own_unbound_cases(self) -> None:
+        path = self.write("scripts/test_unbound_class.py", """\
+            import unittest
+
+            class Ready(unittest.TestCase):
+                def test_ready(self): pass
+
+            class NotYetBound(unittest.TestCase):
+                def test_its_own_case(self): pass
+
+                if __name__ == "__main__":
+                    unittest.main()
+            """)
+        for argv, expected in (([path.name], 1), (["-m", "unittest", "discover"], 2)):
+            result = subprocess.run([sys.executable, *argv], cwd=path.parent, capture_output=True,
+                                    text=True, check=True, timeout=20)
+            self.assertEqual(suite.positive_unittest_counts(result.stderr), [expected])
+        self.assertEqual(suite.audit(self.root), [
+            "scripts/test_unbound_class.py: unittest runner can collect before: "
+            "NotYetBound; direct execution can omit those definitions",
+        ])
 
     def test_try_continuations_cannot_define_tests_after_collection(self) -> None:
         before = "import unittest\nclass First(unittest.TestCase):\n    def test_first(self): pass\n"
