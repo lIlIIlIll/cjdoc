@@ -49,12 +49,34 @@ def valid_classification_title(value: object) -> bool:
     )
 
 
-class PageParser(HTMLParser):
+class HeadingParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        self.errors: list[str] = []
+        self.heading_level = 0
+        self.h1_count = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+            level = int(tag[1])
+            if level > self.heading_level + 1:
+                prior = f"h{self.heading_level}" if self.heading_level else "page start"
+                self.errors.append(f"heading level skips from {prior} to h{level}")
+            self.heading_level = level
+            if level == 1:
+                self.h1_count += 1
+
+    def close(self) -> None:
+        super().close()
+        if self.h1_count != 1:
+            self.errors.append(f"expected exactly one h1, found {self.h1_count}")
+
+
+class PageParser(HeadingParser):
+    def __init__(self) -> None:
+        super().__init__()
         self.ids: set[str] = set()
         self.links: list[str] = []
-        self.errors: list[str] = []
         self.script_depth = 0
         self.stack: list[str] = []
         self.csp_policies: list[str] = []
@@ -77,21 +99,12 @@ class PageParser(HTMLParser):
         self.idrefs: list[tuple[str, str]] = []
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
-        self.heading_level = 0
-        self.h1_count = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
         if lowered_tag in {"iframe", "object", "embed"}:
             self.errors.append(f"forbidden element <{tag}>")
-        if len(lowered_tag) == 2 and lowered_tag[0] == "h" and lowered_tag[1] in "123456":
-            level = int(lowered_tag[1])
-            if level > self.heading_level + 1:
-                prior = f"h{self.heading_level}" if self.heading_level else "page start"
-                self.errors.append(f"heading level skips from {prior} to h{level}")
-            self.heading_level = level
-            if level == 1:
-                self.h1_count += 1
         attribute_names = [name.lower() for name, _ in attrs]
         seen_attributes: set[str] = set()
         for name in attribute_names:
@@ -219,8 +232,6 @@ class PageParser(HTMLParser):
 
     def close(self) -> None:
         super().close()
-        if self.h1_count != 1:
-            self.errors.append(f"expected exactly one h1, found {self.h1_count}")
         if self.stack:
             self.errors.append(f"unclosed element <{self.stack[-1]}>")
 

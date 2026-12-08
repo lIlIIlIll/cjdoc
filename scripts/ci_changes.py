@@ -50,12 +50,9 @@ FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
 # the decoder's accepted versions, so a stale edit there fails the stage that reads
 # it -- which only runs when the change is classified as native work.
 MAINTAINED_DOC_INPUTS = ("docs/release-notes.md", "docs/reference/artifacts.md")
-# Tools that declare the documentation they read, at the tool source. `smoke` runs
-# `check_heap_guide.read_remedy()` on `docs/how-to/troubleshoot.md` and executes the
-# command it finds there, so that page is native work even though it reads like
-# ordinary prose. Reading the declaration here keeps the page out of a second list
-# inside this file: it lives next to the parser that consumes it.
-DECLARING_TOOLS = ("check_heap_guide",)
+# Tools declare the documentation they read: `smoke` executes the heap remedy,
+# and `cli` checks that each guide explains the non-host example diagnostic.
+DECLARING_TOOLS = ("check_heap_guide", "accept_cli_diagnostics")
 
 
 def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:

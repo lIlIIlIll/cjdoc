@@ -1892,6 +1892,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
     def test_direct_scan_distinguishes_runner_calls_from_setup(self) -> None:
         before = textwrap.dedent("""\
+            import sys
             import unittest
             import unittest as ut
             from unittest import main as run_tests
@@ -1911,31 +1912,64 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("module_alias", 'if __name__ == "__main__":\n    raise SystemExit(ut.main())\n', "", 1),
             ("branch_import", 'if __name__ == "__main__":\n'
              '    import unittest as branch_unittest\n    branch_unittest.main()\n', "", 1),
+            ("branch_reimport", 'if __name__ == "__main__":\n'
+             '    import unittest as ut\n    ut.main()\n', "", 1),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
             ("assigned_alias", 'first_alias = ut.main\n'
              'if __name__ == "__main__":\n    last_alias = first_alias\n    last_alias()\n', "", 1),
+            ("rebound_runner", 'candidate = unittest.installHandler\n'
+             'if __name__ == "__main__":\n    candidate = unittest.main\n    candidate()\n', "", 1),
+            ("later_rebinding", 'candidate = ut.main\n'
+             'if __name__ == "__main__":\n    candidate()\n'
+             'candidate = unittest.installHandler\n', "", 1),
+            ("exclusive_runner", 'candidate = ut.main\n'
+             'if __name__ != "__main__":\n    candidate = unittest.installHandler\n'
+             'else:\n    candidate()\n', "", 1),
+            ("exclusive_setup", 'candidate = unittest.installHandler\n'
+             'if __name__ != "__main__":\n    candidate = ut.main\n'
+             'else:\n    candidate()\n', runner, 2),
+            ("exclusive_platform_setup", 'if __name__ == "__main__":\n'
+             '    if sys.platform == "win32":\n        candidate = ut.main\n'
+             '    else:\n        candidate = unittest.installHandler\n        candidate()\n', runner, 2),
+            ("merged_runner", 'if __name__ == "__main__":\n'
+             '    if sys.platform:\n        candidate = ut.main\n'
+             '    else:\n        candidate = unittest.installHandler\n    candidate()\n', "", 1),
             ("shadowed_alias", 'candidate = ut.main\n'
              'candidate = unittest.installHandler\n'
              'if __name__ == "__main__":\n    candidate()\n', runner, 2),
             ("disabled_runner", 'if __name__ == "__main__" and RUN_DIRECT:\n    unittest.main()\n', runner, 2),
             ("mixed_guard_else", 'if __name__ == "__main__" and RUN_DIRECT:\n    pass\n'
              'else:\n    if __name__ == "__main__":\n        run_tests()\n', "", 1),
+            ("repeated_false", 'RUN_DIRECT = False\n'
+             'if __name__ == "__main__":\n    RUN_DIRECT and ut.main()\n', runner, 2),
+            ("unreachable_ifexp", 'if __name__ == "__main__":\n'
+             '    ut.main() if False else unittest.installHandler()\n', runner, 2),
+            ("ifexp_short_circuit", 'if __name__ == "__main__":\n'
+             '    (True if False else RUN_DIRECT) and ut.main()\n', runner, 2),
+            ("reachable_ifexp", 'if __name__ == "__main__":\n'
+             '    unittest.installHandler() if False else ut.main()\n', "", 1),
+            ("unreachable_while", 'if __name__ == "__main__":\n'
+             '    while False:\n        ut.main()\n', runner, 2),
+            ("reachable_while_else", 'if __name__ == "__main__":\n'
+             '    while False:\n        unittest.installHandler()\n'
+             '    else:\n        ut.main()\n', "", 1),
             ("setup", setup, runner, 2),
         ):
             with self.subTest(label=label):
                 path = self.write("scripts/test_direct_runner.py", before + middle + later + end)
                 direct = subprocess.run([sys.executable, path.name], cwd=path.parent,
-                                        capture_output=True, text=True, check=True)
+                                        capture_output=True, text=True, check=True, timeout=20)
                 discovery = subprocess.run([sys.executable, "-m", "unittest", "discover"],
-                                           cwd=path.parent, capture_output=True, text=True, check=True)
+                                           cwd=path.parent, capture_output=True, text=True, check=True, timeout=20)
                 self.assertEqual(suite.positive_unittest_counts(direct.stderr), [expected])
                 self.assertEqual(suite.positive_unittest_counts(discovery.stderr), [2])
-                problems = suite.audit(self.root)
+                audit = subprocess.run([sys.executable, suite.__file__, "--repo", str(self.root)],
+                                       cwd=self.root, capture_output=True, text=True, timeout=20)
                 if expected == 1:
-                    self.assertEqual(len(problems), 1, problems)
-                    self.assertIn("Later; direct execution can omit", problems[0])
+                    self.assertEqual(audit.returncode, 1, audit.stderr)
+                    self.assertIn("Later; direct execution can omit", audit.stderr)
                 else:
-                    self.assertEqual(problems, [])
+                    self.assertEqual(audit.returncode, 0, audit.stderr)
 
     def test_try_continuations_cannot_define_tests_after_collection(self) -> None:
         before = "import unittest\nclass First(unittest.TestCase):\n    def test_first(self): pass\n"
@@ -2092,6 +2126,37 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(helper(), 1)
             """)
         self.assertEqual(suite.audit(self.root), [])
+
+    def test_imported_helper_with_an_aliased_base_still_runs_as_a_registered_suite(self) -> None:
+        self.write("scripts/test_aliased.py", """\
+            from unittest import TestCase as BaseCase
+
+            def helper():
+                return 1
+
+            class LocalBase(BaseCase):
+                pass
+
+            class Aliased(LocalBase):
+                def test_alias(self):
+                    self.assertEqual(helper(), 2, "aliased suite ran")
+            """)
+        self.write("scripts/test_consumer.py", """\
+            import unittest
+            from scripts.test_aliased import helper
+
+            class Consumer(unittest.TestCase):
+                def test_helper(self):
+                    self.assertEqual(helper(), 1)
+            """)
+        result = subprocess.run(
+            [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+             "--run-registered", "scripts"], cwd=self.root, capture_output=True, text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
+        self.assertIn("aliased suite ran", result.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

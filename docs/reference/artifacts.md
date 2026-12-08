@@ -145,7 +145,7 @@ target/doc/
 | `navigation-index.json` | `cjdoc.navigation-index/2` | 导航索引首片，含 `completeness` 与 `pagination`（`offset`、`returned`、`total`、`part`、`parts`、`next`、`pathBase`）；必须沿 `next` 读到结束，首片不是完整枚举 |
 | `search-index.json`、`search-index.js` | `cjdoc.search-index/12`，内嵌 `cjdoc.search-contract/3` | 静态站搜索用 `discovery` + `bounded-static`，只支持 `search` |
 | `symbol-index.json` | `cjdoc.symbol-index/2` | 符号库存，与 `--format symbol-index` 内容同类 |
-| `agent/manifest.json` | `cjdoc.machine-manifest/3` | 绑定快照、发布修订、作用域、资源哈希，以及每个 HTML/Markdown/JSON 表示的相对路径 |
+| `agent/manifest.json` | `cjdoc.machine-manifest/4` | 绑定快照、发布修订、作用域、资源哈希，以及每个 HTML/Markdown/JSON 表示的相对路径 |
 | `agent/docs.json` | `cjdoc.doc-ir/20` | 与 manifest 对应的自包含 Doc IR |
 | `agent/symbols/*.json` | `cjdoc.declaration/3` | 单条声明的独立表示，含分类与源码投影 |
 | `agent/pages/*.json`、`agent/pages/*.md` | `cjdoc.page/2` | 概念页、包页或项目页的独立表示 |
@@ -158,7 +158,7 @@ target/doc/
 
 Doc IR 只装在内存或只有 `docs.json` 时，结果的 `packagedRepresentations` 为 `false`：规范路由存在不代表资源真的随包复制。装载 `agent/manifest.json` 才会校验资源哈希与完整表示映射。
 
-新发布使用 `cjdoc.machine-manifest/3` + `cjdoc.read/3`：包的 HTML 表示使用新包地址的实际 `index.html` 文件，声明地址与 `/2` 相同。CLI 也能验证 `/1` + `/1` 和 `/2` + `/2` 的 manifest 与读取投影，沿用各自的原始地址。三种配对都要求 `agent/docs.json` 为当前 Doc IR v20；支持旧 manifest 不等于接受旧 Doc IR。
+新发布使用 `cjdoc.machine-manifest/4` + `cjdoc.read/4`：重载签名地址使用类型身份区分源码拼写相同的参数。CLI 仍可按原始地址校验 `/1` + `/1`、`/2` + `/2` 和 `/3` + `/3` 的文档包。所有配对都要求 `agent/docs.json` 为当前 Doc IR v20；支持旧 manifest 不等于接受旧 Doc IR。
 
 ## 多语言产物布局
 
@@ -250,7 +250,7 @@ versions/
 | `agent-full-index` | `cjdoc.agent-full-index/1` | 聚合全文分片索引 |
 | `declaration` | `cjdoc.declaration/3` | 单条声明的独立表示 |
 | `page` | `cjdoc.page/2` | 单个概念页的独立表示 |
-| `machine-manifest` | `cjdoc.machine-manifest/3`、`/2`、`/1` | 发布写 `/3`；schema 也描述可验证读取的 `/2` 和 `/1` 包 |
+| `machine-manifest` | `cjdoc.machine-manifest/4`、`/3`、`/2`、`/1` | 发布写 `/4`；schema 也描述可验证读取的 `/3`、`/2` 和 `/1` 包 |
 | `query-request` | `cjdoc.query-request/4` | 固定快照查询请求 |
 | `query-result` | `cjdoc.query-result/5` | 查询结果 envelope |
 | `search-contract` | `cjdoc.search-contract/3` | 不是 JSON Schema，是搜索行为契约数据 |

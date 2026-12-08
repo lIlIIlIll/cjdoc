@@ -11,6 +11,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .accept_api_routes import check_headings
+else:
+    from accept_api_routes import check_headings
+
 
 SCRIPT = Path(__file__).with_name("validate_html_site.py")
 RENDER_SOURCES = SCRIPT.parent.parent / "src/render"
@@ -498,10 +503,14 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             self.write_site(root)
             page = root / "index.html"
             original = page.read_text(encoding="utf-8")
-            valid = "<h1>Fixture</h1><h2>Section</h2><h3>Detail</h3><h2>Next section</h2>"
+            valid = ("<!-- <h3>Not a heading</h3> --><h1>Fixture</h1>"
+                     "<h2>Section</h2><h3>Detail</h3><h2>Next section</h2>")
             page.write_text(original.replace("<h1>Fixture</h1>", valid), encoding="utf-8")
             result = self.validate(root)
             self.assertEqual(result.returncode, 0, result.stderr)
+            failures = []
+            check_headings("index.html", valid, failures)
+            self.assertEqual(failures, [])
             for headings, diagnostic in (
                 ("", "expected exactly one h1, found 0"),
                 ("<h1>Fixture</h1><h1>Second title</h1>", "expected exactly one h1, found 2"),
@@ -513,6 +522,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     result = self.validate(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"index.html: {diagnostic}", result.stderr)
+                    failures = []
+                    check_headings("index.html", headings, failures)
+                    self.assertIn(f"index.html: {diagnostic}", failures)
 
 
     def test_accepts_classification_with_nullable_group_identity(self) -> None:

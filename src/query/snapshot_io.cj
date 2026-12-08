@@ -245,7 +245,7 @@ protected func loadDocumentationQuerySources(paths: Array<String>): ArrayList<Qu
         let root = querySnapshotJson(text)
         let version = queryString(root, "schemaVersion")
         if (version == "cjdoc.machine-manifest/1" || version == "cjdoc.machine-manifest/2" ||
-            version == "cjdoc.machine-manifest/3") {
+            version == "cjdoc.machine-manifest/3" || version == "cjdoc.machine-manifest/4") {
             result.add(loadQueryMachineManifest(path, text, budget))
         }
         else if (version == "cjdoc.versions/2") { appendQueryVersionSources(result, path, root, budget) }

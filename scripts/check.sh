@@ -522,6 +522,9 @@ stage_native() {
 stage_python_tools() {
     cd "${repo}"
     require_identity
+    # This stage can run without preflight; exercise the CI identity export here too.
+    "${python_cmd}" -m unittest -v \
+        scripts.test_with_stdx.WithStdxTest.test_print_env_exports_every_identity_key_for_the_selected_sidecar
     "${python_cmd}" -m pyflakes scripts
     "${python_cmd}" scripts/check_test_suite.py
     "${python_cmd}" scripts/agent_evaluation_protocol.py

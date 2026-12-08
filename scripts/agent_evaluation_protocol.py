@@ -49,12 +49,60 @@ INTEGER_BODY = _lines(
     "        " + INTEGER_APPEND,
     "    }",
 )
+READER_SESSION_CONTRACT = _lines(
+    " * 构造时复制拆分后的行数组；调用方拥有此阅读会话。close 可重复调用，关闭后",
+    " * read 和 rewind 抛出异常。没有文件描述符、网络连接或后台线程需要销毁。",
+    " * 不提供内部同步，调用方不得在多个线程间无同步地共享可变读取位置。",
+    " *",
+    " * @state 读到末尾时 `read()` 返回 `None`，会话仍然打开。",
+    " * @state[lang=en] At EOF, `read()` returns `None` and the session stays open.",
+)
+READER_CONSTRUCTOR = _lines(
+    "public class TextReader <: Readable {",
+    "    private let lines: Array<String>",
+    "    private var position: Int64 = 0",
+    "    private var isClosed: Bool = false",
+    "",
+    "    /**",
+    "     * 创建内存阅读会话。",
+    "     * @param text 以换行分隔的文本；空文本表示没有行。",
+    "     */",
+    "    public init(text: String) {",
+    '        lines = if (text.isEmpty()) { Array<String>() } else { text.split("\\n") }',
+    "    }",
+)
+READ_BODY = _lines(
+    "    public func read(): ?String {",
+    '        if (isClosed) { throw IllegalStateException("reader is closed") }',
+    "        if (position >= lines.size) { return None }",
+    "        let line = lines[position]",
+    "        position++",
+    "        Some(line)",
+    "    }",
+)
 REWIND_BODY = _lines(
     "public func rewind(): Unit {",
     '        if (isClosed) { throw IllegalStateException("reader is closed") }',
     "        position = 0",
     "    }",
 )
+READER_CLOSE_CONTRACT = _lines(
+    "    /**",
+    "     * 幂等关闭内存阅读会话；不会关闭操作系统资源。",
+    "     * @postcondition closed 为 true；再次 close 不抛异常。",
+    "     */",
+    "    public func close(): Unit { isClosed = true }",
+)
+READER_FACTORY_CONTRACT = _lines(
+    "/**",
+    " * 创建一个必须由调用方关闭的内存阅读会话。",
+    " * 返回类型 {@link pocketkit.io.TextReader} 实现 {@link pocketkit.io.Readable}。",
+    " * @param text 输入文本，不打开磁盘文件。",
+    " * @return 调用方拥有的 TextReader。",
+    " */",
+    "public func openText(text: String): TextReader { TextReader(text) }",
+)
+
 STRING_ADD = "public func add(value: String): Unit { values.add(value) }"
 STRING_ADD_EXAMPLE = _lines(
     "     * @example[lang=en] Keep an empty entry {run}",
@@ -158,15 +206,27 @@ WINDOW_EXAMPLE_INVALID = _lines(
     "     * start=0, limit=-1: IllegalArgumentException",
     "     * ```",
 )
-# The window contract names the empty-start boundary directly; its examples are
-# only evidence when each fenced block and its expected output is whole.
+WINDOW_AUTHOR_CONTRACT = _lines(
+    "     * @param start 窗口起始位置，默认为零。",
+    "     * @param limit 最大条目数，默认为二十。",
+    "     * @return 长度不超过 limit 的可选文本数组，数组内实际返回 Some。",
+    "     * @throws IllegalArgumentException start 不在 0..=size 或 limit 小于零。",
+    "     * @note[id=window-empty] + 在起点有效时，`limit: 0` 返回空窗口。",
+    "     * +",
+    "     *   读取窗口不会移除或重排目录里的条目。",
+)
+WINDOW_PAGINATION_WARNING = _lines(
+    "     * @warning[lang=en,id=window-pagination] 1. **Check the start:** `start == size` returns an empty window; `start > size` throws.",
+    "     * 2. **Iterate over the result:** the final page can have fewer than `limit` entries, so use the returned array's length.",
+)
 WINDOW_WITNESSES = (
     WINDOW_BODY,
     WINDOW_EXAMPLE,
     WINDOW_EXAMPLE_DEFAULTS,
     WINDOW_EXAMPLE_EMPTY,
     WINDOW_EXAMPLE_INVALID,
-    "start == size` returns an empty window",
+    WINDOW_AUTHOR_CONTRACT,
+    WINDOW_PAGINATION_WARNING,
 )
 # AG-11's continuation question resolves to the String overload (with the code
 # block it must not truncate) and the window retry path, not the full contract.
@@ -176,6 +236,45 @@ RETRY_WITNESSES = (
     INTEGER_BODY,
     WINDOW_BODY,
     WINDOW_EXAMPLE,
+)
+ENTRY_DECLARATION = _lines(
+    "public class Entry<T> {",
+    "    /** 保存的值。 */",
+    "    public let value: T",
+    "    /** @param value 要保存的值。 */",
+    "    public init(value: T) { this.value = value }",
+    "}",
+)
+ENTRY_STRING_EXTENSION = _lines(
+    "extend Entry<String> {",
+    "    /** @return 保存文本的 UTF-8 字节数，而不是 Unicode 标量数。 */",
+    "    public func byteLength(): Int64 { value.size }",
+    "}",
+)
+NON_EMPTY_SINCE = _lines(
+    "     * @since 0.2.0",
+    "     * @return 保持插入顺序的新数组，不修改原目录。",
+    "     */",
+    "    public func nonEmpty(): Array<String> {",
+)
+POCKETKIT_OLD_IDENTITY = _lines(
+    "[package]",
+    'cjc-version = "1.1.0"',
+    'name = "pocketkit"',
+    'version = "0.1.0"',
+)
+CATALOG_SYNCHRONIZATION = _lines(
+    " * TextCatalog 保留重复值和空字符串；索引从零开始。实例不提供内部同步，调用方必须",
+    " * 在并发修改与读取之间安排同步。快照保留取得时的条目，之后的修改不会改变快照。",
+)
+FIRST_AUTHOR_CONTRACT = _lines(
+    "    /** @return 首条文本；空目录返回 None。 */",
+    "    public func first(): ?String { tryAt(0) }",
+)
+AUTHOR_LANGUAGES = _lines(
+    "[i18n]",
+    'default-language = "zh-CN"',
+    'languages = ["zh-CN", "en"]',
 )
 ADD_ALL_AUTHOR_CONTRACT = """    /**
      * 原样追加一组条目。
@@ -188,34 +287,44 @@ BLOCK_WITNESSES = {
     STRING_ADD: "complete String overload declaration",
     STRING_ADD_EXAMPLE: "complete String overload example with its expected output",
     INTEGER_BODY: "complete integer overload body",
+    READER_SESSION_CONTRACT: "reader session ownership, synchronization and EOF state",
+    READER_CONSTRUCTOR: "TextReader declaration and constructor",
+    READ_BODY: "complete read body, including the EOF guard",
     REWIND_BODY: "complete rewind body, including the cursor reset",
+    READER_CLOSE_CONTRACT: "idempotent close contract and declaration",
+    READER_FACTORY_CONTRACT: "openText factory and caller ownership",
+    ENTRY_DECLARATION: "generic Entry declaration and constructor",
+    ENTRY_STRING_EXTENSION: "Entry<String> extension with the byteLength contract and method",
+    NON_EMPTY_SINCE: "nonEmpty declaration with its since tag",
+    POCKETKIT_OLD_IDENTITY: "PocketKit 0.1.0 package identity",
+    CATALOG_SYNCHRONIZATION: "TextCatalog owner synchronization contract",
+    FIRST_AUTHOR_CONTRACT: "first return contract and declaration",
+    AUTHOR_LANGUAGES: "i18n table with default and supported languages",
     ADD_ALL_AUTHOR_CONTRACT: "complete addAll author comment and declaration",
     WINDOW_BODY: "complete window declaration body",
     WINDOW_EXAMPLE: "complete start/limit example with its expected output",
     WINDOW_EXAMPLE_DEFAULTS: "complete default-parameter example with its expected output",
     WINDOW_EXAMPLE_EMPTY: "complete empty-window example with its expected output",
     WINDOW_EXAMPLE_INVALID: "complete invalid-argument example with its expected output",
+    WINDOW_AUTHOR_CONTRACT: "window parameter, return, throws and non-mutation contract",
+    WINDOW_PAGINATION_WARNING: "window pagination warning with both boundary and iteration guidance",
 }
 SOURCE_WITNESSES = {
     "AG-01": ("value: Int64", "radix!: Int64 = 10", INTEGER_BODY,
               RADIX_GUARD, INTEGER_APPEND),
-    "AG-02": ('version = "0.1.0"', "public func add(value: Int64): Unit { values.add(value.toString()) }"),
+    "AG-02": (POCKETKIT_OLD_IDENTITY,
+              "public func add(value: Int64): Unit { values.add(value.toString()) }"),
     "AG-03": WINDOW_WITNESSES,
-    "AG-04": ("At EOF, `read()` returns `None` and the session stays open.",
-              "没有文件描述符、网络连接或后台线程需要销毁", "不提供内部同步",
-              'public func read(): ?String {\n        if (isClosed) { throw IllegalStateException("reader is closed") }',
-              REWIND_BODY,
-              "public func close(): Unit { isClosed = true }"),
-    "AG-05": ("public class Entry<T>", "extend Entry<String>", "UTF-8 字节数，而不是 Unicode 标量数",
-              "public func byteLength(): Int64 { value.size }"),
-    "AG-06": ("@since 0.2.0", "public func nonEmpty(): Array<String>", 'version = "0.1.0"'),
-    "AG-07": ("Instances do not synchronize access internally.", "首条文本；空目录返回 None",
-              "public func first(): ?String { tryAt(0) }"),
+    "AG-04": (READER_SESSION_CONTRACT, READER_CONSTRUCTOR, READ_BODY, REWIND_BODY,
+              READER_CLOSE_CONTRACT, READER_FACTORY_CONTRACT),
+    "AG-05": (ENTRY_DECLARATION, ENTRY_STRING_EXTENSION),
+    "AG-06": (NON_EMPTY_SINCE, POCKETKIT_OLD_IDENTITY),
+    "AG-07": (CATALOG_SYNCHRONIZATION, FIRST_AUTHOR_CONTRACT),
     "AG-08": ("package reexport_root", "public import reexport_dep.make as create",
               "public import acme::reexport_dep.make as orgCreate", "public import reexport_dep.conflict.*",
               "public let collision = 7",
               "package reexport_dep.conflict", "public let collision = 2"),
-    "AG-09": ('default-language = "zh-CN"', ADD_ALL_AUTHOR_CONTRACT),
+    "AG-09": (AUTHOR_LANGUAGES, ADD_ALL_AUTHOR_CONTRACT),
     "AG-10": ("macro package unsupported_fixture", "public macro Echo(input: Tokens)"),
     "AG-11": RETRY_WITNESSES,
     "AG-12": ("@see pocket_support.SourceLabel.text",

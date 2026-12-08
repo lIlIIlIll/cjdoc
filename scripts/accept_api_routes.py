@@ -31,6 +31,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urljoin
 
+if __package__:
+    from .validate_html_site import HeadingParser
+else:
+    from validate_html_site import HeadingParser
+
 ROUTES = "route_check"
 NESTED_EXTENSION_TYPE = "Medium" + "T" * 54
 COMPACT_EXTENSION_TYPE = "Large" + "T" * 86
@@ -324,8 +329,6 @@ def page_paths(html: Path) -> dict[str, str]:
     return paths
 
 
-HEADING = re.compile(r"<h([1-6])(?=[ >])")
-H1 = re.compile(r"<h1(?=[ >])")
 CANONICAL = re.compile(r'<link rel="canonical" href="([^"]+)"')
 MAIN_CONTENT = re.compile(r'<main\b[^>]*\bid="cjdoc-main"[^>]*>(.*?)</main>', re.DOTALL)
 SYMBOL_PAGE = re.compile(r'<body\b[^>]*\bdata-cjdoc-symbol-id="([^"]+)"')
@@ -333,20 +336,10 @@ API_LINK = re.compile(r'<a\b[^>]*\bhref="([^"]+)"[^>]*\bdata-cjdoc-api-link(?=[ 
 
 
 def check_headings(page: str, text: str, failures: list[str]) -> None:
-    levels = [int(level) for level in HEADING.findall(text)]
-    found_h1 = len(H1.findall(text))
-    if found_h1 != 1:
-        failures.append(f"{page}: expected exactly one h1, found {found_h1}")
-    if not levels:
-        return
-    if levels[0] not in (1, 2):
-        failures.append(f"{page}: page starts at h{levels[0]}")
-    previous = 0
-    for level in levels:
-        if previous and level > previous + 1:
-            failures.append(f"{page}: heading level skips from h{previous} to h{level}")
-            break
-        previous = level
+    parser = HeadingParser()
+    parser.feed(text)
+    parser.close()
+    failures.extend(f"{page}: {error}" for error in parser.errors)
 
 
 def directories(paths: dict[str, str]) -> dict[str, str]:

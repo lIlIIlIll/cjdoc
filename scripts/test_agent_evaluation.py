@@ -633,6 +633,28 @@ class SourceSliceTests(unittest.TestCase):
         return "\n".join(protocol_module.source_text(item)
                          for item in protocol_module.source_slices(task["source"], REPO))
 
+
+    def check_citation_ranges(self, identifier: str, filename: str, complete: str,
+                              truncated: tuple[tuple[str, str], ...]) -> None:
+        # Use the registered protocol and its original pins. Change only the
+        # ranges of one cited file; keep the on-disk sources and other citations.
+        protocol = self.load(evaluation.DEFAULT_PROTOCOL)
+        task = next(task for task in protocol["tasks"] if task["id"] == identifier)
+        citations = task["source"].split(";")
+        index = next(i for i, citation in enumerate(citations)
+                     if citation.partition(":")[0] == filename)
+        citations[index] = f"{filename}:{complete}"
+        task["source"] = ";".join(citations)
+        protocol_module.verify_source_slices(protocol, REPO, (identifier,))
+        for ranges, missing in truncated:
+            with self.subTest(identifier=identifier, ranges=ranges):
+                citations[index] = f"{filename}:{ranges}"
+                task["source"] = ";".join(citations)
+                with self.assertRaises(evaluation.ProtocolError) as raised:
+                    protocol_module.verify_source_slices(protocol, REPO, (identifier,))
+                self.assertIn(f"{identifier}: source slice no longer contains", str(raised.exception))
+                self.assertIn(missing, str(raised.exception))
+
     def test_corrected_protocol_slice_contains_the_integer_overload(self):
         protocol = self.load(protocol_module.FACT_PROTOCOL)
         text = self.ag01_slice(protocol)
@@ -703,16 +725,75 @@ class SourceSliceTests(unittest.TestCase):
                 self.assertIn(message, str(raised.exception))
 
     def test_rewind_citation_must_include_the_cursor_reset(self):
-        protocol = self.load(protocol_module.FACT_PROTOCOL)
-        protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
-        task = next(task for task in protocol["tasks"] if task["id"] == "AG-04")
-        source = "examples/pocketkit/demo-v2/src/io/reader.cj"
-        for ranges in ("11-19,73-75,87-88,96", "11-19,73-75,87-88,89-90,96"):
-            with self.subTest(ranges=ranges):
-                task["source"] = f"{source}:{ranges}"
-                with self.assertRaises(evaluation.ProtocolError) as raised:
-                    protocol_module.verify_source_slices(protocol, REPO, ("AG-04",))
-                self.assertIn("complete rewind body, including the cursor reset", str(raised.exception))
+        missing = "complete rewind body, including the cursor reset"
+        self.check_citation_ranges("AG-04", "examples/pocketkit/demo-v2/src/io/reader.cj", "11-105", (
+            ("11-86,87-88,91-105", missing),
+            ("11-86,87-88,89-90,91-105", missing),
+        ))
+
+    def test_window_citation_preserves_the_contract_as_well_as_examples_and_body(self):
+        missing = "window parameter, return, throws and non-mutation contract"
+        self.check_citation_ranges("AG-03", "examples/pocketkit/demo-v2/src/catalog.cj",
+                                   "263-269,278-279,281-356", (
+            ("278,281-356", missing),
+            ("264-269,278-279,281-356", missing),
+            ("263-264,266-269,278-279,281-356", missing),
+            ("263-265,267-269,278-279,281-356", missing),
+            ("263-268,278-279,281-356", missing),
+            ("263-266,267-269,278-279,281-356", missing),
+            ("263-269,278,281-356", "window pagination warning"),
+        ))
+
+    def test_reader_citation_preserves_creation_ownership_and_state_transitions(self):
+        ownership = "reader session ownership"
+        self.check_citation_ranges("AG-04", "examples/pocketkit/demo-v2/src/io/reader.cj",
+                                   "14-19,47-58,73-79,87-90,92-96,99-105", (
+            ("15-19,73-74,87-90,96", ownership),
+            ("15-19,47-58,73-79,87-90,92-96,99-105", ownership),
+            ("14-19,47,52-58,73-79,87-90,92-96,99-105", "TextReader declaration and constructor"),
+            ("14-19,47-58,73-74,76-79,87-90,92-96,99-105", "complete read body, including the EOF guard"),
+            ("14-19,47-58,73-74,75-79,87-90,92-96,99-105", "complete read body, including the EOF guard"),
+            ("14-19,47-58,73-79,87-90,96,99-105", "idempotent close contract"),
+            ("14-19,47-58,73-79,87-90,92-96,105", "openText factory and caller ownership"),
+        ))
+
+    def test_entry_citation_binds_the_byte_length_contract_to_its_specialized_extension(self):
+        missing = "Entry<String> extension with the byteLength contract and method"
+        self.check_citation_ranges("AG-05", "examples/pocketkit/demo-v2/src/catalog.cj", "433-438,441-444", (
+            ("433-438,441,442-444", missing),
+            ("433-438,441-443", missing),
+            ("433-438,441,443-444", missing),
+            ("433,441-444", "generic Entry declaration and constructor"),
+        ))
+
+    def test_release_citations_bind_the_since_tag_and_package_version_to_their_declarations(self):
+        self.check_citation_ranges("AG-06", "examples/pocketkit/demo-v2/src/catalog.cj", "414-417", (
+            ("414,417", "nonEmpty declaration with its since tag"),
+            ("414-416,417-421", "nonEmpty declaration with its since tag"),
+        ))
+        for identifier in ("AG-02", "AG-06"):
+            with self.subTest(identifier=identifier):
+                missing = "PocketKit 0.1.0 package identity"
+                self.check_citation_ranges(identifier, "examples/pocketkit/demo-v1/cjpm.toml", "1-4", (
+                    ("4", missing),
+                    ("3-4", missing),
+                    ("1-2,3-4", missing),
+                ))
+
+    def test_first_citation_preserves_owner_and_method_contracts(self):
+        self.check_citation_ranges("AG-07", "examples/pocketkit/demo-v2/src/catalog.cj", "8-9,161-162", (
+            ("14,161-162", "TextCatalog owner synchronization contract"),
+            ("5-16,161,162", "first return contract and declaration"),
+        ))
+
+    def test_language_fallback_cites_the_i18n_table_without_requiring_missing_translation_policy(self):
+        missing = "i18n table with default and supported languages"
+        self.check_citation_ranges("AG-09", "examples/pocketkit/demo-v2/cjdoc.toml", "1-3", (
+            ("2", missing),
+            ("1-2", missing),
+            ("2-3", missing),
+            ("1-2,3-4", missing),
+        ))
 
     def test_language_fallback_cites_the_complete_author_comment(self):
         protocol = self.load(protocol_module.FACT_PROTOCOL)

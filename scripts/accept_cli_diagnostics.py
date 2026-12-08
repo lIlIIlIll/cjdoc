@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prove selected diagnostics and an offline Markdown replay contract.
 
-Runs the installed executable only. Checks independently observable behaviors:
+Checks independently observable behaviors with the installed executable and guides:
 
 * #228: the trivial placeholder rules (CJDOC3047/3048/3049) follow `[lint]`
   `severity`, per-rule overrides and profile selection, and unknown rule keys
@@ -12,7 +12,9 @@ Runs the installed executable only. Checks independently observable behaviors:
   message that names the option, while the existing range messages stay.
 * #235: CJDOC1019 distinguishes a missing built-in value from an undefined
   condition and from malformed syntax, explicit `--cfg` still selects, and a
-  non-host `os` value cannot be combined with `--check-examples`.
+  non-host `os` value cannot be combined with `--check-examples` when an
+  example needs compilation. Both input-selection and troubleshooting guides
+  explain the diagnostic and remedy.
 * #246: each rejected external link identifies its record when safe to do so.
 
 No repository checkout is modified; every fixture lives under --workdir.
@@ -27,6 +29,17 @@ import re
 import subprocess
 from pathlib import Path
 from shutil import copytree
+
+# Consumed by ci_changes.py without importing this acceptance script.
+DOC_INPUTS = ("docs/how-to/select-inputs.md", "docs/how-to/troubleshoot.md")
+CFG_GUIDE_REMEDIES = (
+    "不传非宿主条件值，或在对应平台上运行",
+    "把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例",
+)
+NON_PROSE = re.compile(
+    r"^ {0,3}(?P<fence>(?P<marker>[`~])(?P=marker){2,})[^\n]*\n"
+    r".*?^ {0,3}(?P=fence)(?P=marker)*[ \t]*$|<!--.*?-->", re.MULTILINE | re.DOTALL
+)
 
 DIAGNOSTIC = re.compile(r"^(warning|error)\[(CJDOC\d+)\]: (.*)$", re.MULTILINE)
 TRIVIAL_RULES = {
@@ -469,6 +482,20 @@ def cfg_diagnostics(payload: dict) -> list[str]:
             if entry["code"] == "CJDOC1019"]
 
 
+def check_cfg_guides(repo: Path) -> None:
+    # Require the concrete mismatch and its remedy together in prose on each
+    # page. Mentions elsewhere (such as the diagnostics table) do not suffice.
+    for path, remedy in zip(DOC_INPUTS, CFG_GUIDE_REMEDIES, strict=True):
+        text = (repo / path).read_text(encoding="utf-8")
+        paragraphs = re.split(r"\n[ \t]*\n", NON_PROSE.sub("\n", text))
+        required = ("`--cfg os=Windows`", "`--check-examples`", "示例需要编译", "`CJDOC3031`",
+                    "cfg 'os=Windows' does not match compiler target 'os=Linux'", remedy)
+        if not any(all(fragment in paragraph for fragment in required)
+                   for paragraph in (" ".join(block.split()) for block in paragraphs)):
+            raise ValueError(f"{path}: missing non-host --cfg / --check-examples "
+                             "CJDOC3031 paragraph with remedy")
+
+
 def cfg_selection(runner: Runner) -> None:
     project = runner.project("cfg", CFG_SOURCE.replace("__ARCH__", host_arch()))
     default = runner.generate(project)
@@ -677,6 +704,10 @@ def main() -> None:
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--workdir", type=Path, required=True)
     args = parser.parse_args()
+    try:
+        check_cfg_guides(args.repo)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     binary = args.binary.resolve(strict=True)
     repo = args.repo.resolve(strict=True)
     args.workdir.mkdir(parents=True, exist_ok=False)

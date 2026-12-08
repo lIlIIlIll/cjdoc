@@ -20,12 +20,13 @@ private func publicationForReading(documentation: DocumentationSet, locale: Stri
     projectPublicationDocumentation(selected, audience: audience)
 }
 
-internal let CJDOC_READ_PROJECTION = "cjdoc.read/3"
+internal let CJDOC_READ_PROJECTION = "cjdoc.read/4"
 
 private func apiRouteProjectionForReading(readProjection: String): ApiRouteProjection {
     match (readProjection) {
         case "cjdoc.read/1" => Historical
         case "cjdoc.read/2" => ReadableSymbols
+        case "cjdoc.read/3" => ReadablePackagesV3
         case version where version == CJDOC_READ_PROJECTION => ReadablePackages
         case _ => throw IllegalArgumentException("unsupported documentation reading projection")
     }

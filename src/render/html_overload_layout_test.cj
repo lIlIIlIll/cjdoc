@@ -78,7 +78,7 @@ private func overloadLayoutContent(artifacts: Array<RenderArtifact>, path: Strin
 
 // Route allocation sees the same visible declaration set the HTML renderer does.
 private func routeAllocationProjection(declarations: Array<SymbolDoc>,
-    pages!: Array<DocumentationPage> = []):
+    pages!: Array<DocumentationPage> = [], routeProjection!: ApiRouteProjection = ReadablePackages):
     (RenderProjection, HashMap<String, String>) {
     let ids = ArrayList<String>()
     for (symbol in declarations) { ids.add(symbol.id) }
@@ -91,7 +91,7 @@ private func routeAllocationProjection(declarations: Array<SymbolDoc>,
             sourceFiles: ["src/api.cj"], symbolIds: ids.toArray())],
         files: [FileDoc("src/api.cj", "cjdoc:module:v1:route-allocation", "fixture")],
         declarations: declarations, pages: pages)
-    let projection = RenderProjection(documentation, buildApiRoutes: true)
+    let projection = RenderProjection(documentation, buildApiRoutes: true, routeProjection: routeProjection)
     let paths = HashMap<String, String>()
     for (symbol in declarations where projection.visibleIndex.contains(symbol.id)) {
         paths[symbol.id] = projection.symbolFileHref(symbol.id)
@@ -310,6 +310,32 @@ class HtmlOverloadContractLayoutTest {
             @Expect(!path.startsWith("symbols/"), true)
             @Expect(!path.contains(".."), true)
         }
+    }
+
+    @TestCase
+    func overloadRoutesKeepCanonicalTypeWhenSourceSpellingCollides(): Unit {
+        let moduleId = "cjdoc:module:v1:route-allocation"
+        let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
+        let overload = { canonical: String, spelling: String, kind: String =>
+            SymbolDoc("cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroute-allocation::fixture::function:set#g0(${canonical})",
+                "function", "set", "fixture.set", "fixture", moduleId, "public", source,
+                "public func set(value: ${spelling}): Unit", SemanticInfo("partial", "ast"),
+                parameters: [ParameterDoc("value", TypeRef(kind, spelling,
+                    SemanticType("resolved", canonical: Some(canonical), provider: Some("ast"))))])
+        }
+        let earlier = overload("a.Token", "Token", "named")
+        let existing = overload("b.Token", "Token", "named")
+        let integer = overload("Int64", "Int64", "primitive")
+        let (_, before) = routeAllocationProjection([existing, integer])
+        let (_, after) = routeAllocationProjection([earlier, existing, integer])
+        @Expect(after[existing.id], before[existing.id])
+        @Expect(after[earlier.id] != after[existing.id], true)
+        @Expect(after[integer.id], "fixture/set/signature-Int64/index.html")
+        @Expect(after[existing.id].startsWith("fixture/set/signature-"), true)
+
+        let (_, historical) = routeAllocationProjection([existing, integer], routeProjection: ReadablePackagesV3)
+        @Expect(historical[integer.id], "fixture/set/signature-1/index.html")
+        @Expect(historical[existing.id], "fixture/set/signature-2/index.html")
     }
 
     @TestCase
