@@ -592,15 +592,22 @@ def external_index_diagnostics(runner: Runner) -> None:
     sibling_index.write_bytes(index.read_bytes())
     expected = [f"cli_diagnostics.{name}" for name in invalid]
     expected.extend(("legacy-identifier", "(unnamed record)"))
-    for configured_path, display_name in (
-            (index.as_posix(), index.name),
-            ("docs/partner symbols.json", "docs/partner symbols.json"),
-            ("./docs/partner symbols.json", "docs/partner symbols.json"),
-            (f"../{sibling_index.name}", sibling_index.name),
-            (f"docs/{unsafe_label}", "configured index")):
+    labels = [
+        (index.as_posix(), index.name),
+        ("docs/partner symbols.json", "docs/partner symbols.json"),
+        ("./docs/partner symbols.json", "docs/partner symbols.json"),
+        (f"../{sibling_index.name}", sibling_index.name),
+        (f"docs/{unsafe_label}", "configured index"),
+    ]
+    if os.name != "nt":
+        # A literal backslash is part of the leaf on POSIX, not a separator.
+        backslash_name = r"partner\symbols.json"
+        (index.parent / backslash_name).write_bytes(index.read_bytes())
+        labels.append((f"docs/{backslash_name}", backslash_name))
+    for configured_path, display_name in labels:
         (project / "cjdoc.toml").write_text(
             '[external-docs.partner]\n'
-            f'index = "{configured_path}"\n'
+            f'index = {json.dumps(configured_path, ensure_ascii=False)}\n'
             'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
         payload = runner.generate(project)
         warnings = [(entry["severity"], entry["message"]) for entry in payload["diagnostics"]

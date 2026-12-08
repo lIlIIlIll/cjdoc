@@ -4,6 +4,7 @@ import cjdoc.dependency.graph.DependencyGraphIndex
 
 import cjdoc.filesystem.readTextBounded
 import cjdoc.filesystem.safeSourceRepositoryPath
+import cjdoc.manifest.decodeTomlString
 import std.collection.*
 import std.fs.*
 import yjson.*
@@ -124,8 +125,18 @@ protected class ExternalDocResolver {
     }
 }
 
-private func externalTomlValue(value: String): String {
+private func externalTomlValue(value: String, isIndex: Bool): String {
     var cleaned = value.trimAscii()
+    if (isIndex && (cleaned.startsWith("\"") || cleaned.startsWith("'"))) {
+        let decoded = decodeTomlString(cleaned, 0)
+        if (!decoded.invalid) {
+            let tail = cleaned[decoded.nextOffset..].trimAscii()
+            if (tail.isEmpty() || tail.startsWith("#")) {
+                return decoded.value.getOrDefault({ => "" })
+            }
+        }
+    }
+    // Keep legacy unquoted values and old index spellings that use a raw backslash.
     match (cleaned.indexOf("#")) {
         case Some(index) => cleaned = cleaned[..index].trimAscii()
         case None => ()
@@ -217,7 +228,11 @@ internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): Strin
     if (safeExternalDiagnosticPath(path)) { return path }
     if (!path.isEmpty()) {
         let name = Path(path).fileName
-        if (safeExternalDiagnosticPath(name)) { return name }
+        // On hosts where backslash is a filename character, this is a leaf,
+        // not a document route. Do not expose drive or rooted path labels.
+        if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
+            !name.startsWith("\\") && !name.contains(":") && !name.contains("/") &&
+            !hasExternalDiagnosticControl(name)) { return name }
     }
     "configured index"
 }
@@ -360,7 +375,7 @@ internal func configuredExternalInventories(projectRoot: String,
         let parts = line.split("=", 2)
         if (parts.size != 2) { continue }
         let key = parts[0].trimAscii()
-        let value = externalTomlValue(parts[1])
+        let value = externalTomlValue(parts[1], key == "index")
         match (key) {
             case "index" => indexPath = value
             case "base-url" => baseUrl = if (value.endsWith("/")) { value[..value.size - 1] } else { value }

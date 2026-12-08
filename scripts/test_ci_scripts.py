@@ -22,9 +22,59 @@ import ci_changes
 import ci_diagnostics
 import ci_stage
 import check_test_suite as suite
+import check_native_environment as native_env
 import measure_paired_samples as paired
 from paired_sample_report import unrecorded_axes
 import ci_required
+
+
+class NativeDegradationContractTest(unittest.TestCase):
+    def test_strict_log_requires_the_cases_and_suite_count_to_agree(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "native.log"
+            command = [sys.executable, native_env.__file__, "--degradation-log", str(log), "--require-total"]
+            for text, expected, diagnostic in (
+                ("status: CJDOC_TEST_DEGRADED_TOTAL 0\n", "0", ""),
+                ("CJDOC_TEST_DEGRADED missingWorker: missing worker\n"
+                 "CJDOC_TEST_DEGRADED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 1\n", "1", ""),
+                ("CJDOC_TEST_DEGRADED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 1\n", None,
+                 "the suites reported 1 degradation(s) but printed 0 record(s)"),
+                ("PASSED: 2, SKIPPED: 0, ERROR: 0\n", None, "reported its own degradation count"),
+            ):
+                with self.subTest(text=text):
+                    log.write_text(text, encoding="utf-8")
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(diagnostic, result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), expected)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_cwd_comparison_rejects_degradation_on_the_repository_side(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            repo, elsewhere, target = (root / name for name in ("repo", "elsewhere", "target"))
+            bin_dir = repo / "target/release/bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "chir-worker-main").touch()
+            elsewhere.mkdir()
+            test = target / "release/unittest_bin/cjdoc"
+            test.parent.mkdir(parents=True)
+            clean = "printf '%s\\n' 'CJDOC_TEST_DEGRADED_TOTAL 0'\n"
+            summary = "printf '%s\\n' 'PASSED: 2, SKIPPED: 0, ERROR: 0'\n"
+            test.write_text("#!/bin/sh\n" + clean + summary, encoding="utf-8")
+            test.chmod(0o700)
+            native_env.qualify_direct(repo, target, elsewhere)
+            for record in ("CJDOC_TEST_DEGRADED_TOTAL 1",
+                           "CJDOC_TEST_PLATFORM_REFUSAL case: no execution"):
+                with self.subTest(record=record):
+                    test.write_text("#!/bin/sh\nif [ \"${PWD##*/}\" = repo ]; then\n"
+                                    f"printf '%s\\n' '{record}'\nelse\n{clean}fi\n" + summary,
+                                    encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "repository-cwd run|different platform refusals"):
+                        native_env.qualify_direct(repo, target, elsewhere)
 
 
 class ChangesRoutingTest(unittest.TestCase):
@@ -1964,6 +2014,17 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '        def deferred(self): ut.main()\n', runner, 2),
             ("nested_class_scope", 'class Bootstrap:\n    ut = unittest.installHandler\n'
              '    class Nested:\n        if __name__ == "__main__":\n            ut.main()\n', "", 1),
+            ("entry_wrapper", 'def main():\n    unittest.main()\n'
+             'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_alias", 'def collect():\n    return ut.main()\n'
+             'def main():\n    collect()\nentry = main\n'
+             'if __name__ == "__main__":\n    entry()\n', "", 1),
+            ("entry_deferred", 'def main():\n    yield unittest.main()\n'
+             'if __name__ == "__main__":\n    main()\n', runner, 2),
+            ("entry_shadowed", 'def main():\n    ut.main()\n'
+             'main = unittest.installHandler\nif __name__ == "__main__":\n    main()\n', runner, 2),
+            ("entry_after_return", 'def main():\n    return\n    ut.main()\n'
+             'if __name__ == "__main__":\n    main()\n', runner, 2),
             ("setup", setup, runner, 2),
         ):
             with self.subTest(label=label):

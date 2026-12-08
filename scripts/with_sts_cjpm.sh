@@ -247,16 +247,22 @@ if [[ "${run_unit_tests}" == "1" ]]; then
         status=1
       fi
     fi
-    degraded="$(count_marker 'CJDOC_TEST_DEGRADED ' "${log}")"
+    degradation_args=()
+    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" ]]; then degradation_args+=(--require-total); fi
+    if degraded="$("${CJDOC_PYTHON:-python}" "${CJDOC_STS_OVERRIDE_MODULE}/check_native_environment.py" \
+        --degradation-log "${log}" "${degradation_args[@]}")"; then
+      printf 'Native test requirements — degraded: %s\n' "${degraded}"
+      if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
+        echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2
+        tr -d '\r' < "${log}" | grep -o 'CJDOC_TEST_DEGRADED [^[:cntrl:]]*' | sort -u >&2 || true
+        status=1
+      fi
+    else
+      status=1
+    fi
     refused="$(count_marker 'CJDOC_TEST_PLATFORM_REFUSAL ' "${log}")"
-    printf 'Native test requirements — degraded: %s\n' "${degraded}"
     if [[ "${refused}" != "0" ]]; then
       printf 'Native platform refusals verified: %s\n' "${refused}"
-    fi
-    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
-      echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2
-      tr -d '\r' < "${log}" | grep -o 'CJDOC_TEST_DEGRADED [^[:cntrl:]]*' | sort -u >&2 || true
-      status=1
     fi
     # A platform refusal is a verified contract only where it is documented. On
     # hosts that must execute examples it means required behavior did not run.

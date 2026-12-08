@@ -485,6 +485,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             original = page.read_text(encoding="utf-8")
             for path in ("/home/example/cjdoc", "/tmp/cjdoc", "/Users/example/cjdoc",
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
+                         r"位于C:\Users\example-user\project", "位置d:/users/EXAMPL~1/project",
                          "source:d:/users/EXAMPL~1/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")

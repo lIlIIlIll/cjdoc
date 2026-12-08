@@ -416,6 +416,7 @@ class ChirPublicContracts {
             let keys = ["\"compile-option\"", "'compile-option'", "\"compile\\u002doption\"",
                 "\"override-compile-option\"", "'override-compile-option'",
                 "\"override\\u002dcompile\\U0000002doption\""]
+            let workerAvailable = getVariable("CJDOC_CHIR_WORKER").isSome()
             for (key in keys) {
                 for (option in ["-p alternate", "-B alternate"]) {
                     File.writeTo(root.join("cjpm.toml"),
@@ -437,11 +438,14 @@ class ChirPublicContracts {
                     astPreflightExecutable: Some(nativeTestBinary())))
                 @Expect(publicHasDiagnostic(supported, "CJDOC2102"), false)
                 @Expect(publicHasDiagnostic(supported, "CJDOC2104"), false)
-                if (getVariable("CJDOC_CHIR_WORKER").isSome()) {
+                if (workerAvailable) {
                     @Expect(supported.declarations[0].semantic.state, "partial")
                 } else {
                     @Expect(chirTestReportsMissingWorker(supported), true)
                 }
+            }
+            if (!workerAvailable) {
+                reportNativeDegraded("quotedCompilerOptionKeysPreserveManifestGuardSemantics", "missing CJDOC_CHIR_WORKER")
             }
         } finally {
             let _ = removeIfExists(root, recursive: true)

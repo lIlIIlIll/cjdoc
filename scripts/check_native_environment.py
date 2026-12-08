@@ -2,7 +2,7 @@
 """Prove the native runner's degradation reporting, then run it outside the checkout.
 
 * The installed `cjpm test` with no worker and no wrapper must print the
-  test process's own count, attributed to the two selected fallback cases.
+  test process's own count, attributed to every selected fallback case.
 * The strict wrapper must reject a real degradation. The same selected case
   is allowed to finish in reporting mode so both paths can be compared.
 * The provisioned unit suite must run from an unrelated directory without a
@@ -31,6 +31,7 @@ WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
 RAW_DEGRADED_CASES = {
     WORKER_CASE: "missing CJDOC_CHIR_WORKER",
     "chirSemanticFixtureUsesStructuredPackageRecords": "missing CJDOC_CHIR_WORKER",
+    "quotedCompilerOptionKeysPreserveManifestGuardSemantics": "missing CJDOC_CHIR_WORKER",
     "realBinaryHighlightsPinnedAdapterWhenProvisioned": "pinned Highlight.js adapter or Node is unavailable",
 }
 # Set by the wrapper for the run that consumes an already-built unit target.
@@ -40,6 +41,16 @@ REUSE_TARGET = "CJDOC_TEST_WRAPPER_UNIT_TARGET"
 def native_records(output: str, marker: str) -> list[str]:
     return [line[offset:] for line in output.splitlines()
             if (offset := line.find(marker)) >= 0]
+
+
+def validated_degradation_count(output: str, *, require_total: bool) -> int:
+    records = len(native_records(output, DEGRADED))
+    totals = [int(value) for value in SUITE_TOTAL.findall(output)]
+    if require_total and not totals:
+        raise ValueError("no native suite reported its own degradation count")
+    if sum(totals) != records:
+        raise ValueError(f"the suites reported {sum(totals)} degradation(s) but printed {records} record(s)")
+    return records
 
 
 def executable(directory: Path, name: str) -> Path:
@@ -110,12 +121,19 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     reported = 0
     recorded_by_suite = 0
     for test in test_binaries(target):
-        baseline, _, _, _ = run_tests(test, repo, environment)
+        baseline, baseline_records, baseline_refused, baseline_totals = run_tests(test, repo, environment)
+        if baseline_records or any(baseline_totals):
+            raise ValueError(f"{test.name}: repository-cwd run left required behavior unverified "
+                             f"({len(baseline_records)} degradation records, {sum(baseline_totals)} reported)")
         counts, records, refused, totals = run_tests(test, elsewhere, environment)
         if counts != baseline:
             raise ValueError(f"{test.name}: unrelated cwd reported {counts[0]} passed, "
                              f"{counts[1]} skipped; repo cwd reported {baseline[0]} passed, "
                              f"{baseline[1]} skipped")
+        if refused != baseline_refused or len(totals) != len(baseline_totals):
+            raise ValueError(f"{test.name}: cwd runs reported different platform refusals or suite tally coverage")
+        if refused and environment.get("CJDOC_TEST_PLATFORM_REFUSALS") == "forbidden":
+            raise ValueError(f"{test.name}: cwd runs reported platform refusals where execution is required")
         passed += counts[0]
         skipped += counts[1]
         degradations.extend(records)
@@ -243,7 +261,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--unit-target", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--degradation-log", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--require-total", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.degradation_log is not None:
+        text = args.degradation_log.read_text(encoding="utf-8", errors="replace")
+        print(validated_degradation_count(text, require_total=args.require_total))
+        return 0
     repo = args.repo.resolve(strict=True)
     if args.unit_target is not None:
         qualify_tests(repo, args.unit_target.resolve(strict=True))
