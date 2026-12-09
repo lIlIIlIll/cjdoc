@@ -41,7 +41,7 @@ protected class ApiHtmlRoutes {
 
     protected init(documentation: DocumentationSet, symbols: HashMap<String, SymbolDoc>,
         members: HashMap<String, ArrayList<SymbolDoc>>, packages: Array<PackageDoc>,
-        projection: ApiRouteProjection) {
+        projection: ApiRouteProjection, flatExtensions!: Bool = false) {
         match (projection) {
             case ReadablePackagesV3 | ReadablePackages =>
                 allocatePackageHtmlRoutes(documentation, packages, packageFiles)
@@ -63,10 +63,9 @@ protected class ApiHtmlRoutes {
         let roots = ArrayList<SymbolDoc>()
         let extensions = ArrayList<SymbolDoc>()
         for (symbol in symbols.values() where symbol.ownerId.isNone()) {
-            // An extension is a block of the type it augments, not a second
-            // declaration of that type's name. It is allocated after every
-            // ordinary route, so adding one never moves the type or its members.
-            if (symbol.kind == "extend") { extensions.add(symbol) } else { roots.add(symbol) }
+            // Modern publications reserve the type's route before its extensions.
+            // Some legacy publishers treated extensions as ordinary declarations.
+            if (symbol.kind == "extend" && !flatExtensions) { extensions.add(symbol) } else { roots.add(symbol) }
         }
         allocator.allocateOwnerTree(roots, members)
         allocator.allocateExtensions(extensions, members, symbols)

@@ -675,6 +675,15 @@ class SourceSliceTests(unittest.TestCase):
                          "0ac2e4a05ba023d84645c17d50d4db4310efe9ffbf9bffc25f31e021dba7266a")
         self.assertEqual(self.load(transport)["tasks"], original["tasks"])
         corrected = self.load(protocol_module.FACT_PROTOCOL)
+        # Compare directly to the frozen original, not a transport that loads
+        # the corrected protocol's own digest. Only citation/version metadata
+        # and the task source ranges may differ.
+        citation_metadata = {"tasks", "sourceCitationBaseline", "status"}
+        frozen_fields = original.keys() - citation_metadata
+        self.assertEqual(corrected.keys() - citation_metadata, frozen_fields)
+        for field in sorted(frozen_fields):
+            with self.subTest(field=field):
+                self.assertEqual(corrected[field], original[field])
         self.assertEqual(
             [{**task, "source": fixed["source"]}
              for task, fixed in zip(original["tasks"], corrected["tasks"], strict=True)],

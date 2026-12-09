@@ -29,6 +29,8 @@ REFUSAL = "CJDOC_TEST_PLATFORM_REFUSAL "
 SUMMARY = re.compile(r"PASSED: (\d+), SKIPPED: (\d+), ERROR: (\d+)")
 TALLY = re.compile(r"Native test requirements — degraded: (\d+)")
 WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
+EXAMPLE_LINK_CASE = "ExampleCompilerTest.runExamplePinsItsStandardOutput"
+EXAMPLE_LINK_CONTROL = "CJDOC_TEST_PROVE_EXAMPLE_LINK_FAILURE"
 FIXTURE_REPLAY_CASE = "RendererSafetyTest.frozenSourceOnlyOldParseRendersItsAnnotationReason"
 RAW_DEGRADED_CASES = {
     WORKER_CASE: "missing CJDOC_CHIR_WORKER",
@@ -110,6 +112,7 @@ def degrade_free_environment() -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop("CJDOC_TEST_ROOT", None)
     environment.pop("CJDOC_TEST_PROVE_MISSING_WORKER", None)
+    environment.pop(EXAMPLE_LINK_CONTROL, None)
     return environment
 
 
@@ -267,6 +270,18 @@ def qualify_wrapper(repo: Path, target: Path, elsewhere: Path) -> None:
     print("missing worker: strict verification rejected the same run")
 
 
+def qualify_example_link_failure(suite: Path, elsewhere: Path) -> None:
+    environment = degrade_free_environment()
+    environment[EXAMPLE_LINK_CONTROL] = "1"
+    counts, degradations, refusals, totals = run_tests(suite, elsewhere, environment, case=EXAMPLE_LINK_CASE)
+    prefix = f"{DEGRADED}runExamplePinsItsStandardOutput/link-failure: CJDOC3074 outside the address-space refusal:"
+    # The runner reports every non-selected case as skipped.
+    if counts[0] != 1 or sum(totals) != 1 or refusals or len(degradations) != 1 or not (
+            degradations[0].startswith(prefix) and "cjdoc_test_link_failure_sentinel" in degradations[0]):
+        raise ValueError("the real example linker failure was not reported as exactly one degradation")
+    print("example link failure: actual linker diagnostic reported one degradation, no platform refusal")
+
+
 def qualify_tests(repo: Path, target: Path) -> None:
     environment = os.environ
     if "RUNNER_TEMP" not in environment:
@@ -276,6 +291,7 @@ def qualify_tests(repo: Path, target: Path) -> None:
         qualify_raw_cjpm(repo, target, elsewhere)
         qualify_wrapper(repo, target, elsewhere)
         suite_directory = test_binaries(target)[0].parent
+        qualify_example_link_failure(executable(suite_directory, "cjdoc"), elsewhere)
         qualify_fixture_checkout(repo, executable(suite_directory, "cjdoc.render"), elsewhere)
         qualify_direct(repo, target, elsewhere)
 

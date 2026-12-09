@@ -212,6 +212,30 @@ private func exampleRunAvailability(documentation: public_model.DocumentationSet
     ExampleRunAvailability.RefusedByPlatform
 }
 
+private func proveExampleLinkFailure(): Unit {
+    let root = createExampleProject(sourceWith(
+        """
+         * @example Missing link target {run}
+         * ```cangjie
+         * unsafe { println(cjdoc_test_link_failure_sentinel()) }
+         * ```
+         * ```output
+         * 3
+         * ```
+        """) + "\nforeign func cjdoc_test_link_failure_sentinel(): Int32\n")
+    try {
+        let documentation = DocumentationEngine().generate(exampleRequest(root, true))
+        @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3074", "could not be built as an executable"))
+        @Expect(hasExampleDiagnosticAbout(documentation, "CJDOC3074", "cjdoc_test_link_failure_sentinel"))
+        match (exampleRunAvailability(documentation, "runExamplePinsItsStandardOutput/link-failure")) {
+            case ExampleRunAvailability.Unavailable => ()
+            case _ => @Expect(false, true)
+        }
+    } finally {
+        let _ = removeIfExists(root, recursive: true)
+    }
+}
+
 // The call-site assertion for the documented macOS contract: cjdoc refused before
 // launching user code, and it said so with the limiter's own reason.
 private func refusedExactlyAtTheAddressSpaceLimit(
@@ -499,6 +523,12 @@ class ExampleCompilerTest {
 
     @TestCase
     func runExamplePinsItsStandardOutput(): Unit {
+        // A separate, filtered process must report a real linker failure as a
+        // degradation. The ordinary run still checks its output or exact refusal.
+        if (getVariable("CJDOC_TEST_PROVE_EXAMPLE_LINK_FAILURE").getOrDefault({ => "" }) == "1") {
+            proveExampleLinkFailure()
+            return
+        }
         let matching = createExampleProject(sourceWith(
             """
              * @example Prints {run}

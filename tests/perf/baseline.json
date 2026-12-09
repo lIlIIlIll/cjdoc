@@ -26,7 +26,7 @@
       "minDeclarations": 1,
       "name": "self",
       "project": ".",
-      "referenceDocsSha256": "d02ec72afa16e25e14deb10423ae1efb46a3b4e665a1e9c44bfacc04c7dfe4b8",
+      "referenceDocsSha256": "7998a8c321e8f9005353600c30a4bcf84ef6071eb7e0fd4127eaabd1a93b94b1",
       "variants": {
         "cold": {
           "baselineMedianElapsedMs": 98320,

@@ -1969,6 +1969,14 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("aliased_submodule_does_not_bind_package", 'import unittest.mock as ut\n'
              'if __name__ == "__main__":\n    hasattr(ut, "main") and ut.main()\n', runner, 2),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
+            ("defining_module_runner", 'from unittest.main import main as launch\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("defining_module_qualified_import", 'import unittest.main as launch\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("defining_module_wildcard", 'from unittest.main import *\n'
+             'if __name__ == "__main__":\n    TestProgram()\n', "", 1),
+            ("defining_module_harmless_import", 'from unittest.main import installHandler as launch\n'
+             'if __name__ == "__main__":\n    launch()\n', runner, 2),
             ("wildcard_runner", 'from unittest import *\nif __name__ == "__main__":\n    main()\n', "", 1),
             ("wildcard_branch_alias", 'if __name__ == "__main__":\n'
              '    from unittest import *\n    launch = main\n    launch()\n', "", 1),
@@ -2309,6 +2317,38 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
         self.assertIn("aliased suite ran", result.stderr)
+
+    def test_async_test_cases_cannot_be_mistaken_for_imported_helpers(self) -> None:
+        self.write("scripts/test_consumer.py", """\
+            import unittest
+            from scripts.test_async import helper
+
+            class Consumer(unittest.TestCase):
+                def test_helper(self):
+                    self.assertEqual(helper(), 1)
+            """)
+        for imports, base in (
+            ("import unittest", "unittest.IsolatedAsyncioTestCase"),
+            ("from unittest import IsolatedAsyncioTestCase as AsyncCase", "AsyncCase"),
+            ("from unittest.async_case import IsolatedAsyncioTestCase as AsyncCase", "AsyncCase"),
+        ):
+            with self.subTest(base=base, imports=imports):
+                self.write("scripts/test_async.py", f"""\
+                    {imports}
+
+                    def helper():
+                        return 1
+
+                    class Cases({base}):
+                        async def test_runs(self):
+                            self.fail("async assertion ran")
+                    """)
+                result = subprocess.run(
+                    [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+                     "--run-registered", "scripts"], cwd=self.root, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
+                self.assertIn("async assertion ran", result.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

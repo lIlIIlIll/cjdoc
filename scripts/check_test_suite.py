@@ -29,6 +29,7 @@ import argparse
 import ast
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from importlib import import_module
 from inspect import Parameter, Signature
 import os
 from pathlib import Path
@@ -78,6 +79,9 @@ _Values = frozenset[str | bool | ast.FunctionDef | _Literal | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
 _UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
+_UNITTEST_RUNNER_MODULES = {"unittest": unittest, "unittest.main": import_module("unittest.main")}
+_UNITTEST_CASE_TYPES = frozenset({"TestCase", "IsolatedAsyncioTestCase"})
+_UNITTEST_CASE_MODULES = frozenset({"unittest", "unittest.case", "unittest.async_case"})
 
 
 def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values:
@@ -107,11 +111,14 @@ def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNO
 def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
     """Apply writes after evaluating the current statement's expressions."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
-        from_unittest = (isinstance(node, ast.ImportFrom) and node.level == 0
-                         and node.module == "unittest")
+        from_unittest = (_UNITTEST_RUNNER_MODULES.get(node.module or "")
+                         if isinstance(node, ast.ImportFrom) and node.level == 0 else None)
         for item in node.names:
-            if from_unittest and item.name == "*":
-                for exported in unittest.__all__:
+            if from_unittest is not None and item.name == "*":
+                exported_names = getattr(from_unittest, "__all__", None)
+                if exported_names is None:
+                    exported_names = (name for name in vars(from_unittest) if not name.startswith("_"))
+                for exported in exported_names:
                     if exported in _UNITTEST_RUNNERS:
                         bindings[exported] = frozenset({"runner"})
                     else:
@@ -122,7 +129,8 @@ def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
                 item.name == "unittest" or (item.asname is None and item.name.startswith("unittest."))
             ):
                 bindings[name] = frozenset({"unittest"})
-            elif from_unittest and item.name in _UNITTEST_RUNNERS:
+            elif ((from_unittest is not None and item.name in _UNITTEST_RUNNERS)
+                  or (isinstance(node, ast.Import) and item.name == "unittest.main")):
                 bindings[name] = frozenset({"runner"})
             else:
                 bindings.pop(name, None)
@@ -540,18 +548,19 @@ def _test_case_classes(tree: ast.Module) -> Iterator[tuple[ast.ClassDef, int]]:
     function -- which the loader never reaches -- does not.
     """
     classes = {}
-    case_names = {"TestCase"}
+    case_names = set(_UNITTEST_CASE_TYPES)
     for node in _module_statements(tree.body, inventory=True):
         if isinstance(node, ast.ClassDef):
             classes[node.name] = node
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "unittest":
+        elif (isinstance(node, ast.ImportFrom) and node.level == 0
+              and node.module in _UNITTEST_CASE_MODULES):
             case_names.update(item.asname for item in node.names
-                              if item.name == "TestCase" and item.asname is not None)
+                              if item.name in _UNITTEST_CASE_TYPES and item.asname is not None)
 
     def is_case(node: ast.ClassDef, seen: frozenset[str]) -> bool:
         for base in node.bases:
             name = ast.unparse(base)
-            if name in case_names or name.endswith(".TestCase"):
+            if name in case_names or name.rsplit(".", 1)[-1] in _UNITTEST_CASE_TYPES:
                 return True
             local = classes.get(name)
             if local is not None and name not in seen and is_case(local, seen | {name}):
