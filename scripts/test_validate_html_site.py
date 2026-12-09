@@ -488,6 +488,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"位于C:\Users\example-user\project", "位置d:/users/EXAMPL~1/project",
                          "source:d:/users/EXAMPL~1/project", r"Path...C:\Users\example-user\project",
                          "Path-d:/users/example-user/project",
+                         "位置：d:/users/example-user/project",
                          "file:///C:/users/example-user/project",
                          "FILE://localhost/d:/users/example-user/project",
                          "file:/d:/users/example-user/project",
@@ -503,6 +504,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     self.assertIn(str(page.relative_to(root)), result.stderr)
             for reference in (r"C:\assets\image.png", r"\\example.test\share",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
+                              "链接：https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:/uSeRs/reference",
                               "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
                               "../guide-d:/users/example", "/guide-d:/users/reference", "../d:/users/example",

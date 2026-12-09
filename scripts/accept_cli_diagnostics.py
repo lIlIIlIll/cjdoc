@@ -206,6 +206,15 @@ def lint_matrix(runner: Runner) -> None:
                     assert ("warning", code) in [(s, c) for s, c, _ in diagnostics(denied)], (
                         profile, rule, denied.stderr)
 
+    # Inherit the global level for all three rules, without per-rule overrides
+    # or --deny-warnings. Merely emitting warnings must not pass this check.
+    (project / "cjdoc.toml").write_text('[lint]\nseverity = "error"\n', encoding="utf-8")
+    for profile in ("standard", "strict"):
+        result = runner.check(project, "--lint-profile", profile, expected=1)
+        found = sorted((severity, code) for severity, code, _ in diagnostics(result)
+                       if code in TRIVIAL_RULES.values())
+        assert found == sorted(("error", code) for code in TRIVIAL_RULES.values()), (profile, found)
+
     (project / "cjdoc.toml").write_text('[lint]\nseverity = "off"\n', encoding="utf-8")
     global_off = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=0)
     assert not [code for _, code, _ in diagnostics(global_off) if code in TRIVIAL_RULES.values()]

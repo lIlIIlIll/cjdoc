@@ -24,6 +24,7 @@ the generated sites live under a new --workdir.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -619,6 +620,43 @@ def check_qualified_extension_routes(binary: Path, repo: Path, work: Path,
                         f"adding a differently qualified extension reassigned {path}", failures)
 
 
+def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
+                                  failures: list[str]) -> None:
+    """A frozen owner tree can have more than one level below an extension."""
+    fixture = repo / "tests/fixtures/golden-v20/basic.docs.json"
+    document = json.loads(fixture.read_text(encoding="utf-8"))
+    declarations = document["declarations"]
+    extension, = (symbol for symbol in declarations if symbol["kind"] == "extend" and any(
+        member.get("ownerId") == symbol["id"] and member["name"] == "length" for member in declarations))
+    container, = (symbol for symbol in declarations if symbol["kind"] == "class" and symbol["name"] == "Parser")
+    method, = (symbol for symbol in declarations if symbol.get("ownerId") == container["id"]
+               and symbol["name"] == "read")
+    # The captured member and its owner remain unchanged. Only move the owner
+    # into the extension's same-package subtree before handing it to the CLI.
+    container["ownerId"] = extension["id"]
+    snapshot = work / "nested-extension.json"
+    snapshot.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    site = work / "nested-extension-site"
+    result = subprocess.run(
+        [str(binary), "render", "--input", str(snapshot), "--format", "html", "--output", str(site)],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != 0:
+        failures.append(f"nested extension Doc IR replay failed: {result.stderr}")
+        return
+    pages = page_paths(site / "html")
+    parents = [path for path, page in pages.items() if SYMBOL_PAGE.findall(page) == [container["id"]]]
+    if len(parents) != 1 or not parents[0].endswith("/index.html"):
+        failures.append("nested extension's container has no unique readable page")
+        return
+    parent = parents[0]
+    route = parent.removesuffix("index.html") + "read/index.html"
+    require(SYMBOL_PAGE.findall(pages.get(route, "")) == [method["id"]],
+            "nested extension's method did not replay at its owner's route", failures)
+    links = {urljoin(f"/{parent}", href).lstrip("/")
+             for href in re.findall(r'href="([^"]+)"', main_content(pages[parent]))}
+    require(route in links, "nested extension's container does not link to its method", failures)
+
+
 def accept(binary: Path, repo: Path, workdir: Path) -> int:
     root = workdir.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -798,6 +836,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
     check_qualified_extension_routes(binary, repo, work, failures)
+    check_nested_extension_replay(binary, repo, work, failures)
 
     # A portable fallback is a `~<hex>` segment, whether it replaces a whole
     # name or is appended after a readable stem (`Sketch~<hex>`).

@@ -2056,6 +2056,18 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("entry_sibling_closure", 'def main(launch):\n    def collect():\n        launch()\n'
              '    def forward(launch):\n        collect()\n    forward(unittest.installHandler)\n'
              'if __name__ == "__main__":\n    main(ut.main)\n', "", 1),
+            ("entry_empty_star", 'def main():\n    ut.main()\n'
+             'if __name__ == "__main__":\n    main(*())\n', "", 1),
+            ("entry_empty_double_star", 'def main():\n    ut.main()\n'
+             'if __name__ == "__main__":\n    main(**{})\n', "", 1),
+            ("entry_list_star", 'def main(run):\n    run()\n'
+             'if __name__ == "__main__":\n    main(*[ut.main])\n', "", 1),
+            ("entry_keyword_unpack", 'def main(*, run):\n    run()\n'
+             'if __name__ == "__main__":\n    main(**{"run": ut.main})\n', "", 1),
+            ("entry_star_selects_harmless_branch", 'def main(mode):\n    if mode == "manual":\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main(*("direct",))\n', runner, 2),
+            ("entry_double_star_shadows_default", 'def main(*, run=ut.main):\n    run()\n'
+             'if __name__ == "__main__":\n    main(**{"run": unittest.installHandler})\n', runner, 2),
             ("entry_deferred", 'def main():\n    yield unittest.main()\n'
              'if __name__ == "__main__":\n    main()\n', runner, 2),
             ("entry_shadowed", 'def main():\n    ut.main()\n'

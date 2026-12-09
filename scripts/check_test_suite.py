@@ -211,6 +211,42 @@ def _entry_signature(args: ast.arguments, defaults: _Bindings) -> Signature:
     return Signature(parameters)
 
 
+def _literal_positionals(args: list[ast.expr]) -> Iterator[ast.expr]:
+    for arg in args:
+        if not isinstance(arg, ast.Starred):
+            yield arg
+        elif isinstance(arg.value, (ast.Tuple, ast.List)):
+            yield from _literal_positionals(arg.value.elts)
+        else:
+            raise ValueError("unresolved positional expansion")
+
+
+def _literal_keywords(value: ast.expr) -> dict[str, ast.expr]:
+    if not isinstance(value, ast.Dict):
+        raise ValueError("unresolved keyword expansion")
+    result: dict[str, ast.expr] = {}
+    for key, item in zip(value.keys, value.values):
+        if key is None:
+            result.update(_literal_keywords(item))
+        elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+            result[key.value] = item
+        else:
+            raise ValueError("unresolved keyword key")
+    return result
+
+
+def _entry_arguments(call: ast.Call, bindings: _Bindings) -> tuple[list[_Values], _Bindings]:
+    positional = [_binding_values(arg, bindings) for arg in _literal_positionals(call.args)]
+    keywords: _Bindings = {}
+    for item in call.keywords:
+        entries = _literal_keywords(item.value) if item.arg is None else {item.arg: item.value}
+        for name, value in entries.items():
+            if name in keywords:
+                raise ValueError("duplicate keyword in wrapper call")
+            keywords[name] = _binding_values(value, bindings)
+    return positional, keywords
+
+
 def trailing_definitions(tree: ast.Module) -> list[str]:
     """Import-visible definitions a direct unittest invocation can miss."""
     trailing = set()
@@ -218,8 +254,6 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     active_frames: dict[ast.FunctionDef, _Bindings] = {}
 
     def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings) -> bool:
-        if any(isinstance(arg, ast.Starred) for arg in call.args) or any(kw.arg is None for kw in call.keywords):
-            return False
         for value in _binding_values(call.func, bindings):
             if not isinstance(value, ast.FunctionDef) or value not in functions or value in active_frames:
                 continue
@@ -229,9 +263,9 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                 continue
             signature = _entry_signature(value.args, defaults)
             try:
-                bound = signature.bind(*(_binding_values(arg, bindings) for arg in call.args),
-                                       **{kw.arg: _binding_values(kw.value, bindings) for kw in call.keywords})
-            except TypeError:
+                positional, keywords = _entry_arguments(call, bindings)
+                bound = signature.bind(*positional, **keywords)
+            except (TypeError, ValueError):
                 continue
             if _is_generator(value):
                 continue

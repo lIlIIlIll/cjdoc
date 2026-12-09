@@ -68,15 +68,7 @@ protected class ApiHtmlRoutes {
             // ordinary route, so adding one never moves the type or its members.
             if (symbol.kind == "extend") { extensions.add(symbol) } else { roots.add(symbol) }
         }
-        var level = roots
-        while (!level.isEmpty()) {
-            allocator.allocateLevel(level)
-            let next = ArrayList<SymbolDoc>()
-            for (symbol in level) {
-                if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
-            }
-            level = next
-        }
+        allocator.allocateOwnerTree(roots, members)
         allocator.allocateExtensions(extensions, members, symbols)
         if (files.size != symbols.size) {
             throw IllegalArgumentException("API routes require a visible declaration owner for every member")
@@ -652,6 +644,19 @@ private class ApiRouteAllocator {
         for (family in families) { allocateFamily(family) }
     }
 
+    func allocateOwnerTree(roots: ArrayList<SymbolDoc>,
+        members: HashMap<String, ArrayList<SymbolDoc>>): Unit {
+        var level = roots
+        while (!level.isEmpty()) {
+            allocateLevel(level)
+            let next = ArrayList<SymbolDoc>()
+            for (symbol in level) {
+                if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
+            }
+            level = next
+        }
+    }
+
     /**
      * Extensions live under the type they augment, as `<type>/extensions/<n>/`.
      *
@@ -698,7 +703,7 @@ private class ApiRouteAllocator {
         for (symbol in extensions) {
             if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
         }
-        if (!next.isEmpty()) { allocateLevel(next) }
+        allocateOwnerTree(next, members)
     }
 
     private func allocateExtensionDirectory(symbol: SymbolDoc, directory: String, identity: String): Bool {
