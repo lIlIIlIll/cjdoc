@@ -46,7 +46,8 @@ private func appendDocumentationTagBodyHtml(w: HtmlWriter, tag: DocTag, locale: 
                 appendStructuredTextHtml(w, tag.description)
                 return
             }
-            let fieldContext = HtmlMarkdownContext(3, locale: locale)
+            // Field anchors are independent; their heading depth is not.
+            let fieldContext = HtmlMarkdownContext(max(3, context.headingBase), locale: locale)
             collectMarkdownHeadings(tree, "field-" + contractFingerprint(
                 fieldIdentity + tag.name + tag.subject),
                 HashMap<String, Int64>(), fieldContext)

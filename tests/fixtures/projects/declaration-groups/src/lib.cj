@@ -41,6 +41,10 @@ public class Application {
     /**
      * 生成代码成员。
      * @group 20-generated-spi 生成代码 SPI
+     * @deprecated # Migration
+     *
+     * [Migration guide](https://example.test/migration)
+     * [Unsafe migration link](javascript:alert%281%29)
      */
     public func support(): Unit {}
 

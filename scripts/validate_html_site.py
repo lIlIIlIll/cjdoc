@@ -68,6 +68,11 @@ def has_windows_user_path(text: str) -> bool:
     return False
 
 
+def has_absolute_filesystem_path(text: str) -> bool:
+    return ((":" in text and has_windows_user_path(text)) or
+            ("/" in text and any(marker in text for marker in ("/home/", "/tmp/", "/Users/"))))
+
+
 def valid_classification_title(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -128,10 +133,17 @@ class PageParser(HeadingParser):
         self.idrefs: list[tuple[str, str]] = []
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
+        self.has_decoded_local_path = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
+        # HTMLParser supplies attribute values and text after one HTML decode.
+        # Keep the raw-page scan too, so a literal path in source still fails.
+        if not self.has_decoded_local_path:
+            self.has_decoded_local_path = any(
+                value is not None and has_absolute_filesystem_path(value) for _, value in attrs
+            )
         if lowered_tag in {"iframe", "object", "embed"}:
             self.errors.append(f"forbidden element <{tag}>")
         attribute_names = [name.lower() for name, _ in attrs]
@@ -254,6 +266,8 @@ class PageParser(HeadingParser):
             self.script_depth -= 1
 
     def handle_data(self, data: str) -> None:
+        if not self.has_decoded_local_path and has_absolute_filesystem_path(data):
+            self.has_decoded_local_path = True
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
         elif self.title_depth:
@@ -606,13 +620,13 @@ def main() -> int:
     prefixes: dict[Path, str] = {}
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
-        if has_windows_user_path(page_text) or any(
-            marker in page_text for marker in ("/home/", "/tmp/", "/Users/")
-        ):
+        if has_absolute_filesystem_path(page_text):
             raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         parser = PageParser()
         parser.feed(page_text)
         parser.close()
+        if parser.has_decoded_local_path:
+            raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         if parser.errors:
             raise ValueError(f"{page.relative_to(publication_root)}: {'; '.join(parser.errors)}")
         if parser.csp_policies != [EXPECTED_CSP]:

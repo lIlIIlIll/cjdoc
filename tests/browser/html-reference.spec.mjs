@@ -1954,6 +1954,16 @@ test.describe('authored declaration groups', () => {
               await expect(mixed.locator('.cj-member-group__head > h3')).toHaveCount(2);
               await expect(single.locator('h3[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
               await expect(mixed.locator('h4[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
+              const migration = mixed.locator('.cj-deprecation-note').filter({hasText: 'Migration'});
+              await expect(migration.getByRole('heading', {
+                level: 5, name: 'Migration', exact: true, includeHidden: true,
+              })).toHaveCount(1);
+              await expect(migration.getByRole('link', {name: 'Migration guide', includeHidden: true}))
+                .toHaveAttribute('href', 'https://example.test/migration');
+              await expect(migration).toContainText('Unsafe migration link');
+              await expect(migration.getByRole('link', {
+                name: 'Unsafe migration link', includeHidden: true,
+              })).toHaveCount(0);
               const plain = page.locator('[data-cjdoc-member][data-member-name="zLast"]');
               const plainId = await plain.getAttribute('id');
               await expect(plain.locator('summary')).toHaveAttribute('data-cjdoc-toc-depth', '3');

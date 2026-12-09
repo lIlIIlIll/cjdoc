@@ -207,8 +207,8 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     w.close("summary")
     w.open("div", attrs: [htmlClass("cj-member__body")])
     if (deprecated) {
-        appendApiDeprecationNote(w, projection, member, explanation, sourceMessage,
-            None<DeprecationAction>, rootPrefix, locale, assetLookup)
+        appendApiDeprecationNote(w, projection, explanation, sourceMessage,
+            None<DeprecationAction>, rootPrefix, locale, assetLookup, headingBase: sectionHeadingLevel)
     }
     appendMemberOriginContext(w, projection, entry, rootPrefix, locale)
     appendDocumentationHtml(w, index, member, rootPrefix, assetLookup, typeLinkIndex,
@@ -776,7 +776,7 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
     appendSymbolMetadata(w, index, symbol, rootPrefix, assetLookup, typeLinkIndex,
         locale: locale, includeSummary: false, pagePresentation: true)
     if (deprecated) {
-        appendApiDeprecationNote(w, projection, symbol, explanation, sourceMessage, action,
+        appendApiDeprecationNote(w, projection, explanation, sourceMessage, action,
             rootPrefix, locale, assetLookup)
     }
     appendTypeGuideEntry(w, documentation, projection, symbol, rootPrefix, locale)

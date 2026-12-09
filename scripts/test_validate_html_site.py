@@ -487,6 +487,10 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
                          r"位于C:\Users\example-user\project", "位置d:/users/EXAMPL~1/project",
                          "source:d:/users/EXAMPL~1/project", r"Path...C:\Users\example-user\project",
+                         "C:&#92;Users&#92;example-user&#92;project",
+                         "&#67;&colon;&bsol;Users&bsol;example-user&bsol;project",
+                         "file:&sol;&sol;&sol;d:&sol;users&sol;example-user&sol;project",
+                         "&#x2f;home&#x2f;example-user&#x2f;project",
                          "Path-d:/users/example-user/project",
                          "位置：d:/users/example-user/project",
                          "file:///C:/users/example-user/project",
@@ -505,6 +509,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for reference in (r"C:\assets\image.png", r"\\example.test\share",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
+                              "https://example.test/guide-C:&#47;users&#47;reference",
+                              "<code>C:&amp;#92;Users&amp;#92;example-user</code>",
                               "https://example.test/guide-C:/uSeRs/reference",
                               "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
                               "../guide-d:/users/example", "/guide-d:/users/reference", "../d:/users/example",
@@ -513,6 +519,21 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     page.write_text(original.replace("</main>", f"<p>{reference}</p></main>"), encoding="utf-8")
                     result = self.validate(root)
                     self.assertEqual(result.returncode, 0, result.stderr)
+
+            for title, should_reject in (
+                ("Notes: C:&#x5c;Users&#x5c;example-user&#x5c;project", True),
+                ("https://example.test/guide-C:&sol;users&sol;reference", False),
+            ):
+                with self.subTest(title=title):
+                    page.write_text(original.replace("</main>", f'<p title="{title}">Readme</p></main>'),
+                                    encoding="utf-8")
+                    result = self.validate(root)
+                    if should_reject:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
