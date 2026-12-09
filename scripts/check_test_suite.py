@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from inspect import Parameter, Signature
 import os
 from pathlib import Path
@@ -65,16 +66,22 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return found
 
 
-_Values = frozenset[str | bool | ast.FunctionDef | None]
+@dataclass(frozen=True)
+class _Literal:
+    value: object
+
+    def __bool__(self) -> bool:
+        return bool(self.value)
+
+
+_Values = frozenset[str | bool | ast.FunctionDef | _Literal | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
 
 
 def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values:
     if isinstance(expression, ast.Constant):
-        if expression.value is None:
-            return frozenset({"none"})
-        return frozenset({bool(expression.value)})
+        return frozenset({_Literal(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
     if isinstance(expression, ast.Attribute) and expression.attr == "main":
@@ -341,9 +348,34 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
     return [node.name for node in sorted(trailing, key=lambda node: (node.lineno, node.col_offset))]
 
 
+def _literal_comparison(left: ast.expr, right: ast.expr, operator: ast.cmpop,
+                        bindings: _Bindings, when_true: bool) -> bool | None:
+    # A concrete call-site value need not take every branch of its wrapper.
+    # Keep comparisons involving inferred aliases or unknown values open.
+    if not isinstance(operator, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+        return None
+    left_values = _binding_values(left, bindings)
+    if not all(isinstance(value, _Literal) for value in left_values):
+        return None
+    if isinstance(operator, (ast.Eq, ast.NotEq)):
+        right_values = _binding_values(right, bindings)
+        if not all(isinstance(value, _Literal) for value in right_values):
+            return None
+        matches = (a.value == b.value for a in left_values for b in right_values)
+    else:
+        if not isinstance(right, (ast.Tuple, ast.List, ast.Set)) or not all(
+            isinstance(item, ast.Constant) for item in right.elts
+        ):
+            return None
+        options = tuple(item.value for item in right.elts)
+        matches = (a.value in options for a in left_values)
+    negated = isinstance(operator, (ast.NotEq, ast.NotIn))
+    return any((match != negated) == when_true for match in matches)
+
+
 def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
                      bindings: _Bindings | None = None) -> bool:
-    """Conservatively evaluate module-name conditions for direct runs or imports."""
+    """Conservatively evaluate direct/import and known-literal conditions."""
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
         return _can_take_branch(test.operand, direct=direct, when_true=not when_true, bindings=bindings)
     if isinstance(test, ast.BoolOp):
@@ -361,20 +393,25 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
     if bindings is not None:
         values = _binding_values(test, bindings)
         if None not in values:
-            return any((value != "none" and bool(value)) == when_true for value in values)
+            return any(bool(value) == when_true for value in values)
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return not when_true
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return True
     left, comparator = test.left, test.comparators[0]
     operator = test.ops[0]
-    if isinstance(operator, (ast.Is, ast.IsNot)) and bindings is not None:
-        if isinstance(left, ast.Constant) and left.value is None:
-            left, comparator = comparator, left
-        if isinstance(comparator, ast.Constant) and comparator.value is None:
-            values = _binding_values(left, bindings)
-            if None not in values:
-                return any(((value == "none") != isinstance(operator, ast.IsNot)) == when_true for value in values)
+    if bindings is not None:
+        if isinstance(operator, (ast.Is, ast.IsNot)):
+            if isinstance(left, ast.Constant) and left.value is None:
+                left, comparator = comparator, left
+            if isinstance(comparator, ast.Constant) and comparator.value is None:
+                values = _binding_values(left, bindings)
+                if None not in values:
+                    negated = isinstance(operator, ast.IsNot)
+                    return any(((value == _Literal(None)) != negated) == when_true for value in values)
+        literal = _literal_comparison(left, comparator, operator, bindings, when_true)
+        if literal is not None:
+            return literal
     if isinstance(operator, (ast.Eq, ast.NotEq)):
         if isinstance(comparator, ast.Name):
             left, comparator = comparator, left

@@ -2030,6 +2030,14 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '    unittest.installHandler()\nif __name__ == "__main__":\n    setup()\n', runner, 2),
             ("setup_keyword_override", 'def setup(*, run=ut.main):\n    return run()\n'
              'if __name__ == "__main__":\n    setup(run=unittest.installHandler)\n', runner, 2),
+            ("entry_literal_skips", 'def main(mode):\n    if mode == "manual":\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main("direct")\n', runner, 2),
+            ("entry_literal_collects", 'def main(mode):\n    if mode == "manual":\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main("manual")\n', "", 1),
+            ("entry_literal_membership_skips", 'def main(mode):\n    if mode in ("a", "b"):\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main("direct")\n', runner, 2),
+            ("entry_literal_membership_collects", 'def main(mode):\n    if mode in ("a", "b"):\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main("b")\n', "", 1),
             ("entry_alias", 'def collect():\n    return ut.main()\n'
              'def main():\n    collect()\nentry = main\n'
              'if __name__ == "__main__":\n    entry()\n', "", 1),
