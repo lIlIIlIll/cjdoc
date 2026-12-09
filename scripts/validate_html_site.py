@@ -36,12 +36,33 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-# Prose punctuation may touch a drive path. Local file URLs deliberately use
-# slashes before the drive, unlike ordinary public or relative path segments.
+# Prose punctuation may touch a drive path; file URLs explicitly identify local
+# files. A drive-shaped segment inside an ordinary URL path is neither.
 WINDOWS_USER_PATH = re.compile(
-    r"(?:(?<![A-Za-z0-9_/])|(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3}))"
+    r"(?:(?<![A-Za-z0-9_/])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
     r"[A-Za-z]:[\\/](?i:Users)[\\/]"
 )
+WEB_REFERENCE_PATH = re.compile(
+    r"""(?:(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+/"""
+    r"""|(?<![A-Za-z0-9_:/])(?:\.\.?/|/))[^?#\s<>"'`\\]*"""
+)
+
+
+def has_windows_user_path(text: str) -> bool:
+    references = WEB_REFERENCE_PATH.finditer(text)
+    reference = None
+    for path in WINDOWS_USER_PATH.finditer(text):
+        if path["file_url"] is not None:
+            return True
+        # Only exempt candidates fully inside the path. Backslashes, query
+        # parameters and fragments can still carry raw local-file values.
+        while reference is None or reference.end() <= path.start():
+            reference = next(references, None)
+            if reference is None:
+                return True
+        if path.start() < reference.start() or path.end() > reference.end():
+            return True
+    return False
 
 
 def valid_classification_title(value: object) -> bool:
@@ -582,7 +603,7 @@ def main() -> int:
     prefixes: dict[Path, str] = {}
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
-        if WINDOWS_USER_PATH.search(page_text) or any(
+        if has_windows_user_path(page_text) or any(
             marker in page_text for marker in ("/home/", "/tmp/", "/Users/")
         ):
             raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")

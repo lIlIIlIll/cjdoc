@@ -490,18 +490,26 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "Path-d:/users/example-user/project",
                          "file:///C:/users/example-user/project",
                          "FILE://localhost/d:/users/example-user/project",
-                         "file:/d:/users/example-user/project"):
+                         "file:/d:/users/example-user/project",
+                         "https://example.test/guide-d:/users/reference, Path-d:/users/example-user/project",
+                         "https://example.test/guide?source=d:/users/example-user/project",
+                         "https://example.test/guide#source=d:/users/example-user/project",
+                         r"https://example.test/guide-d:\users\example-user\project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
                     result = self.validate(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("absolute filesystem path leaked", result.stderr)
                     self.assertIn(str(page.relative_to(root)), result.stderr)
-            unrelated = (r"C:\assets\image.png, \\example.test\share, https://example.test/d:/users/, "
-                         r"../d:/users/example, file:///usr/share/doc, or wordC:\Users\example-user\project")
-            page.write_text(original.replace("</main>", f"<p>{unrelated}</p></main>"), encoding="utf-8")
-            result = self.validate(root)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            for reference in (r"C:\assets\image.png", r"\\example.test\share",
+                              "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
+                              "https://example.test/guide-C:/uSeRs/reference",
+                              "../guide-d:/users/example", "/guide-d:/users/reference", "../d:/users/example",
+                              "file:///usr/share/doc", r"wordC:\Users\example-user\project"):
+                with self.subTest(reference=reference):
+                    page.write_text(original.replace("</main>", f"<p>{reference}</p></main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
