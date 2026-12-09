@@ -212,9 +212,15 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
         for (tag in comment.tags) { if (tag.name == "param") { hasParameters = true; break } }
         if (hasParameters) {
             out.append("${headingPrefix} ${label(locale, "Parameters", "参数")}\n\n")
+            let positions = if (positionalPayloadKind(payloadKind)) {
+                Some(HashSet<Int64>())
+            } else { None<HashSet<Int64>> }
             for (tagIndex in 0..comment.tags.size) {
                 let tag = comment.tags[tagIndex]
                 if (tag.name == "param") {
+                    if (let Some(seen) <- positions) {
+                        if (let Some(index) <- positionalPayloadIndex(tag.subject) && !seen.add(index)) { continue }
+                    }
                     out.append("- ")
                     appendMarkdownCodeSpan(out, parameterSubjectDisplay(payloadKind, tag.subject))
                     out.append(" — ")

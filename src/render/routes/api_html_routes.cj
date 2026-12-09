@@ -227,6 +227,19 @@ private func signatureType(typeRef: TypeRef): String {
     normalizeTypeSpelling(typeRef.spelling)
 }
 
+private func appendExtensionRouteScope(out: StringBuilder, scope: ApiExtensionScope): Unit {
+    // An origin or receiver specialization can independently define the same
+    // member. Name that scope from the first publication, not on collision.
+    if (!scope.receiver.isEmpty()) {
+        out.append("-on-")
+        appendSignatureType(out, scope.receiver)
+    }
+    if (!scope.origin.isEmpty()) {
+        out.append("-from-")
+        appendSignatureType(out, scope.origin)
+    }
+}
+
 private func overloadSignatureStem(symbol: SymbolDoc, extension: ?ApiExtensionScope, stable: Bool): String {
     if (symbol.parameters.isEmpty() && symbol.genericParameters.isEmpty()) {
         match (extension) {
@@ -243,18 +256,7 @@ private func overloadSignatureStem(symbol: SymbolDoc, extension: ?ApiExtensionSc
         let typeRef = symbol.parameters[index].typeRef
         appendSignatureType(names, if (stable) { signatureType(typeRef) } else { typeRef.spelling })
     }
-    // A receiver specialization or a different declaring package can legally
-    // reuse the same method signature. Include both even for a singleton.
-    if (let Some(scope) <- extension) {
-        if (!scope.receiver.isEmpty()) {
-            names.append("-on-")
-            appendSignatureType(names, scope.receiver)
-        }
-        if (!scope.origin.isEmpty()) {
-            names.append("-from-")
-            appendSignatureType(names, scope.origin)
-        }
-    }
+    if (let Some(scope) <- extension) { appendExtensionRouteScope(names, scope) }
     names.toString()
 }
 
@@ -576,12 +578,12 @@ private class ApiRouteAllocator {
 
     private func candidateOf(symbol: SymbolDoc): String {
         let parent: String
-        var extensionMember = false
+        var extension = None<ApiExtensionScope>
         if (let Some(owner) <- symbol.ownerId) {
             parent = match (extensionsById.get(owner)) {
                 case Some(scope) =>
                     if (scope.memberParent.isEmpty()) { return "" }
-                    extensionMember = true
+                    extension = Some(scope)
                     scope.memberParent
                 case _ => files[owner].removeSuffix("index.html")
             }
@@ -596,8 +598,17 @@ private class ApiRouteAllocator {
             if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         }
         if (parent.size + symbol.name.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
-        let stem = if (extensionMember && stableSignatures) { extensionMemberStem(symbol.name) }
-            else { apiEscapedName(symbol.name) }
+        let stem = if (stableSignatures && let Some(scope) <- extension) {
+            let name = extensionMemberStem(symbol.name)
+            if (canOverloadApiRoute(symbol) || (scope.origin.isEmpty() && scope.receiver.isEmpty())) {
+                name
+            } else {
+                let scoped = StringBuilder()
+                scoped.append(name)
+                appendExtensionRouteScope(scoped, scope)
+                scoped.toString()
+            }
+        } else { apiEscapedName(symbol.name) }
         if (stableSignatures && parent.size + stem.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
         parent + stem
     }

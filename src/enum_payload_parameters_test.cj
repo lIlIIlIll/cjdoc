@@ -294,8 +294,13 @@ class EnumPayloadParameterTest {
                 @Expect(ordinal.get("documentation").getOrThrow().asString(), description)
                 let html = enumPayloadHtml(documentation)["Rect"]
                 @Expect(!html.contains("conflicting width"))
+                let site = enumPayloadMarkdownMember(enumPayloadMarkdown(unlinted, unlintedRect), unlintedRect)
+                @Expect(site.split("- `#0` — ").size, 2)
+                @Expect(!site.contains("conflicting width"))
+                @Expect(site.contains("- `#1` — height of the rectangle"))
                 if (!description.isEmpty()) {
                     @Expect(html.contains(description))
+                    @Expect(site.contains("- `#0` — ${description}"))
                     expectLocalizedPayloadReading(documentation, rect.id, "en",
                         [description, "height of the rectangle"])
                 }

@@ -118,6 +118,9 @@ protected class ExternalDocResolver {
     }
 
     protected func matchTarget(target: String): (String, Bool) {
+        // Parsing can record diagnostics before a later entry invalidates the
+        // inventory. Its partially read URLs are not available for navigation.
+        if (state != "available") { return ("", false) }
         match (targets.get(target)) {
             case Some(url) => (url, url.isEmpty())
             case None => ("", false)

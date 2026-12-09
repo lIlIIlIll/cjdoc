@@ -615,6 +615,25 @@ def external_index_diagnostics(runner: Runner) -> None:
         label = f"external documentation index '{display_name}': invalid href for record"
         assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
 
+    incomplete = runner.project("external-index-incomplete", QUALITY_SOURCE)
+    broken = incomplete / "docs" / "mixed.json"
+    broken.parent.mkdir()
+    broken.write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+        {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
+        {"qualifiedName": "cli_diagnostics.BadHref", "href": "invalid\npath.html"},
+        0,
+    ]}), encoding="utf-8")
+    (incomplete / "cjdoc.toml").write_text(
+        '[external-docs.partner]\nindex = "docs/mixed.json"\n'
+        'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
+    payload = runner.generate(incomplete)
+    warnings = [entry["message"] for entry in payload["diagnostics"] if entry["code"] == "CJDOC2313"]
+    assert warnings == ["external documentation index 'docs/mixed.json': "
+                        "invalid href for record 'cli_diagnostics.BadHref'"], warnings
+    echo, = [decl["id"] for decl in payload["declarations"] if decl["qualifiedName"] == "cli_diagnostics.echo"]
+    reference, = [ref for ref in payload["externalDocumentation"] if ref["symbolId"] == echo]
+    assert reference["state"] == "unavailable" and not reference["url"], reference
+
 
 def external_index_original_fixture(runner: Runner, repo: Path) -> None:
     fixture = copytree(repo / "tests/fixtures/projects/html_reference", runner.root / "external-index-original")

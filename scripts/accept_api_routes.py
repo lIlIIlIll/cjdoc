@@ -499,6 +499,48 @@ def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, 
                 f"{family} did not publish one choice that opens both signatures", failures)
 
 
+def check_extension_property_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    def publish(label: str, active: tuple[str, ...]) -> dict[str, str]:
+        project = write_project(work / label, f"package {ROUTES}\npublic class Counter {{}}\n")
+        for origin in ("a", "z"):
+            folder = project / "src" / origin
+            folder.mkdir()
+            source = f"package {ROUTES}.{origin}\n"
+            if origin in active:
+                source += (f"import {ROUTES}\nextend {ROUTES}.Counter {{\n"
+                           f"    /** Label from {origin}. */\n"
+                           f'    public prop label: String {{ get() {{ "{origin}" }} }}\n'
+                           "}\n")
+            (folder / "api.cj").write_text(source, encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+
+    combined = publish("property-both", ("a", "z"))
+    owner_path = f"{ROUTES}/Counter/index.html"
+    targets = set()
+    for origin in ("a", "z"):
+        solo = publish(f"property-only-{origin}", (origin,))
+        description = f"Label from {origin}."
+        matches = [path for path, body in solo.items()
+                   if SYMBOL_PAGE.search(body) and path.startswith(f"{ROUTES}/Counter/label")
+                   and description in main_content(body)]
+        if len(matches) != 1:
+            failures.append(f"{description} did not have a readable site route: {matches}")
+            continue
+        path = matches[0]
+        targets.add(path)
+        old, new = solo[path], combined.get(path, "")
+        canonical = CANONICAL.findall(old)
+        require(SYMBOL_PAGE.findall(old) == SYMBOL_PAGE.findall(new)
+                and len(canonical) == 1 and canonical == CANONICAL.findall(new)
+                and description in main_content(new)
+                and "~" not in path,
+                f"adding only a sibling extension moved or reassigned {path}", failures)
+    links = {urljoin(f"/{owner_path}", link).lstrip("/") for link in
+             re.findall(r'href="([^"]+)"', main_content(combined.get(owner_path, "")))}
+    require(len(targets) == 2 and targets <= links,
+            "the Counter page did not link to both stable extension property pages", failures)
+
+
 def check_preserved_paths(before: dict[str, str], after: dict[str, str],
                           change: str, failures: list[str]) -> None:
     # Page bodies may include new declarations; the published paths and
@@ -653,6 +695,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
         require(f"{ROUTES}/Counter/{path}" in extended, f"missing readable member route for {path}", failures)
     existing_pages = page_paths(existing_html)
     check_cross_package_overloads(existing_pages, extend_pages, failures)
+    check_extension_property_routes(binary, repo, work, failures)
     existing = directories(existing_pages)
     compact_paths = [route for route, page in existing.items() if route.startswith("~api/extensions/")
                      and "Established compact extension." in main_content(page)]
