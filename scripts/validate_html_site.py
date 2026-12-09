@@ -42,9 +42,11 @@ WINDOWS_USER_PATH = re.compile(
     r"(?:(?<![A-Za-z0-9_/])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
     r"[A-Za-z]:[\\/](?i:Users)[\\/]"
 )
+# A plain relative reference has a nonempty first segment without a colon
+# before its first slash. A drive path does not qualify as such a reference.
 WEB_REFERENCE_PATH = re.compile(
-    r"""(?:(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+/"""
-    r"""|(?<![A-Za-z0-9_:/])(?:\.\.?/|/))[^?#\s<>"'`\\]*"""
+    r"""(?<![^\s<>"'`(=\[{,;])(?:(?i:https?)://[^/?#\s<>"'`\\]+/|/|[^:/?#\s<>"'`\\]+/)"""
+    r"""[^?#\s<>"'`\\]*"""
 )
 
 

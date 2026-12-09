@@ -504,6 +504,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for reference in (r"C:\assets\image.png", r"\\example.test\share",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:/uSeRs/reference",
+                              "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
                               "../guide-d:/users/example", "/guide-d:/users/reference", "../d:/users/example",
                               "file:///usr/share/doc", r"wordC:\Users\example-user\project"):
                 with self.subTest(reference=reference):
