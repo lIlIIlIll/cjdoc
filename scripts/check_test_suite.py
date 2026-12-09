@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Callable, Iterator
+from inspect import Parameter, Signature
 import os
 from pathlib import Path
 import re
@@ -70,8 +71,10 @@ _UNKNOWN = frozenset({None})
 
 
 def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values:
-    if isinstance(expression, ast.Constant) and isinstance(expression.value, bool):
-        return frozenset({expression.value})
+    if isinstance(expression, ast.Constant):
+        if expression.value is None:
+            return frozenset({"none"})
+        return frozenset({bool(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
     if isinstance(expression, ast.Attribute) and expression.attr == "main":
@@ -146,6 +149,9 @@ def _collects_unittest(node: ast.stmt, bindings: _Bindings,
             return True
         if isinstance(item, ast.Call) and invokes(item):
             return True
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            pending.extend(item.args.defaults)
+            pending.extend(default for default in item.args.kw_defaults if default is not None)
         if isinstance(item, ast.BoolOp):
             for operand in item.values:
                 pending.append(operand)
@@ -174,25 +180,55 @@ def _is_generator(function: ast.FunctionDef) -> bool:
     return False
 
 
+def _entry_defaults(args: ast.arguments, bindings: _Bindings) -> _Bindings:
+    positional = (args.posonlyargs + args.args)[len(args.posonlyargs) + len(args.args) - len(args.defaults):]
+    defaults = {param.arg: _binding_values(value, bindings) for param, value in zip(positional, args.defaults)}
+    defaults.update((param.arg, _binding_values(value, bindings))
+                    for param, value in zip(args.kwonlyargs, args.kw_defaults) if value is not None)
+    return defaults
+
+
+def _entry_signature(args: ast.arguments, defaults: _Bindings) -> Signature:
+    parameters = []
+    for kind, group in (
+        (Parameter.POSITIONAL_ONLY, args.posonlyargs),
+        (Parameter.POSITIONAL_OR_KEYWORD, args.args),
+        (Parameter.VAR_POSITIONAL, [args.vararg] if args.vararg is not None else []),
+        (Parameter.KEYWORD_ONLY, args.kwonlyargs),
+        (Parameter.VAR_KEYWORD, [args.kwarg] if args.kwarg is not None else []),
+    ):
+        parameters.extend(Parameter(param.arg, kind, default=defaults.get(param.arg, Parameter.empty))
+                          for param in group)
+    return Signature(parameters)
+
+
 def trailing_definitions(tree: ast.Module) -> list[str]:
     """Import-visible definitions a direct unittest invocation can miss."""
     trailing = set()
-    module_functions: set[ast.FunctionDef] = set()
+    module_functions: dict[ast.FunctionDef, _Bindings] = {}
     active_entries: set[ast.FunctionDef] = set()
 
     def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings) -> bool:
-        if call.args or call.keywords:
+        if any(isinstance(arg, ast.Starred) for arg in call.args) or any(kw.arg is None for kw in call.keywords):
             return False
         for value in _binding_values(call.func, bindings):
             if not isinstance(value, ast.FunctionDef) or value not in module_functions or value in active_entries:
                 continue
-            args = value.args
-            # A synchronous zero-argument entry has no caller-dependent bindings.
-            if args.posonlyargs or args.args or args.kwonlyargs or args.vararg or args.kwarg or _is_generator(value):
+            signature = _entry_signature(value.args, module_functions[value])
+            try:
+                bound = signature.bind(*(_binding_values(arg, bindings) for arg in call.args),
+                                       **{kw.arg: _binding_values(kw.value, bindings) for kw in call.keywords})
+            except TypeError:
                 continue
+            if _is_generator(value):
+                continue
+            bound.apply_defaults()
+            locals_ = globals_.copy()
+            locals_.update((name, item if isinstance(item, frozenset) else frozenset({bool(item)}))
+                           for name, item in bound.arguments.items())
             active_entries.add(value)
             try:
-                if scan(value.body, globals_.copy(), importable=False, module_bindings=globals_):
+                if scan(value.body, locals_, importable=False, module_bindings=globals_):
                     return True
             finally:
                 active_entries.remove(value)
@@ -278,7 +314,8 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                 break
             else:
                 if isinstance(node, ast.FunctionDef) and module_bindings is None:
-                    module_functions.add(node)
+                    # Defaults bind now; the body uses live global names at its call site.
+                    module_functions[node] = _entry_defaults(node.args, bindings)
                 _update_bindings(node, bindings)
         return collected
 
@@ -324,13 +361,20 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
     if bindings is not None:
         values = _binding_values(test, bindings)
         if None not in values:
-            return any(bool(value) == when_true for value in values)
+            return any((value != "none" and bool(value)) == when_true for value in values)
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return not when_true
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return True
     left, comparator = test.left, test.comparators[0]
     operator = test.ops[0]
+    if isinstance(operator, (ast.Is, ast.IsNot)) and bindings is not None:
+        if isinstance(left, ast.Constant) and left.value is None:
+            left, comparator = comparator, left
+        if isinstance(comparator, ast.Constant) and comparator.value is None:
+            values = _binding_values(left, bindings)
+            if None not in values:
+                return any(((value == "none") != isinstance(operator, ast.IsNot)) == when_true for value in values)
     if isinstance(operator, (ast.Eq, ast.NotEq)):
         if isinstance(comparator, ast.Name):
             left, comparator = comparator, left

@@ -489,6 +489,36 @@ class ChirPublicContracts {
     }
 
     @TestCase
+    func recordedCustomTypeDoesNotInventAnArgument(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.TextReader")])
+        let built = chirTypeRefFromNodes(nodes, 0, "TextReader")
+        @Expect(built.arguments.size, 0)
+        @Expect(built.semantic.canonical, Some("pkg.TextReader"))
+    }
+
+    @TestCase
+    func recordedGenericKeepsItsSingleArgument(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Box"), ChirTypeNode(1, "pkg.Token")])
+        let built = chirTypeRefFromNodes(nodes, 0, "Box < Token >")
+        @Expect(built.arguments.size, 1)
+        @Expect(built.arguments[0].spelling, "Token")
+        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Token"))
+    }
+
+    @TestCase
+    func recordedGenericKeepsTwoDistinctArgumentsInOrder(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Pair"),
+            ChirTypeNode(1, "pkg.Int64"), ChirTypeNode(1, "std.core.String")])
+        let built = chirTypeRefFromNodes(nodes, 0, "Pair < Int64 , String >")
+        @Expect(built.spelling, "Pair<Int64,String>")
+        @Expect(built.arguments.size, 2)
+        @Expect(built.arguments[0].spelling, "Int64")
+        @Expect(built.arguments[1].spelling, "String")
+        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Int64"))
+        @Expect(built.arguments[1].semantic.canonical, Some("std.core.String"))
+    }
+
+    @TestCase
     func nestedSameNamedArgumentIsPreserved(): Unit {
         // Protocol records contain only real type arguments, even when a nested
         // argument and its outer type have the same canonical name.

@@ -2016,6 +2016,20 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '    class Nested:\n        if __name__ == "__main__":\n            ut.main()\n', "", 1),
             ("entry_wrapper", 'def main():\n    unittest.main()\n'
              'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_optional", 'def main(argv=None):\n    unittest.main(argv=argv)\n'
+             'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_keyword_default", 'launch = ut.main\ndef main(*, run=launch):\n    return run()\n'
+             'launch = unittest.installHandler\nif __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_positional_runner", 'def main(run, /):\n    return run()\n'
+             'if __name__ == "__main__":\n    main(ut.main)\n', "", 1),
+            ("entry_variadic", 'def main(*args, **kwargs):\n    if not args and not kwargs:\n        ut.main()\n'
+             'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_eager_default", 'if __name__ == "__main__":\n'
+             '    def main(result=ut.main()):\n        pass\n', "", 1),
+            ("setup_optional", 'def setup(argv=None):\n    if argv is not None:\n        ut.main()\n'
+             '    unittest.installHandler()\nif __name__ == "__main__":\n    setup()\n', runner, 2),
+            ("setup_keyword_override", 'def setup(*, run=ut.main):\n    return run()\n'
+             'if __name__ == "__main__":\n    setup(run=unittest.installHandler)\n', runner, 2),
             ("entry_alias", 'def collect():\n    return ut.main()\n'
              'def main():\n    collect()\nentry = main\n'
              'if __name__ == "__main__":\n    entry()\n', "", 1),

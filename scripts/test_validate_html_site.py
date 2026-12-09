@@ -486,14 +486,19 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for path in ("/home/example/cjdoc", "/tmp/cjdoc", "/Users/example/cjdoc",
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
                          r"位于C:\Users\example-user\project", "位置d:/users/EXAMPL~1/project",
-                         "source:d:/users/EXAMPL~1/project"):
+                         "source:d:/users/EXAMPL~1/project", r"Path...C:\Users\example-user\project",
+                         "Path-d:/users/example-user/project",
+                         "file:///C:/users/example-user/project",
+                         "FILE://localhost/d:/users/example-user/project",
+                         "file:/d:/users/example-user/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
                     result = self.validate(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("absolute filesystem path leaked", result.stderr)
                     self.assertIn(str(page.relative_to(root)), result.stderr)
-            unrelated = r"C:\assets\image.png, \\example.test\share, or https://example.test/d:/users/"
+            unrelated = (r"C:\assets\image.png, \\example.test\share, https://example.test/d:/users/, "
+                         r"../d:/users/example, file:///usr/share/doc, or wordC:\Users\example-user\project")
             page.write_text(original.replace("</main>", f"<p>{unrelated}</p></main>"), encoding="utf-8")
             result = self.validate(root)
             self.assertEqual(result.returncode, 0, result.stderr)

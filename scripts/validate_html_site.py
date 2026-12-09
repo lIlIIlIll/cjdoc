@@ -36,9 +36,12 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-# Only ASCII token characters extend a drive-like token. CJK prose can touch a
-# drive letter without a word separator; public URL path segments remain exempt.
-WINDOWS_USER_PATH = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z]:[\\/](?i:Users)[\\/]")
+# Prose punctuation may touch a drive path. Local file URLs deliberately use
+# slashes before the drive, unlike ordinary public or relative path segments.
+WINDOWS_USER_PATH = re.compile(
+    r"(?:(?<![A-Za-z0-9_/])|(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3}))"
+    r"[A-Za-z]:[\\/](?i:Users)[\\/]"
+)
 
 
 def valid_classification_title(value: object) -> bool:
