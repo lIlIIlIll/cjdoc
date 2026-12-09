@@ -141,9 +141,7 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     refusals = []
     reported = 0
     recorded_by_suite = 0
-    binaries = test_binaries(target)
-    qualify_fixture_checkout(repo, executable(binaries[0].parent, "cjdoc.render"), elsewhere)
-    for test in binaries:
+    for test in test_binaries(target):
         baseline, baseline_records, baseline_refused, baseline_totals = run_tests(test, repo, environment)
         if baseline_records or any(baseline_totals):
             raise ValueError(f"{test.name}: repository-cwd run left required behavior unverified "
@@ -277,6 +275,8 @@ def qualify_tests(repo: Path, target: Path) -> None:
         elsewhere = Path(temporary).resolve()
         qualify_raw_cjpm(repo, target, elsewhere)
         qualify_wrapper(repo, target, elsewhere)
+        suite_directory = test_binaries(target)[0].parent
+        qualify_fixture_checkout(repo, executable(suite_directory, "cjdoc.render"), elsewhere)
         qualify_direct(repo, target, elsewhere)
 
 
