@@ -108,7 +108,9 @@ def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         for item in node.names:
             name = item.asname or item.name.split(".", 1)[0]
-            if isinstance(node, ast.Import) and item.name == "unittest":
+            if isinstance(node, ast.Import) and (
+                item.name == "unittest" or (item.asname is None and item.name.startswith("unittest."))
+            ):
                 bindings[name] = frozenset({"unittest"})
             elif (isinstance(node, ast.ImportFrom) and node.level == 0
                   and node.module == "unittest" and item.name == "main"):
@@ -212,16 +214,20 @@ def _entry_signature(args: ast.arguments, defaults: _Bindings) -> Signature:
 def trailing_definitions(tree: ast.Module) -> list[str]:
     """Import-visible definitions a direct unittest invocation can miss."""
     trailing = set()
-    module_functions: dict[ast.FunctionDef, _Bindings] = {}
-    active_entries: set[ast.FunctionDef] = set()
+    functions: dict[ast.FunctionDef, tuple[_Bindings, ast.FunctionDef | None]] = {}
+    active_frames: dict[ast.FunctionDef, _Bindings] = {}
 
     def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings) -> bool:
         if any(isinstance(arg, ast.Starred) for arg in call.args) or any(kw.arg is None for kw in call.keywords):
             return False
         for value in _binding_values(call.func, bindings):
-            if not isinstance(value, ast.FunctionDef) or value not in module_functions or value in active_entries:
+            if not isinstance(value, ast.FunctionDef) or value not in functions or value in active_frames:
                 continue
-            signature = _entry_signature(value.args, module_functions[value])
+            defaults, enclosing = functions[value]
+            inherited = globals_ if enclosing is None else active_frames.get(enclosing)
+            if inherited is None:
+                continue
+            signature = _entry_signature(value.args, defaults)
             try:
                 bound = signature.bind(*(_binding_values(arg, bindings) for arg in call.args),
                                        **{kw.arg: _binding_values(kw.value, bindings) for kw in call.keywords})
@@ -230,15 +236,15 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
             if _is_generator(value):
                 continue
             bound.apply_defaults()
-            locals_ = globals_.copy()
+            locals_ = inherited.copy()
             locals_.update((name, item if isinstance(item, frozenset) else frozenset({bool(item)}))
                            for name, item in bound.arguments.items())
-            active_entries.add(value)
+            active_frames[value] = locals_
             try:
-                if scan(value.body, locals_, importable=False, module_bindings=globals_):
+                if scan(value.body, locals_, importable=False, module_bindings=globals_, scope=value):
                     return True
             finally:
-                active_entries.remove(value)
+                del active_frames[value]
         return False
 
     def add_definitions(body: list[ast.stmt]) -> None:
@@ -246,10 +252,15 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
 
     def scan(body: list[ast.stmt], bindings: _Bindings, collected: bool = False, *,
-             importable: bool = True, module_bindings: _Bindings | None = None) -> bool:
+             importable: bool = True, module_bindings: _Bindings | None = None,
+             scope: ast.FunctionDef | None = None) -> bool:
         globals_ = bindings if module_bindings is None else module_bindings
 
         def invokes(call: ast.Call) -> bool:
+            if scope is not None:
+                # Use the current branch of the defining frame, not the
+                # nested helper's caller or a snapshot taken at definition.
+                active_frames[scope] = bindings
             return invokes_entry(call, bindings, globals_)
 
         for node in body:
@@ -267,43 +278,48 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                         add_definitions([node])
                 _update_bindings(node, bindings)
             elif isinstance(node, ast.If):
-                collected = scan_if(node, bindings, importable, module_bindings)
+                collected = scan_if(node, bindings, importable, module_bindings, scope)
             elif isinstance(node, (ast.Try, ast.TryStar)):
                 normal = bindings.copy()
                 # A successful body continues into else; every exit also
                 # reaches finally. None can change a suite already collected.
-                collected = scan(node.body, normal, importable=importable, module_bindings=module_bindings)
-                collected = scan(node.orelse, normal, collected, importable=importable, module_bindings=module_bindings)
+                collected = scan(node.body, normal, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
+                collected = scan(node.orelse, normal, collected, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
                 branches = [normal]
                 for handler in node.handlers:
                     branch = bindings.copy()
                     if handler.name is not None:
                         branch.pop(handler.name, None)
-                    ran = scan(handler.body, branch, importable=importable, module_bindings=module_bindings)
+                    ran = scan(handler.body, branch, importable=importable,
+                               module_bindings=module_bindings, scope=scope)
                     collected = ran or collected
                     if handler.name is not None:
                         branch.pop(handler.name, None)
                     branches.append(branch)
                 _merge_bindings(bindings, branches)
                 collected = scan(node.finalbody, bindings, collected,
-                                 importable=importable, module_bindings=module_bindings)
+                                 importable=importable, module_bindings=module_bindings, scope=scope)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
                 if (not isinstance(node, ast.While) or
                         _can_take_branch(node.test, direct=True, when_true=True, bindings=bindings)):
                     iteration = bindings.copy()
                     if isinstance(node, (ast.For, ast.AsyncFor)):
                         _bind_target(node.target, iteration)
-                    collected = scan(node.body, iteration, importable=importable, module_bindings=module_bindings)
+                    collected = scan(node.body, iteration, importable=importable,
+                                     module_bindings=module_bindings, scope=scope)
                     _merge_bindings(bindings, [bindings, iteration])
                 if (not isinstance(node, ast.While) or
                         _can_take_branch(node.test, direct=True, when_true=False, bindings=bindings)):
                     collected = scan(node.orelse, bindings, collected,
-                                     importable=importable, module_bindings=module_bindings)
+                                     importable=importable, module_bindings=module_bindings, scope=scope)
             elif isinstance(node, (ast.With, ast.AsyncWith)):
                 for item in node.items:
                     if item.optional_vars is not None:
                         _bind_target(item.optional_vars, bindings)
-                collected = scan(node.body, bindings, importable=importable, module_bindings=module_bindings)
+                collected = scan(node.body, bindings, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
             elif isinstance(node, ast.Match):
                 branches = [bindings]
                 for case in node.cases:
@@ -313,21 +329,21 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                             branch.pop(pattern.name, None)
                         elif isinstance(pattern, ast.MatchMapping) and pattern.rest is not None:
                             branch.pop(pattern.rest, None)
-                    ran = scan(case.body, branch, importable=importable, module_bindings=module_bindings)
+                    ran = scan(case.body, branch, importable=importable,
+                               module_bindings=module_bindings, scope=scope)
                     collected = ran or collected
                     branches.append(branch)
                 _merge_bindings(bindings, branches)
             elif isinstance(node, (ast.Return, ast.Raise)):
                 break
             else:
-                if isinstance(node, ast.FunctionDef) and module_bindings is None:
-                    # Defaults bind now; the body uses live global names at its call site.
-                    module_functions[node] = _entry_defaults(node.args, bindings)
+                if isinstance(node, ast.FunctionDef) and (scope is not None or module_bindings is None):
+                    functions[node] = (_entry_defaults(node.args, bindings), scope)
                 _update_bindings(node, bindings)
         return collected
 
     def scan_if(node: ast.If, bindings: _Bindings, importable: bool,
-                module_bindings: _Bindings | None) -> bool:
+                module_bindings: _Bindings | None, scope: ast.FunctionDef | None) -> bool:
         collected = False
         branches = []
         for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
@@ -336,7 +352,7 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
             visible = importable and _can_take_branch(node.test, direct=False, when_true=when_true,
                                                        bindings={})
             branch = bindings.copy()
-            ran = scan(body, branch, importable=visible, module_bindings=module_bindings)
+            ran = scan(body, branch, importable=visible, module_bindings=module_bindings, scope=scope)
             if ran and importable and not visible:
                 add_definitions(other)
             collected = ran or collected

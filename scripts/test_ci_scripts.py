@@ -1964,6 +1964,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '    import unittest as branch_unittest\n    branch_unittest.main()\n', "", 1),
             ("branch_reimport", 'if __name__ == "__main__":\n'
              '    import unittest as ut\n    ut.main()\n', "", 1),
+            ("unaliased_submodule_import", 'import unittest.mock\n' + runner, "", 1),
+            ("submodule_then_late_entry", 'import unittest.mock\n', runner, 2),
+            ("aliased_submodule_does_not_bind_package", 'import unittest.mock as ut\n'
+             'if __name__ == "__main__":\n    hasattr(ut, "main") and ut.main()\n', runner, 2),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
             ("assigned_alias", 'first_alias = ut.main\n'
              'if __name__ == "__main__":\n    last_alias = first_alias\n    last_alias()\n', "", 1),
@@ -2041,6 +2045,17 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("entry_alias", 'def collect():\n    return ut.main()\n'
              'def main():\n    collect()\nentry = main\n'
              'if __name__ == "__main__":\n    entry()\n', "", 1),
+            ("entry_local_helper", 'def main():\n    def run():\n        unittest.main()\n    run()\n'
+             'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_local_closure_skips", 'def main():\n    enabled = True\n    def run():\n'
+             '        if enabled:\n            unittest.main()\n    enabled = False\n    run()\n'
+             'if __name__ == "__main__":\n    main()\n', runner, 2),
+            ("entry_local_default", 'def main():\n    launch = ut.main\n    def run(action=launch):\n'
+             '        action()\n    launch = unittest.installHandler\n    run()\n'
+             'if __name__ == "__main__":\n    main()\n', "", 1),
+            ("entry_sibling_closure", 'def main(launch):\n    def collect():\n        launch()\n'
+             '    def forward(launch):\n        collect()\n    forward(unittest.installHandler)\n'
+             'if __name__ == "__main__":\n    main(ut.main)\n', "", 1),
             ("entry_deferred", 'def main():\n    yield unittest.main()\n'
              'if __name__ == "__main__":\n    main()\n', runner, 2),
             ("entry_shadowed", 'def main():\n    ut.main()\n'

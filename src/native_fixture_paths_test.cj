@@ -8,10 +8,8 @@ import std.unittest.*
 import std.unittest.testmacro.*
 
 // The checkout is a build fact: `testRepositoryRoot()` resolves it from the
-// compiled source position or the test binary's own path, never from the process
-// working directory, so a fixture path cannot change when a suite is started
-// elsewhere or when a bare `unittest_bin` executable runs without project
-// environment.
+// compiled source positions. Neither the binary location nor the working
+// directory can redirect a read to the fixtures of a different checkout.
 internal func nativeFixturePath(relative: String): String {
     testRepositoryRoot().join(relative).toString()
 }

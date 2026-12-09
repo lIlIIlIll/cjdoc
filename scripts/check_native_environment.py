@@ -16,6 +16,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ REFUSAL = "CJDOC_TEST_PLATFORM_REFUSAL "
 SUMMARY = re.compile(r"PASSED: (\d+), SKIPPED: (\d+), ERROR: (\d+)")
 TALLY = re.compile(r"Native test requirements — degraded: (\d+)")
 WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
+FIXTURE_REPLAY_CASE = "RendererSafetyTest.frozenSourceOnlyOldParseRendersItsAnnotationReason"
 RAW_DEGRADED_CASES = {
     WORKER_CASE: "missing CJDOC_CHIR_WORKER",
     "chirSemanticFixtureUsesStructuredPackageRecords": "missing CJDOC_CHIR_WORKER",
@@ -78,11 +80,12 @@ def test_binaries(target: Path) -> list[Path]:
     raise ValueError(f"no unittest_bin under {target}")
 
 
-def run_tests(binary: Path, cwd: Path, env: dict[str, str]):
-    result = subprocess.run([str(binary), "--parallel=1", "--no-progress", "--no-color",
-                             "--no-capture-output"],
-                            cwd=cwd, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
+def run_tests(binary: Path, cwd: Path, env: dict[str, str], *, case: str | None = None):
+    args = [str(binary), "--parallel=1", "--no-progress", "--no-color", "--no-capture-output"]
+    if case is not None:
+        args.append(f"--filter={case}")
+    result = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=30 if case is not None else None)
     matches = SUMMARY.findall(result.stdout)
     if result.returncode != 0 or not matches or any(int(row[2]) for row in matches):
         print(result.stdout, end="", file=sys.stderr)
@@ -110,6 +113,24 @@ def degrade_free_environment() -> dict[str, str]:
     return environment
 
 
+def qualify_fixture_checkout(repo: Path, render_suite: Path, elsewhere: Path) -> None:
+    """Re-run one golden reader beside an unrelated checkout's conflicting fixture."""
+    competing = elsewhere / "competing-checkout"
+    fixture = competing / "tests/fixtures/golden-v20/basic.docs.json"
+    fixture.parent.mkdir(parents=True)
+    fixture.write_text("not the build checkout's Doc IR\n", encoding="utf-8")
+    (competing / "src").mkdir()
+    shutil.copyfile(repo / "cjpm.toml", competing / "cjpm.toml")
+    shutil.copyfile(repo / "src/main.cj", competing / "src/main.cj")
+    relocated = competing / render_suite.name
+    shutil.copy2(render_suite, relocated)
+    counts, degraded, refused, _ = run_tests(relocated, elsewhere, degrade_free_environment(),
+                                            case=FIXTURE_REPLAY_CASE)
+    if counts[0] != 1 or degraded or refused:
+        raise ValueError("relocated renderer did not verify the build checkout's golden fixture")
+    print("competing checkout: relocated renderer read the build checkout's golden fixture")
+
+
 def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     """Compare each native suite from the checkout and an unrelated working directory."""
     worker = executable(repo / "target/release/bin", "chir-worker-main")
@@ -120,7 +141,9 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     refusals = []
     reported = 0
     recorded_by_suite = 0
-    for test in test_binaries(target):
+    binaries = test_binaries(target)
+    qualify_fixture_checkout(repo, executable(binaries[0].parent, "cjdoc.render"), elsewhere)
+    for test in binaries:
         baseline, baseline_records, baseline_refused, baseline_totals = run_tests(test, repo, environment)
         if baseline_records or any(baseline_totals):
             raise ValueError(f"{test.name}: repository-cwd run left required behavior unverified "
