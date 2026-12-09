@@ -620,6 +620,39 @@ def check_qualified_extension_routes(binary: Path, repo: Path, work: Path,
                         f"adding a differently qualified extension reassigned {path}", failures)
 
 
+def check_tuple_extension_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    a = overload_extension("extra", "First tuple", target="(Int64, Bool)")
+    b = overload_extension("extra", "Second tuple", target="(String, Int64)")
+
+    def publish(label: str, source: str) -> dict[str, str]:
+        project = write_project(work / "projects" / label, f"package {ROUTES}\n" + source)
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work, audience="all"))
+
+    solo = (publish("tuple-a", a), publish("tuple-b", b))
+    combined = (publish("tuple-ab", a + b), publish("tuple-ba", b + a))
+    choices = set()
+    for original in solo:
+        blocks = [path for path, body in original.items() if path.startswith(f"{ROUTES}/tuple-")
+                  and path.endswith("/extensions/index.html") and len(SYMBOL_PAGE.findall(body)) == 1]
+        if len(blocks) != 1:
+            failures.append(f"expected one readable tuple extension block, got {blocks}")
+            continue
+        choice = blocks[0].removesuffix("extensions/index.html") + "extra/index.html"
+        choices.add(choice)
+        signatures = {path for path in original if path.startswith(choice.removesuffix("index.html") + "signature-")
+                      and "~" not in path and len(SYMBOL_PAGE.findall(original[path])) == 1}
+        require(len(signatures) == 2, f"{choice} has no two readable signature pages", failures)
+        for merged in combined:
+            check_preserved_paths(original, merged, "adding a different structural receiver", failures)
+            links = {urljoin(f"/{choice}", link).lstrip("/")
+                     for link in API_LINK.findall(main_content(merged.get(choice, "")))}
+            require(links == signatures, f"{choice} does not select just its two signatures", failures)
+            for path in {*signatures, blocks[0]}:
+                require(SYMBOL_PAGE.findall(original[path]) == SYMBOL_PAGE.findall(merged.get(path, "")),
+                        f"adding a different structural receiver reassigned {path}", failures)
+    require(len(choices) == 2, "distinct tuple receivers shared an overload choice", failures)
+
+
 def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
                                   failures: list[str]) -> None:
     """A frozen owner tree can have more than one level below an extension."""
@@ -836,6 +869,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
     check_qualified_extension_routes(binary, repo, work, failures)
+    check_tuple_extension_routes(binary, repo, work, failures)
     check_nested_extension_replay(binary, repo, work, failures)
 
     # A portable fallback is a `~<hex>` segment, whether it replaces a whole

@@ -315,8 +315,8 @@ private func declaredBefore(a: SymbolDoc, b: SymbolDoc): Bool {
     a.id < b.id
 }
 
-// The resolved target is the type that owns the extension directory. Without
-// one, the source spelling's head (without type arguments) names the same type.
+// The resolved owner supplies identity when available. Otherwise the source
+// spelling names a nominal type without arguments, or a whole structural type.
 private func extensionTargetId(symbol: SymbolDoc): ?String {
     for (relationship in symbol.symbolRelationships) {
         if (relationship.kind != "extensionTarget" || relationship.state != "resolved") { continue }
@@ -326,6 +326,7 @@ private func extensionTargetId(symbol: SymbolDoc): ?String {
 }
 
 private func extensionTargetHead(symbol: SymbolDoc): String {
+    if (symbol.name.startsWith("(")) { return normalizeTypeSpelling(symbol.name) }
     symbol.name.split("(", 2)[0].split("<", 2)[0].trimAscii()
         .replace(" ", "").replace("\n", "").replace("\r", "").replace("\t", "")
 }
@@ -742,6 +743,15 @@ private class ApiRouteAllocator {
         }
         if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         let head = extensionTargetHead(symbol)
+        if (head.startsWith("(")) {
+            // Structural receivers have no nominal page. Encode the whole
+            // type as for signatures, in a namespace names cannot occupy.
+            let stem = StringBuilder()
+            stem.append(parent)
+            stem.append("tuple-")
+            appendSignatureType(stem, head)
+            return stem.toString()
+        }
         if (!stableSignatures) {
             let separator = head.lastIndexOf(".")
             let tail = if (separator.isSome()) { head[separator.getOrThrow() + 1..] } else { head }

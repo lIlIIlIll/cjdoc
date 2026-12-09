@@ -1969,6 +1969,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("aliased_submodule_does_not_bind_package", 'import unittest.mock as ut\n'
              'if __name__ == "__main__":\n    hasattr(ut, "main") and ut.main()\n', runner, 2),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
+            ("wildcard_runner", 'from unittest import *\nif __name__ == "__main__":\n    main()\n', "", 1),
+            ("wildcard_branch_alias", 'if __name__ == "__main__":\n'
+             '    from unittest import *\n    launch = main\n    launch()\n', "", 1),
+            ("test_program_alias", 'from unittest import TestProgram as launch\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("wildcard_overwrites_previous_runner", 'installHandler = ut.main\nfrom unittest import *\n'
+             'if __name__ == "__main__":\n    installHandler()\n', runner, 2),
+            ("wildcard_runner_shadowed_by_setup", 'from unittest import *\n'
+             'def main():\n    installHandler()\nif __name__ == "__main__":\n    main()\n', runner, 2),
             ("assigned_alias", 'first_alias = ut.main\n'
              'if __name__ == "__main__":\n    last_alias = first_alias\n    last_alias()\n', "", 1),
             ("rebound_runner", 'candidate = unittest.installHandler\n'

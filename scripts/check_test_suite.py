@@ -77,6 +77,7 @@ class _Literal:
 _Values = frozenset[str | bool | ast.FunctionDef | _Literal | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
+_UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
 
 
 def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values:
@@ -84,7 +85,7 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
         return frozenset({_Literal(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
-    if isinstance(expression, ast.Attribute) and expression.attr == "main":
+    if isinstance(expression, ast.Attribute) and expression.attr in _UNITTEST_RUNNERS:
         return frozenset("runner" if value == "unittest" else None
                          for value in _binding_values(expression.value, bindings))
     return _UNKNOWN
@@ -106,14 +107,22 @@ def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNO
 def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
     """Apply writes after evaluating the current statement's expressions."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
+        from_unittest = (isinstance(node, ast.ImportFrom) and node.level == 0
+                         and node.module == "unittest")
         for item in node.names:
+            if from_unittest and item.name == "*":
+                for exported in unittest.__all__:
+                    if exported in _UNITTEST_RUNNERS:
+                        bindings[exported] = frozenset({"runner"})
+                    else:
+                        bindings.pop(exported, None)
+                continue
             name = item.asname or item.name.split(".", 1)[0]
             if isinstance(node, ast.Import) and (
                 item.name == "unittest" or (item.asname is None and item.name.startswith("unittest."))
             ):
                 bindings[name] = frozenset({"unittest"})
-            elif (isinstance(node, ast.ImportFrom) and node.level == 0
-                  and node.module == "unittest" and item.name == "main"):
+            elif from_unittest and item.name in _UNITTEST_RUNNERS:
                 bindings[name] = frozenset({"runner"})
             else:
                 bindings.pop(name, None)
