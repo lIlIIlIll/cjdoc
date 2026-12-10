@@ -646,6 +646,10 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
             print("identity mismatch: cannot read worktree identity without --repo; "
                   "use --no-worktree-identity for binary-only verification", file=sys.stderr)
             return 1
+        if git_value(repo, "rev-parse", "--is-inside-work-tree") != "true":
+            print(f"identity mismatch: cannot read worktree identity from {repo}; "
+                  "use --no-worktree-identity for binary-only verification", file=sys.stderr)
+            return 1
         for key, args in (("checkoutCommit", ("rev-parse", "HEAD")),
                           ("checkoutTree", ("rev-parse", "HEAD^{tree}"))):
             actual = git_value(Path(repo), *args)

@@ -279,6 +279,15 @@ class SymbolPageHeadingTiersTest {
             exampleMarkdown: Some(tree))
     }
 
+    private func headingField(name: String, subject: String, title: String): DocTag {
+        let tree = MarkdownNode("document", children: [
+            MarkdownNode("heading", MarkdownNodeMetadata.forHeading(1),
+                children: [MarkdownNode("text", literal: title)])
+        ])
+        DocTag(name, subject, "# ${title}", contentLanguage: Some("en"),
+            translationState: "complete", descriptionMarkdown: Some(tree))
+    }
+
     private func headingClassComment(): DocComment {
         DocComment("raw", "A box.", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A box.")])]),
@@ -287,7 +296,7 @@ class SymbolPageHeadingTiersTest {
 
     // A class with and without members, so the class's own sections can be read
     // against the member browser that precedes them.
-    private func classExamplesPage(withMember: Bool): String {
+    private func classExamplePages(withMember: Bool): (String, ?String) {
         let owner = SymbolDoc("heading:class:Box", "class", "Box", "fixture.Box", "fixture",
             ROUTE_TEST_MODULE, "public", routeTestSource(0), "public class Box",
             SemanticInfo("partial", "ast"), documentation: Some(headingClassComment()))
@@ -300,20 +309,32 @@ class SymbolPageHeadingTiersTest {
                 parameters: [ParameterDoc("repeat", TypeRef("primitive", "Int64",
                     SemanticType("unavailable")))],
                 documentation: Some(DocComment("raw", "Runs.", "", MarkdownNode("document"),
-                    tags: [DocTag("param", "repeat", "how many times"),
+                    tags: [headingField("param", "repeat", "Input units"),
+                        headingField("return", "", "Return units"),
+                        headingField("throws", "IllegalArgumentException", "Invalid inputs"),
+                        headingField("precondition", "", "Input range"),
+                        headingField("postcondition", "", "Result range"),
+                        headingField("see", "fixture.Box", "Related usage"),
+                        headingField("since", "", "Version notes"),
                         headingExample("Member usage", "Member setup", "Run the box twice.", "Box().run(2)")]))))
         }
         let documentation = routeTestDocumentation(declarations.toArray())
         let projection = RenderProjection(documentation, buildApiRoutes: true)
-        renderSymbolPage(documentation, projection, indexSymbols(documentation), owner,
-            HashMap<String, String>(), HtmlTypeLinkIndex(documentation, projection))
+        let index = indexSymbols(documentation)
+        let assets = HashMap<String, String>()
+        let links = HtmlTypeLinkIndex(documentation, projection)
+        let classPage = renderSymbolPage(documentation, projection, index, owner, assets, links)
+        let memberPage: ?String = if (withMember) {
+            Some(renderSymbolPage(documentation, projection, index, declarations[1], assets, links))
+        } else { None }
+        (classPage, memberPage)
     }
 
     @TestCase
     func classExamplesStayASiblingOfTheMemberSections(): Unit {
         // Without members the class's own sections follow its title directly:
         // Examples is h2 and each example title is h3.
-        let bare = classExamplesPage(false)
+        let (bare, _) = classExamplePages(false)
         expectNoHeadingSkip(bare)
         @Expect(occurrencesOf(bare, "<h2>Examples</h2>"), 1)
         @Expect(occurrencesOf(bare, "<h3>Examples</h3>"), 0)
@@ -325,7 +346,7 @@ class SymbolPageHeadingTiersTest {
         // the member kind heading ("Functions" -> h2). Emitting the class-level
         // section one rank lower made the writer clamp it under the member
         // section even though it belongs to the class: the reported failure.
-        let populated = classExamplesPage(true)
+        let (populated, memberPage) = classExamplePages(true)
         expectNoHeadingSkip(populated)
         @Expect(populated.contains("data-cjdoc-member-browser"), true)
         let memberKindRank = headingRankOf(populated, "id=\"functions\"")
@@ -341,6 +362,18 @@ class SymbolPageHeadingTiersTest {
         @Expect(headingRankOf(populated, ">Member setup<"), memberKindRank + 3)
         @Expect(headingRankOf(populated, ">Member setup details<"), 6)
         @Expect(headingRankOf(populated, ">Class setup<"), memberKindRank + 2)
+        let standalone = memberPage.getOrThrow()
+        expectNoHeadingSkip(standalone)
+        for ((section, field) in [
+            ("Parameters", "Input units"), ("Returns", "Return units"), ("Throws", "Invalid inputs"),
+            ("Behavioral constraints", "Input range"), ("Behavioral constraints", "Result range"),
+            ("See also", "Related usage"), ("Since", "Version notes")
+        ]) {
+            @Expect(headingRankOf(populated, ">${section}<"), 3)
+            @Expect(headingRankOf(populated, ">${field}<"), 4)
+            @Expect(headingRankOf(standalone, ">${section}<"), 2)
+            @Expect(headingRankOf(standalone, ">${field}<"), 3)
+        }
         // The member's nested sections precede the class's own section, so the
         // two Examples headings are distinguishable by owner, not just rank.
         @Expect(populated.indexOf("<h3>Examples</h3>").getOrThrow() <

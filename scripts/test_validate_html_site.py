@@ -547,7 +547,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_external_query_and_fragment_paths_are_checked_after_one_url_decode(self) -> None:
+    def test_query_and_fragment_paths_are_checked_after_one_url_decode(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.write_site(root)
@@ -557,13 +557,27 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("https://example.test/guide?source=C%3A%5CUsers%5Cexample%5Cproject", True),
                 ("https://example.test#source=%2Ftmp%2Fexample%2Fproject", True),
                 ("https://example.test/guide#source=%2Fhome%2Fexample%2Fproject", True),
+                ("https://example.test/?next=https://docs.example.test/intro&amp;source=/home/example/project", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fintro"
+                 "&amp;source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("https://example.test/#next=https://docs.example.test/intro&amp;source=%2Ftmp%2Fexample%2Fproject", True),
+                ("./index.html?source=%2Fhome%2Fexample%2Fproject", True),
+                ("index.html?next=https://example.test/tmp/manual&amp;source=%2Fhome%2Fexample%2Fproject", True),
+                ("?source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("#source=%2Ftmp%2Fexample%2Fproject", True),
                 ("https://example.test/guide?redirect=https%3A%2F%2Fexample.test%2Fhome%2Fguide", False),
+                ("https://example.test/?next=https://docs.example.test/home/intro"
+                 "&amp;see=https%3A%2F%2Fdocs.example.test%2FUsers%2Fmanual", False),
+                ("https://example.test/a&amp;source=/home/remote/manual?view=1", False),
                 ("https://example.test/encoded%2FUsers%2Fguide?name=public%20guide", False),
                 ("https://example.test/guide?search=C%253A%255CUsers%255Cexample", False),
+                ("./index.html?next=https%3A%2F%2Fexample.test%2Fhome%2Fmanual#document", False),
+                ("?search=ho%23me%26project", False),
+                ("#document", False),
             ):
                 with self.subTest(href=href):
-                    page.write_text(original.replace("</main>", f'<p><a href="{href}">Guide</a></p></main>'),
-                                    encoding="utf-8")
+                    link = f'<p id="document"><a href="{href}">Guide</a></p>'
+                    page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
                     result = self.validate(root)
                     if should_reject:
                         self.assertNotEqual(result.returncode, 0)

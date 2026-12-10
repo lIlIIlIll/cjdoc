@@ -283,23 +283,24 @@ protected func appendDocumentationContractsHtml(w: HtmlWriter, comment: DocComme
     let headingId = anchor + "--behavior-contracts-heading"
     w.open("section", attrs: [htmlClass("cj-contracts"),
         htmlAttr("aria-labelledby", headingId)])
-    if (contractCount == 1) {
-        match (soleContract) {
-            case Some(tag) =>
-                w.textElement(heading, behaviorContractHeading(tag.name, locale),
-                    attrs: [htmlAttr("id", headingId)])
-                w.open("div", attrs: [htmlClass("cj-contracts--single")])
-                appendSoleContractBody(w, tag, locale, assetLookup, rootPrefix, markdownContext)
-                w.close("div")
-            case None => ()
+    let enclosingHeadingBase = markdownContext.headingBase
+    markdownContext.headingBase = min(6, headingLevel + 1)
+    try {
+        if (contractCount == 1) {
+            let tag = soleContract.getOrThrow()
+            w.textElement(heading, behaviorContractHeading(tag.name, locale),
+                attrs: [htmlAttr("id", headingId)])
+            w.open("div", attrs: [htmlClass("cj-contracts--single")])
+            appendSoleContractBody(w, tag, locale, assetLookup, rootPrefix, markdownContext)
+            w.close("div")
+        } else {
+            w.textElement(heading, label(locale, "Behavioral constraints", "行为约束"),
+                attrs: [htmlAttr("id", headingId)])
+            appendContractTerms(w, comment, locale, assetLookup, rootPrefix, markdownContext)
         }
-        w.close("section")
-        w.newline()
-        return
+    } finally {
+        markdownContext.headingBase = enclosingHeadingBase
     }
-    w.textElement(heading, label(locale, "Behavioral constraints", "行为约束"),
-        attrs: [htmlAttr("id", headingId)])
-    appendContractTerms(w, comment, locale, assetLookup, rootPrefix, markdownContext)
     w.close("section")
     w.newline()
 }

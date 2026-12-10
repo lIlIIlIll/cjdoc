@@ -9,7 +9,15 @@ public class Application {
     /**
      * 应用成员。
      * @param value 输入值。
+     *
+     * # 输入单位
+     *
+     * 按整数计数。
      * @param[lang=en] value Input value.
+     *
+     * # Input units
+     *
+     * Counted as whole numbers.
      * @return 原值。
      * @return[lang=en] The input value.
      * @group 10-application 应用 API

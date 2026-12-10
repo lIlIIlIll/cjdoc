@@ -265,8 +265,9 @@ def _entry_arguments(call: ast.Call, bindings: _Bindings) -> tuple[list[_Values]
 
 
 def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> list[str]:
-    """Import-visible definitions a direct unittest invocation can miss."""
+    """Definitions a direct unittest invocation can silently miss."""
     trailing = set()
+    direct_cases: set[ast.ClassDef] | None = None
     functions: dict[ast.FunctionDef, tuple[_Bindings, ast.FunctionDef | None]] = {}
     active_frames: dict[ast.FunctionDef, _Bindings] = {}
 
@@ -302,6 +303,14 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         trailing.update(node for node in _module_statements(body, inventory=False)
                         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
 
+    def is_direct_case(node: ast.stmt) -> bool:
+        nonlocal direct_cases
+        if not isinstance(node, ast.ClassDef):
+            return False
+        if direct_cases is None:
+            direct_cases = {case for case, _ in _test_case_classes(tree, path, root, direct=True)}
+        return node in direct_cases
+
     def scan(body: list[ast.stmt], bindings: _Bindings, collected: bool = False, *,
              importable: bool = True, module_bindings: _Bindings | None = None,
              scope: ast.FunctionDef | None = None) -> bool:
@@ -318,15 +327,17 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
             if collected:
                 if importable:
                     add_definitions([node])
+                if module_bindings is None:
+                    trailing.update(case for case in _module_statements([node], inventory=False, direct=True)
+                                    if is_direct_case(case))
             elif _collects_unittest(node, bindings, invokes):
                 collected = True
             elif isinstance(node, ast.ClassDef):
                 # The class body executes now, but its names are not module
                 # bindings. A nested class looks up globals in the module.
                 collected = scan(node.body, globals_.copy(), importable=False, module_bindings=globals_)
-                if collected and importable:
-                    if any(candidate is node for candidate, _ in _test_case_classes(tree, path, root)):
-                        add_definitions([node])
+                if collected and module_bindings is None and is_direct_case(node):
+                    trailing.add(node)
                 _update_bindings(node, bindings)
             elif isinstance(node, ast.If):
                 collected = scan_if(node, bindings, importable, module_bindings, scope)
@@ -498,12 +509,12 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
     return (matches != negated) == when_true
 
 
-def _module_blocks(node: ast.stmt, *, inventory: bool) -> Iterator[list[ast.stmt]]:
+def _module_blocks(node: ast.stmt, *, inventory: bool, direct: bool) -> Iterator[list[ast.stmt]]:
     bindings = None if inventory else {}
     if isinstance(node, ast.If):
-        if _can_take_branch(node.test, direct=False, when_true=True, bindings=bindings):
+        if _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings):
             yield node.body
-        if _can_take_branch(node.test, direct=False, when_true=False, bindings=bindings):
+        if _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings):
             yield node.orelse
     elif isinstance(node, (ast.Try, ast.TryStar)):
         yield node.body
@@ -514,9 +525,9 @@ def _module_blocks(node: ast.stmt, *, inventory: bool) -> Iterator[list[ast.stmt
     elif isinstance(node, (ast.With, ast.AsyncWith)):
         yield node.body
     elif isinstance(node, ast.While):
-        if _can_take_branch(node.test, direct=False, when_true=True, bindings=bindings):
+        if _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings):
             yield node.body
-        if _can_take_branch(node.test, direct=False, when_true=False, bindings=bindings):
+        if _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings):
             yield node.orelse
     elif isinstance(node, (ast.For, ast.AsyncFor)):
         yield node.body
@@ -526,12 +537,13 @@ def _module_blocks(node: ast.stmt, *, inventory: bool) -> Iterator[list[ast.stmt
             yield case.body
 
 
-def _module_statements(body: list[ast.stmt], *, inventory: bool) -> Iterator[ast.stmt]:
-    """Import-visible statements without entering a new scope."""
+def _module_statements(body: list[ast.stmt], *, inventory: bool,
+                       direct: bool = False) -> Iterator[ast.stmt]:
+    """Statements visible in the selected entry mode, without entering scopes."""
     for node in body:
         yield node
-        for block in _module_blocks(node, inventory=inventory):
-            yield from _module_statements(block, inventory=inventory)
+        for block in _module_blocks(node, inventory=inventory, direct=direct):
+            yield from _module_statements(block, inventory=inventory, direct=direct)
 
 
 @dataclass
@@ -541,10 +553,10 @@ class _CaseModule:
     imports: dict[str, tuple[int, str]]
 
 
-def _case_module(tree: ast.Module, path: Path | None) -> _CaseModule:
+def _case_module(tree: ast.Module, path: Path | None, *, direct: bool = False) -> _CaseModule:
     classes: dict[str, ast.ClassDef] = {}
     imports: dict[str, tuple[int, str]] = {}
-    for node in _module_statements(tree.body, inventory=True):
+    for node in _module_statements(tree.body, inventory=True, direct=direct):
         if isinstance(node, ast.ClassDef):
             classes[node.name] = node
         elif isinstance(node, ast.Import):
@@ -580,14 +592,14 @@ def _case_module_path(root: Path, source: Path, level: int, module: str) -> Path
 
 
 def _test_case_classes(tree: ast.Module, path: Path | None = None,
-                       root: Path = ROOT) -> Iterator[tuple[ast.ClassDef, int]]:
+                       root: Path = ROOT, *, direct: bool = False) -> Iterator[tuple[ast.ClassDef, int]]:
     """Count methods on module-level TestCases, including through local imports.
 
     Inspect imports without executing support modules or optional toolchain
     setup. The real loader still rejects candidates that collect zero cases.
     """
     root = root.resolve()
-    own = _case_module(tree, path.resolve() if path is not None else None)
+    own = _case_module(tree, path.resolve() if path is not None else None, direct=direct)
     modules = {own.path: own}
 
     def case_methods(scope: _CaseModule, name: str,

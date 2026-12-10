@@ -2085,6 +2085,20 @@ test.describe('authored declaration groups', () => {
               await testInfo.attach('group-layout-screen', {
                 body: await page.screenshot({fullPage: true}), contentType: 'image/png',
               });
+              if (width === 1440 && theme === 'light') {
+                const name = locale === 'en' ? 'Input units' : '输入单位';
+                const inline = single.locator('details[data-cjdoc-member]').filter({
+                  has: page.locator('.cj-params__description').getByRole('heading', {name, includeHidden: true}),
+                });
+                await expect(inline.locator('.cj-params__title')).toHaveJSProperty('tagName', 'H4');
+                await expect(inline.getByRole('heading', {name, level: 5, includeHidden: true})).toHaveCount(1);
+                const href = await memberActions(inline).locator('.cj-member-actions__item--standalone')
+                  .getAttribute('href');
+                await openDeclarationPage(page, new URL(href, classUrl).href, transport);
+                await expect(page.locator('.cj-params__title')).toHaveJSProperty('tagName', 'H2');
+                await expect(page.getByRole('heading', {name, level: 3, exact: true})).toHaveCount(1);
+                expect(errors).toEqual([]);
+              }
             });
         }
       }

@@ -2257,6 +2257,40 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             """)
         self.assertEqual(suite.audit(self.root), [])
 
+    def test_a_case_after_the_direct_only_runner_cannot_be_silently_omitted(self) -> None:
+        base = """\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_present(self):
+                    self.assertEqual(sum([1, 2]), 3)
+
+            if __name__ == "__main__":
+                from unittest import TestCase as DirectCase
+                unittest.main()
+        """
+        filename = "scripts/test_direct_only.py"
+        path = self.write(filename, base.rstrip() + "\n" + """\
+                if __name__ == "__main__":
+                    class Late(DirectCase):
+                        def test_omitted(self):
+                            self.fail("this assertion must not disappear silently")
+        """)
+        for invocation in ([str(path)], ["-m", "unittest", "discover", "-s", "scripts"]):
+            result = subprocess.run([sys.executable, *invocation], cwd=self.root,
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+        self.assertEqual(suite.audit(self.root), [
+            f"{filename}: unittest runner can collect before: Late; direct execution can omit those definitions"
+        ])
+        self.write(filename, base.rstrip() + "\n" + """\
+                class OrdinarySetup:
+                    def test_not_a_unittest_case(self):
+                        raise AssertionError("this class is not a test suite")
+        """)
+        self.assertEqual(suite.audit(self.root), [])
+
     def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
         """`test_release_tools.py`'s shape must not come back as a passing module."""
         self.write("scripts/test_empty.py", """\

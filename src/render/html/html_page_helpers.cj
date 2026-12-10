@@ -371,6 +371,9 @@ internal func appendDocumentationHtml(w: HtmlWriter,
                 appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, headingBase, locale,
                     context: Some(markdownContext))
             }
+            // Unlike the declaration introduction, the structured field
+            // bodies are nested inside the sections that introduce them.
+            markdownContext.headingBase = min(6, sectionHeadingLevel + 1)
             appendParameterDocumentationHtml(w, symbol, Some(comment), typeLinkIndex,
                 rootPrefix, locale, blockHeading, assetLookup, Some(markdownContext))
             appendReturnDocumentationHtml(w, symbol, Some(comment), typeLinkIndex,

@@ -65,24 +65,38 @@ WEB_REFERENCE_PATH = re.compile(
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 
 
-def has_absolute_filesystem_path(text: str) -> bool:
+def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
+    if ("/" in text or "\\" in text) and _has_literal_filesystem_path(text):
+        return True
+    if "?" not in text and "#" not in text:
+        return False
+    if uri:
+        # URL attributes may contain only a query or fragment, with no path
+        # prefix for the prose scanner to recognize.
+        tail = WEB_REFERENCE_TAIL.search(text)
+        return tail is not None and _has_filesystem_path_in_uri_tail(tail[0][1:])
     if "/" not in text and "\\" not in text:
         return False
-    if _has_literal_filesystem_path(text):
-        return True
-    if "%" not in text or ("?" not in text and "#" not in text):
-        return False
     for reference in WEB_REFERENCE_PATH.finditer(text):
-        if reference["http"] is None:
-            continue
         tail = WEB_REFERENCE_TAIL.match(text, reference.end())
         if tail is None:
             continue
-        component = tail[0].partition("'")[0] if reference["quoted"] else tail[0]
-        # Decode components once, not the ordinary URL path itself. A nested
-        # remote URL remains a URL rather than looking like a local path.
-        if "%" in component and _has_literal_filesystem_path(unquote(component)):
+        components = tail[0][1:]
+        if reference["quoted"]:
+            components = components.partition("'")[0]
+        if _has_filesystem_path_in_uri_tail(components):
             return True
+    return False
+
+
+def _has_filesystem_path_in_uri_tail(components: str) -> bool:
+    # Split before decoding so a URL in one value cannot absorb a path
+    # in the next parameter or fragment.
+    for parameter in re.split("[&#]", components):
+        name, _, value = parameter.partition("=")
+        for field in (name, value):
+            if ("/" in field or "\\" in field or "%" in field) and _has_literal_filesystem_path(unquote(field)):
+                return True
     return False
 
 
@@ -185,7 +199,9 @@ class PageParser(HeadingParser):
         # HTMLParser has already decoded the values, including URL schemes.
         if not self.has_local_path:
             self.has_local_path = any(
-                value is not None and has_absolute_filesystem_path(value) for _, value in attrs
+                value is not None and has_absolute_filesystem_path(
+                    value, uri=name in {"href", "src", "action", "formaction", "poster", "cite"})
+                for name, value in attrs
             )
         if lowered_tag in {"iframe", "object", "embed"}:
             self.errors.append(f"forbidden element <{tag}>")

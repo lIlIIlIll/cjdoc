@@ -459,6 +459,30 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertIn("cannot read worktree identity", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_matching_git_metadata_without_a_worktree_requires_the_opt_out(self) -> None:
+        metadata = Path(self.git("rev-parse", "--absolute-git-dir"))
+        bare = self.root / "bare.git"
+        subprocess.run(["git", "clone", "--bare", "--quiet", str(self.repo), str(bare)],
+                       capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(ci_stage.git_value(bare, "rev-parse", "--is-bare-repository"), "true")
+        manifest = self.manifest()
+        for git_directory in (metadata, bare):
+            with self.subTest(directory=git_directory.name):
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "HEAD"), self.commit)
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "HEAD^{tree}"), self.tree)
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "--is-inside-work-tree"), "false")
+                command = [sys.executable, ci_stage.__file__, "verify-identity",
+                           "--manifest", str(manifest), "--main-binary", str(self.binary),
+                           "--repo", str(git_directory)]
+                denied = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                self.assertIn("cannot read worktree identity", denied.stderr)
+                self.assertEqual(denied.stdout, "")
+                accepted = subprocess.run(command + ["--no-worktree-identity"],
+                                          capture_output=True, text=True, timeout=30)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertIn("worktree identity is not compared", accepted.stdout)
+
     def test_skipping_the_worktree_comparison_is_explicit(self) -> None:
         """The escape hatch is a named flag, not an unreadable `--repo` passing."""
         code, output = self.run_gate(self.manifest(), self.root / "absent",
