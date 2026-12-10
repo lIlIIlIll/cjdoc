@@ -550,11 +550,17 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 (r"<p><strong>C:</strong>\Users\example-user\project</p>", True),
                 ("<p><code>C</code>:<wbr>&#92;Us<em>ers</em>&#92;example-user</p>", True),
                 ("<p>/<strong>ho</strong>me/example-user/project</p>", True),
+                ("<p>C:<output>&#92;Users&#92;example-user&#92;project</output></p>", True),
+                (r"<!-- C:\Users\example-user\project -->", True),
                 ("<p><strong>C:</strong><br>&#92;Users&#92;example-user</p>", False),
                 ("<p><strong>C:</strong></p><p>&#92;Users&#92;example-user</p>", False),
                 ("<p><strong>C:</strong>&amp;#92;Users&amp;#92;example-user</p>", False),
                 ('<p><a href="https://example.test&#47;Users&#47;guide">Guide</a></p>', False),
                 ("<p>https://example.test/<strong>home</strong>&#47;guide</p>", False),
+                ('<p><a href="https&colon;//example.test/Users/guide">Guide</a></p>', False),
+                ('<p><a href="https:&sol;&sol;example.test/home/guide">Guide</a></p>', False),
+                ('<p><a href="https:&#47;&#47;example.test/Users/guide">Guide</a></p>', False),
+                ("<p>https://example.test/<strong>guide</strong>/Users/docs</p>", False),
                 ("<p>https://example.test/guide-<strong>C:</strong>&#47;users&#47;reference</p>", False),
             ):
                 with self.subTest(markup=markup):

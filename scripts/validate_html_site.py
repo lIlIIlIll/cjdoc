@@ -21,12 +21,15 @@ EXPECTED_CSP = (
     "base-uri 'none'; form-action 'none'"
 )
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-# Inline wrappers and optional word breaks do not separate displayed text.
-# Other elements, including <br>, keep adjacent text runs independent.
-PATH_TEXT_CONTINUATIONS = {
-    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins",
-    "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
-    "time", "u", "var", "wbr",
+# Check paths in parsed text flows, not in raw markup. Inline formatting
+# and <wbr> do not interrupt text; blocks and replaced content do.
+PATH_TEXT_BREAKS = (VOID_ELEMENTS - {"wbr"}) | {
+    "address", "article", "aside", "audio", "blockquote", "body", "canvas", "caption", "dd",
+    "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
+    "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "html", "iframe",
+    "legend", "li", "main", "math", "menu", "nav", "object", "ol", "p", "pre", "script",
+    "section", "select", "style", "summary", "svg", "table", "tbody", "td", "textarea",
+    "tfoot", "th", "thead", "title", "tr", "ul", "video",
 }
 CANONICAL_SEARCH_JS_SHA256 = "e90ae3a85b7dbf79342a92d6e7ffd139214d52e01d26b8075b0b3b508e50af38"
 CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "e058305b8f58747504bb4383e77c8fbeff6cf941326f8d7032b400fcfbe54a02"
@@ -141,25 +144,24 @@ class PageParser(HeadingParser):
         self.idrefs: list[tuple[str, str]] = []
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
-        self.has_decoded_local_path = False
+        self.has_local_path = False
         self.path_text_parts: list[str] = []
 
     def finish_path_text(self) -> None:
         parts = self.path_text_parts
-        if parts and not self.has_decoded_local_path:
+        if parts and not self.has_local_path:
             text = parts[0] if len(parts) == 1 else "".join(parts)
-            self.has_decoded_local_path = has_absolute_filesystem_path(text)
+            self.has_local_path = has_absolute_filesystem_path(text)
         parts.clear()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
-        if lowered_tag not in PATH_TEXT_CONTINUATIONS:
+        if lowered_tag in PATH_TEXT_BREAKS:
             self.finish_path_text()
-        # HTMLParser supplies attribute values and text after one HTML decode.
-        # Keep the raw-page scan too, so a literal path in source still fails.
-        if not self.has_decoded_local_path:
-            self.has_decoded_local_path = any(
+        # HTMLParser has already decoded the values, including URL schemes.
+        if not self.has_local_path:
+            self.has_local_path = any(
                 value is not None and has_absolute_filesystem_path(value) for _, value in attrs
             )
         if lowered_tag in {"iframe", "object", "embed"}:
@@ -270,7 +272,7 @@ class PageParser(HeadingParser):
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
-        if lowered not in PATH_TEXT_CONTINUATIONS:
+        if lowered in PATH_TEXT_BREAKS:
             self.finish_path_text()
         if lowered in VOID_ELEMENTS:
             self.errors.append(f"void element </{tag}> must not have an end tag")
@@ -285,8 +287,15 @@ class PageParser(HeadingParser):
         if lowered == "script" and self.script_depth:
             self.script_depth -= 1
 
+    def check_markup_metadata_path(self, data: str) -> None:
+        # These source nodes are not rendered or decoded, but still ship.
+        if not self.has_local_path:
+            self.has_local_path = has_absolute_filesystem_path(data)
+
+    handle_comment = handle_decl = handle_pi = unknown_decl = check_markup_metadata_path
+
     def handle_data(self, data: str) -> None:
-        if not self.has_decoded_local_path and not self.script_depth:
+        if not self.has_local_path and not self.script_depth:
             self.path_text_parts.append(data)
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
@@ -641,12 +650,10 @@ def main() -> int:
     prefixes: dict[Path, str] = {}
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
-        if has_absolute_filesystem_path(page_text):
-            raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         parser = PageParser()
         parser.feed(page_text)
         parser.close()
-        if parser.has_decoded_local_path:
+        if parser.has_local_path:
             raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         if parser.errors:
             raise ValueError(f"{page.relative_to(publication_root)}: {'; '.join(parser.errors)}")
