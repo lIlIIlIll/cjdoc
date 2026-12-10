@@ -354,6 +354,7 @@ internal func appendDocumentationExamplesHtml(w: HtmlWriter, comment: DocComment
     for (tag in comment.tags) { if (tag.name == "example") { hasExamples = true; break } }
     if (!hasExamples) { return }
     w.textElement("h${headingLevel}", label(locale, "Examples", "示例"))
+    let exampleTitleLevel = min(6, headingLevel + 1)
     w.open("div", attrs: [htmlClass("cj-examples")])
     w.newline()
     var exampleIndex: Int64 = 0
@@ -365,12 +366,18 @@ internal func appendDocumentationExamplesHtml(w: HtmlWriter, comment: DocComment
             label(locale, "Example ${exampleIndex}", "示例 ${exampleIndex}")
         } else { tag.subject }
         openExampleDisclosure(w, "cj-example") { summary =>
-            summary.textElement("h${min(6, headingLevel + 1)}", title,
+            summary.textElement("h${exampleTitleLevel}", title,
                 attrs: [htmlClass("cj-example__title")])
             appendContentLanguageHtml(summary, tag, locale)
         }
-        appendExampleBodyHtml(w, tag, locale, assetLookup, rootPrefix, markdownContext,
-            symbolPrefix, exampleIndex)
+        let enclosingHeadingBase = markdownContext.headingBase
+        markdownContext.headingBase = min(6, exampleTitleLevel + 1)
+        try {
+            appendExampleBodyHtml(w, tag, locale, assetLookup, rootPrefix, markdownContext,
+                symbolPrefix, exampleIndex)
+        } finally {
+            markdownContext.headingBase = enclosingHeadingBase
+        }
         w.close("details")
         w.newline()
     }
@@ -405,7 +412,7 @@ private func appendExampleBodyHtml(w: HtmlWriter, tag: DocTag, locale: String,
 }
 
 protected class HtmlMarkdownContext {
-    let headingBase: Int64
+    var headingBase: Int64
     let allowExternalLinks: Bool
     let headingIds = ArrayList<String>()
     var fragmentTargets = HashMap<String, String>()

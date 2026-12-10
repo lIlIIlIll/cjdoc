@@ -54,16 +54,39 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
+# An apostrophe is valid inside an HTTP path unless it closes a quoted
+# reference. Retain the narrower boundary for unclassified relative text.
+QUOTED_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
 WEB_REFERENCE_PATH = re.compile(
-    r"""(?:(?P<http>(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+/)"""
-    r"""|(?<![^\s<>"'`(=\[{,;])(?:/|[^:/?#\s<>"'`\\]+/))"""
-    r"""[^?#\s<>"'`\\]*"""
+    r"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+(?:/|(?=[?#])))"""
+    rf"""(?(quoted){QUOTED_REFERENCE_PATH}|[^?#\s<>"`\\]*)"""
+    rf"""|(?<![^\s<>"'`(=\[{{,;])(?:/|[^:/?#\s<>"'`\\]+/){QUOTED_REFERENCE_PATH}"""
 )
+WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 
 
 def has_absolute_filesystem_path(text: str) -> bool:
     if "/" not in text and "\\" not in text:
         return False
+    if _has_literal_filesystem_path(text):
+        return True
+    if "%" not in text or ("?" not in text and "#" not in text):
+        return False
+    for reference in WEB_REFERENCE_PATH.finditer(text):
+        if reference["http"] is None:
+            continue
+        tail = WEB_REFERENCE_TAIL.match(text, reference.end())
+        if tail is None:
+            continue
+        component = tail[0].partition("'")[0] if reference["quoted"] else tail[0]
+        # Decode components once, not the ordinary URL path itself. A nested
+        # remote URL remains a URL rather than looking like a local path.
+        if "%" in component and _has_literal_filesystem_path(unquote(component)):
+            return True
+    return False
+
+
+def _has_literal_filesystem_path(text: str) -> bool:
     references = WEB_REFERENCE_PATH.finditer(text)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text):

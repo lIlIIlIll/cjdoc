@@ -2383,6 +2383,53 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             """)
         self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_real"])
 
+    def test_the_gate_collects_testcases_with_an_imported_local_base(self) -> None:
+        self.write("scripts/shared_cases.py", """\
+            from unittest import TestCase as UnitCase
+
+            class ContractCase(UnitCase):
+                pass
+
+            class SharedAssertions(ContractCase):
+                def test_inherited(self):
+                    self.fail("shared assertion ran through its child")
+
+            class TestCase:
+                pass
+            """)
+        self.write("scripts/test_imported.py", """\
+            from shared_cases import ContractCase as Shared
+            from . import shared_cases as cases
+
+            class NamedBase(Shared):
+                def test_named(self):
+                    self.assertEqual(sum([1, 2]), 3)
+
+            class QualifiedBase(cases.ContractCase):
+                def test_qualified(self):
+                    self.fail("qualified shared base was tested")
+
+            class InheritedOnly(cases.SharedAssertions):
+                pass
+            """)
+        self.write("scripts/test_plain.py", """\
+            from .shared_cases import TestCase
+
+            class Plain(TestCase):
+                def test_not_a_testcase(self):
+                    raise AssertionError("unittest does not discover this")
+            """)
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_imported"])
+        self.assertEqual(len(problems := suite.audit(self.root)), 1, problems)
+        self.assertIn("scripts/test_plain.py: declares no test cases", problems[0])
+        command = [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
+                   "--run-registered", "scripts"]
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(suite.positive_unittest_counts(result.stderr), [3])
+        self.assertIn("qualified shared base was tested", result.stderr)
+        self.assertIn("shared assertion ran through its child", result.stderr)
+
     def test_a_case_nested_outside_module_scope_is_not_a_suite(self) -> None:
         """`-m unittest` loads module attributes; a nested class is never one.
 
@@ -2608,7 +2655,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             with self.subTest(module=name):
                 path = Path(__file__).resolve().parent / f"{name.split('.')[-1]}.py"
                 self.assertTrue(suite.declared_tests(
-                    ast.parse(path.read_text(encoding="utf-8"))), name)
+                    ast.parse(path.read_text(encoding="utf-8")), path), name)
 
 
 if __name__ == "__main__":

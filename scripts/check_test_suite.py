@@ -264,7 +264,7 @@ def _entry_arguments(call: ast.Call, bindings: _Bindings) -> tuple[list[_Values]
     return positional, keywords
 
 
-def trailing_definitions(tree: ast.Module) -> list[str]:
+def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> list[str]:
     """Import-visible definitions a direct unittest invocation can miss."""
     trailing = set()
     functions: dict[ast.FunctionDef, tuple[_Bindings, ast.FunctionDef | None]] = {}
@@ -325,7 +325,7 @@ def trailing_definitions(tree: ast.Module) -> list[str]:
                 # bindings. A nested class looks up globals in the module.
                 collected = scan(node.body, globals_.copy(), importable=False, module_bindings=globals_)
                 if collected and importable:
-                    if any(candidate is node for candidate, _ in _test_case_classes(tree)):
+                    if any(candidate is node for candidate, _ in _test_case_classes(tree, path, root)):
                         add_definitions([node])
                 _update_bindings(node, bindings)
             elif isinstance(node, ast.If):
@@ -534,49 +534,108 @@ def _module_statements(body: list[ast.stmt], *, inventory: bool) -> Iterator[ast
             yield from _module_statements(block, inventory=inventory)
 
 
-def _test_case_classes(tree: ast.Module) -> Iterator[tuple[ast.ClassDef, int]]:
-    """Find module-level TestCase classes and count their declared cases.
+@dataclass
+class _CaseModule:
+    path: Path | None
+    classes: dict[str, ast.ClassDef]
+    imports: dict[str, tuple[int, str]]
 
-    Only module-level `TestCase` subclasses count; the test loader does not
-    recurse into classes or functions.
-    A module whose own `setUpModule` skips keeps its declared tests -- an optional
-    suite that is skipped without its input is not an empty one, and forcing it to
-    run would only make the gate depend on an unavailable toolchain.
 
-    A subclass is recognised through the bases that are resolvable in the same
-    module, so `class Cases(CaptureTestCase)` counts while a class nested inside a
-    function -- which the loader never reaches -- does not.
-    """
-    classes = {}
-    case_names = set(_UNITTEST_CASE_TYPES)
+def _case_module(tree: ast.Module, path: Path | None) -> _CaseModule:
+    classes: dict[str, ast.ClassDef] = {}
+    imports: dict[str, tuple[int, str]] = {}
     for node in _module_statements(tree.body, inventory=True):
         if isinstance(node, ast.ClassDef):
             classes[node.name] = node
-        elif (isinstance(node, ast.ImportFrom) and node.level == 0
-              and node.module in _UNITTEST_CASE_MODULES):
-            case_names.update(item.asname for item in node.names
-                              if item.name in _UNITTEST_CASE_TYPES and item.asname is not None)
-
-    def is_case(node: ast.ClassDef, seen: frozenset[str]) -> bool:
-        for base in node.bases:
-            name = ast.unparse(base)
-            if name in case_names or name.rsplit(".", 1)[-1] in _UNITTEST_CASE_TYPES:
-                return True
-            local = classes.get(name)
-            if local is not None and name not in seen and is_case(local, seen | {name}):
-                return True
-        return False
-
-    for name, node in classes.items():
-        if is_case(node, frozenset({name})):
-            count = sum(1 for item in node.body
-                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
-            if count:
-                yield node, count
+        elif isinstance(node, ast.Import):
+            for item in node.names:
+                name = item.asname or item.name.split(".", 1)[0]
+                imports[name] = (0, item.name if item.asname else name)
+        elif isinstance(node, ast.ImportFrom):
+            prefix = (node.module + ".") if node.module else ""
+            for item in node.names:
+                if item.name != "*":
+                    imports[item.asname or item.name] = (node.level, prefix + item.name)
+                elif node.level == 0 and node.module in _UNITTEST_CASE_MODULES:
+                    imports.update((name, (0, prefix + name)) for name in _UNITTEST_CASE_TYPES)
+    return _CaseModule(path, classes, imports)
 
 
-def declared_tests(tree: ast.Module) -> int:
-    return sum(count for _, count in _test_case_classes(tree))
+def _case_module_path(root: Path, source: Path, level: int, module: str) -> Path | None:
+    if level:
+        parent = source.parent
+        for _ in range(level - 1):
+            parent = parent.parent
+        search = (parent,)
+    else:
+        search = (root, source.parent, root / "scripts")
+    for parent in search:
+        stem = parent.joinpath(*module.split(".")) if module else parent
+        candidates = (stem.with_suffix(".py"), stem / "__init__.py") if module else (stem / "__init__.py",)
+        for candidate in candidates:
+            path = candidate.resolve()
+            if path.is_relative_to(root) and path.is_file():
+                return path
+    return None
+
+
+def _test_case_classes(tree: ast.Module, path: Path | None = None,
+                       root: Path = ROOT) -> Iterator[tuple[ast.ClassDef, int]]:
+    """Count methods on module-level TestCases, including through local imports.
+
+    Inspect imports without executing support modules or optional toolchain
+    setup. The real loader still rejects candidates that collect zero cases.
+    """
+    root = root.resolve()
+    own = _case_module(tree, path.resolve() if path is not None else None)
+    modules = {own.path: own}
+
+    def case_methods(scope: _CaseModule, name: str,
+                     seen: frozenset[tuple[Path | None, str]]) -> set[str] | None:
+        key = (scope.path, name)
+        if key in seen:
+            return None
+        local = scope.classes.get(name)
+        if local is not None:
+            methods = None
+            for base in local.bases:
+                inherited = case_methods(scope, ast.unparse(base), seen | {key})
+                if inherited is not None:
+                    if methods is None:
+                        methods = set()
+                    methods.update(inherited)
+            if methods is not None:
+                methods.update(item.name for item in local.body
+                               if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                               and item.name.startswith("test"))
+            return methods
+        head, _, tail = name.partition(".")
+        imported = scope.imports.get(head)
+        if imported is None:
+            return None
+        level, target = imported
+        qualified = target + "." + tail if tail else target
+        module, _, member = qualified.rpartition(".")
+        if level == 0 and module in _UNITTEST_CASE_MODULES:
+            return set() if member in _UNITTEST_CASE_TYPES else None
+        if scope.path is None or (not level and not module):
+            return None
+        module_path = _case_module_path(root, scope.path, level, module)
+        if module_path is None:
+            return None
+        if module_path not in modules:
+            parsed = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+            modules[module_path] = _case_module(parsed, module_path)
+        return case_methods(modules[module_path], member, seen | {key})
+
+    for name, node in own.classes.items():
+        methods = case_methods(own, name, frozenset())
+        if methods:
+            yield node, len(methods)
+
+
+def declared_tests(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> int:
+    return sum(count for _, count in _test_case_classes(tree, path, root))
 
 
 def gate_text(root: Path = ROOT) -> str:
@@ -619,11 +678,11 @@ def audit(root: Path = ROOT) -> list[str]:
     for path in test_files(root):
         relative = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-        trailing = trailing_definitions(tree)
+        trailing = trailing_definitions(tree, path, root)
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
-        tests = declared_tests(tree)
+        tests = declared_tests(tree, path, root)
         if tests:
             continue
         # Not a unittest suite. It is only acceptable as support code: a driver a
@@ -646,7 +705,7 @@ def collectable_modules(root: Path = ROOT) -> list[str]:
         if path.name in PREFLIGHT_MODULES:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
-        if declared_tests(tree):
+        if declared_tests(tree, path, root):
             names.append(f"scripts.{path.stem}")
     return names
 

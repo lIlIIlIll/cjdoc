@@ -222,11 +222,15 @@ class SymbolPageHeadingTiersTest {
         ])
         let comment = DocComment("raw", "Greets.", "", tree, tags: [
             DocTag("return", "", "Nothing"),
-            DocTag("see", "fixture.other", "")
+            DocTag("see", "fixture.other", ""),
+            headingExample("Standalone usage", "Standalone setup", "Call it once.", "greet()")
         ])
         let html = standaloneFunctionPage(comment)
         expectNoHeadingSkip(html)
         @Expect(headingLevels(html).size > 2, true)
+        @Expect(headingRankOf(html, ">Standalone usage<"), 3)
+        @Expect(headingRankOf(html, ">Standalone setup<"), 4)
+        @Expect(headingRankOf(html, ">Standalone setup details<"), 5)
     }
 
     @TestCase
@@ -260,11 +264,25 @@ class SymbolPageHeadingTiersTest {
         html.split(marker).size - 1
     }
 
+    private func headingExample(title: String, heading: String, prose: String, code: String): DocTag {
+        let tree = MarkdownNode("document", children: [
+            MarkdownNode("heading", MarkdownNodeMetadata.forHeading(1),
+                children: [MarkdownNode("text", literal: heading)]),
+            MarkdownNode("heading", MarkdownNodeMetadata.forHeading(2),
+                children: [MarkdownNode("text", literal: heading + " details")]),
+            MarkdownNode("paragraph", children: [MarkdownNode("text", literal: prose)]),
+            MarkdownNode("code_block",
+                MarkdownNodeMetadata.forCodeBlock("fenced", Some("`"), 3, "cangjie", "cangjie", ""),
+                literal: code)
+        ])
+        DocTag("example", title, "# ${heading}\n\n## ${heading} details\n\n${prose}\n\n```cangjie\n${code}\n```",
+            exampleMarkdown: Some(tree))
+    }
+
     private func headingClassComment(): DocComment {
         DocComment("raw", "A box.", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A box.")])]),
-            tags: [DocTag("example", "Class usage",
-                "Create an empty box.\n\n```cangjie\nlet box = Box()\n```")])
+            tags: [headingExample("Class usage", "Class setup", "Create an empty box.", "let box = Box()")])
     }
 
     // A class with and without members, so the class's own sections can be read
@@ -283,8 +301,7 @@ class SymbolPageHeadingTiersTest {
                     SemanticType("unavailable")))],
                 documentation: Some(DocComment("raw", "Runs.", "", MarkdownNode("document"),
                     tags: [DocTag("param", "repeat", "how many times"),
-                        DocTag("example", "Member usage",
-                            "Run the box twice.\n\n```cangjie\nBox().run(2)\n```")]))))
+                        headingExample("Member usage", "Member setup", "Run the box twice.", "Box().run(2)")]))))
         }
         let documentation = routeTestDocumentation(declarations.toArray())
         let projection = RenderProjection(documentation, buildApiRoutes: true)
@@ -301,6 +318,8 @@ class SymbolPageHeadingTiersTest {
         @Expect(occurrencesOf(bare, "<h2>Examples</h2>"), 1)
         @Expect(occurrencesOf(bare, "<h3>Examples</h3>"), 0)
         @Expect(headingRankOf(bare, ">Class usage<"), 3)
+        @Expect(headingRankOf(bare, ">Class setup<"), 4)
+        @Expect(headingRankOf(bare, ">Class setup details<"), 5)
 
         // With a member present the class's Examples section keeps the rank of
         // the member kind heading ("Functions" -> h2). Emitting the class-level
@@ -319,6 +338,9 @@ class SymbolPageHeadingTiersTest {
         // example title is h4 under that Examples heading.
         @Expect(headingRankOf(populated, ">Parameters<"), memberKindRank + 1)
         @Expect(headingRankOf(populated, ">Member usage<"), memberKindRank + 2)
+        @Expect(headingRankOf(populated, ">Member setup<"), memberKindRank + 3)
+        @Expect(headingRankOf(populated, ">Member setup details<"), 6)
+        @Expect(headingRankOf(populated, ">Class setup<"), memberKindRank + 2)
         // The member's nested sections precede the class's own section, so the
         // two Examples headings are distinguishable by owner, not just rank.
         @Expect(populated.indexOf("<h3>Examples</h3>").getOrThrow() <

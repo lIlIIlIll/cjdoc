@@ -502,6 +502,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "https://example.test/guide-d:/users/reference, Path-d:/users/example-user/project",
                          "https://example.test/guide?source=d:/users/example-user/project",
                          "https://example.test/guide#source=d:/users/example-user/project",
+                         "https://example.test/alice's-guide?source=/home/example/project",
+                         "https://example.test/alice's-guide#source=C:/users/example/project",
+                         "'https://example.test/guide'/home/example/project",
                          r"https://example.test/guide-d:\users\example-user\project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
@@ -515,6 +518,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "https://example.test/guide-C:&#47;users&#47;reference",
                               "See https://example.test&#47;home&#47;guide",
                               "See https://example.test/Users/guide or https://example.test/tmp/guide",
+                              "https://example.test/alice's-guide/home/manual",
+                              "https://example.test/alice&apos;s-guide-C:/users/reference",
+                              "'https://example.test/guide/home/manual'",
                               "<code>C:&amp;#92;Users&amp;#92;example-user</code>",
                               "https://example.test/guide-C:/uSeRs/reference",
                               "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
@@ -528,9 +534,35 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for title, should_reject in (
                 ("Notes: C:&#x5c;Users&#x5c;example-user&#x5c;project", True),
                 ("https://example.test/guide-C:&sol;users&sol;reference", False),
+                ("https://example.test/alice&apos;s-guide/Users/manual", False),
             ):
                 with self.subTest(title=title):
                     page.write_text(original.replace("</main>", f'<p title="{title}">Readme</p></main>'),
+                                    encoding="utf-8")
+                    result = self.validate(root)
+                    if should_reject:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_external_query_and_fragment_paths_are_checked_after_one_url_decode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for href, should_reject in (
+                ("https://example.test/guide?source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("https://example.test#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://example.test/guide#source=%2Fhome%2Fexample%2Fproject", True),
+                ("https://example.test/guide?redirect=https%3A%2F%2Fexample.test%2Fhome%2Fguide", False),
+                ("https://example.test/encoded%2FUsers%2Fguide?name=public%20guide", False),
+                ("https://example.test/guide?search=C%253A%255CUsers%255Cexample", False),
+            ):
+                with self.subTest(href=href):
+                    page.write_text(original.replace("</main>", f'<p><a href="{href}">Guide</a></p></main>'),
                                     encoding="utf-8")
                     result = self.validate(root)
                     if should_reject:
