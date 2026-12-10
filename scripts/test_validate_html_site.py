@@ -521,6 +521,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "https://example.test/alice's-guide/home/manual",
                               "https://example.test/alice&apos;s-guide-C:/users/reference",
                               "'https://example.test/guide/home/manual'",
+                              "'https://reader's-id@example.test/home/manual'",
                               "<code>C:&amp;#92;Users&amp;#92;example-user</code>",
                               "https://example.test/guide-C:/uSeRs/reference",
                               "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
@@ -561,6 +562,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fintro"
                  "&amp;source=C%3A%5CUsers%5Cexample%5Cproject", True),
                 ("https://example.test/#next=https://docs.example.test/intro&amp;source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://reader's-id@example.test/home/manual?source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://reader&apos;s-id@example.test/#source=C%3A%5CUsers%5Cexample%5Cproject", True),
                 ("./index.html?source=%2Fhome%2Fexample%2Fproject", True),
                 ("index.html?next=https://example.test/tmp/manual&amp;source=%2Fhome%2Fexample%2Fproject", True),
                 ("?source=C%3A%5CUsers%5Cexample%5Cproject", True),
@@ -568,6 +571,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("https://example.test/guide?redirect=https%3A%2F%2Fexample.test%2Fhome%2Fguide", False),
                 ("https://example.test/?next=https://docs.example.test/home/intro"
                  "&amp;see=https%3A%2F%2Fdocs.example.test%2FUsers%2Fmanual", False),
+                ("https://reader's-id@example.test/home/manual", False),
+                ("https://reader&apos;s-id@example.test/a;C:/users/public", False),
+                ("https://reader%27s-id@example.test/Users/manual", False),
                 ("https://example.test/a&amp;source=/home/remote/manual?view=1", False),
                 ("https://example.test/encoded%2FUsers%2Fguide?name=public%20guide", False),
                 ("https://example.test/guide?search=C%253A%255CUsers%255Cexample", False),

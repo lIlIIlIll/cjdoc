@@ -252,7 +252,20 @@ def _literal_keywords(value: ast.expr) -> dict[str | None, ast.expr]:
     return result
 
 
-def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings) -> _Bindings:
+def _fresh_keyword_pack(node: ast.stmt, bindings: _Bindings) -> tuple[str, _Bindings] | None:
+    if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Dict)):
+        return None
+    values: _Bindings = {}
+    for name, expression in _literal_keywords(node.value).items():
+        if name is None:
+            return None
+        values[name] = _binding_values(expression, bindings)
+    return node.targets[0].id, values
+
+
+def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings,
+                     keyword_pack: tuple[str, _Bindings] | None) -> _Bindings:
     positional: list[_Values] = []
     first_expansion = None
     for arg in _literal_positionals(call.args):
@@ -263,14 +276,19 @@ def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings) 
     keywords: _Bindings = {}
     expanded_keywords = False
     for item in call.keywords:
-        entries = _literal_keywords(item.value) if item.arg is None else {item.arg: item.value}
-        for name, value in entries.items():
+        if (item.arg is None and isinstance(item.value, ast.Name) and keyword_pack is not None
+                and item.value.id == keyword_pack[0]):
+            entries = keyword_pack[1]
+        else:
+            expressions = _literal_keywords(item.value) if item.arg is None else {item.arg: item.value}
+            entries = {name: _binding_values(value, bindings) for name, value in expressions.items()}
+        for name, values in entries.items():
             if name is None:
                 expanded_keywords = True
             elif name in keywords:
                 raise ValueError("duplicate keyword in wrapper call")
             else:
-                keywords[name] = _binding_values(value, bindings)
+                keywords[name] = values
 
     if first_expansion is None and not expanded_keywords:
         bound = signature.bind(*positional, **keywords)
@@ -311,7 +329,8 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
     functions: dict[ast.FunctionDef, tuple[_Bindings, ast.FunctionDef | None]] = {}
     active_frames: dict[ast.FunctionDef, _Bindings] = {}
 
-    def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings) -> bool:
+    def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings,
+                      keyword_pack: tuple[str, _Bindings] | None) -> bool:
         for value in _binding_values(call.func, bindings):
             if not isinstance(value, ast.FunctionDef) or value not in functions or value in active_frames:
                 continue
@@ -321,7 +340,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 continue
             signature = _entry_signature(value.args, defaults)
             try:
-                arguments = _bind_entry_call(signature, call, bindings)
+                arguments = _bind_entry_call(signature, call, bindings, keyword_pack)
             except (TypeError, ValueError):
                 continue
             if _is_generator(value):
@@ -358,9 +377,18 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 # Use the current branch of the defining frame, not the
                 # nested helper's caller or a snapshot taken at definition.
                 active_frames[scope] = bindings
-            return invokes_entry(call, bindings, globals_)
+            # A just-created dict can be evaluated exactly by the immediately
+            # following bare call. Do not carry a snapshot of a mutable dict
+            # across other statements or argument evaluation with side effects.
+            simple_forward = (isinstance(node, ast.Expr) and node.value is call and not call.args
+                              and all(isinstance(item.value, (ast.Constant, ast.Name))
+                                      for item in call.keywords))
+            return invokes_entry(call, bindings, globals_, available_pack if simple_forward else None)
 
+        fresh_pack = None
         for node in body:
+            available_pack = fresh_pack
+            fresh_pack = _fresh_keyword_pack(node, bindings)
             if collected:
                 if importable:
                     add_definitions([node])

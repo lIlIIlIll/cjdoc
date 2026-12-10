@@ -459,6 +459,29 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertIn("cannot read worktree identity", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_inherited_git_selectors_do_not_replace_the_supplied_worktree(self) -> None:
+        checkout = self.root / "checkout"
+        self.git("worktree", "add", "--quiet", "--detach", str(checkout), self.commit)
+        (self.repo / "fixture.cj").write_text("different tree\n", encoding="utf-8")
+        self.git("add", "-f", "--", "fixture.cj")
+        self.git("commit", "-qm", "test: second fixture tree")
+        other_commit = self.git("rev-parse", "HEAD")
+        other_tree = self.git("rev-parse", "HEAD^{tree}")
+        environment = dict(os.environ, GIT_DIR=str(self.repo / ".git"), GIT_WORK_TREE=str(checkout))
+        command = [sys.executable, ci_stage.__file__, "verify-identity", "--repo", str(checkout),
+                   "--main-binary", str(self.binary), "--manifest"]
+        denied = subprocess.run(command + [str(self.manifest(commit=other_commit, tree=other_tree))],
+                                env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(denied.returncode, 1, denied.stderr)
+        self.assertEqual(denied.stdout, "")
+        self.assertIn(f"checkoutCommit: manifest {other_commit} != worktree {self.commit}", denied.stderr)
+        self.assertIn(f"checkoutTree: manifest {other_tree} != worktree {self.tree}", denied.stderr)
+
+        accepted = subprocess.run(command + [str(self.manifest())],
+                                  env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("ci build identity verified", accepted.stdout)
+
     def test_matching_git_metadata_without_a_worktree_requires_the_opt_out(self) -> None:
         metadata = Path(self.git("rev-parse", "--absolute-git-dir"))
         bare = self.root / "bare.git"
@@ -511,20 +534,19 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertIn("ci build identity verified", result.stdout)
 
     def test_matching_head_with_an_unreadable_tree_is_not_verified(self) -> None:
-        # Keep the checkout's HEAD reference readable but hide its object store
-        # from just this process, so HEAD^{tree} cannot dereference the commit.
-        empty_objects = self.root / "empty-objects"
-        empty_objects.mkdir()
-        env = dict(os.environ, GIT_OBJECT_DIRECTORY=str(empty_objects), GIT_ALTERNATE_OBJECT_DIRECTORIES="")
+        # Remove the fixture's loose commit object without altering its HEAD
+        # ref, so the checkout itself has an unreadable tree.
+        commit_object = self.repo / ".git" / "objects" / self.commit[:2] / self.commit[2:]
+        commit_object.rename(self.root / "removed-commit")
         git = ["git", "-C", str(self.repo), "rev-parse"]
-        head = subprocess.run(git + ["HEAD"], env=env, capture_output=True, text=True, check=True, timeout=10)
+        head = subprocess.run(git + ["HEAD"], capture_output=True, text=True, check=True, timeout=10)
         self.assertEqual(head.stdout.strip(), self.commit)
-        tree = subprocess.run(git + ["HEAD^{tree}"], env=env, capture_output=True, text=True, timeout=10)
+        tree = subprocess.run(git + [f"{self.commit}^{{tree}}"], capture_output=True, text=True, timeout=10)
         self.assertNotEqual(tree.returncode, 0)
         result = subprocess.run(
             [sys.executable, ci_stage.__file__, "verify-identity", "--manifest", str(self.manifest()),
              "--main-binary", str(self.binary), "--repo", str(self.repo)],
-            env=env, capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("checkoutTree: cannot read worktree identity", result.stderr)
         self.assertNotIn("checkoutCommit:", result.stderr)

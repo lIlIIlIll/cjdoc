@@ -58,8 +58,12 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 # reference. Retain the narrower boundary for unclassified relative text.
 QUOTED_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
+# RFC 3986 user-info allows apostrophes. Recognize it before the host so
+# a quote in credentials cannot be mistaken for the end of a web reference.
+HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
+HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"'`\\@]+"""
 WEB_REFERENCE_PATH = re.compile(
-    r"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+(?:/|(?=[?#])))"""
+    rf"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://{HTTP_AUTHORITY}(?:/|(?=[?#])))"""
     rf"""(?(quoted){QUOTED_REFERENCE_PATH}|[^?#\s<>"`\\]*)"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){QUOTED_REFERENCE_PATH}"""
 )

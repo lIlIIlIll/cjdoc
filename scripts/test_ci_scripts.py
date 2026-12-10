@@ -2091,6 +2091,14 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("setup_forwarded_kwargs", 'def setup(*, enabled, **kwargs):\n    if enabled:\n        ut.main()\n'
              'if __name__ == "__main__":\n    options = {"verbosity": 2}\n'
              '    setup(enabled=False, **options)\n', runner, 2),
+            ("setup_forwarded_keyword_override", 'def setup(*, action=ut.main):\n    action()\n'
+             'if __name__ == "__main__":\n    options = {"action": unittest.installHandler}\n'
+             '    setup(**options)\n', runner, 2),
+            ("entry_forwarded_empty_keyword_pack", 'def main(*, action=ut.main):\n    action()\n'
+             'if __name__ == "__main__":\n    options = {}\n    main(**options)\n', "", 1),
+            ("entry_forwarded_pack_after_mutation", 'def main(*, action=ut.main):\n    action()\n'
+             'if __name__ == "__main__":\n    options = {"action": unittest.installHandler}\n'
+             '    options.clear()\n    main(**options)\n', "", 1),
             ("entry_star_selects_harmless_branch", 'def main(mode):\n    if mode == "manual":\n        ut.main()\n'
              'if __name__ == "__main__":\n    main(*("direct",))\n', runner, 2),
             ("entry_double_star_shadows_default", 'def main(*, run=ut.main):\n    run()\n'

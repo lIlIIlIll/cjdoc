@@ -69,6 +69,14 @@ REPORTABLE_IDENTITY = frozenset({"browserVersion", "browserIdentity", "fontSetDi
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _RECORDS: list[dict] = []
 _COMPILE_OPTIONS = ("--jobs 1", *PRODUCT_OPTIONS)
+# These process-local overrides can redirect Git metadata, refs or objects
+# away from the checkout that the CI stage was asked to identify.
+_GIT_IDENTITY_OVERRIDES = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+})
 
 
 def utc_now() -> str:
@@ -91,8 +99,11 @@ def git_value(repo: Path, *args: str) -> str | None:
     non-repository `--repo` printed `ci build identity verified` without ever
     comparing the manifest to a worktree. `None` keeps the two apart.
     """
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in _GIT_IDENTITY_OVERRIDES}
     try:
-        completed = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        completed = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+                                   env=environment, capture_output=True, text=True)
     except OSError:
         # A missing `git` executable is the same condition, not a crash.
         return None
@@ -186,9 +197,10 @@ def stage_environment(repo: Path | None = None, *, kind: str | None = None) -> d
     if wrapped and kind == "native":
         compile_options = ["--jobs 1", *UNIT_OPTIONS]
         compile_reason = UNIT_REASON
+    checkout = git_value(repo, "rev-parse", "HEAD")
     return {
-        "checkoutCommit": os.environ.get("GITHUB_SHA") or git_value(repo, "rev-parse", "HEAD") or "",
-        "checkoutTree": git_value(repo, "rev-parse", "HEAD^{tree}") or "",
+        "checkoutCommit": os.environ.get("GITHUB_SHA") or checkout or "",
+        "checkoutTree": (git_value(repo, "rev-parse", f"{checkout}^{{tree}}") or "") if checkout else "",
         "platform": platform_id,
         "os": os_name,
         "architecture": machine.machine(),
@@ -650,9 +662,9 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
             print(f"identity mismatch: cannot read worktree identity from {repo}; "
                   "use --no-worktree-identity for binary-only verification", file=sys.stderr)
             return 1
-        for key, args in (("checkoutCommit", ("rev-parse", "HEAD")),
-                          ("checkoutTree", ("rev-parse", "HEAD^{tree}"))):
-            actual = git_value(Path(repo), *args)
+        checkout = git_value(repo, "rev-parse", "HEAD")
+        tree = git_value(repo, "rev-parse", f"{checkout}^{{tree}}") if checkout else None
+        for key, actual in (("checkoutCommit", checkout), ("checkoutTree", tree)):
             if actual is None:
                 problems.append(f"{key}: cannot read worktree identity from {repo}")
             elif actual != manifest.get(key):
