@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -54,9 +54,8 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
-# An apostrophe is valid inside an HTTP path unless it closes a quoted
-# reference. Retain the narrower boundary for unclassified relative text.
-QUOTED_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
+# Relative text keeps a narrower boundary than an explicitly qualified URL.
+RELATIVE_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
 # RFC 3986 user-info allows apostrophes. Recognize it before the host so
 # a quote in credentials cannot be mistaken for the end of a web reference.
@@ -64,14 +63,43 @@ HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"'`\\@]+"""
 WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://{HTTP_AUTHORITY}(?:/|(?=[?#])))"""
-    rf"""(?(quoted){QUOTED_REFERENCE_PATH}|[^?#\s<>"`\\]*)"""
-    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){QUOTED_REFERENCE_PATH}"""
+    rf"""[^?#\s<>"`\\]*"""
+    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
+# A balanced prose quote takes priority over internal URI characters, even
+# when an apostrophe occurs immediately before a path separator.
+HTTP_PROSE_CLOSE = re.compile(r"""'(?=[.,;:!?)}\]]*$)""")
+HTTP_ADJACENT_REFERENCE = re.compile(
+    r"""'(?=[/?#\\)\]},]|\.{1,2}/|[A-Za-z][A-Za-z0-9+.-]*:/|[A-Za-z]:\\)"""
+)
 # A relative URL displayed as text can have a single segment or just a tail.
 SHORT_RELATIVE_WEB_TAIL = re.compile(
     rf"""{RELATIVE_REFERENCE_BOUNDARY}[^:/?#=&\s<>"'`\\]*[?#](?P<components>[^\s<>"'`]*)"""
 )
+
+
+def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int | None]]:
+    """Yield each path match, its effective end, and any closing prose quote."""
+    cursor = 0
+    while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
+        end = reference.end()
+        closing_quote = None
+        if reference["quoted"]:
+            tail = WEB_REFERENCE_TAIL.match(text, end)
+            start = reference.end("http")
+            limit = tail.end() if tail else end
+            quote = HTTP_PROSE_CLOSE.search(text, start, limit)
+            if quote is None:
+                quote = HTTP_ADJACENT_REFERENCE.search(text, start, limit)
+            # With no balanced quote or recognizable next reference, retain
+            # the narrower span rather than hiding potentially local prose.
+            closing = quote.start() if quote is not None else text.find("'", start, limit)
+            if closing != -1:
+                closing_quote = closing
+                end = min(end, closing)
+        yield reference, end, closing_quote
+        cursor = end + 1 if end == closing_quote else end
 
 
 def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
@@ -86,13 +114,12 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
         tail = WEB_REFERENCE_TAIL.search(text)
         return tail is not None and _has_filesystem_path_in_uri_tail(tail[0][1:])
     if has_literal_separator:
-        for reference in WEB_REFERENCE_PATH.finditer(text):
-            tail = WEB_REFERENCE_TAIL.match(text, reference.end())
+        for _, end, closing_quote in _web_reference_bounds(text):
+            tail = WEB_REFERENCE_TAIL.match(text, end)
             if tail is None:
                 continue
-            components = tail[0][1:]
-            if reference["quoted"]:
-                components = components.partition("'")[0]
+            tail_end = min(tail.end(), closing_quote) if closing_quote is not None else tail.end()
+            components = text[end + 1:tail_end]
             if _has_filesystem_path_in_uri_tail(components):
                 return True
     return "%" in text and any(_has_filesystem_path_in_uri_tail(reference["components"])
@@ -111,22 +138,23 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
 
 
 def _has_literal_filesystem_path(text: str) -> bool:
-    references = WEB_REFERENCE_PATH.finditer(text)
+    references = _web_reference_bounds(text)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text):
         if path["file_url"] is not None:
             return True
         # Only exempt candidates fully inside the path. Backslashes, query
         # parameters and fragments can still carry raw local-file values.
-        while reference is None or reference.end() <= path.start():
+        while reference is None or reference[1] <= path.start():
             reference = next(references, None)
             if reference is None:
                 return True
-        if path.start() < reference.start() or path.end() > reference.end():
+        match, end, _ = reference
+        if path.start() < match.start() or path.end() > end:
             return True
         # Relative references can disambiguate a drive-shaped segment but
         # cannot disambiguate /home, /Users or /tmp from an absolute path.
-        if path["posix"] is not None and reference["http"] is None:
+        if path["posix"] is not None and match["http"] is None:
             return True
     return False
 

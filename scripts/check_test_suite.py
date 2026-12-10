@@ -79,7 +79,12 @@ _Values = frozenset[str | bool | ast.FunctionDef | _Literal | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
 _UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
-_UNITTEST_RUNNER_MODULES = {"unittest": unittest, "unittest.main": import_module("unittest.main")}
+_UNITTEST_RUNNER_EXPORTS = dict.fromkeys(_UNITTEST_RUNNERS, "runner")
+_ENTRY_IMPORTS = {
+    "unittest": (unittest, _UNITTEST_RUNNER_EXPORTS),
+    "unittest.main": (import_module("unittest.main"), _UNITTEST_RUNNER_EXPORTS),
+    "functools": (import_module("functools"), {"partial": "partial"}),
+}
 _UNITTEST_CASE_TYPES = frozenset({"TestCase", "IsolatedAsyncioTestCase"})
 _UNITTEST_CASE_MODULES = frozenset({"unittest", "unittest.case", "unittest.async_case"})
 
@@ -89,9 +94,19 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
         return frozenset({_Literal(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
-    if isinstance(expression, ast.Attribute) and expression.attr in _UNITTEST_RUNNERS:
-        return frozenset("runner" if value == "unittest" else None
-                         for value in _binding_values(expression.value, bindings))
+    if isinstance(expression, ast.Attribute):
+        if expression.attr in _UNITTEST_RUNNERS:
+            return frozenset("runner" if value == "unittest" else None
+                             for value in _binding_values(expression.value, bindings))
+        if expression.attr == "partial":
+            return frozenset("partial" if value == "functools" else None
+                             for value in _binding_values(expression.value, bindings))
+    if isinstance(expression, ast.Call) and "partial" in _binding_values(expression.func, bindings):
+        # Binding arguments does not collect tests; invoking the resulting
+        # callable will collect if its underlying callable is already a runner.
+        target = next(_literal_positionals(expression.args), None)
+        if "runner" in _binding_values(target, bindings):
+            return frozenset({"runner"})
     return _UNKNOWN
 
 
@@ -111,26 +126,28 @@ def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNO
 def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
     """Apply writes after evaluating the current statement's expressions."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
-        from_unittest = (_UNITTEST_RUNNER_MODULES.get(node.module or "")
-                         if isinstance(node, ast.ImportFrom) and node.level == 0 else None)
+        imported = (_ENTRY_IMPORTS.get(node.module or "")
+                    if isinstance(node, ast.ImportFrom) and node.level == 0 else None)
         for item in node.names:
-            if from_unittest is not None and item.name == "*":
-                exported_names = getattr(from_unittest, "__all__", None)
+            if imported is not None and item.name == "*":
+                module, known = imported
+                exported_names = getattr(module, "__all__", None)
                 if exported_names is None:
-                    exported_names = (name for name in vars(from_unittest) if not name.startswith("_"))
+                    exported_names = (name for name in vars(module) if not name.startswith("_"))
                 for exported in exported_names:
-                    if exported in _UNITTEST_RUNNERS:
-                        bindings[exported] = frozenset({"runner"})
+                    if exported in known:
+                        bindings[exported] = frozenset({known[exported]})
                     else:
                         bindings.pop(exported, None)
                 continue
             name = item.asname or item.name.split(".", 1)[0]
-            if isinstance(node, ast.Import) and (
-                item.name == "unittest" or (item.asname is None and item.name.startswith("unittest."))
-            ):
+            if imported is not None and item.name in imported[1]:
+                bindings[name] = frozenset({imported[1][item.name]})
+            elif isinstance(node, ast.Import) and item.name in {"unittest", "functools"}:
+                bindings[name] = frozenset({item.name})
+            elif isinstance(node, ast.Import) and item.name.startswith("unittest.") and item.asname is None:
                 bindings[name] = frozenset({"unittest"})
-            elif ((from_unittest is not None and item.name in _UNITTEST_RUNNERS)
-                  or (isinstance(node, ast.Import) and item.name == "unittest.main")):
+            elif isinstance(node, ast.Import) and item.name == "unittest.main":
                 bindings[name] = frozenset({"runner"})
             else:
                 bindings.pop(name, None)

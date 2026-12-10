@@ -1969,6 +1969,19 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("aliased_submodule_does_not_bind_package", 'import unittest.mock as ut\n'
              'if __name__ == "__main__":\n    hasattr(ut, "main") and ut.main()\n', runner, 2),
             ("named_alias", 'if __name__ == "__main__":\n    runner = run_tests(exit=False)\n', "", 1),
+            ("partial_runner", 'import functools\nlaunch = functools.partial(unittest.main, verbosity=2)\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("partial_runner_alias", 'if __name__ == "__main__":\n'
+             '    from functools import partial as bind\n    bind(*[ut.TestProgram], verbosity=2)()\n', "", 1),
+            ("partial_late_runner", 'import functools as helpers\n'
+             'launch = helpers.partial(run_tests, verbosity=2)\n',
+             'if __name__ == "__main__":\n    launch()\n', 2),
+            ("partial_harmless", 'from functools import partial\n'
+             'setup = partial(unittest.installHandler)\nif __name__ == "__main__":\n    setup()\n',
+             runner, 2),
+            ("partial_shadowed", 'import functools\nfunctools = unittest\n'
+             'if __name__ == "__main__":\n    hasattr(functools, "partial") and functools.partial(ut.main)()\n',
+             runner, 2),
             ("defining_module_runner", 'from unittest.main import main as launch\n'
              'if __name__ == "__main__":\n    launch()\n', "", 1),
             ("defining_module_qualified_import", 'import unittest.main as launch\n'
