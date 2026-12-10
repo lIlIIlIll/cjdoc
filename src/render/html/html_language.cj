@@ -22,8 +22,16 @@ internal func appendContentLanguageHtml(w: HtmlWriter, tag: DocTag, locale: Stri
 internal func appendDocumentationTagHtml(w: HtmlWriter, tag: DocTag,
     locale: String, assets: HashMap<String, String>, rootPrefix: String,
     context: HtmlMarkdownContext): Unit {
-    let fieldIdentity = if (context.fieldAnchorNamespace.isEmpty()) { tag.fieldId }
-        else { context.fieldAnchorNamespace + tag.fieldId }
+    appendDocumentationTagHtml(w, tag, locale, assets, rootPrefix,
+        headingBase: max(3, context.headingBase), fieldAnchorNamespace: context.fieldAnchorNamespace)
+}
+
+// An independently headed notice does not inherit the structured field floor.
+internal func appendDocumentationTagHtml(w: HtmlWriter, tag: DocTag,
+    locale: String, assets: HashMap<String, String>, rootPrefix: String,
+    headingBase!: Int64, fieldAnchorNamespace!: String = ""): Unit {
+    let fieldIdentity = if (fieldAnchorNamespace.isEmpty()) { tag.fieldId }
+        else { fieldAnchorNamespace + tag.fieldId }
     if (!tag.fieldId.isEmpty()) {
         w.open("div", attrs: [htmlAttr("id", documentationFieldAnchor(fieldIdentity))])
     }
@@ -31,13 +39,13 @@ internal func appendDocumentationTagHtml(w: HtmlWriter, tag: DocTag,
     if (let Some(language) <- tag.contentLanguage) {
         w.open("div", attrs: [htmlAttr("lang", language)])
     }
-    appendDocumentationTagBodyHtml(w, tag, locale, assets, rootPrefix, context, fieldIdentity)
+    appendDocumentationTagBodyHtml(w, tag, locale, assets, rootPrefix, headingBase, fieldIdentity)
     if (tag.contentLanguage.isSome()) { w.close("div") }
     if (!tag.fieldId.isEmpty()) { w.close("div") }
 }
 
 private func appendDocumentationTagBodyHtml(w: HtmlWriter, tag: DocTag, locale: String,
-    assets: HashMap<String, String>, rootPrefix: String, context: HtmlMarkdownContext,
+    assets: HashMap<String, String>, rootPrefix: String, headingBase: Int64,
     fieldIdentity: String): Unit {
     match (tag.descriptionMarkdown) {
         case Some(tree) =>
@@ -46,8 +54,7 @@ private func appendDocumentationTagBodyHtml(w: HtmlWriter, tag: DocTag, locale: 
                 appendStructuredTextHtml(w, tag.description)
                 return
             }
-            // Field anchors are independent; their heading depth is not.
-            let fieldContext = HtmlMarkdownContext(max(3, context.headingBase), locale: locale)
+            let fieldContext = HtmlMarkdownContext(headingBase, locale: locale)
             collectMarkdownHeadings(tree, "field-" + contractFingerprint(
                 fieldIdentity + tag.name + tag.subject),
                 HashMap<String, Int64>(), fieldContext)

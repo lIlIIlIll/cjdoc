@@ -228,40 +228,80 @@ def _entry_signature(args: ast.arguments, defaults: _Bindings) -> Signature:
     return Signature(parameters)
 
 
-def _literal_positionals(args: list[ast.expr]) -> Iterator[ast.expr]:
+def _literal_positionals(args: list[ast.expr]) -> Iterator[ast.expr | None]:
     for arg in args:
         if not isinstance(arg, ast.Starred):
             yield arg
         elif isinstance(arg.value, (ast.Tuple, ast.List)):
             yield from _literal_positionals(arg.value.elts)
         else:
-            raise ValueError("unresolved positional expansion")
+            yield None
 
 
-def _literal_keywords(value: ast.expr) -> dict[str, ast.expr]:
+def _literal_keywords(value: ast.expr) -> dict[str | None, ast.expr]:
     if not isinstance(value, ast.Dict):
-        raise ValueError("unresolved keyword expansion")
-    result: dict[str, ast.expr] = {}
+        return {None: value}
+    result: dict[str | None, ast.expr] = {}
     for key, item in zip(value.keys, value.values):
         if key is None:
             result.update(_literal_keywords(item))
         elif isinstance(key, ast.Constant) and isinstance(key.value, str):
             result[key.value] = item
         else:
-            raise ValueError("unresolved keyword key")
+            result[None] = item
     return result
 
 
-def _entry_arguments(call: ast.Call, bindings: _Bindings) -> tuple[list[_Values], _Bindings]:
-    positional = [_binding_values(arg, bindings) for arg in _literal_positionals(call.args)]
+def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings) -> _Bindings:
+    positional: list[_Values] = []
+    first_expansion = None
+    for arg in _literal_positionals(call.args):
+        if arg is not None:
+            positional.append(_binding_values(arg, bindings))
+        elif first_expansion is None:
+            first_expansion = len(positional)
     keywords: _Bindings = {}
+    expanded_keywords = False
     for item in call.keywords:
         entries = _literal_keywords(item.value) if item.arg is None else {item.arg: item.value}
         for name, value in entries.items():
-            if name in keywords:
+            if name is None:
+                expanded_keywords = True
+            elif name in keywords:
                 raise ValueError("duplicate keyword in wrapper call")
-            keywords[name] = _binding_values(value, bindings)
-    return positional, keywords
+            else:
+                keywords[name] = _binding_values(value, bindings)
+
+    if first_expansion is None and not expanded_keywords:
+        bound = signature.bind(*positional, **keywords)
+    else:
+        # The unresolved packs may be empty. Bind just the known arguments
+        # first, then keep the parameters that a pack can fill indeterminate.
+        bound = signature.bind_partial(*positional, **keywords)
+    bound.apply_defaults()
+    result: _Bindings = {}
+    shifted = (_UNKNOWN.union(*positional[first_expansion:])
+               if first_expansion is not None else _UNKNOWN)
+    for index, parameter in enumerate(signature.parameters.values()):
+        name, kind = parameter.name, parameter.kind
+        value = bound.arguments.get(name)
+        if kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+            expanded = first_expansion is not None if kind == Parameter.VAR_POSITIONAL else expanded_keywords
+            result[name] = _UNKNOWN if expanded and not value else frozenset({bool(value)})
+            continue
+        positional_parameter = kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+        movable = positional_parameter and first_expansion is not None and index >= first_expansion
+        keyword_capable = kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+        via_keyword = (expanded_keywords and keyword_capable and name not in keywords
+                       and (not positional_parameter or movable or index >= len(positional)))
+        if (movable and (not keyword_capable or name not in keywords)) or via_keyword:
+            possible = shifted if movable else _UNKNOWN
+            result[name] = possible if value is None else possible | value
+        elif value is None:
+            raise TypeError("missing required wrapper argument")
+        else:
+            result[name] = value
+    return result
 
 
 def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> list[str]:
@@ -281,16 +321,13 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 continue
             signature = _entry_signature(value.args, defaults)
             try:
-                positional, keywords = _entry_arguments(call, bindings)
-                bound = signature.bind(*positional, **keywords)
+                arguments = _bind_entry_call(signature, call, bindings)
             except (TypeError, ValueError):
                 continue
             if _is_generator(value):
                 continue
-            bound.apply_defaults()
             locals_ = inherited.copy()
-            locals_.update((name, item if isinstance(item, frozenset) else frozenset({bool(item)}))
-                           for name, item in bound.arguments.items())
+            locals_.update(arguments)
             active_frames[value] = locals_
             try:
                 if scan(value.body, locals_, importable=False, module_bindings=globals_, scope=value):

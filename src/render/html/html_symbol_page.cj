@@ -777,7 +777,7 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
         locale: locale, includeSummary: false, pagePresentation: true)
     if (deprecated) {
         appendApiDeprecationNote(w, projection, explanation, sourceMessage, action,
-            rootPrefix, locale, assetLookup)
+            rootPrefix, locale, assetLookup, headingBase: 2)
     }
     appendTypeGuideEntry(w, documentation, projection, symbol, rootPrefix, locale)
     w.close("header")

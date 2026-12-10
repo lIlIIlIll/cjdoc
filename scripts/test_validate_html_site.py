@@ -575,16 +575,15 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("?search=ho%23me%26project", False),
                 ("#document", False),
             ):
-                with self.subTest(href=href):
-                    link = f'<p id="document"><a href="{href}">Guide</a></p>'
-                    page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
-                    result = self.validate(root)
-                    if should_reject:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("absolute filesystem path leaked", result.stderr)
-                        self.assertIn(str(page.relative_to(root)), result.stderr)
-                    else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
+                for markup in (f'<a href="{href}">Guide</a>', f"<code>{href}</code>"):
+                    with self.subTest(reference=href, markup=markup):
+                        link = f'<p id="document">{markup}</p>'
+                        page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                        if should_reject:
+                            self.assertIn("absolute filesystem path leaked", result.stderr)
+                            self.assertIn(str(page.relative_to(root)), result.stderr)
 
     def test_checks_joined_inline_path_text_without_crossing_rendered_breaks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -607,6 +606,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ('<p><a href="https:&sol;&sol;example.test/home/guide">Guide</a></p>', False),
                 ('<p><a href="https:&#47;&#47;example.test/Users/guide">Guide</a></p>', False),
                 ("<p>https://example.test/<strong>guide</strong>/Users/docs</p>", False),
+                ("<p><code>index.html?</code>source=%2F<em>home</em>%2Fexample%2Fproject</p>", True),
+                ("<p><code>index.html?</code>source=%2Fho<br>me%2Fexample%2Fproject</p>", False),
                 ("<p>https://example.test/guide-<strong>C:</strong>&#47;users&#47;reference</p>", False),
             ):
                 with self.subTest(markup=markup):

@@ -2081,6 +2081,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              'if __name__ == "__main__":\n    main(*[ut.main])\n', "", 1),
             ("entry_keyword_unpack", 'def main(*, run):\n    run()\n'
              'if __name__ == "__main__":\n    main(**{"run": ut.main})\n', "", 1),
+            ("entry_forwarded_args", 'def main(*args):\n    ut.main(argv=[__file__, *args])\n'
+             'if __name__ == "__main__":\n    main(*sys.argv[1:])\n', "", 1),
+            ("entry_forwarded_kwargs", 'def main(**kwargs):\n    ut.main(**kwargs)\n'
+             'if __name__ == "__main__":\n    options = {"argv": [__file__]}\n'
+             '    main(**options)\n', "", 1),
+            ("setup_forwarded_args", 'def setup(enabled, *args):\n    if enabled:\n        ut.main()\n'
+             'if __name__ == "__main__":\n    setup(False, *sys.argv[1:])\n', runner, 2),
+            ("setup_forwarded_kwargs", 'def setup(*, enabled, **kwargs):\n    if enabled:\n        ut.main()\n'
+             'if __name__ == "__main__":\n    options = {"verbosity": 2}\n'
+             '    setup(enabled=False, **options)\n', runner, 2),
             ("entry_star_selects_harmless_branch", 'def main(mode):\n    if mode == "manual":\n        ut.main()\n'
              'if __name__ == "__main__":\n    main(*("direct",))\n', runner, 2),
             ("entry_double_star_shadows_default", 'def main(*, run=ut.main):\n    run()\n'

@@ -57,16 +57,22 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 # An apostrophe is valid inside an HTTP path unless it closes a quoted
 # reference. Retain the narrower boundary for unclassified relative text.
 QUOTED_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
+RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
 WEB_REFERENCE_PATH = re.compile(
     r"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+(?:/|(?=[?#])))"""
     rf"""(?(quoted){QUOTED_REFERENCE_PATH}|[^?#\s<>"`\\]*)"""
-    rf"""|(?<![^\s<>"'`(=\[{{,;])(?:/|[^:/?#\s<>"'`\\]+/){QUOTED_REFERENCE_PATH}"""
+    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){QUOTED_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
+# A relative URL displayed as text can have a single segment or just a tail.
+SHORT_RELATIVE_WEB_TAIL = re.compile(
+    rf"""{RELATIVE_REFERENCE_BOUNDARY}[^:/?#=&\s<>"'`\\]*[?#](?P<components>[^\s<>"'`]*)"""
+)
 
 
 def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
-    if ("/" in text or "\\" in text) and _has_literal_filesystem_path(text):
+    has_literal_separator = "/" in text or "\\" in text
+    if has_literal_separator and _has_literal_filesystem_path(text):
         return True
     if "?" not in text and "#" not in text:
         return False
@@ -75,18 +81,18 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
         # prefix for the prose scanner to recognize.
         tail = WEB_REFERENCE_TAIL.search(text)
         return tail is not None and _has_filesystem_path_in_uri_tail(tail[0][1:])
-    if "/" not in text and "\\" not in text:
-        return False
-    for reference in WEB_REFERENCE_PATH.finditer(text):
-        tail = WEB_REFERENCE_TAIL.match(text, reference.end())
-        if tail is None:
-            continue
-        components = tail[0][1:]
-        if reference["quoted"]:
-            components = components.partition("'")[0]
-        if _has_filesystem_path_in_uri_tail(components):
-            return True
-    return False
+    if has_literal_separator:
+        for reference in WEB_REFERENCE_PATH.finditer(text):
+            tail = WEB_REFERENCE_TAIL.match(text, reference.end())
+            if tail is None:
+                continue
+            components = tail[0][1:]
+            if reference["quoted"]:
+                components = components.partition("'")[0]
+            if _has_filesystem_path_in_uri_tail(components):
+                return True
+    return "%" in text and any(_has_filesystem_path_in_uri_tail(reference["components"])
+                               for reference in SHORT_RELATIVE_WEB_TAIL.finditer(text))
 
 
 def _has_filesystem_path_in_uri_tail(components: str) -> bool:

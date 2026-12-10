@@ -291,7 +291,9 @@ class SymbolPageHeadingTiersTest {
     private func headingClassComment(): DocComment {
         DocComment("raw", "A box.", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A box.")])]),
-            tags: [headingExample("Class usage", "Class setup", "Create an empty box.", "let box = Box()")])
+            tags: [DocTag("precondition", "", "Start with an empty box."),
+                headingField("deprecated", "", "Class migration"),
+                headingExample("Class usage", "Class setup", "Create an empty box.", "let box = Box()")])
     }
 
     // A class with and without members, so the class's own sections can be read
@@ -316,6 +318,7 @@ class SymbolPageHeadingTiersTest {
                         headingField("postcondition", "", "Result range"),
                         headingField("see", "fixture.Box", "Related usage"),
                         headingField("since", "", "Version notes"),
+                        headingField("deprecated", "", "Member migration"),
                         headingExample("Member usage", "Member setup", "Run the box twice.", "Box().run(2)")]))))
         }
         let documentation = routeTestDocumentation(declarations.toArray())
@@ -362,8 +365,14 @@ class SymbolPageHeadingTiersTest {
         @Expect(headingRankOf(populated, ">Member setup<"), memberKindRank + 3)
         @Expect(headingRankOf(populated, ">Member setup details<"), 6)
         @Expect(headingRankOf(populated, ">Class setup<"), memberKindRank + 2)
+        // The class notice is a sibling of its contract section, not its
+        // subsection. An inline member notice still belongs to the member.
+        @Expect(headingRankOf(populated, ">Precondition<"), 2)
+        @Expect(headingRankOf(populated, ">Class migration<"), 2)
+        @Expect(headingRankOf(populated, ">Member migration<"), memberKindRank + 1)
         let standalone = memberPage.getOrThrow()
         expectNoHeadingSkip(standalone)
+        @Expect(headingRankOf(standalone, ">Member migration<"), 2)
         for ((section, field) in [
             ("Parameters", "Input units"), ("Returns", "Return units"), ("Throws", "Invalid inputs"),
             ("Behavioral constraints", "Input range"), ("Behavioral constraints", "Result range"),

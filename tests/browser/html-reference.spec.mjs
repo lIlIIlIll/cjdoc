@@ -2086,6 +2086,13 @@ test.describe('authored declaration groups', () => {
                 body: await page.screenshot({fullPage: true}), contentType: 'image/png',
               });
               if (width === 1440 && theme === 'light') {
+                const classHeader = page.locator('header.cj-page-header');
+                const contracts = locale === 'en' ? 'Behavioral constraints' : '行为约束';
+                const migration = locale === 'en' ? 'Application migration' : '应用迁移';
+                await expect(classHeader.locator('.cj-contracts')
+                  .getByRole('heading', {name: contracts, level: 2, exact: true})).toBeVisible();
+                await expect(classHeader.locator('.cj-deprecation-note')
+                  .getByRole('heading', {name: migration, level: 2, exact: true})).toBeVisible();
                 const name = locale === 'en' ? 'Input units' : '输入单位';
                 const inline = single.locator('details[data-cjdoc-member]').filter({
                   has: page.locator('.cj-params__description').getByRole('heading', {name, includeHidden: true}),
