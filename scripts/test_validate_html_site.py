@@ -495,6 +495,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "位置：d:/users/example-user/project",
                          "file:///C:/users/example-user/project",
                          "FILE://localhost/d:/users/example-user/project",
+                         "file:&#47;&#47;&#47;home&#47;example-user&#47;project",
+                         "https://example.test/guide?source=&#47;home&#47;example-user&#47;project",
+                         "https://example.test/guide#source=&#47;Users&#47;example-user&#47;project",
                          "file:/d:/users/example-user/project",
                          "https://example.test/guide-d:/users/reference, Path-d:/users/example-user/project",
                          "https://example.test/guide?source=d:/users/example-user/project",
@@ -510,6 +513,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:&#47;users&#47;reference",
+                              "See https://example.test&#47;home&#47;guide",
+                              "See https://example.test/Users/guide or https://example.test/tmp/guide",
                               "<code>C:&amp;#92;Users&amp;#92;example-user</code>",
                               "https://example.test/guide-C:/uSeRs/reference",
                               "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
@@ -534,6 +539,31 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertIn(str(page.relative_to(root)), result.stderr)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_checks_joined_inline_path_text_without_crossing_rendered_breaks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for markup, should_reject in (
+                (r"<p><strong>C:</strong>\Users\example-user\project</p>", True),
+                ("<p><code>C</code>:<wbr>&#92;Us<em>ers</em>&#92;example-user</p>", True),
+                ("<p>/<strong>ho</strong>me/example-user/project</p>", True),
+                ("<p><strong>C:</strong><br>&#92;Users&#92;example-user</p>", False),
+                ("<p><strong>C:</strong></p><p>&#92;Users&#92;example-user</p>", False),
+                ("<p><strong>C:</strong>&amp;#92;Users&amp;#92;example-user</p>", False),
+                ('<p><a href="https://example.test&#47;Users&#47;guide">Guide</a></p>', False),
+                ("<p>https://example.test/<strong>home</strong>&#47;guide</p>", False),
+                ("<p>https://example.test/guide-<strong>C:</strong>&#47;users&#47;reference</p>", False),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                    if should_reject:
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

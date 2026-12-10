@@ -21,6 +21,13 @@ EXPECTED_CSP = (
     "base-uri 'none'; form-action 'none'"
 )
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+# Inline wrappers and optional word breaks do not separate displayed text.
+# Other elements, including <br>, keep adjacent text runs independent.
+PATH_TEXT_CONTINUATIONS = {
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins",
+    "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
+    "time", "u", "var", "wbr",
+}
 CANONICAL_SEARCH_JS_SHA256 = "e90ae3a85b7dbf79342a92d6e7ffd139214d52e01d26b8075b0b3b508e50af38"
 CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "e058305b8f58747504bb4383e77c8fbeff6cf941326f8d7032b400fcfbe54a02"
 CANONICAL_THEME_BOOTSTRAP_JS_SHA256 = "3dc968472190aab99c8a0db38a612cf95640e5a45b88f759d67480aa9fd115fd"
@@ -36,25 +43,27 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-# Prose punctuation may touch a drive path; file URLs explicitly identify local
-# files. A drive-shaped segment inside an ordinary URL path is neither.
-WINDOWS_USER_PATH = re.compile(
+# A POSIX profile root or Windows drive path is suspicious unless it lies
+# within the path component of an ordinary web reference.
+LOCAL_FILESYSTEM_PATH = re.compile(
     r"(?:(?<![A-Za-z0-9_/])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
-    r"[A-Za-z]:[\\/](?i:Users)[\\/]"
+    r"[A-Za-z]:[\\/](?i:Users)[\\/]|(?P<posix>/(?:home|tmp|Users)/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
 WEB_REFERENCE_PATH = re.compile(
-    r"""(?:(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+/"""
+    r"""(?:(?P<http>(?<![A-Za-z0-9+._-])(?i:https?)://[^/?#\s<>"'`\\]+/)"""
     r"""|(?<![^\s<>"'`(=\[{,;])(?:/|[^:/?#\s<>"'`\\]+/))"""
     r"""[^?#\s<>"'`\\]*"""
 )
 
 
-def has_windows_user_path(text: str) -> bool:
+def has_absolute_filesystem_path(text: str) -> bool:
+    if "/" not in text and "\\" not in text:
+        return False
     references = WEB_REFERENCE_PATH.finditer(text)
     reference = None
-    for path in WINDOWS_USER_PATH.finditer(text):
+    for path in LOCAL_FILESYSTEM_PATH.finditer(text):
         if path["file_url"] is not None:
             return True
         # Only exempt candidates fully inside the path. Backslashes, query
@@ -65,12 +74,11 @@ def has_windows_user_path(text: str) -> bool:
                 return True
         if path.start() < reference.start() or path.end() > reference.end():
             return True
+        # Relative references can disambiguate a drive-shaped segment but
+        # cannot disambiguate /home, /Users or /tmp from an absolute path.
+        if path["posix"] is not None and reference["http"] is None:
+            return True
     return False
-
-
-def has_absolute_filesystem_path(text: str) -> bool:
-    return ((":" in text and has_windows_user_path(text)) or
-            ("/" in text and any(marker in text for marker in ("/home/", "/tmp/", "/Users/"))))
 
 
 def valid_classification_title(value: object) -> bool:
@@ -134,10 +142,20 @@ class PageParser(HeadingParser):
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
         self.has_decoded_local_path = False
+        self.path_text_parts: list[str] = []
+
+    def finish_path_text(self) -> None:
+        parts = self.path_text_parts
+        if parts and not self.has_decoded_local_path:
+            text = parts[0] if len(parts) == 1 else "".join(parts)
+            self.has_decoded_local_path = has_absolute_filesystem_path(text)
+        parts.clear()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
+        if lowered_tag not in PATH_TEXT_CONTINUATIONS:
+            self.finish_path_text()
         # HTMLParser supplies attribute values and text after one HTML decode.
         # Keep the raw-page scan too, so a literal path in source still fails.
         if not self.has_decoded_local_path:
@@ -252,6 +270,8 @@ class PageParser(HeadingParser):
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
+        if lowered not in PATH_TEXT_CONTINUATIONS:
+            self.finish_path_text()
         if lowered in VOID_ELEMENTS:
             self.errors.append(f"void element </{tag}> must not have an end tag")
             return
@@ -266,8 +286,8 @@ class PageParser(HeadingParser):
             self.script_depth -= 1
 
     def handle_data(self, data: str) -> None:
-        if not self.has_decoded_local_path and has_absolute_filesystem_path(data):
-            self.has_decoded_local_path = True
+        if not self.has_decoded_local_path and not self.script_depth:
+            self.path_text_parts.append(data)
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
         elif self.title_depth:
@@ -275,6 +295,7 @@ class PageParser(HeadingParser):
 
     def close(self) -> None:
         super().close()
+        self.finish_path_text()
         if self.stack:
             self.errors.append(f"unclosed element <{self.stack[-1]}>")
 
