@@ -1959,6 +1959,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         runner = 'if __name__ == "__main__":\n    unittest.main()\n'
         for label, middle, end, expected in (
             ("assigned", 'if __name__ == "__main__" or RUN_DIRECT:\n    runner = unittest.main()\n', "", 1),
+            ("assigned_module_guard_else", 'IS_MAIN = __name__ == "__main__"\n'
+             'if IS_MAIN:\n    ut.main()\nelse:\n', "", 1),
+            ("assigned_inverted_module_guard_else", 'IS_MAIN = __name__ != "__main__"\n'
+             'DIRECT: bool = not IS_MAIN\nif DIRECT:\n    ut.main()\nelse:\n', "", 1),
+            ("assigned_guard_short_circuits", 'IS_MAIN = (__name__ == "__main__") and RUN_DIRECT\n'
+             'if IS_MAIN:\n    ut.main()\n', runner, 2),
             ("module_alias", 'if __name__ == "__main__":\n    raise SystemExit(ut.main())\n', "", 1),
             ("branch_import", 'if __name__ == "__main__":\n'
              '    import unittest as branch_unittest\n    branch_unittest.main()\n', "", 1),
@@ -1979,6 +1985,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("partial_harmless", 'from functools import partial\n'
              'setup = partial(unittest.installHandler)\nif __name__ == "__main__":\n    setup()\n',
              runner, 2),
+            ("partial_wrapper_early_runner", 'import functools\n'
+             'def launch(verbosity=1):\n    ut.main(verbosity=verbosity)\n'
+             'if __name__ == "__main__":\n    functools.partial(launch, verbosity=2)()\n', "", 1),
+            ("partial_wrapper_captures_positionals", 'from functools import partial\n'
+             'def launch(action):\n    action()\naction = ut.main\nbound = partial(launch, action)\n'
+             'action = unittest.installHandler\nif __name__ == "__main__":\n    bound()\n', "", 1),
+            ("partial_wrapper_overrides_keyword", 'from functools import partial\n'
+             'def launch(*, action):\n    action()\nbound = partial(launch, action=ut.main)\n'
+             'if __name__ == "__main__":\n    bound(action=unittest.installHandler)\n', runner, 2),
             ("partial_shadowed", 'import functools\nfunctools = unittest\n'
              'if __name__ == "__main__":\n    hasattr(functools, "partial") and functools.partial(ut.main)()\n',
              runner, 2),
@@ -2153,7 +2168,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("setup", setup, runner, 2),
         ):
             with self.subTest(label=label):
-                path = self.write("scripts/test_direct_runner.py", before + middle + later + end)
+                cases = textwrap.indent(later, "    ") if middle.endswith("else:\n") else later
+                path = self.write("scripts/test_direct_runner.py", before + middle + cases + end)
                 direct = subprocess.run([sys.executable, path.name], cwd=path.parent,
                                         capture_output=True, text=True, check=True, timeout=20)
                 discovery = subprocess.run([sys.executable, "-m", "unittest", "discover"],

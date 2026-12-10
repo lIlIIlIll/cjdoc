@@ -75,10 +75,34 @@ class _Literal:
         return bool(self.value)
 
 
+@dataclass(frozen=True)
+class _CallArguments:
+    positional: tuple[_Values, ...]
+    keywords: tuple[tuple[str, _Values], ...]
+    first_expansion: int | None
+    expanded_keywords: bool
+
+    def followed_by(self, call: _CallArguments) -> _CallArguments:
+        expansion = self.first_expansion
+        if expansion is None and call.first_expansion is not None:
+            expansion = len(self.positional) + call.first_expansion
+        keywords = dict(self.keywords)
+        keywords.update(call.keywords)
+        return _CallArguments(self.positional + call.positional, tuple(keywords.items()),
+                              expansion, self.expanded_keywords or call.expanded_keywords)
+
+
+@dataclass(frozen=True)
+class _PartialCall:
+    target: _Values
+    arguments: _CallArguments
+
+
 _EntryCallable = ast.FunctionDef | ast.Lambda
-_Values = frozenset[str | bool | _EntryCallable | _Literal | None]
+_Values = frozenset[str | bool | _EntryCallable | _Literal | _PartialCall | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
+_IMPORTED_NAME = object()
 _UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
 _UNITTEST_RUNNER_EXPORTS = dict.fromkeys(_UNITTEST_RUNNERS, "runner")
 _ENTRY_IMPORTS = {
@@ -104,12 +128,27 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
         if expression.attr == "partial":
             return frozenset("partial" if value == "functools" else None
                              for value in _binding_values(expression.value, bindings))
+    if isinstance(expression, ast.Compare) and len(expression.ops) == 1:
+        return _comparison_values(expression.left, expression.comparators[0], expression.ops[0], bindings)
+    if isinstance(expression, ast.UnaryOp) and isinstance(expression.op, ast.Not):
+        values = _binding_values(expression.operand, bindings)
+        return frozenset(None if value is None else _Literal(not value) for value in values)
+    if isinstance(expression, ast.BoolOp):
+        result: _Values = frozenset()
+        for operand in expression.values[:-1]:
+            values = _binding_values(operand, bindings)
+            continue_on = isinstance(expression.op, ast.And)
+            result |= frozenset(value for value in values if value is None or bool(value) != continue_on)
+            if all(value is not None and bool(value) != continue_on for value in values):
+                return result
+        return result | _binding_values(expression.values[-1], bindings)
     if isinstance(expression, ast.Call) and "partial" in _binding_values(expression.func, bindings):
-        # Binding arguments does not collect tests; invoking the resulting
-        # callable will collect if its underlying callable is already a runner.
-        target = next(_literal_positionals(expression.args), None)
-        if "runner" in _binding_values(target, bindings):
-            return frozenset({"runner"})
+        target = _binding_values(next(_literal_positionals(expression.args), None), bindings)
+        if any(isinstance(value, (_EntryCallable, _PartialCall)) or value == "runner" for value in target):
+            try:
+                return frozenset({_PartialCall(target, _call_arguments(expression, bindings, drop_first=True))})
+            except ValueError:
+                return _UNKNOWN
     return _UNKNOWN
 
 
@@ -318,11 +357,15 @@ def _fresh_keyword_pack(node: ast.stmt, bindings: _Bindings) -> tuple[str, _Bind
     return node.targets[0].id, values
 
 
-def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings,
-                     keyword_pack: tuple[str, _Bindings] | None) -> _Bindings:
+def _call_arguments(call: ast.Call, bindings: _Bindings,
+                    keyword_pack: tuple[str, _Bindings] | None = None, *,
+                    drop_first: bool = False) -> _CallArguments:
     positional: list[_Values] = []
     first_expansion = None
-    for arg in _literal_positionals(call.args):
+    arguments = _literal_positionals(call.args)
+    if drop_first:
+        next(arguments, None)
+    for arg in arguments:
         if arg is not None:
             positional.append(_binding_values(arg, bindings))
         elif first_expansion is None:
@@ -343,6 +386,12 @@ def _bind_entry_call(signature: Signature, call: ast.Call, bindings: _Bindings,
                 raise ValueError("duplicate keyword in wrapper call")
             else:
                 keywords[name] = values
+    return _CallArguments(tuple(positional), tuple(keywords.items()), first_expansion, expanded_keywords)
+
+
+def _bind_entry_call(signature: Signature, call: _CallArguments) -> _Bindings:
+    positional, first_expansion = call.positional, call.first_expansion
+    keywords, expanded_keywords = dict(call.keywords), call.expanded_keywords
 
     if first_expansion is None and not expanded_keywords:
         bound = signature.bind(*positional, **keywords)
@@ -380,12 +429,28 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
     """Definitions a direct unittest invocation can silently miss."""
     trailing = set()
     direct_cases: set[ast.ClassDef] | None = None
+    imported_nodes: set[ast.stmt] = set()
+    direct = False
     functions: dict[_EntryCallable, tuple[_Bindings, _EntryCallable | None]] = {}
     active_frames: dict[_EntryCallable, _Bindings] = {}
 
     def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings,
                       keyword_pack: tuple[str, _Bindings] | None) -> bool:
-        for value in _binding_values(call.func, bindings):
+        targets = _binding_values(call.func, bindings)
+        if not any(isinstance(value, (_EntryCallable, _PartialCall)) for value in targets):
+            return False
+        try:
+            arguments = _call_arguments(call, bindings, keyword_pack)
+        except ValueError:
+            return False
+        return invoke(targets, arguments, globals_)
+
+    def invoke(targets: _Values, arguments: _CallArguments, globals_: _Bindings) -> bool:
+        for value in targets:
+            if value == "runner":
+                return True
+            if isinstance(value, _PartialCall) and invoke(value.target, value.arguments.followed_by(arguments), globals_):
+                return True
             if not isinstance(value, _EntryCallable) or value not in functions or value in active_frames:
                 continue
             defaults, enclosing = functions[value]
@@ -394,13 +459,13 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 continue
             signature = _entry_signature(value.args, defaults)
             try:
-                arguments = _bind_entry_call(signature, call, bindings, keyword_pack)
+                parameters = _bind_entry_call(signature, arguments)
             except (TypeError, ValueError):
                 continue
             if _is_generator(value):
                 continue
             locals_ = inherited.copy()
-            locals_.update(arguments)
+            locals_.update(parameters)
             active_frames[value] = locals_
             try:
                 body = [ast.Expr(value=value.body)] if isinstance(value, ast.Lambda) else value.body
@@ -412,7 +477,8 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
 
     def add_definitions(body: list[ast.stmt]) -> None:
         trailing.update(node for node in _module_statements(body, inventory=False)
-                        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+                        if node in imported_nodes
+                        and isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
 
     def is_direct_case(node: ast.stmt) -> bool:
         nonlocal direct_cases
@@ -445,6 +511,8 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
 
         fresh_pack = None
         for node in body:
+            if not direct and module_bindings is None:
+                imported_nodes.add(node)
             available_pack = fresh_pack
             fresh_pack = _fresh_keyword_pack(node, bindings)
             if collected:
@@ -453,7 +521,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 if module_bindings is None:
                     trailing.update(case for case in _module_statements([node], inventory=False, direct=True)
                                     if is_direct_case(case))
-            elif _collects_unittest(node, bindings, invokes, record_lambda):
+            elif direct and _collects_unittest(node, bindings, invokes, record_lambda):
                 collected = True
             elif isinstance(node, ast.ClassDef):
                 # The class body executes now, but its names are not module
@@ -487,7 +555,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 collected = scan(node.finalbody, bindings, collected,
                                  importable=importable, module_bindings=module_bindings, scope=scope)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-                if _can_iterate(node, direct=True, bindings=bindings):
+                if _can_iterate(node, direct=direct, bindings=bindings):
                     iteration = bindings.copy()
                     if isinstance(node, (ast.For, ast.AsyncFor)):
                         _bind_target(node.target, iteration)
@@ -495,7 +563,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                                      module_bindings=module_bindings, scope=scope)
                     _merge_bindings(bindings, [bindings, iteration])
                 if (not isinstance(node, ast.While) or
-                        _can_take_branch(node.test, direct=True, when_true=False, bindings=bindings)):
+                        _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings)):
                     collected = scan(node.orelse, bindings, collected,
                                      importable=importable, module_bindings=module_bindings, scope=scope)
             elif isinstance(node, (ast.With, ast.AsyncWith)):
@@ -521,7 +589,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
             elif isinstance(node, (ast.Return, ast.Raise)):
                 break
             else:
-                if isinstance(node, ast.FunctionDef) and (scope is not None or module_bindings is None):
+                if direct and isinstance(node, ast.FunctionDef) and (scope is not None or module_bindings is None):
                     functions[node] = (_entry_defaults(node.args, bindings), scope)
                 _update_bindings(node, bindings)
         return collected
@@ -531,10 +599,9 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         collected = False
         branches = []
         for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
-            if not _can_take_branch(node.test, direct=True, when_true=when_true, bindings=bindings):
+            if not _can_take_branch(node.test, direct=direct, when_true=when_true, bindings=bindings):
                 continue
-            visible = importable and _can_take_branch(node.test, direct=False, when_true=when_true,
-                                                       bindings={})
+            visible = importable and (not direct or any(item in imported_nodes for item in body))
             branch = bindings.copy()
             ran = scan(body, branch, importable=visible, module_bindings=module_bindings, scope=scope)
             if ran and importable and not visible:
@@ -544,33 +611,47 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         _merge_bindings(bindings, branches)
         return collected
 
-    scan(tree.body, {})
+    # Follow imports and assignment aliases in two separate module frames.
+    # A value written only on the direct path must not decide import visibility.
+    scan(tree.body, {"__name__": frozenset({_Literal(_IMPORTED_NAME)})})
+    direct = True
+    scan(tree.body, {"__name__": frozenset({_Literal("__main__")})})
     return [node.name for node in sorted(trailing, key=lambda node: (node.lineno, node.col_offset))]
 
 
-def _literal_comparison(left: ast.expr, right: ast.expr, operator: ast.cmpop,
-                        bindings: _Bindings, when_true: bool) -> bool | None:
-    # A concrete call-site value need not take every branch of its wrapper.
-    # Keep comparisons involving inferred aliases or unknown values open.
+def _comparison_values(left: ast.expr, right: ast.expr, operator: ast.cmpop,
+                       bindings: _Bindings) -> _Values:
+    # Known call-site values need not take every branch of their wrapper.
     if not isinstance(operator, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
-        return None
+        return _UNKNOWN
     left_values = _binding_values(left, bindings)
     if not all(isinstance(value, _Literal) for value in left_values):
-        return None
+        return _UNKNOWN
     if isinstance(operator, (ast.Eq, ast.NotEq)):
         right_values = _binding_values(right, bindings)
         if not all(isinstance(value, _Literal) for value in right_values):
-            return None
+            return _UNKNOWN
+        if not _known_module_names([a.value for a in left_values], [b.value for b in right_values]):
+            return _UNKNOWN
         matches = (a.value == b.value for a in left_values for b in right_values)
     else:
         if not isinstance(right, (ast.Tuple, ast.List, ast.Set)) or not all(
             isinstance(item, ast.Constant) for item in right.elts
         ):
-            return None
+            return _UNKNOWN
         options = tuple(item.value for item in right.elts)
+        if not _known_module_names([a.value for a in left_values], options):
+            return _UNKNOWN
         matches = (a.value in options for a in left_values)
     negated = isinstance(operator, (ast.NotEq, ast.NotIn))
-    return any((match != negated) == when_true for match in matches)
+    return frozenset(_Literal(match != negated) for match in matches)
+
+
+def _known_module_names(left: list[object], right: list[object] | tuple[object, ...]) -> bool:
+    # During discovery the real module name is not necessarily its file stem.
+    # Comparisons with "__main__" are exact; other names stay indeterminate.
+    return not ((_IMPORTED_NAME in left and any(value not in (_IMPORTED_NAME, "__main__") for value in right))
+                or (_IMPORTED_NAME in right and any(value not in (_IMPORTED_NAME, "__main__") for value in left)))
 
 
 def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
@@ -609,9 +690,6 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
                 if None not in values:
                     negated = isinstance(operator, ast.IsNot)
                     return any(((value == _Literal(None)) != negated) == when_true for value in values)
-        literal = _literal_comparison(left, comparator, operator, bindings, when_true)
-        if literal is not None:
-            return literal
     if isinstance(operator, (ast.Eq, ast.NotEq)):
         if isinstance(comparator, ast.Name):
             left, comparator = comparator, left

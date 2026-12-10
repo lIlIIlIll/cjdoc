@@ -634,6 +634,20 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ('''<p><a href="https://docs'archive.example/home/manual">Guide</a></p>''', False),
                 ("<p>'https://docs&apos;archive.example/Users/manual'</p>", False),
                 ("<p>'https://example.test'/home/example-user/manual</p>", True),
+                ("<p>“https://docs.example.test/guide”/home/example-user/project</p>", True),
+                ("<p>‘https://docs.example.test/guide/path’C:/Users/example-user</p>", True),
+                ("<p>&laquo;https://docs.example.test/path&raquo;/tmp/example-user</p>", True),
+                ("<p>“https://docs.example.test/guide/home/manual”</p>", False),
+                ("<p>“https://docs.example.test/guide?topic=manual#home”</p>", False),
+                ("<p>https://docs.example.test/Reader’s-guide/home/manual</p>", False),
+                ('<p><a href="https://example.test/?source=C%3A&#9;%5CUsers%5Cexample%5Cproject">'
+                 'Reference</a></p>', True),
+                ('<p><a href="https://example.test/#source=%2Fhome%0D%2Fexample&#10;%2Fproject">'
+                 'Reference</a></p>', False),
+                ('<p><a href="https://example.test/#source=%2Fhome&#13;%2Fexample&#10;%2Fproject">'
+                 'Reference</a></p>', True),
+                ('<p><a href="https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fhome&#9;%2Fguide">'
+                 'Reference</a></p>', False),
                 ('<p><a href="https://example.test/guide">https://example.test/guide</a>'
                  '<code>/home/example-user/project</code></p>', True),
                 ('<p><a href="https://example.test/redirect">https://example.test/guide</a>'

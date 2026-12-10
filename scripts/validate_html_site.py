@@ -62,8 +62,10 @@ RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
+HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 WEB_REFERENCE_PATH = re.compile(
-    rf"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://"""
+    rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}])?(?<![A-Za-z0-9+._-])(?i:https?)://"""
     rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
@@ -87,16 +89,17 @@ def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int |
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
         closing_quote = None
-        if reference["quoted"]:
+        opening = reference["quoted"]
+        if opening:
             tail = WEB_REFERENCE_TAIL.match(text, end)
             start = reference.start("authority")
             limit = tail.end() if tail else end
-            quote = HTTP_PROSE_CLOSE.search(text, start, limit)
-            if quote is None:
-                quote = HTTP_ADJACENT_REFERENCE.search(text, start, limit)
-            # With no balanced quote or recognizable next reference, retain
-            # the narrower span rather than hiding potentially local prose.
-            closing = quote.start() if quote is not None else text.find("'", start, limit)
+            if opening == "'":
+                quote = (HTTP_PROSE_CLOSE.search(text, start, limit)
+                         or HTTP_ADJACENT_REFERENCE.search(text, start, limit))
+                closing = quote.start() if quote is not None else text.find(opening, start, limit)
+            else:
+                closing = text.find(HTTP_QUOTE_PAIRS[opening], start, limit)
             if closing != -1:
                 closing_quote = closing
                 end = min(end, closing)
@@ -105,6 +108,10 @@ def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int |
 
 
 def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
+    if uri:
+        # URL parsing ignores these characters even when they appeared in
+        # the HTML as character references. Prose still uses its own bounds.
+        text = text.translate(URL_IGNORED_WHITESPACE)
     has_literal_separator = "/" in text or "\\" in text
     if has_literal_separator and _has_literal_filesystem_path(text):
         return True
