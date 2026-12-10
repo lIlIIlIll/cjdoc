@@ -1982,6 +1982,34 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("partial_shadowed", 'import functools\nfunctools = unittest\n'
              'if __name__ == "__main__":\n    hasattr(functools, "partial") and functools.partial(ut.main)()\n',
              runner, 2),
+            ("tuple_runner", 'if __name__ == "__main__":\n'
+             '    launch, = (unittest.main,)\n    launch()\n', "", 1),
+            ("nested_unpack_runner", 'if __name__ == "__main__":\n'
+             '    [_, (*ignored, launch)] = [None, (0, ut.main)]\n    launch()\n', "", 1),
+            ("unpack_swap_runner", 'launch = unittest.installHandler\nprevious = ut.main\n'
+             'if __name__ == "__main__":\n    previous, launch = launch, previous\n    launch()\n', "", 1),
+            ("tuple_setup", 'if __name__ == "__main__":\n'
+             '    setup, launch = [unittest.installHandler, ut.main]\n    setup()\n', runner, 2),
+            ("unpack_swap_setup", 'setup = ut.main\nprevious = unittest.installHandler\n'
+             'if __name__ == "__main__":\n    previous, setup = setup, previous\n    setup()\n', runner, 2),
+            ("empty_iteration_setup", 'if __name__ == "__main__":\n'
+             '    for _ in ():\n        ut.main()\n', runner, 2),
+            ("empty_iteration_else_runner", 'if __name__ == "__main__":\n'
+             '    for _ in []:\n        pass\n    else:\n        ut.main()\n', "", 1),
+            ("nonempty_iteration_runner", 'if __name__ == "__main__":\n'
+             '    for _ in [None]:\n        ut.main()\n', "", 1),
+            ("lambda_runner", 'launch = lambda: unittest.main()\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("lambda_argument_runner", 'if __name__ == "__main__":\n'
+             '    (lambda action: action())(ut.main)\n', "", 1),
+            ("lambda_callback_runner", 'def launch(action):\n    action()\n'
+             'if __name__ == "__main__":\n    launch(lambda: ut.main())\n', "", 1),
+            ("lambda_deferred", 'if __name__ == "__main__":\n'
+             '    deferred = lambda: ut.main()\n', runner, 2),
+            ("lambda_argument_override", 'launch = lambda action=ut.main: action()\n'
+             'if __name__ == "__main__":\n    launch(action=unittest.installHandler)\n', runner, 2),
+            ("lambda_reads_alias_on_call", 'action = ut.main\nlaunch = lambda: action()\n'
+             'action = unittest.installHandler\nif __name__ == "__main__":\n    launch()\n', runner, 2),
             ("defining_module_runner", 'from unittest.main import main as launch\n'
              'if __name__ == "__main__":\n    launch()\n', "", 1),
             ("defining_module_qualified_import", 'import unittest.main as launch\n'

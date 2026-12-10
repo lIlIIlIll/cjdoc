@@ -125,10 +125,11 @@ private class CfgExpressionParser {
         String.fromUtf8(bytes[start..offset])
     }
 
-    func expectedValue(requiresStringLiteral: Bool): ?String {
+    func expectedValue(requiresStringLiteral: Bool, requiresBooleanLiteral!: Bool): ?String {
         skipSpaces()
         if (offset >= bytes.size) { return None }
         if (bytes[offset] == b'"' || bytes[offset] == b'\'') {
+            if (requiresBooleanLiteral) { return None }
             let delimiter = bytes[offset]
             offset++
             let value = ArrayList<UInt8>()
@@ -195,7 +196,7 @@ private class CfgExpressionParser {
                     None
             }
         }
-        let expected = expectedValue(isPlatformSelector)
+        let expected = expectedValue(isPlatformSelector, requiresBooleanLiteral: name == "debug")
         if (expected.isNone()) {
             valid = false
             return None

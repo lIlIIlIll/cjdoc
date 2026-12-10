@@ -215,6 +215,12 @@ def lint_matrix(runner: Runner) -> None:
                        if code in TRIVIAL_RULES.values())
         assert found == sorted(("error", code) for code in TRIVIAL_RULES.values()), (profile, found)
 
+    enable_trivial = '[lint]\nseverity = "error"\n' + ''.join(f'{rule} = "error"\n' for rule in TRIVIAL_RULES)
+    (project / "cjdoc.toml").write_text(enable_trivial, encoding="utf-8")
+    disabled_profile = runner.check(project, "--lint-profile", "off", "--deny-warnings")
+    assert not [code for _, code, _ in diagnostics(disabled_profile) if code in TRIVIAL_RULES.values()], (
+        disabled_profile.stderr)
+
     (project / "cjdoc.toml").write_text('[lint]\nseverity = "off"\n', encoding="utf-8")
     for profile in ("standard", "strict"):
         global_off = runner.check(project, "--lint-profile", profile, "--deny-warnings", expected=0)
@@ -727,9 +733,13 @@ public func available(): Int64 {{ 1 }}
 
 
 def cfg_platform_literal_types(runner: Runner) -> None:
-    for selector, condition, value in (("os", "os == true", "Linux"),
-                                       ("arch", "arch != false", "x86_64")):
-        project = runner.project(f"cfg-{selector}-bool", f"""package cli_diagnostics
+    for label, selector, condition, value in (
+        ("os-bool", "os", "os == true", "Linux"),
+        ("arch-bool", "arch", "arch != false", "x86_64"),
+        ("debug-string-equal", "debug", 'debug == "true"', "true"),
+        ("debug-string-unequal", "debug", 'debug != "false"', "true"),
+    ):
+        project = runner.project(f"cfg-{label}", f"""package cli_diagnostics
 
 @When[{condition}]
 public func platformOnly(): Int64 {{ 1 }}

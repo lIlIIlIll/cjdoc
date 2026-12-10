@@ -57,12 +57,14 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 # Relative text keeps a narrower boundary than an explicitly qualified URL.
 RELATIVE_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
-# RFC 3986 user-info allows apostrophes. Recognize it before the host so
-# a quote in credentials cannot be mistaken for the end of a web reference.
+# RFC 3986 permits apostrophes in both user-info and a registered name.
+# Prose quotes are delimited separately, rather than excluded from the URI.
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
-HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"'`\\@]+"""
+HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
+HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
 WEB_REFERENCE_PATH = re.compile(
-    rf"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://{HTTP_AUTHORITY}(?:/|(?=[?#])))"""
+    rf"""(?P<http>(?P<quoted>')?(?<![A-Za-z0-9+._-])(?i:https?)://"""
+    rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
@@ -87,7 +89,7 @@ def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int |
         closing_quote = None
         if reference["quoted"]:
             tail = WEB_REFERENCE_TAIL.match(text, end)
-            start = reference.end("http")
+            start = reference.start("authority")
             limit = tail.end() if tail else end
             quote = HTTP_PROSE_CLOSE.search(text, start, limit)
             if quote is None:
@@ -192,6 +194,58 @@ class HeadingParser(HTMLParser):
             self.errors.append(f"expected exactly one h1, found {self.h1_count}")
 
 
+class _PathText:
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.size = 0
+        self.link: tuple[int, int] | None = None
+        self.boundaries: list[int] = []
+
+    def copy(self) -> _PathText:
+        clone = _PathText()
+        clone.parts = self.parts.copy()
+        clone.size = self.size
+        clone.link = self.link
+        clone.boundaries = self.boundaries.copy()
+        return clone
+
+    def append(self, data: str) -> None:
+        self.parts.append(data)
+        self.size += len(data)
+
+    def open_link(self) -> None:
+        self.link = len(self.parts), self.size
+
+    def close_link(self) -> None:
+        if self.link is not None:
+            index, start = self.link
+            self.link = None
+            label = "".join(self.parts[index:])
+            if HTTP_LINK_LABEL.fullmatch(label):
+                # A complete web label is an explicit token; it cannot
+                # make following prose part of the remote path.
+                self.boundaries.extend((start, self.size))
+
+    def contains_local_path(self) -> bool:
+        if not self.parts:
+            return False
+        text = self.parts[0] if len(self.parts) == 1 else "".join(self.parts)
+        if has_absolute_filesystem_path(text):
+            return True
+        start = 0
+        for boundary in self.boundaries:
+            if start < boundary and has_absolute_filesystem_path(text[start:boundary]):
+                return True
+            start = boundary
+        return 0 < start < self.size and has_absolute_filesystem_path(text[start:])
+
+    def clear(self) -> None:
+        self.parts.clear()
+        self.size = 0
+        self.link = None
+        self.boundaries.clear()
+
+
 class PageParser(HeadingParser):
     def __init__(self) -> None:
         super().__init__()
@@ -220,20 +274,31 @@ class PageParser(HeadingParser):
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
         self.has_local_path = False
-        self.path_text_parts: list[str] = []
+        self.path_text = _PathText()
+        self.visible_path_text: _PathText | None = None
+        self.hidden_depth: int | None = None
 
-    def finish_path_text(self) -> None:
-        parts = self.path_text_parts
-        if parts and not self.has_local_path:
-            text = parts[0] if len(parts) == 1 else "".join(parts)
-            self.has_local_path = has_absolute_filesystem_path(text)
-        parts.clear()
+    def finish_path_text(self, *, visible_boundary: bool = True) -> None:
+        if not self.has_local_path:
+            self.has_local_path = self.path_text.contains_local_path()
+        self.path_text.clear()
+        if visible_boundary and self.visible_path_text is not None:
+            if not self.has_local_path:
+                self.has_local_path = self.visible_path_text.contains_local_path()
+            self.visible_path_text = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
+        attribute_names = [name.lower() for name, _ in attrs]
+        starts_hidden = "hidden" in attribute_names
+        hidden = starts_hidden or self.hidden_depth is not None
+        if starts_hidden and self.visible_path_text is None and not self.has_local_path:
+            # Retain the source-text check because hidden content still ships,
+            # but also check the contiguous text visible around hidden markup.
+            self.visible_path_text = self.path_text.copy()
         if lowered_tag in PATH_TEXT_BREAKS:
-            self.finish_path_text()
+            self.finish_path_text(visible_boundary=not hidden)
         # HTMLParser has already decoded the values, including URL schemes.
         if not self.has_local_path:
             self.has_local_path = any(
@@ -243,13 +308,16 @@ class PageParser(HeadingParser):
             )
         if lowered_tag in {"iframe", "object", "embed"}:
             self.errors.append(f"forbidden element <{tag}>")
-        attribute_names = [name.lower() for name, _ in attrs]
         seen_attributes: set[str] = set()
         for name in attribute_names:
             if name in seen_attributes:
                 self.errors.append(f"duplicate attribute {name!r} on <{tag}>")
             seen_attributes.add(name)
         values = {name.lower(): value for name, value in attrs}
+        if lowered_tag == "a" and values.get("href") and not self.has_local_path:
+            self.path_text.open_link()
+            if self.visible_path_text is not None and not hidden:
+                self.visible_path_text.open_link()
         if lowered_tag == "html":
             self.language = values.get("lang")
         if lowered_tag == "link" and values.get("rel") == "canonical":
@@ -287,6 +355,8 @@ class PageParser(HeadingParser):
             self.errors.append("inline style element is forbidden")
         if lowered_tag not in VOID_ELEMENTS:
             self.stack.append(lowered_tag)
+            if starts_hidden and self.hidden_depth is None:
+                self.hidden_depth = len(self.stack)
         if lowered_tag == "script":
             self.script_depth += 1
             source = values.get("src")
@@ -350,7 +420,7 @@ class PageParser(HeadingParser):
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
         if lowered in PATH_TEXT_BREAKS:
-            self.finish_path_text()
+            self.finish_path_text(visible_boundary=self.hidden_depth is None)
         if lowered in VOID_ELEMENTS:
             self.errors.append(f"void element </{tag}> must not have an end tag")
             return
@@ -358,7 +428,13 @@ class PageParser(HeadingParser):
             expected = self.stack[-1] if self.stack else "none"
             self.errors.append(f"mismatched end tag </{tag}> (expected {expected})")
             return
+        if lowered == "a":
+            self.path_text.close_link()
+            if self.visible_path_text is not None and self.hidden_depth is None:
+                self.visible_path_text.close_link()
         self.stack.pop()
+        if self.hidden_depth is not None and len(self.stack) < self.hidden_depth:
+            self.hidden_depth = None
         if lowered == "title" and self.title_depth:
             self.title_depth -= 1
         if lowered == "script" and self.script_depth:
@@ -373,7 +449,9 @@ class PageParser(HeadingParser):
 
     def handle_data(self, data: str) -> None:
         if not self.has_local_path and not self.script_depth:
-            self.path_text_parts.append(data)
+            self.path_text.append(data)
+            if self.visible_path_text is not None and self.hidden_depth is None:
+                self.visible_path_text.append(data)
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
         elif self.title_depth:

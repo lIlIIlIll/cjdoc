@@ -75,7 +75,8 @@ class _Literal:
         return bool(self.value)
 
 
-_Values = frozenset[str | bool | ast.FunctionDef | _Literal | None]
+_EntryCallable = ast.FunctionDef | ast.Lambda
+_Values = frozenset[str | bool | _EntryCallable | _Literal | None]
 _Bindings = dict[str, _Values]
 _UNKNOWN = frozenset({None})
 _UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
@@ -94,6 +95,8 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
         return frozenset({_Literal(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
+    if isinstance(expression, ast.Lambda):
+        return frozenset({expression})
     if isinstance(expression, ast.Attribute):
         if expression.attr in _UNITTEST_RUNNERS:
             return frozenset("runner" if value == "unittest" else None
@@ -121,6 +124,24 @@ def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNO
             _bind_target(item, bindings)
     elif isinstance(target, ast.Starred):
         _bind_target(target.value, bindings)
+
+
+def _unpacked_assignment(target: ast.expr, expression: ast.expr | None,
+                         bindings: _Bindings) -> Iterator[tuple[ast.expr, _Values]]:
+    if not isinstance(target, (ast.Tuple, ast.List)) or not isinstance(expression, (ast.Tuple, ast.List)):
+        yield target, _binding_values(expression, bindings)
+        return
+    values = list(_literal_positionals(expression.elts))
+    star = next((index for index, item in enumerate(target.elts) if isinstance(item, ast.Starred)), None)
+    required = len(target.elts) if star is None else len(target.elts) - 1
+    if None in values or len(values) < required or (star is None and len(values) != required):
+        yield target, _UNKNOWN
+        return
+    if star is not None:
+        # The starred target receives a new list, not one of its callables.
+        values[star:star + len(values) - required] = [None]
+    for item, value in zip(target.elts, values, strict=True):
+        yield from _unpacked_assignment(item, value, bindings)
 
 
 def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
@@ -152,9 +173,18 @@ def _update_bindings(node: ast.stmt, bindings: _Bindings) -> None:
             else:
                 bindings.pop(name, None)
     elif isinstance(node, ast.Assign):
-        values = _binding_values(node.value, bindings)
-        for target in node.targets:
-            _bind_target(target, bindings, values)
+        if isinstance(node.value, (ast.Tuple, ast.List)) and any(
+            isinstance(target, (ast.Tuple, ast.List)) for target in node.targets
+        ):
+            # Evaluate every RHS element before updating any target, as in a swap.
+            writes = [write for target in node.targets
+                      for write in _unpacked_assignment(target, node.value, bindings)]
+            for target, values in writes:
+                _bind_target(target, bindings, values)
+        else:
+            values = _binding_values(node.value, bindings)
+            for target in node.targets:
+                _bind_target(target, bindings, values)
     elif isinstance(node, ast.AnnAssign) and node.value is not None:
         _bind_target(node.target, bindings, _binding_values(node.value, bindings))
     elif isinstance(node, ast.AugAssign):
@@ -182,17 +212,24 @@ def _merge_bindings(bindings: _Bindings, branches: list[_Bindings]) -> None:
     bindings.update(joined)
 
 
-def _collects_unittest(node: ast.stmt, bindings: _Bindings,
-                       invokes: Callable[[ast.Call], bool]) -> bool:
+def _collects_unittest(node: ast.stmt, bindings: _Bindings, invokes: Callable[[ast.Call], bool],
+                       record_lambda: Callable[[ast.Lambda], None]) -> bool:
     """Look in evaluated expressions, not in nested statement blocks or deferred bodies."""
-    pending: list[ast.AST] = [node]
+    pending: list[ast.AST | tuple[ast.Call]] = [node]
     while pending:
         item = pending.pop()
-        if isinstance(item, ast.Call) and "runner" in _binding_values(item.func, bindings):
-            return True
-        if isinstance(item, ast.Call) and invokes(item):
-            return True
+        if isinstance(item, tuple):
+            call, = item
+            if "runner" in _binding_values(call.func, bindings) or invokes(call):
+                return True
+            continue
+        if isinstance(item, ast.Call):
+            # Callback arguments (including lambdas) are evaluated before
+            # entering the callee.
+            pending.append((item,))
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if isinstance(item, ast.Lambda):
+                record_lambda(item)
             pending.extend(item.args.defaults)
             pending.extend(default for default in item.args.kw_defaults if default is not None)
         if isinstance(item, ast.BoolOp):
@@ -207,13 +244,13 @@ def _collects_unittest(node: ast.stmt, bindings: _Bindings,
                 if _can_take_branch(item.test, direct=True, when_true=when_true, bindings=bindings):
                     pending.append(branch)
         elif not isinstance(item, (ast.Lambda, ast.GeneratorExp)):
-            pending.extend(child for child in ast.iter_child_nodes(item)
+            pending.extend(child for child in reversed(list(ast.iter_child_nodes(item)))
                            if isinstance(child, (ast.expr, ast.keyword, ast.withitem)))
     return False
 
 
-def _is_generator(function: ast.FunctionDef) -> bool:
-    pending: list[ast.AST] = list(function.body)
+def _is_generator(function: _EntryCallable) -> bool:
+    pending: list[ast.AST] = [function.body] if isinstance(function, ast.Lambda) else list(function.body)
     while pending:
         node = pending.pop()
         if isinstance(node, (ast.Yield, ast.YieldFrom)):
@@ -343,13 +380,13 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
     """Definitions a direct unittest invocation can silently miss."""
     trailing = set()
     direct_cases: set[ast.ClassDef] | None = None
-    functions: dict[ast.FunctionDef, tuple[_Bindings, ast.FunctionDef | None]] = {}
-    active_frames: dict[ast.FunctionDef, _Bindings] = {}
+    functions: dict[_EntryCallable, tuple[_Bindings, _EntryCallable | None]] = {}
+    active_frames: dict[_EntryCallable, _Bindings] = {}
 
     def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings,
                       keyword_pack: tuple[str, _Bindings] | None) -> bool:
         for value in _binding_values(call.func, bindings):
-            if not isinstance(value, ast.FunctionDef) or value not in functions or value in active_frames:
+            if not isinstance(value, _EntryCallable) or value not in functions or value in active_frames:
                 continue
             defaults, enclosing = functions[value]
             inherited = globals_ if enclosing is None else active_frames.get(enclosing)
@@ -366,7 +403,8 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
             locals_.update(arguments)
             active_frames[value] = locals_
             try:
-                if scan(value.body, locals_, importable=False, module_bindings=globals_, scope=value):
+                body = [ast.Expr(value=value.body)] if isinstance(value, ast.Lambda) else value.body
+                if scan(body, locals_, importable=False, module_bindings=globals_, scope=value):
                     return True
             finally:
                 del active_frames[value]
@@ -386,7 +424,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
 
     def scan(body: list[ast.stmt], bindings: _Bindings, collected: bool = False, *,
              importable: bool = True, module_bindings: _Bindings | None = None,
-             scope: ast.FunctionDef | None = None) -> bool:
+             scope: _EntryCallable | None = None) -> bool:
         globals_ = bindings if module_bindings is None else module_bindings
 
         def invokes(call: ast.Call) -> bool:
@@ -402,6 +440,9 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                                       for item in call.keywords))
             return invokes_entry(call, bindings, globals_, available_pack if simple_forward else None)
 
+        def record_lambda(function: ast.Lambda) -> None:
+            functions[function] = (_entry_defaults(function.args, bindings), scope)
+
         fresh_pack = None
         for node in body:
             available_pack = fresh_pack
@@ -412,7 +453,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 if module_bindings is None:
                     trailing.update(case for case in _module_statements([node], inventory=False, direct=True)
                                     if is_direct_case(case))
-            elif _collects_unittest(node, bindings, invokes):
+            elif _collects_unittest(node, bindings, invokes, record_lambda):
                 collected = True
             elif isinstance(node, ast.ClassDef):
                 # The class body executes now, but its names are not module
@@ -446,8 +487,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 collected = scan(node.finalbody, bindings, collected,
                                  importable=importable, module_bindings=module_bindings, scope=scope)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-                if (not isinstance(node, ast.While) or
-                        _can_take_branch(node.test, direct=True, when_true=True, bindings=bindings)):
+                if _can_iterate(node, direct=True, bindings=bindings):
                     iteration = bindings.copy()
                     if isinstance(node, (ast.For, ast.AsyncFor)):
                         _bind_target(node.target, iteration)
@@ -487,7 +527,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         return collected
 
     def scan_if(node: ast.If, bindings: _Bindings, importable: bool,
-                module_bindings: _Bindings | None, scope: ast.FunctionDef | None) -> bool:
+                module_bindings: _Bindings | None, scope: _EntryCallable | None) -> bool:
         collected = False
         branches = []
         for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
@@ -591,6 +631,21 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
     return (matches != negated) == when_true
 
 
+def _can_iterate(node: ast.For | ast.AsyncFor | ast.While, *, direct: bool,
+                 bindings: _Bindings | None) -> bool:
+    if isinstance(node, ast.While):
+        return _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings)
+    if isinstance(node, ast.For):
+        iterable = node.iter
+        if isinstance(iterable, (ast.List, ast.Tuple)):
+            return bool(iterable.elts)
+        if isinstance(iterable, ast.Dict):
+            return bool(iterable.keys)
+        if isinstance(iterable, ast.Constant) and isinstance(iterable.value, (str, bytes)):
+            return bool(iterable.value)
+    return True
+
+
 def _module_blocks(node: ast.stmt, *, inventory: bool, direct: bool) -> Iterator[list[ast.stmt]]:
     bindings = None if inventory else {}
     if isinstance(node, ast.If):
@@ -607,12 +662,13 @@ def _module_blocks(node: ast.stmt, *, inventory: bool, direct: bool) -> Iterator
     elif isinstance(node, (ast.With, ast.AsyncWith)):
         yield node.body
     elif isinstance(node, ast.While):
-        if _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings):
+        if _can_iterate(node, direct=direct, bindings=bindings):
             yield node.body
         if _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings):
             yield node.orelse
     elif isinstance(node, (ast.For, ast.AsyncFor)):
-        yield node.body
+        if _can_iterate(node, direct=direct, bindings=bindings):
+            yield node.body
         yield node.orelse
     elif isinstance(node, ast.Match):
         for case in node.cases:
