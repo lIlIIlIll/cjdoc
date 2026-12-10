@@ -2024,7 +2024,12 @@ test.describe('authored declaration groups', () => {
               }
               await page.locator('[data-cjdoc-members-expand]').click();
               await expect(single.locator('.cj-member__body h4').first()).toBeVisible();
-              await expect(mixed.locator('.cj-member__body h5').first()).toBeVisible();
+              const countedSupport = mixed.locator('details[data-cjdoc-member][data-member-name="support"]')
+                .filter({has: page.locator('summary').filter({hasText: /support\(count:/})});
+              await expect(countedSupport).toHaveCount(1);
+              await expect(countedSupport.getByRole('heading', {
+                level: 5, name: locale === 'en' ? 'Parameters' : '参数', exact: true,
+              })).toBeVisible();
               const outline = await page.locator('[data-cjdoc-toc] [data-toc-target]')
                 .evaluateAll(links => links.map(link => ({
                   target: link.dataset.tocTarget,

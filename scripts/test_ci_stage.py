@@ -482,6 +482,16 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertIn("ci build identity verified", accepted.stdout)
 
+        outside = self.root / "not-a-worktree"
+        outside.mkdir()
+        denied = subprocess.run(
+            [sys.executable, ci_stage.__file__, "verify-identity", "--repo", str(outside),
+             "--main-binary", str(self.binary), "--manifest", str(self.manifest())],
+            env=dict(environment, GIT_WORK_TREE=str(outside)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(denied.returncode, 1, denied.stderr)
+        self.assertEqual(denied.stdout, "")
+        self.assertIn("cannot read worktree identity", denied.stderr)
+
     def test_matching_git_metadata_without_a_worktree_requires_the_opt_out(self) -> None:
         metadata = Path(self.git("rev-parse", "--absolute-git-dir"))
         bare = self.root / "bare.git"

@@ -216,8 +216,10 @@ def lint_matrix(runner: Runner) -> None:
         assert found == sorted(("error", code) for code in TRIVIAL_RULES.values()), (profile, found)
 
     (project / "cjdoc.toml").write_text('[lint]\nseverity = "off"\n', encoding="utf-8")
-    global_off = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=0)
-    assert not [code for _, code, _ in diagnostics(global_off) if code in TRIVIAL_RULES.values()]
+    for profile in ("standard", "strict"):
+        global_off = runner.check(project, "--lint-profile", profile, "--deny-warnings", expected=0)
+        assert not [code for _, code, _ in diagnostics(global_off) if code in TRIVIAL_RULES.values()], (
+            profile, global_off.stderr)
 
     def coverage(label: str) -> dict:
         output = runner.root / label
