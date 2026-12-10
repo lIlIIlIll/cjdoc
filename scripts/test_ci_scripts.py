@@ -2075,6 +2075,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '    (True if False else RUN_DIRECT) and ut.main()\n', runner, 2),
             ("reachable_ifexp", 'if __name__ == "__main__":\n'
              '    unittest.installHandler() if False else ut.main()\n', "", 1),
+            ("conditional_alias_collects", 'launch = ut.main if __name__ == "__main__" else None\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("conditional_alias_else_collects", 'launch = None if RUN_DIRECT else ut.main\n'
+             'if __name__ == "__main__":\n    launch()\n', "", 1),
+            ("conditional_alias_selects_setup", 'launch = ut.main if RUN_DIRECT else unittest.installHandler\n'
+             'if __name__ == "__main__":\n    launch()\n', runner, 2),
             ("unreachable_while", 'if __name__ == "__main__":\n'
              '    while False:\n        ut.main()\n', runner, 2),
             ("reachable_while_else", 'if __name__ == "__main__":\n'

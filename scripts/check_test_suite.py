@@ -142,6 +142,11 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
             if all(value is not None and bool(value) != continue_on for value in values):
                 return result
         return result | _binding_values(expression.values[-1], bindings)
+    if isinstance(expression, ast.IfExp):
+        test = _binding_values(expression.test, bindings)
+        choices = {False, True} if None in test else {bool(value) for value in test}
+        return frozenset().union(*(_binding_values(expression.body if choice else expression.orelse, bindings)
+                                  for choice in choices))
     if isinstance(expression, ast.Call) and "partial" in _binding_values(expression.func, bindings):
         target = _binding_values(next(_literal_positionals(expression.args), None), bindings)
         if any(isinstance(value, (_EntryCallable, _PartialCall)) or value == "runner" for value in target):
