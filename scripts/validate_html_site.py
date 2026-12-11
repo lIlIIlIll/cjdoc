@@ -123,10 +123,10 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
     if "?" not in text and "#" not in text:
         return False
     if uri:
-        # URL attributes may contain only a query or fragment, with no path
-        # prefix for the prose scanner to recognize.
-        tail = WEB_REFERENCE_TAIL.search(text)
-        return tail is not None and _has_filesystem_path_in_uri_tail(tail[0][1:])
+        # The whole attribute is one URI. Whitespace here is data, not a
+        # prose boundary before the rest of its query or fragment.
+        separator = re.search("[?#]", text)
+        return separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():])
     if has_literal_separator:
         for _, end, closing_quote in _web_reference_bounds(text):
             tail = WEB_REFERENCE_TAIL.match(text, end)

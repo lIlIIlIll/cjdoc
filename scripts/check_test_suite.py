@@ -1139,6 +1139,8 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         loader = unittest.TestLoader()
         try:
             tests = loader.loadTestsFromName(module)
+        except unittest.SkipTest:
+            return []
         except _CollectionObserved as error:
             raise ValueError(f"{filename}: unittest starts during discovery import") from error
         if loader.errors:
@@ -1147,7 +1149,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
     try:
         run_path(str(path), run_name="__main__")
-    except (_CollectionObserved, SystemExit):
+    except (_CollectionObserved, SystemExit, ImportError, unittest.SkipTest):
         pass
     return observed
 
@@ -1162,24 +1164,25 @@ def _probe_missing_cases(root: Path, relative: str) -> list[str]:
             raise ValueError(f"{relative}: {mode} collection probe exited {result.returncode}: {result.stderr.strip()}")
         return json.loads(result.stdout)
 
+    discovered = observed("discovery")
+    if not discovered:
+        return []
     direct = observed("direct")
     if direct is None:
         return []
-    missing = Counter(observed("discovery")) - Counter(direct)
+    missing = Counter(discovered) - Counter(direct)
     if missing:
         return [f"{relative}: direct unittest collection omitted {', '.join(sorted(missing))}"]
     return []
 
 
-def _has_cases_below_main_marker(tree: ast.Module) -> bool:
-    # Files that put all case definitions before any direct-mode marker cannot
-    # exhibit the late-class layout. Leave drivers and conventional tail runners alone.
-    marker = min((node.lineno for node in ast.walk(tree)
-                  if isinstance(node, ast.Constant) and node.value == "__main__"), default=sys.maxsize)
-    return any(isinstance(node, ast.ClassDef) and node.lineno > marker
-               and any(isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
-                       and member.name.startswith("test") for member in node.body)
-               for node in ast.walk(tree))
+def _has_call_before_class(tree: ast.Module) -> bool:
+    # Use lexical order only to select possible layouts for the real probe.
+    # The kind of entry guard and how it invokes unittest are immaterial.
+    last_class = max((node.lineno for node in _module_statements(tree.body)
+                      if isinstance(node, ast.ClassDef)), default=0)
+    return any(node.lineno < last_class and _collects_unittest(node, {}, lambda _: True, lambda _: None)
+               for node in _module_statements(tree.body, direct=True))
 
 
 def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
@@ -1192,7 +1195,7 @@ def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
-        elif probe and _has_cases_below_main_marker(tree):
+        elif probe and _has_call_before_class(tree):
             problems.extend(_probe_missing_cases(root, relative))
     return problems
 

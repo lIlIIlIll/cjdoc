@@ -614,6 +614,21 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         if should_reject:
                             self.assertIn("absolute filesystem path leaked", result.stderr)
                             self.assertIn(str(page.relative_to(root)), result.stderr)
+            for suffix, should_reject in (
+                ("?source=&#32;%2Fhome%2Fexample%2Fproject", True),
+                ("?source=&#160;C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("#source=&#32;%2Ftmp%2Fexample%2Fproject", True),
+                ("?name=public&#32;guide&amp;source=%2Fhome%2Fexample%2Fproject", True),
+                ("?source=&#32;https%3A%2F%2Fdocs.example.test%2Fhome%2Fguide", False),
+            ):
+                with self.subTest(attribute_suffix=suffix):
+                    link = f'<p><a href="https://example.test/{suffix}">Guide</a></p>'
+                    page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                    if should_reject:
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
 
     def test_checks_joined_inline_path_text_without_crossing_rendered_breaks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
