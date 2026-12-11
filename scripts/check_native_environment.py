@@ -13,6 +13,7 @@ Usage: check_native_environment.py --repo REPO [--unit-target DIR]
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -22,12 +23,14 @@ import sys
 import tempfile
 
 DEGRADED = "CJDOC_TEST_DEGRADED "
+VERIFIED = "CJDOC_TEST_VERIFIED "
 # Merged SDK status output can precede a native marker on the same line.
 # The record still has to match the expected case and reason in full.
-SUITE_TOTAL = re.compile(r"CJDOC_TEST_DEGRADED_TOTAL ([0-9]+)$", re.MULTILINE)
+DEGRADED_TOTAL = re.compile(r"CJDOC_TEST_DEGRADED_TOTAL ([0-9]+)$", re.MULTILINE)
+VERIFIED_TOTAL = re.compile(r"CJDOC_TEST_VERIFIED_TOTAL ([0-9]+)$", re.MULTILINE)
 REFUSAL = "CJDOC_TEST_PLATFORM_REFUSAL "
 SUMMARY = re.compile(r"PASSED: (\d+), SKIPPED: (\d+), ERROR: (\d+)")
-TALLY = re.compile(r"Native test requirements — degraded: (\d+)")
+TALLY = re.compile(r"Native test requirements — verified: (\d+) / degraded: (\d+)")
 WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
 EXAMPLE_LINK_CASE = "ExampleCompilerTest.runExamplePinsItsStandardOutput"
 EXAMPLE_LINK_CONTROL = "CJDOC_TEST_PROVE_EXAMPLE_LINK_FAILURE"
@@ -47,14 +50,27 @@ def native_records(output: str, marker: str) -> list[str]:
             if (offset := line.find(marker)) >= 0]
 
 
-def validated_degradation_count(output: str, *, require_total: bool) -> int:
-    records = len(native_records(output, DEGRADED))
-    totals = [int(value) for value in SUITE_TOTAL.findall(output)]
-    if require_total and not totals:
+@dataclass(frozen=True)
+class RequirementTally:
+    verified: int
+    degraded: int
+    reporters: int
+
+
+def validated_requirement_tally(output: str, *, require_total: bool) -> RequirementTally:
+    degraded = DEGRADED_TOTAL.findall(output)
+    verified = VERIFIED_TOTAL.findall(output)
+    if require_total and not degraded:
         raise ValueError("no native suite reported its own degradation count")
-    if sum(totals) != records:
-        raise ValueError(f"the suites reported {sum(totals)} degradation(s) but printed {records} record(s)")
-    return records
+    if len(verified) != len(degraded):
+        raise ValueError("native suites did not report both verified and degraded counts")
+    verified_count, degraded_count = sum(map(int, verified)), sum(map(int, degraded))
+    for total, marker, label in ((verified_count, VERIFIED, "verification"),
+                                 (degraded_count, DEGRADED, "degradation")):
+        records = len(native_records(output, marker))
+        if total != records:
+            raise ValueError(f"the suites reported {total} {label}(s) but printed {records} record(s)")
+    return RequirementTally(verified_count, degraded_count, len(degraded))
 
 
 def executable(directory: Path, name: str) -> Path:
@@ -94,13 +110,11 @@ def run_tests(binary: Path, cwd: Path, env: dict[str, str], *, case: str | None 
         raise ValueError(f"standalone native tests failed: {binary.name}")
     degradations = native_records(result.stdout, DEGRADED)
     refusals = native_records(result.stdout, REFUSAL)
-    # The suite's own count, not a count of these lines. Every process of a package
-    # that owns the recorder prints its total, zero included; a package without the
-    # recorder prints none, so absence is allowed here and the totals are checked
-    # against the records once every binary has run.
-    totals = [int(value) for value in SUITE_TOTAL.findall(result.stdout)]
+    # The package that owns the recorder always emits both totals, even zero.
+    # Other packages need not emit either; each observed total must match its records.
+    tally = validated_requirement_tally(result.stdout, require_total=False)
     passed, skipped, _ = map(int, matches[-1])
-    return (passed, skipped), degradations, refusals, totals
+    return (passed, skipped), degradations, refusals, tally
 
 
 def degrade_free_environment() -> dict[str, str]:
@@ -140,32 +154,34 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     environment = dict(degrade_free_environment(), CJDOC_CHIR_WORKER=str(worker))
     passed = 0
     skipped = 0
+    verified = 0
     degradations = []
     refusals = []
     reported = 0
     recorded_by_suite = 0
     for test in test_binaries(target):
         baseline, baseline_records, baseline_refused, baseline_totals = run_tests(test, repo, environment)
-        if baseline_records or any(baseline_totals):
+        if baseline_records or baseline_totals.degraded:
             raise ValueError(f"{test.name}: repository-cwd run left required behavior unverified "
-                             f"({len(baseline_records)} degradation records, {sum(baseline_totals)} reported)")
+                             f"({len(baseline_records)} degradation records, {baseline_totals.degraded} reported)")
         counts, records, refused, totals = run_tests(test, elsewhere, environment)
         if counts != baseline:
             raise ValueError(f"{test.name}: unrelated cwd reported {counts[0]} passed, "
                              f"{counts[1]} skipped; repo cwd reported {baseline[0]} passed, "
                              f"{baseline[1]} skipped")
-        if refused != baseline_refused or len(totals) != len(baseline_totals):
+        if refused != baseline_refused or totals.reporters != baseline_totals.reporters:
             raise ValueError(f"{test.name}: cwd runs reported different platform refusals or suite tally coverage")
+        if totals.verified != baseline_totals.verified:
+            raise ValueError(f"{test.name}: cwd runs reported different verified counts")
         if refused and environment.get("CJDOC_TEST_PLATFORM_REFUSALS") == "forbidden":
             raise ValueError(f"{test.name}: cwd runs reported platform refusals where execution is required")
         passed += counts[0]
         skipped += counts[1]
         degradations.extend(records)
         refusals.extend(refused)
-        reported += sum(totals)
-        # Only the package that owns the recorder prints a total, so one binary per
-        # run must report one and that count must cover every record in the run.
-        if totals:
+        verified += totals.verified
+        reported += totals.degraded
+        if totals.reporters:
             recorded_by_suite += 1
     for record in degradations:
         print(record, file=sys.stderr)
@@ -174,10 +190,13 @@ def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
     print(f"unrelated cwd: {passed} passed; degraded: {len(degradations)}; "
           f"suite reported: {reported} from {recorded_by_suite} binary(ies); "
           f"platform refusals: {len(refusals)}; skipped: {skipped} (matches repo cwd)")
+    print(f"Native test requirements — verified: {verified} / degraded: {reported}")
     if passed <= 1:
         raise ValueError("the unrelated-cwd run did not exercise the native suite")
     if recorded_by_suite < 1:
         raise ValueError("no native suite reported its own degradation count")
+    if verified < 1:
+        raise ValueError("the unrelated-cwd run reported no verified requirements")
     if reported != len(degradations):
         raise ValueError(f"the suites reported {reported} degradation(s) "
                          f"but printed {len(degradations)} record(s)")
@@ -225,16 +244,15 @@ def qualify_raw_cjpm(repo: Path, target: Path, elsewhere: Path) -> None:
          "--parallel", "1", "--no-progress", "--no-color", f"--filter={pattern}"],
         cwd=repo, env=environment, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True)
-    totals = SUITE_TOTAL.findall(result.stdout)
+    tally = validated_requirement_tally(result.stdout, require_total=True)
     summary = SUMMARY.findall(result.stdout)
-    reported = sum(map(int, totals))
     records = native_records(result.stdout, DEGRADED)
     expected = [f"{DEGRADED}{case}: {reason}" for case, reason in RAW_DEGRADED_CASES.items()]
     if (result.returncode != 0 or not summary or int(summary[-1][0]) != len(expected)
-            or reported != len(expected) or sorted(records) != sorted(expected)):
+            or tally.verified != 0 or tally.degraded != len(expected) or sorted(records) != sorted(expected)):
         print(result.stdout, end="", file=sys.stderr)
         raise ValueError("unwrapped cjpm test did not report the selected degradations")
-    print(f"missing worker and highlight adapter: unwrapped cjpm test — degraded: {reported}")
+    print(f"missing worker and highlight adapter: unwrapped cjpm test — degraded: {tally.degraded}")
 
 
 def qualify_wrapper(repo: Path, target: Path, elsewhere: Path) -> None:
@@ -249,25 +267,33 @@ def qualify_wrapper(repo: Path, target: Path, elsewhere: Path) -> None:
     if reporting.returncode != 0 or tally is None:
         print(reporting.stdout, end="", file=sys.stderr)
         raise ValueError("the wrapper did not report a degradation tally for the missing worker")
-    total = int(tally.group(1))
+    verified, total = map(int, tally.groups())
     attributed = reporting.stdout.count(f"{DEGRADED}{WORKER_CASE}: ")
-    suite_total = sum(map(int, SUITE_TOTAL.findall(reporting.stdout)))
+    suite_tally = validated_requirement_tally(reporting.stdout, require_total=True)
     print(f"missing worker: wrapper tally {total}; selected case records {attributed}")
-    if total < 1 or attributed < 1:
+    if verified != 0 or total != 1 or attributed != 1:
         print(reporting.stdout, end="", file=sys.stderr)
         raise ValueError(f"the missing-worker control reported {total} degradation(s), "
                          f"{attributed} for {WORKER_CASE}")
-    if suite_total != total:
-        print(reporting.stdout, end="", file=sys.stderr)
-        raise ValueError(f"the suite counted {suite_total} degradation(s) but the log held {total}")
+    if (suite_tally.verified, suite_tally.degraded) != (verified, total):
+        raise ValueError("the wrapper's tally disagrees with the native requirement counts")
     strict = run_wrapper_control(repo, target, elsewhere, "CJDOC_TEST_REQUIRE_VERIFIED=1")
     strict_tally = TALLY.search(strict.stdout)
-    if (strict.returncode != 1 or strict_tally is None or int(strict_tally.group(1)) != total
+    if (strict.returncode != 1 or strict_tally is None or strict_tally.groups() != tally.groups()
             or f"native suite left required behavior unverified: {total} degradation record(s)"
             not in strict.stdout):
         print(strict.stdout, end="", file=sys.stderr)
         raise ValueError("strict verification did not reject the same reported degradation")
     print("missing worker: strict verification rejected the same run")
+    provisioned = run_wrapper_control(repo, target, elsewhere, "CJDOC_TEST_REQUIRE_VERIFIED=1",
+                                      f"CJDOC_CHIR_WORKER={executable(repo / 'target/release/bin', 'chir-worker-main')}")
+    good_tally = TALLY.search(provisioned.stdout)
+    records = native_records(provisioned.stdout, VERIFIED)
+    if (provisioned.returncode != 0 or good_tally is None or good_tally.groups() != ("1", "0")
+            or records != [VERIFIED + WORKER_CASE]):
+        print(provisioned.stdout, end="", file=sys.stderr)
+        raise ValueError("the installed worker did not verify the selected requirement exactly once")
+    print("installed worker: selected case verified 1 / degraded 0")
 
 
 def qualify_example_link_failure(suite: Path, elsewhere: Path) -> None:
@@ -276,7 +302,7 @@ def qualify_example_link_failure(suite: Path, elsewhere: Path) -> None:
     counts, degradations, refusals, totals = run_tests(suite, elsewhere, environment, case=EXAMPLE_LINK_CASE)
     prefix = f"{DEGRADED}runExamplePinsItsStandardOutput/link-failure: CJDOC3074 outside the address-space refusal:"
     # The runner reports every non-selected case as skipped.
-    if counts[0] != 1 or sum(totals) != 1 or refusals or len(degradations) != 1 or not (
+    if counts[0] != 1 or totals.verified or totals.degraded != 1 or refusals or len(degradations) != 1 or not (
             degradations[0].startswith(prefix) and "cjdoc_test_link_failure_sentinel" in degradations[0]):
         raise ValueError("the real example linker failure was not reported as exactly one degradation")
     print("example link failure: actual linker diagnostic reported one degradation, no platform refusal")
@@ -300,12 +326,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--unit-target", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--degradation-log", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--requirement-log", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--require-total", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.degradation_log is not None:
-        text = args.degradation_log.read_text(encoding="utf-8", errors="replace")
-        print(validated_degradation_count(text, require_total=args.require_total))
+    if args.requirement_log is not None:
+        text = args.requirement_log.read_text(encoding="utf-8", errors="replace")
+        tally = validated_requirement_tally(text, require_total=args.require_total)
+        print(tally.verified, tally.degraded)
         return 0
     repo = args.repo.resolve(strict=True)
     if args.unit_target is not None:

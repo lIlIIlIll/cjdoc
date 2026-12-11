@@ -32,12 +32,18 @@ class NativeDegradationContractTest(unittest.TestCase):
     def test_strict_log_requires_the_cases_and_suite_count_to_agree(self) -> None:
         with tempfile.TemporaryDirectory() as work:
             log = Path(work) / "native.log"
-            command = [sys.executable, native_env.__file__, "--degradation-log", str(log), "--require-total"]
+            command = [sys.executable, native_env.__file__, "--requirement-log", str(log), "--require-total"]
+            zero = "CJDOC_TEST_VERIFIED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 0\n"
             for text, expected, diagnostic in (
-                ("status: CJDOC_TEST_DEGRADED_TOTAL 0\n", "0", ""),
-                ("CJDOC_TEST_DEGRADED missingWorker: missing worker\n"
-                 "CJDOC_TEST_DEGRADED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 1\n", "1", ""),
-                ("CJDOC_TEST_DEGRADED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 1\n", None,
+                ("status: " + zero, "0 0", ""),
+                ("CJDOC_TEST_VERIFIED presentWorker\nCJDOC_TEST_VERIFIED_TOTAL 1\n"
+                 "CJDOC_TEST_DEGRADED missingAdapter: missing adapter\nCJDOC_TEST_DEGRADED_TOTAL 1\n"
+                 + zero, "1 1", ""),
+                ("CJDOC_TEST_VERIFIED_TOTAL 1\nCJDOC_TEST_DEGRADED_TOTAL 0\n", None,
+                 "the suites reported 1 verification(s) but printed 0 record(s)"),
+                ("CJDOC_TEST_DEGRADED_TOTAL 0\n", None,
+                 "native suites did not report both verified and degraded counts"),
+                ("CJDOC_TEST_VERIFIED_TOTAL 0\nCJDOC_TEST_DEGRADED_TOTAL 1\n", None,
                  "the suites reported 1 degradation(s) but printed 0 record(s)"),
                 ("PASSED: 2, SKIPPED: 0, ERROR: 0\n", None, "reported its own degradation count"),
             ):
@@ -62,18 +68,24 @@ class NativeDegradationContractTest(unittest.TestCase):
             elsewhere.mkdir()
             test = target / "release/unittest_bin/cjdoc"
             test.parent.mkdir(parents=True)
-            clean = "printf '%s\\n' 'CJDOC_TEST_DEGRADED_TOTAL 0'\n"
+            clean = ("printf '%s\\n' 'CJDOC_TEST_VERIFIED fixture' 'CJDOC_TEST_VERIFIED_TOTAL 1'"
+                     " 'CJDOC_TEST_DEGRADED_TOTAL 0'\n")
             summary = "printf '%s\\n' 'PASSED: 2, SKIPPED: 0, ERROR: 0'\n"
             test.write_text("#!/bin/sh\n" + clean + summary, encoding="utf-8")
             test.chmod(0o700)
             native_env.qualify_direct(repo, target, elsewhere)
-            for record in ("CJDOC_TEST_DEGRADED_TOTAL 1",
-                           "CJDOC_TEST_PLATFORM_REFUSAL case: no execution"):
-                with self.subTest(record=record):
+            for records, message in (
+                (("CJDOC_TEST_VERIFIED_TOTAL 0", "CJDOC_TEST_DEGRADED fixture: missing dependency",
+                  "CJDOC_TEST_DEGRADED_TOTAL 1"), "repository-cwd run"),
+                (("CJDOC_TEST_VERIFIED fixture", "CJDOC_TEST_VERIFIED_TOTAL 1", "CJDOC_TEST_DEGRADED_TOTAL 0",
+                  "CJDOC_TEST_PLATFORM_REFUSAL case: no execution"), "different platform refusals"),
+                (("CJDOC_TEST_VERIFIED_TOTAL 0", "CJDOC_TEST_DEGRADED_TOTAL 0"), "different verified counts"),
+            ):
+                with self.subTest(records=records):
+                    lines = "".join(f"printf '%s\\n' '{record}'\n" for record in records)
                     test.write_text("#!/bin/sh\nif [ \"${PWD##*/}\" = repo ]; then\n"
-                                    f"printf '%s\\n' '{record}'\nelse\n{clean}fi\n" + summary,
-                                    encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "repository-cwd run|different platform refusals"):
+                                    f"{lines}else\n{clean}fi\n" + summary, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, message):
                         native_env.qualify_direct(repo, target, elsewhere)
 
 

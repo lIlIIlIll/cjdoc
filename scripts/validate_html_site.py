@@ -72,7 +72,7 @@ WEB_REFERENCE_PATH = re.compile(
     # Forward-slash UNC is valid as displayed text, independently of the
     # protocol-relative URL prohibition for link attributes.
     rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}//(?!(?:home|tmp|Users|(?i:localhost))/)"""
-    rf"""[A-Za-z0-9][A-Za-z0-9.-]*/[^/?#\s<>"'`\\]+/{RELATIVE_REFERENCE_PATH})"""
+    rf"""[A-Za-z0-9_][A-Za-z0-9._-]*/[^/?#\s<>"'`\\]+/{RELATIVE_REFERENCE_PATH})"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")

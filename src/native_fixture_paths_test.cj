@@ -20,24 +20,28 @@ internal func nativeTestBinary(): String {
     binary
 }
 
-// A native runner can split a package across processes. Count actual fallback
-// branches in each process; cjpm.toml keeps their reports visible for plain tests.
-private class NativeDegradationTally {
-    private let recorded = AtomicInt64(0)
+// Counts environment-dependent requirements, not all passing test cases.
+private class NativeRequirementTally {
+    let verified = AtomicInt64(0)
+    let degraded = AtomicInt64(0)
 
     init() {
-        atExit({ => eprintln("CJDOC_TEST_DEGRADED_TOTAL ${recorded.load()}") })
-    }
-
-    func record(): Unit {
-        let _ = recorded.fetchAdd(1)
+        atExit({ =>
+            eprintln("CJDOC_TEST_VERIFIED_TOTAL ${verified.load()}")
+            eprintln("CJDOC_TEST_DEGRADED_TOTAL ${degraded.load()}")
+        })
     }
 }
 
-private let NATIVE_DEGRADATION_TALLY = NativeDegradationTally()
+private let NATIVE_REQUIREMENTS = NativeRequirementTally()
+
+internal func reportNativeVerified(requirement: String): Unit {
+    let _ = NATIVE_REQUIREMENTS.verified.fetchAdd(1)
+    eprintln("CJDOC_TEST_VERIFIED ${requirement}")
+}
 
 internal func reportNativeDegraded(requirement: String, reason: String): Unit {
-    NATIVE_DEGRADATION_TALLY.record()
+    let _ = NATIVE_REQUIREMENTS.degraded.fetchAdd(1)
     eprintln("CJDOC_TEST_DEGRADED ${requirement}: ${reason}")
 }
 

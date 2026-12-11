@@ -141,11 +141,11 @@ bash scripts/check.sh
 
 `scripts/check.sh` 负责阶段分发和证据记录；`scripts/check_cli.sh` 负责 `cli` 阶段内的检查。
 
-`cjpm.toml` 的 `[profile.test]` 默认显示通过用例的输出。直接运行 `cjpm test` 时，测试逐条说明哪些行为未验证及原因；根包的每个测试进程结束时输出 `CJDOC_TEST_DEGRADED_TOTAL <n>`，多进程运行可将这些数字相加。STS wrapper 另外汇总整次运行的 `degraded: N`。Linux、Windows 与 macOS 的 CI 都准备 CHIR worker、Node 与锁定的 Highlight.js adapter，并通过 `CJDOC_TEST_REQUIRE_VERIFIED=1` 拒绝任何降级。
+`cjpm.toml` 的 `[profile.test]` 默认显示通过用例的输出。直接运行 `cjpm test` 时，根包的每个测试进程输出 `CJDOC_TEST_VERIFIED_TOTAL <n>` 和 `CJDOC_TEST_DEGRADED_TOTAL <m>`；STS wrapper 汇总为 `verified: N / degraded: M`。这两项只计已登记的环境依赖要求，不等同于通过用例数：目标断言通过后才计为验证，因依赖缺失而未执行时逐条报告原因。Linux、Windows 与 macOS 的 CI 都准备 CHIR worker、Node 与锁定的 Highlight.js adapter，并通过 `CJDOC_TEST_REQUIRE_VERIFIED=1` 拒绝任何降级。
 
 降级计数只说明“没有记录未验证”，本身不证明某条行为真的跑过。`OutputSymlinkAncestorTest.symbolicLinkAncestorIsRejectedEvenWhenForceOwnedIsEnabled` 在 POSIX 上创建真实符号链接，在 Windows 上创建不需要开发者模式的目录联接。用例断言 `linked/cjdoc-output` 和 `missing/../linked/cjdoc-output` 都被拒绝，链接目标、锁及事务状态均未被写入。`scripts/check.sh native` 要求用例在全部断言通过后留下凭证，再由 STS wrapper 输出 `CJDOC_TEST_LINK_ANCESTOR`。未创建真实链接、未执行该用例或缺少凭证都不能通过原生验收。
 
-示例运行只有两种可接受结果：本机真正执行，或 macOS 文档化的 fail-closed 拒绝。macOS 拒绝必须同时带有限制器给出的原因（`address-space memory limit is unavailable on this platform`），这类记录单独计为 `CJDOC_TEST_PLATFORM_REFUSAL`，不计入降级；其他主机出现该拒绝、或出现编译/链接失败形式的 `CJDOC3074`，都不算已验证。CI 用 `CJDOC_TEST_PLATFORM_REFUSALS=required`（macOS）与 `forbidden`（Linux、Windows）区分这两种要求。
+示例运行只有两种可接受结果：本机真正执行，或 macOS 文档化的 fail-closed 拒绝。macOS 拒绝必须同时带有限制器给出的原因（`address-space memory limit is unavailable on this platform`），断言通过后计为已验证的平台契约，并另外登记 `CJDOC_TEST_PLATFORM_REFUSAL`；这不表示例已执行。其他主机出现该拒绝、或出现编译/链接失败形式的 `CJDOC3074`，都不算已验证。CI 用 `CJDOC_TEST_PLATFORM_REFUSALS=required`（macOS）与 `forbidden`（Linux、Windows）区分这两种要求。
 
 测试不再从环境变量拿仓库根：fixture 路径由编译后的源码位置或测试二进制自身路径向上找到模块清单，进程工作目录不参与。要单独验证，从仓库根按前文设置 `GITHUB_WORKSPACE`、`RUNNER_TEMP` 并加载 STS wrapper，使用已认证的 SDK 和 stdx 完成 `build`（包含主程序和 CHIR worker）。将 Node.js 26.11.1 加入 `PATH`，或用 `CJDOC_HIGHLIGHT_NODE` 指定其原生绝对路径。
 
@@ -165,7 +165,7 @@ python3 scripts/with_stdx.py --variant static -- \
   python3 scripts/check_native_environment.py --repo .
 ```
 
-通过时，裸 `cjpm test` 在缺少 CHIR worker 和 Highlight.js 适配器的对照中分别报告两条和一条降级；STS wrapper 的严格模式拒绝降级。依赖齐备后，所有测试二进制从仓库外执行，且不设 `CJDOC_TEST_ROOT` 时仍通过并报告零降级。
+通过时，裸 `cjpm test` 的四个对照要求报告零项验证、四项降级（缺 worker 三项，缺适配器一项）。STS wrapper 的严格模式拒绝降级；给同一选定用例补齐 worker 后，汇总为 `verified: 1 / degraded: 0`。依赖齐备时，不设 `CJDOC_TEST_ROOT` 从仓库外运行，验证计数与仓库内运行一致，降级均为零。
 
 `browser` 阶段使用 Node.js 26.11.1，并安装锁定的 Playwright 和 Chromium。Linux 上 `TMPDIR` 应使用路径较短的私有目录，以免 Chromium 原生缩放测试的 Unix socket 路径超长；生成站点和测试报告仍写入 `--output-root`。
 

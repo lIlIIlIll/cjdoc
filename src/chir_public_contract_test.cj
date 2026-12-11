@@ -106,9 +106,10 @@ class ChirPublicContracts {
                 if (declaration.packageName != "extension_identity" ||
                     declaration.kind != "function" || declaration.name != "extra") { continue }
                 matchedFunctions++
-                @Expect(declaration.semantic.state, "partial")
+                @Assert(declaration.semantic.state, "partial")
             }
-            @Expect(matchedFunctions, 2)
+            @Assert(matchedFunctions, 2)
+            reportNativeVerified("extensionTargetsKeepPackageIdentityWhenNamesCollide")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -199,14 +200,15 @@ class ChirPublicContracts {
                     compilerFailure = diagnostic.message
                 }
             }
-            @Expect(compilerFailure, "")
+            @Assert(compilerFailure, "")
             var foundImportedFunction = false
             for (declaration in documentation.declarations) {
                 if (declaration.kind == "function" && declaration.name == "useWidget") {
                     foundImportedFunction = true
                 }
             }
-            @Expect(foundImportedFunction, true)
+            @Assert(foundImportedFunction, true)
+            reportNativeVerified("explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -231,15 +233,16 @@ class ChirPublicContracts {
                 compilerUnavailable = diagnostic.message
             }
         }
-        @Expect(compilerUnavailable, "")
+        @Assert(compilerUnavailable, "")
         var sawState = false
         var sawExtra = false
         for (declaration in documentation.declarations) {
             if (declaration.name == "State") { sawState = true }
             if (declaration.name == "extra") { sawExtra = true }
         }
-        @Expect(sawState, true)
-        @Expect(sawExtra, true)
+        @Assert(sawState, true)
+        @Assert(sawExtra, true)
+        reportNativeVerified("chirSemanticFixtureUsesStructuredPackageRecords")
     }
 
     @TestCase
@@ -313,7 +316,8 @@ class ChirPublicContracts {
                     rootApiState = declaration.semantic.state
                 }
             }
-            @Expect(rootApiState, "partial")
+            @Assert(rootApiState, "partial")
+            reportNativeVerified("chirDoesNotMixSameLogicalPathsAcrossModules")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -362,11 +366,12 @@ class ChirPublicContracts {
                     CfgValue("debug", "false"), userCfg],
                 lintProfile: "off", chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(publicHasDiagnostic(native, "CJDOC2102"), false)
-            @Expect(publicHasDiagnostic(native, "CJDOC2104"), false)
-            if (getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                @Expect(native.declarations[0].name, "selectedApi")
-                @Expect(native.declarations[0].semantic.provider, "chir")
+            @Assert(publicHasDiagnostic(native, "CJDOC2102"), false)
+            @Assert(publicHasDiagnostic(native, "CJDOC2104"), false)
+            let workerAvailable = getVariable("CJDOC_CHIR_WORKER").isSome()
+            if (workerAvailable) {
+                @Assert(native.declarations[0].name, "selectedApi")
+                @Assert(native.declarations[0].semantic.provider, "chir")
             } else {
                 @Expect(chirTestReportsMissingWorker(native), true)
                 reportNativeDegraded("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches", "missing CJDOC_CHIR_WORKER")
@@ -375,10 +380,13 @@ class ChirPublicContracts {
                 cfgValues: [CfgValue("debug", "true"), userCfg],
                 lintProfile: "off", chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(publicHasDiagnostic(mismatch, "CJDOC2102"), true)
-            @Expect(mismatch.declarations[0].name, "selectedApi")
-            @Expect(mismatch.declarations[0].semantic.state, "unavailable")
-            @Expect(mismatch.declarations[0].returnType.getOrThrow().spelling, "Int64")
+            @Assert(publicHasDiagnostic(mismatch, "CJDOC2102"), true)
+            @Assert(mismatch.declarations[0].name, "selectedApi")
+            @Assert(mismatch.declarations[0].semantic.state, "unavailable")
+            @Assert(mismatch.declarations[0].returnType.getOrThrow().spelling, "Int64")
+            if (workerAvailable) {
+                reportNativeVerified("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches")
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -436,15 +444,17 @@ class ChirPublicContracts {
                 let supported = DocumentationEngine().generate(GenerationRequest(root.toString(),
                     lintProfile: "off", chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-                @Expect(publicHasDiagnostic(supported, "CJDOC2102"), false)
-                @Expect(publicHasDiagnostic(supported, "CJDOC2104"), false)
+                @Assert(publicHasDiagnostic(supported, "CJDOC2102"), false)
+                @Assert(publicHasDiagnostic(supported, "CJDOC2104"), false)
                 if (workerAvailable) {
-                    @Expect(supported.declarations[0].semantic.state, "partial")
+                    @Assert(supported.declarations[0].semantic.state, "partial")
                 } else {
                     @Expect(chirTestReportsMissingWorker(supported), true)
                 }
             }
-            if (!workerAvailable) {
+            if (workerAvailable) {
+                reportNativeVerified("quotedCompilerOptionKeysPreserveManifestGuardSemantics")
+            } else {
                 reportNativeDegraded("quotedCompilerOptionKeysPreserveManifestGuardSemantics", "missing CJDOC_CHIR_WORKER")
             }
         } finally {

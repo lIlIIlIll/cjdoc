@@ -526,6 +526,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
                               r"\\files.example.test\share\Users\manual",
                               "//files.example.test/share/Users/manual",
+                              "//build_server/share/Users/manual",
                               "https://example.test/guide/C:/Users/manual",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",

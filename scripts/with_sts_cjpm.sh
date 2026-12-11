@@ -247,11 +247,12 @@ if [[ "${run_unit_tests}" == "1" ]]; then
         status=1
       fi
     fi
-    degradation_args=(--degradation-log "${log}")
-    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" ]]; then degradation_args+=(--require-total); fi
-    if degraded="$("${CJDOC_PYTHON:-python}" "${CJDOC_STS_OVERRIDE_MODULE}/check_native_environment.py" \
-        "${degradation_args[@]}")"; then
-      printf 'Native test requirements — degraded: %s\n' "${degraded}"
+    tally_args=(--requirement-log "${log}")
+    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" ]]; then tally_args+=(--require-total); fi
+    if tally="$("${CJDOC_PYTHON:-python}" "${CJDOC_STS_OVERRIDE_MODULE}/check_native_environment.py" \
+        "${tally_args[@]}")"; then
+      read -r verified degraded <<< "${tally}"
+      printf 'Native test requirements — verified: %s / degraded: %s\n' "${verified}" "${degraded}"
       if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
         echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2
         tr -d '\r' < "${log}" | grep -o 'CJDOC_TEST_DEGRADED [^[:cntrl:]]*' | sort -u >&2 || true
@@ -299,7 +300,7 @@ if [[ "${run_unit_tests}" == "1" ]]; then
       control_status=$?
       set -e
       control_total="$(tr -d '\r' < "${control_log}" \
-        | sed -n 's/.*Native test requirements — degraded: \([0-9][0-9]*\).*/\1/p' | tail -n 1 || true)"
+        | sed -n 's/.*Native test requirements — verified: 0 \/ degraded: \([0-9][0-9]*\).*/\1/p' | tail -n 1 || true)"
       control_case="${CJDOC_TEST_MISSING_WORKER_CASE:-extensionTargetsKeepPackageIdentityWhenNamesCollide}"
       control_records="$(count_marker "CJDOC_TEST_DEGRADED ${control_case}: " "${control_log}")"
       printf 'missing-worker control — degraded: %s (selected case: %s), exit %s\n' \
