@@ -239,7 +239,17 @@ private func overloadSignatureStem(symbol: SymbolDoc, extension: ?ApiExtensionSc
         }
     }
     let names = StringBuilder()
-    if (!symbol.genericParameters.isEmpty()) { names.append("g${symbol.genericParameters.size}-") }
+    if (!symbol.genericParameters.isEmpty()) {
+        names.append("g${symbol.genericParameters.size}-")
+        if (stable) {
+            // The same parameter types can refer to different binding slots.
+            // Include their declaration order before claiming any route.
+            for (parameter in symbol.genericParameters) {
+                appendSignatureType(names, parameter)
+                names.append("-")
+            }
+        }
+    }
     if (symbol.parameters.isEmpty()) { names.append("no-args") }
     if (symbol.parameters.size > 1) { names.append("${symbol.parameters.size}-") }
     for (index in 0..symbol.parameters.size) {

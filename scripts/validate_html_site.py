@@ -237,14 +237,12 @@ class _PathText:
         if not self.parts:
             return False
         text = self.parts[0] if len(self.parts) == 1 else "".join(self.parts)
-        if has_absolute_filesystem_path(text):
-            return True
         start = 0
         for boundary in self.boundaries:
             if start < boundary and has_absolute_filesystem_path(text[start:boundary]):
                 return True
             start = boundary
-        return 0 < start < self.size and has_absolute_filesystem_path(text[start:])
+        return start < self.size and has_absolute_filesystem_path(text[start:])
 
     def clear(self) -> None:
         self.parts.clear()

@@ -1979,6 +1979,11 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         runner = 'if __name__ == "__main__":\n    unittest.main()\n'
         for label, middle, end, expected in (
             ("assigned", 'if __name__ == "__main__" or RUN_DIRECT:\n    runner = unittest.main()\n', "", 1),
+            ("named_callable", 'if __name__ == "__main__":\n    (run := unittest.main)()\n', "", 1),
+            ("named_callable_setup", 'if __name__ == "__main__":\n'
+             '    (run := unittest.installHandler)()\n', runner, 2),
+            ("named_callable_then_call", 'if __name__ == "__main__":\n'
+             '    (run := unittest.main)\n    run()\n', "", 1),
             ("assigned_module_guard_else", 'IS_MAIN = __name__ == "__main__"\n'
              'if IS_MAIN:\n    ut.main()\nelse:\n', "", 1),
             ("assigned_inverted_module_guard_else", 'IS_MAIN = __name__ != "__main__"\n'
@@ -2473,7 +2478,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
 
     def test_imported_helper_with_an_aliased_base_still_runs_as_a_registered_suite(self) -> None:
-        self.write("scripts/test_aliased.py", """\
+        aliased = self.write("scripts/test_aliased.py", """\
             import unittest
 
             BaseCase, _ = (unittest.TestCase, object)
@@ -2504,6 +2509,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
         self.assertIn("aliased suite ran", result.stderr)
+
+        with aliased.open("a", encoding="utf-8") as script:
+            script.write("\ndef load_tests(loader, tests, pattern):\n    return unittest.TestSuite()\n")
+        result = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("scripts.test_aliased: unittest collected no tests", result.stderr)
 
     def test_async_test_cases_cannot_be_mistaken_for_imported_helpers(self) -> None:
         self.write("scripts/test_consumer.py", """\

@@ -658,6 +658,13 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ('<p>C:&#92;Us<a href="https://example.test/guide">ers</a>&#92;example-user</p>', True),
                 ('<p><a href="https://example.test/home/guide">https://example.test/home/guide</a>'
                  '<span>reference</span></p>', False),
+                ('<p>See<a href="https://example.test/home/guide">'
+                 'https://example.test/home/guide</a></p>', False),
+                ('<p>See<a href="https://example.test/Users/guide">'
+                 'https://example.test/<strong>Users</strong>/guide</a>'
+                 '<code>/tmp/example-user/project</code></p>', True),
+                ('<p>/home/example-user/<a href="https://example.test/guide">'
+                 'https://example.test/guide</a></p>', True),
                 ("<p>https://example.test/<strong>home</strong>&#47;guide</p>", False),
                 ('<p><a href="https&colon;//example.test/Users/guide">Guide</a></p>', False),
                 ('<p><a href="https:&sol;&sol;example.test/home/guide">Guide</a></p>', False),

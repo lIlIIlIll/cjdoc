@@ -469,6 +469,35 @@ def check_compact_ordinary_overloads(binary: Path, repo: Path, work: Path, failu
             check_scope(solo, combined, scope)
 
 
+def check_generic_overload_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    source = (f"package {ROUTES}\n"
+              "public func bind(first: Int64): Unit {}\n"
+              "public func bind<Y, X>(first: X, second: Y): Unit {}\n")
+    extra = "public func bind<X, Y>(first: X, second: Y): Unit {}\n"
+    choice = f"{ROUTES}/bind/index.html"
+
+    def publish(label: str, declarations: str, expected: int) -> dict[str, str]:
+        project = write_project(work / label, declarations)
+        pages = page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+        paths = {urljoin(f"/{choice}", href).lstrip("/")
+                 for href in API_LINK.findall(main_content(pages.get(choice, "")))}
+        signatures = {}
+        for path in sorted(paths):
+            ids = SYMBOL_PAGE.findall(pages.get(path, ""))
+            if path.startswith(f"{ROUTES}/bind/signature-") and len(ids) == 1:
+                signatures[ids[0]] = path
+        require(len(paths) == len(signatures) == expected,
+                f"{label}: expected {expected} distinct readable signature pages at {choice}, got {sorted(paths)}",
+                failures)
+        return signatures
+
+    before = publish("generic-bind-before", source, 2)
+    after = publish("generic-bind-after", source + extra, 3)
+    for symbol_id, path in before.items():
+        require(after.get(symbol_id) == path,
+                f"adding a generic overload moved {symbol_id} from {path} to {after.get(symbol_id)}", failures)
+
+
 def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, str],
                                   failures: list[str]) -> None:
     for name, needles in (
@@ -867,6 +896,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_compact_ordinary_overloads(binary, repo, work, failures)
+    check_generic_overload_routes(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
     check_qualified_extension_routes(binary, repo, work, failures)
     check_tuple_extension_routes(binary, repo, work, failures)

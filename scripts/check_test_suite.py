@@ -130,6 +130,8 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
         return frozenset({_Literal(expression.value)})
     if isinstance(expression, ast.Name):
         return bindings.get(expression.id, _UNKNOWN)
+    if isinstance(expression, ast.NamedExpr):
+        return _binding_values(expression.value, bindings)
     if isinstance(expression, ast.Lambda):
         return frozenset({expression})
     if isinstance(expression, ast.Attribute):
@@ -317,6 +319,8 @@ def _update_bindings(node: ast.stmt, bindings: _Bindings, lookup: _ImportLookup 
                 _bind_target(target, bindings, values)
     elif isinstance(node, ast.AnnAssign) and node.value is not None:
         _bind_target(node.target, bindings, _binding_values(node.value, bindings))
+    elif isinstance(node, ast.Expr) and isinstance(node.value, ast.NamedExpr):
+        _bind_target(node.value.target, bindings, _binding_values(node.value.value, bindings))
     elif isinstance(node, ast.AugAssign):
         _bind_target(node.target, bindings)
     elif isinstance(node, ast.Delete):
@@ -1114,15 +1118,27 @@ def audit(root: Path = ROOT) -> list[str]:
     return problems
 
 
+class _ScriptTestLoader(unittest.TestLoader):
+    """Observe standard cases before a module's load_tests hook sees them."""
+
+    has_cases = False
+
+    def loadTestsFromTestCase(self, testCaseClass: type[unittest.TestCase]) -> unittest.TestSuite:
+        tests = super().loadTestsFromTestCase(testCaseClass)
+        self.has_cases = self.has_cases or tests.countTestCases() > 0
+        return tests
+
+
 def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, unittest.TestSuite]]:
     root = root.resolve()
     sys.path[:0] = [str(root), str(root / "scripts")]
     stage_commands = gate_text(root) if refuse_empty else ""
-    loader = unittest.TestLoader()
+    loader = _ScriptTestLoader()
     for path in sorted((root / "scripts").glob("test_*.py")):
         if path.name in PREFLIGHT_MODULES:
             continue
         name = f"scripts.{path.stem}"
+        loader.has_cases = False
         tests = loader.loadTestsFromName(name)
         if loader.errors:
             raise SystemExit("\n".join(loader.errors))
@@ -1132,7 +1148,8 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
             # A helper exemption applies only after unittest has looked for
             # real tests. A declared suite that loads empty is still a failure.
             support = is_invoked(path.stem, stage_commands) or is_shared_helper(path.stem, root)
-            if not support or declared_tests(ast.parse(path.read_text(encoding="utf-8")), path, root):
+            if loader.has_cases or not support or declared_tests(
+                    ast.parse(path.read_text(encoding="utf-8")), path, root):
                 raise SystemExit(f"{name}: unittest collected no tests")
 
 
