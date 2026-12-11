@@ -111,8 +111,8 @@ private class CfgExpressionParser {
         let start = offset
         while (offset < bytes.size) {
             let byte = bytes[offset]
-            if ((byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') ||
-                (byte >= b'0' && byte <= b'9') || byte == b'_' || byte == b'.' || byte == b'-') {
+            let startsName = (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || byte == b'_'
+            if (startsName || (offset > start && byte >= b'0' && byte <= b'9')) {
                 offset++
             } else {
                 break

@@ -9,16 +9,12 @@ Two defects this refuses, both of which stayed invisible because CI collects wit
   fine as long as it does not collect tests.
 * **A module collected as a passing suite that asserts nothing.** A file with no
   `TestCase` counted as one more green module while contributing zero checks, so
-  "modules collected" stopped meaning anything. A module is collectable only if it
-  declares real test methods; anything else must be a driver that a stage script
-  actually runs by name -- otherwise nothing runs it at all. Declarations are read
-  where `unittest` looks for them, module scope: a `TestCase` written inside a
-  function, inside another class, or inside the `__main__` guard binds nothing
-  a collector can see, so it is not a test case.
+  "modules collected" stopped meaning anything. The registered runner asks
+  unittest what it can actually load before allowing empty driver/helper files
+  to sit outside the suite. Static inspection checks layout, not collectability.
 
-`--print-modules` lists the static candidates. The gate uses `--run-registered`,
-which loads and runs those modules and the showcase discovery suite, rejecting
-any selected module that contributes no tests after import.
+`--print-modules` lists the modules the actual unittest loader finds.
+`--run-registered` runs those tests and the showcase discovery suite.
 `--verify-direct-collection` also proves that the three repaired modules run
 the same nonzero number of cases directly and through `-m unittest`.
 """
@@ -1108,7 +1104,6 @@ def is_shared_helper(name: str, root: Path = ROOT) -> bool:
 def audit(root: Path = ROOT) -> list[str]:
     """Structural problems, in a form a failing assertion can name individually."""
     problems: list[str] = []
-    text = gate_text(root)
     for path in test_files(root):
         relative = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
@@ -1116,32 +1111,34 @@ def audit(root: Path = ROOT) -> list[str]:
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
-        tests = declared_tests(tree, path, root)
-        if tests:
-            continue
-        # Not a unittest suite. It is only acceptable as support code: a driver a
-        # stage runs by name, or a helper another test module imports. Otherwise the
-        # collection list counts it as a passing module that asserts nothing.
-        if not is_invoked(path.stem, text) and not is_shared_helper(path.stem, root):
-            problems.append(f"{relative}: declares no test cases and no stage runs it; "
-                            "collecting it reports zero assertions as a pass")
     return problems
 
 
-def collectable_modules(root: Path = ROOT) -> list[str]:
-    """`scripts.test_*` names that really declare test cases.
-
-    Preflight already runs its own two SDK modules, so they are not repeated here:
-    the list is exactly what the python-tools stage should collect.
-    """
-    names: list[str] = []
+def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, unittest.TestSuite]]:
+    root = root.resolve()
+    sys.path[:0] = [str(root), str(root / "scripts")]
+    stage_commands = gate_text(root) if refuse_empty else ""
+    loader = unittest.TestLoader()
     for path in sorted((root / "scripts").glob("test_*.py")):
         if path.name in PREFLIGHT_MODULES:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
-        if declared_tests(tree, path, root):
-            names.append(f"scripts.{path.stem}")
-    return names
+        name = f"scripts.{path.stem}"
+        tests = loader.loadTestsFromName(name)
+        if loader.errors:
+            raise SystemExit("\n".join(loader.errors))
+        if tests.countTestCases():
+            yield name, tests
+        elif refuse_empty:
+            # A helper exemption applies only after unittest has looked for
+            # real tests. A declared suite that loads empty is still a failure.
+            support = is_invoked(path.stem, stage_commands) or is_shared_helper(path.stem, root)
+            if not support or declared_tests(ast.parse(path.read_text(encoding="utf-8")), path, root):
+                raise SystemExit(f"{name}: unittest collected no tests")
+
+
+def collectable_modules(root: Path = ROOT) -> list[str]:
+    """List `scripts.test_*` modules where the unittest loader found cases."""
+    return [name for name, _ in _script_suites(root, refuse_empty=False)]
 
 
 class NonEmptyTestLoader(unittest.TestLoader):
@@ -1156,14 +1153,13 @@ class NonEmptyTestLoader(unittest.TestLoader):
 def run_registered(root: Path, group: str) -> int:
     """Load and run a suite once, refusing an empty contributing module."""
     root = root.resolve()
-    sys.path[:0] = [str(root), str(root / "scripts")]
-    loader = NonEmptyTestLoader()
     if group == "scripts":
-        names = collectable_modules(root)
-        if not names:
+        tests = unittest.TestSuite(suite for _, suite in _script_suites(root, refuse_empty=True))
+        if tests.countTestCases() == 0:
             raise SystemExit("no script unittest modules found")
-        tests = loader.loadTestsFromNames(names)
     else:
+        sys.path[:0] = [str(root), str(root / "scripts")]
+        loader = NonEmptyTestLoader()
         tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")

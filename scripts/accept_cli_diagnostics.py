@@ -752,6 +752,16 @@ public func platformOnly(): Int64 {{ 1 }}
             assert len(messages) == 1 and "its @When expression is unsupported or malformed" in messages[0], messages
             assert payload["status"] == "partial" and "platformOnly" not in declarations(payload), payload
 
+    project = runner.project("cfg-identifier", """package cli_diagnostics
+
+@When[_feature2 == "extra"]
+public func available(): Int64 { 1 }
+""")
+    missing = runner.generate(project)
+    assert any("undefined condition '_feature2'" in message for message in cfg_diagnostics(missing)), missing
+    configured = runner.generate(project, "--cfg", "_feature2=extra")
+    assert "available" in declarations(configured) and not cfg_diagnostics(configured), configured
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)

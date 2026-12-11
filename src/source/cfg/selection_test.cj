@@ -47,6 +47,17 @@ class CfgSelectionDiagnosisTest {
                 @Expect(result.reason, "its @When expression is unsupported or malformed")
             }
         }
+        for (condition in ["123", "1feature", "feature.name", "feature-name"]) {
+            let profiles: Array<Array<(String, String)>> = [[], [(condition, "true")]]
+            for (values in profiles) {
+                let result = diagnosis(["@When[${condition}]"], values: values)
+                @Expect(result.selected, None<Bool>)
+                @Expect(result.reason, "its @When expression is unsupported or malformed")
+            }
+        }
+        let legalName = diagnosis(["@When[_feature2 == \"extra\"]"], values: [("_feature2", "extra")])
+        @Expect(legalName.selected, Some(true))
+        @Expect(legalName.reason, "")
     }
 
     @TestCase

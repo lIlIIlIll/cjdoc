@@ -1863,6 +1863,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         path.write_text(textwrap.dedent(text), encoding="utf-8")
         return path
 
+    def suite_guard(self, *arguments: str, root: Path | None = None) -> subprocess.CompletedProcess[str]:
+        root = self.root if root is None else root
+        return subprocess.run([sys.executable, suite.__file__, "--repo", str(root), *arguments],
+                              cwd=root, capture_output=True, text=True, timeout=20)
+
+    def registered_modules(self, root: Path | None = None) -> list[str]:
+        result = self.suite_guard("--print-modules", root=root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
     def test_a_main_block_before_more_definitions_fails(self) -> None:
         """The defect itself: everything after `unittest.main()` never runs directly."""
         source = """\
@@ -2284,7 +2294,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertGreaterEqual(sys.version_info, (3, 12))
             """)
         self.assertEqual(suite.audit(self.root), [])
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_importable"])
+        self.assertEqual(self.registered_modules(), ["scripts.test_importable"])
 
     def test_a_module_level_branch_cannot_hide_tests_after_main(self) -> None:
         self.write("scripts/test_conditional.py", """\
@@ -2426,13 +2436,22 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             #!/usr/bin/env python3
             \"\"\"Release-tool tests are split by module.\"\"\"
             """)
-        problems = suite.audit(self.root)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("declares no test cases", problems[0])
+        self.write("scripts/test_live.py", """\
+            import unittest
+
+            class Live(unittest.TestCase):
+                def test_value(self):
+                    self.assertEqual(1 + 2, 3)
+            """)
+        rejected = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn("scripts.test_empty: unittest collected no tests", rejected.stderr)
         # A driver a stage names by hand is legitimate: that stage really runs it.
         (self.root / "scripts/check_cli.sh").write_text(
             "#!/bin/sh\npython scripts/test_empty.py\n", encoding="utf-8")
-        self.assertEqual(suite.audit(self.root), [])
+        allowed = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(suite.positive_unittest_counts(allowed.stderr), [1])
 
     def test_a_helper_another_test_imports_is_not_a_passing_suite(self) -> None:
         """`test_search_semantics.py` is imported support code, not zero assertion."""
@@ -2448,11 +2467,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 def test_it(self):
                     self.assertEqual(helper(), 1)
             """)
-        self.assertEqual(suite.audit(self.root), [])
+        self.assertEqual(self.registered_modules(), ["scripts.test_user"])
+        result = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
 
     def test_imported_helper_with_an_aliased_base_still_runs_as_a_registered_suite(self) -> None:
         self.write("scripts/test_aliased.py", """\
-            from unittest import TestCase as BaseCase
+            import unittest
+
+            BaseCase, _ = (unittest.TestCase, object)
 
             def helper():
                 return 1
@@ -2526,7 +2550,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 raise unittest.SkipTest("no binary here")
             """)
         self.assertEqual(suite.audit(self.root), [])
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_optional"])
+        self.assertEqual(self.registered_modules(), ["scripts.test_optional"])
 
     def test_the_collected_list_excludes_assertion_free_and_preflight_modules(self) -> None:
         self.write("scripts/test_real.py", """\
@@ -2544,7 +2568,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 def test_it(self):
                     pass
             """)
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_real"])
+        self.assertEqual(self.registered_modules(), ["scripts.test_real"])
 
     def test_the_gate_collects_testcases_with_an_imported_local_base(self) -> None:
         self.write("scripts/shared_cases.py", """\
@@ -2599,7 +2623,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             def fixture():
                 return 3
             """)
-        self.write("scripts/test_plain.py", """\
+        plain = self.write("scripts/test_plain.py", """\
             from .shared_cases import TestCase
             import unittest
 
@@ -2611,12 +2635,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 def test_not_a_testcase(self):
                     raise AssertionError("unittest does not discover this")
             """)
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_assignment_alias", "scripts.test_imported"])
-        self.assertEqual(len(problems := suite.audit(self.root)), 1, problems)
-        self.assertIn("scripts/test_plain.py: declares no test cases", problems[0])
-        command = [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
-                   "--run-registered", "scripts"]
-        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=20)
+        self.assertEqual(self.registered_modules(), ["scripts.test_assignment_alias", "scripts.test_imported"])
+        rejected = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn("scripts.test_plain: unittest collected no tests", rejected.stderr)
+        plain.unlink()
+        result = self.suite_guard("--run-registered", "scripts")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(suite.positive_unittest_counts(result.stderr), [4])
         self.assertIn("qualified shared base was tested", result.stderr)
@@ -2678,19 +2702,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         }
         for name, text in shapes.items():
             self.write(f"scripts/{name}.py", text)
-        # Only the module-scope suite is collectable; every other shape is named as a
-        # problem rather than silently dropped from the list.
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_uncalled_then_cases"])
-        self.assertEqual(suite.audit(self.root), [
-            f"scripts/{name}.py: declares no test cases and no stage runs it; "
-            "collecting it reports zero assertions as a pass"
-            for name in ("test_body_only_docstring", "test_case_in_function",
-                         "test_case_in_main_guard", "test_method_in_function",
-                         "test_method_in_guard")
-        ])
-        loader = unittest.TestLoader()
-        for name in suite.collectable_modules(self.root):
-            self.assertGreater(self.load_count(loader, name), 0, name)
+        self.assertEqual(self.registered_modules(), ["scripts.test_uncalled_then_cases"])
+        for name in sorted(shapes):
+            with self.subTest(module=name):
+                if name == "test_uncalled_then_cases":
+                    continue
+                result = self.suite_guard("--run-registered", "scripts")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"scripts.{name}: unittest collected no tests", result.stderr)
+                (self.root / "scripts" / f"{name}.py").unlink()
+        self.assertEqual(self.suite_guard("--run-registered", "scripts").returncode, 0)
 
     def test_the_gate_rejects_a_module_that_imports_with_no_cases(self) -> None:
         self.write("scripts/test_active.py", """\
@@ -2842,13 +2863,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     def test_the_repository_itself_passes_the_guard(self) -> None:
         """The live tree is the real subject; a clean fixture proves nothing."""
         self.assertEqual(suite.audit(), [], "the checked-in test layout is not collectable")
-        # Every collected module must declare cases, so the gate cannot report a
-        # module that asserts nothing as one more pass.
-        for name in suite.collectable_modules():
-            with self.subTest(module=name):
-                path = Path(__file__).resolve().parent / f"{name.split('.')[-1]}.py"
-                self.assertTrue(suite.declared_tests(
-                    ast.parse(path.read_text(encoding="utf-8")), path), name)
+        names = self.registered_modules(suite.ROOT)
+        self.assertIn("scripts.test_ci_stage", names)
+        self.assertNotIn("scripts.test_search_semantics", names)
 
 
 if __name__ == "__main__":
