@@ -572,9 +572,9 @@ def check_extension_property_routes(binary: Path, repo: Path, work: Path, failur
 
 
 def check_preserved_paths(before: dict[str, str], after: dict[str, str],
-                          change: str, failures: list[str]) -> None:
-    # Page bodies may include new declarations; the published paths and
-    # canonical addresses are the stable contract.
+                          change: str, failures: list[str], *, preserve_declarations: bool = False) -> None:
+    # Bodies may gain entries. With extension-only changes, an old declaration
+    # must also keep ownership of its URL, not just leave it occupied.
     for path, text in before.items():
         updated = after.get(path)
         if updated is None:
@@ -582,6 +582,9 @@ def check_preserved_paths(before: dict[str, str], after: dict[str, str],
         else:
             require(CANONICAL.findall(text) == CANONICAL.findall(updated),
                     f"{change} changed the canonical address of {path}", failures)
+            if preserve_declarations:
+                require(SYMBOL_PAGE.findall(text) == SYMBOL_PAGE.findall(updated),
+                        f"{change} reassigned the declaration at {path}", failures)
 
 
 def check_case_only_extension_routes(binary: Path, repo: Path, work: Path,
@@ -741,7 +744,8 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     base_pages = page_paths(base_html)
     extension_only_pages = page_paths(extension_only_html)
     extend_pages = page_paths(extend_html)
-    check_preserved_paths(base_pages, extension_only_pages, "adding only extensions", failures)
+    check_preserved_paths(base_pages, extension_only_pages, "adding only extensions", failures,
+                          preserve_declarations=True)
     check_preserved_paths(base_pages, extend_pages, "adding extensions and an ordinary overload", failures)
     extension_route = f"{ROUTES}/Counter/extensions/index.html"
     require(extension_route not in base_pages and extension_route in extension_only_pages,

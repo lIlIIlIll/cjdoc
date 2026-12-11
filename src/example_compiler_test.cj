@@ -530,16 +530,24 @@ class ExampleCompilerTest {
             proveExampleLinkFailure()
             return
         }
-        let matching = createExampleProject(sourceWith(
+        let matchingSource = sourceWith(
             """
              * @example Prints {run}
              * ```cangjie
-             * println(add(1, 2))
+             * let observedOutput = add(1, 2).toString()
+             * println(observedOutput)
              * ```
              * ```output
              * 3
              * ```
-            """))
+            """).replace("import std.env.*", "import std.env.*\nimport std.fs.*")
+        let matching = createExampleProject(matchingSource)
+        let marker = matching.join("stdout-witness")
+        let markerLiteral = marker.toString().replace("\\", "\\\\").replace("\"", "\\\"")
+        // Write the exact value sent to stdout, so a skipped run cannot look like a matching pin.
+        let observedSource = matchingSource.replace("println(observedOutput)",
+            "File.writeTo(Path(\"${markerLiteral}\"), observedOutput.toArray())\n * println(observedOutput)")
+        File.writeTo(matching.join("src/api.cj"), observedSource.toArray())
         let differing = createExampleProject(sourceWith(
             """
              * @example Prints {run}
@@ -553,10 +561,12 @@ class ExampleCompilerTest {
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(matching, true))
             verifyExampleRun(pinned, "runExamplePinsItsStandardOutput/matching",
-                { => noExampleCheckDiagnostics(pinned) })
+                { => noExampleCheckDiagnostics(pinned) && exists(marker) &&
+                    String.fromUtf8(File.readFrom(marker)) == "3" },
+                checkRefusal: { => !exists(marker) })
             let mismatched = DocumentationEngine().generate(exampleRequest(differing, true))
             verifyExampleRun(mismatched, "runExamplePinsItsStandardOutput/mismatch",
-                { => hasExampleDiagnostic(mismatched, "CJDOC3072") })
+                { => hasExampleDiagnosticAbout(mismatched, "CJDOC3072", "expected result: 4, got 3") })
         } finally {
             let _ = removeIfExists(matching, recursive: true)
             let _ = removeIfExists(differing, recursive: true)
