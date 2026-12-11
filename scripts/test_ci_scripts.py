@@ -1941,6 +1941,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(suite.audit(self.root), [])
 
     def test_direct_scan_distinguishes_runner_calls_from_setup(self) -> None:
+        self.write("scripts/suite_support.py", """\
+            import unittest as harness
+
+            def run_suite(action=harness.main):
+                action()
+
+            def run_if_standalone():
+                if __name__ == "__main__":
+                    harness.main()
+            """)
         before = textwrap.dedent("""\
             import sys
             import unittest
@@ -2013,6 +2023,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              '    for _ in []:\n        pass\n    else:\n        ut.main()\n', "", 1),
             ("nonempty_iteration_runner", 'if __name__ == "__main__":\n'
              '    for _ in [None]:\n        ut.main()\n', "", 1),
+            ("iteration_binds_runner", 'if __name__ == "__main__":\n'
+             '    for launch in (ut.main,):\n        launch()\n', "", 1),
+            ("iteration_binds_runner_after_setup", 'if __name__ == "__main__":\n'
+             '    for launch in [unittest.installHandler, ut.main]:\n        launch()\n', "", 1),
+            ("iteration_binds_harmless_setup", 'if __name__ == "__main__":\n'
+             '    for setup in (unittest.installHandler,):\n        setup()\n', runner, 2),
             ("lambda_runner", 'launch = lambda: unittest.main()\n'
              'if __name__ == "__main__":\n    launch()\n', "", 1),
             ("lambda_argument_runner", 'if __name__ == "__main__":\n'
@@ -2025,6 +2041,14 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              'if __name__ == "__main__":\n    launch(action=unittest.installHandler)\n', runner, 2),
             ("lambda_reads_alias_on_call", 'action = ut.main\nlaunch = lambda: action()\n'
              'action = unittest.installHandler\nif __name__ == "__main__":\n    launch()\n', runner, 2),
+            ("local_import_runs_suite", 'if __name__ == "__main__":\n'
+             '    from suite_support import run_suite\n    run_suite()\n', "", 1),
+            ("local_module_runs_suite", 'import suite_support as support\n'
+             'if __name__ == "__main__":\n    support.run_suite()\n', "", 1),
+            ("local_import_uses_own_module_name", 'from suite_support import run_if_standalone\n'
+             'if __name__ == "__main__":\n    run_if_standalone()\n', runner, 2),
+            ("local_import_passes_harmless_callback", 'from suite_support import run_suite\n'
+             'if __name__ == "__main__":\n    run_suite(unittest.installHandler)\n', runner, 2),
             ("defining_module_runner", 'from unittest.main import main as launch\n'
              'if __name__ == "__main__":\n    launch()\n', "", 1),
             ("defining_module_qualified_import", 'import unittest.main as launch\n'
@@ -2515,10 +2539,11 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.write("scripts/test_imported.py", """\
             from shared_cases import ContractCase as Shared
             from . import shared_cases as cases
+            from .test_assignment_alias import fixture
 
             class NamedBase(Shared):
                 def test_named(self):
-                    self.assertEqual(sum([1, 2]), 3)
+                    self.assertEqual(fixture(), 3)
 
             class QualifiedBase(cases.ContractCase):
                 def test_qualified(self):
@@ -2527,23 +2552,43 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             class InheritedOnly(cases.SharedAssertions):
                 pass
             """)
+        self.write("scripts/test_assignment_alias.py", """\
+            import unittest
+
+            Base = unittest.TestCase
+            Alias: type = Base
+
+            class AssignedBase(Alias):
+                def test_assigned_base(self):
+                    self.fail("an alias must not hide the test's assertion")
+
+            Base = Alias = object
+
+            def fixture():
+                return 3
+            """)
         self.write("scripts/test_plain.py", """\
             from .shared_cases import TestCase
+            import unittest
 
-            class Plain(TestCase):
+            Base = unittest.TestCase
+            Base = TestCase
+
+            class Plain(Base):
                 def test_not_a_testcase(self):
                     raise AssertionError("unittest does not discover this")
             """)
-        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_imported"])
+        self.assertEqual(suite.collectable_modules(self.root), ["scripts.test_assignment_alias", "scripts.test_imported"])
         self.assertEqual(len(problems := suite.audit(self.root)), 1, problems)
         self.assertIn("scripts/test_plain.py: declares no test cases", problems[0])
         command = [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),
                    "--run-registered", "scripts"]
         result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(suite.positive_unittest_counts(result.stderr), [3])
+        self.assertEqual(suite.positive_unittest_counts(result.stderr), [4])
         self.assertIn("qualified shared base was tested", result.stderr)
         self.assertIn("shared assertion ran through its child", result.stderr)
+        self.assertIn("an alias must not hide the test's assertion", result.stderr)
 
     def test_a_case_nested_outside_module_scope_is_not_a_suite(self) -> None:
         """`-m unittest` loads module attributes; a nested class is never one.

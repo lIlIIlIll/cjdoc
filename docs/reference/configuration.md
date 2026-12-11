@@ -359,7 +359,7 @@ missing-translation = "warn"
 | `duplicate-throws` | 同一异常有多个 `@throws` |
 | `example-not-compiling` | 示例编译失败 |
 | `trivial-summary` | 摘要只重复声明名，或只在声明名前加 `API`、`公开 API`（可再加项目名）。例如摘要 `API echo`（`CJDOC3047`）。 |
-| `trivial-param-description` | `@param` 说明只重复参数名，或只在参数名前加 `参数`、`parameter`、`param`。例如参数 `value` 的说明 `parameter value`（`CJDOC3048`）。 |
+| `trivial-param-description` | `@param` 说明只重复参数名，或只在参数名前加 `参数`、`parameter`、`param`。例如参数 `value` 的说明 `parameter value`（`CJDOC3048`）。本规则跳过名称以 `_` 开头的参数，例如 `_0`。 |
 | `trivial-return-description` | `@return` 说明只重复返回类型，或只在类型前加 `返回`、`return`、`returns`。例如 `@return 返回 Int64`（`CJDOC3049`）。 |
 
 ```toml
