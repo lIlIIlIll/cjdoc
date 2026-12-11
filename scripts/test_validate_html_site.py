@@ -513,7 +513,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "'https://example.test/guide'custom:/home/example/project",
                          "'https://example.test/guide'notes/home/example/project",
                          "'https://example.test/alice's-guide?topic=reader's&amp;source=%2Ftmp%2Fexample%2Fproject'",
-                         r"https://example.test/guide-d:\users\example-user\project"):
+                         r"https://example.test/guide-d:\users\example-user\project",
+                         r"https://example.test/guide/C:\Users\example-user\project",
+                         "//Users/example-user/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
                     result = self.validate(root)
@@ -522,6 +524,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     self.assertIn(str(page.relative_to(root)), result.stderr)
             # An ordinary UNC share is the comparison, not a host profile path.
             for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
+                              r"\\files.example.test\share\Users\manual",
+                              "//files.example.test/share/Users/manual",
+                              "https://example.test/guide/C:/Users/manual",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:&#47;users&#47;reference",
@@ -673,6 +678,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p><code>index.html?</code>source=%2F<em>home</em>%2Fexample%2Fproject</p>", True),
                 ("<p><code>index.html?</code>source=%2Fho<br>me%2Fexample%2Fproject</p>", False),
                 ("<p>https://example.test/guide-<strong>C:</strong>&#47;users&#47;reference</p>", False),
+                ("<p>https://example.test/guide/<strong>C:</strong>&#92;Users&#92;example-user</p>", True),
             ):
                 with self.subTest(markup=markup):
                     page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")

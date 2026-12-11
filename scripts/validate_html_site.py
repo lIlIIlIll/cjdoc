@@ -46,10 +46,11 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-# A POSIX profile root or Windows drive path is suspicious unless it lies
-# within the path component of an ordinary web reference.
+# A local profile-shaped path is suspicious unless it lies within a complete
+# remote reference. The surrounding reference, not the character before a
+# drive letter, distinguishes URL segments from Windows paths.
 LOCAL_FILESYSTEM_PATH = re.compile(
-    r"(?:(?<![A-Za-z0-9_/])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
+    r"(?:(?<![A-Za-z0-9_])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
     r"[A-Za-z]:[\\/](?i:Users)[\\/]|(?P<posix>/(?:home|tmp|Users)/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
@@ -68,6 +69,10 @@ WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}])?(?<![A-Za-z0-9+._-])(?i:https?)://"""
     rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
+    # Forward-slash UNC is valid as displayed text, independently of the
+    # protocol-relative URL prohibition for link attributes.
+    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}//(?!(?:home|tmp|Users|(?i:localhost))/)"""
+    rf"""[A-Za-z0-9][A-Za-z0-9.-]*/[^/?#\s<>"'`\\]+/{RELATIVE_REFERENCE_PATH})"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
@@ -161,9 +166,8 @@ def _has_literal_filesystem_path(text: str) -> bool:
         match, end, _ = reference
         if path.start() < match.start() or path.end() > end:
             return True
-        # Relative references can disambiguate a drive-shaped segment but
-        # cannot disambiguate /home, /Users or /tmp from an absolute path.
-        if path["posix"] is not None and match["http"] is None:
+        # Only an explicitly remote reference disambiguates a POSIX marker.
+        if path["posix"] is not None and match["http"] is None and match["unc"] is None:
             return True
     return False
 

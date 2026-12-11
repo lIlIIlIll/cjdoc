@@ -23,13 +23,17 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from importlib import import_module
 from inspect import Parameter, Signature
+import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import subprocess
 import sys
 from types import ModuleType
@@ -1105,8 +1109,81 @@ def is_shared_helper(name: str, root: Path = ROOT) -> bool:
     return False
 
 
-def audit(root: Path = ROOT) -> list[str]:
-    """Structural problems, in a form a failing assertion can name individually."""
+class _CollectionObserved(BaseException):
+    """Stop the probe at collection, before unittest runs a test body."""
+
+
+def _case_ids(suite: unittest.TestSuite, module: str) -> Iterator[str]:
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _case_ids(item, module)
+        else:
+            yield item.id().removeprefix(f"{module}.")
+
+
+def _observe_collection(mode: str, filename: str) -> list[str] | None:
+    path = Path(filename).resolve()
+    sys.argv[:] = [str(path)]
+    sys.path[:0] = [str(path.parent), str(Path.cwd())]
+    observed = None
+
+    def stop(program: unittest.TestProgram) -> None:
+        nonlocal observed
+        if program.testNames is None and not program.testNamePatterns:
+            observed = list(_case_ids(program.test, "__main__"))
+        raise _CollectionObserved
+
+    unittest.TestProgram.runTests = stop
+    if mode == "discovery":
+        module = f"scripts.{path.stem}" if path.parent.name == "scripts" else path.stem
+        loader = unittest.TestLoader()
+        try:
+            tests = loader.loadTestsFromName(module)
+        except _CollectionObserved as error:
+            raise ValueError(f"{filename}: unittest starts during discovery import") from error
+        if loader.errors:
+            raise ValueError(f"{filename}: unittest discovery could not load the probe module")
+        return list(_case_ids(tests, module))
+
+    try:
+        run_path(str(path), run_name="__main__")
+    except (_CollectionObserved, SystemExit):
+        pass
+    return observed
+
+
+def _probe_missing_cases(root: Path, relative: str) -> list[str]:
+    def observed(mode: str) -> list[str] | None:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--_collection-probe", mode, relative],
+            cwd=root, env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+        if result.returncode != 0:
+            raise ValueError(f"{relative}: {mode} collection probe exited {result.returncode}: {result.stderr.strip()}")
+        return json.loads(result.stdout)
+
+    direct = observed("direct")
+    if direct is None:
+        return []
+    missing = Counter(observed("discovery")) - Counter(direct)
+    if missing:
+        return [f"{relative}: direct unittest collection omitted {', '.join(sorted(missing))}"]
+    return []
+
+
+def _has_cases_below_main_marker(tree: ast.Module) -> bool:
+    # Files that put all case definitions before any direct-mode marker cannot
+    # exhibit the late-class layout. Leave drivers and conventional tail runners alone.
+    marker = min((node.lineno for node in ast.walk(tree)
+                  if isinstance(node, ast.Constant) and node.value == "__main__"), default=sys.maxsize)
+    return any(isinstance(node, ast.ClassDef) and node.lineno > marker
+               and any(isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and member.name.startswith("test") for member in node.body)
+               for node in ast.walk(tree))
+
+
+def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
+    """Report layouts that may omit cases during direct execution."""
     problems: list[str] = []
     for path in test_files(root):
         relative = path.relative_to(root).as_posix()
@@ -1115,6 +1192,8 @@ def audit(root: Path = ROOT) -> list[str]:
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
+        elif probe and _has_cases_below_main_marker(tree):
+            problems.extend(_probe_missing_cases(root, relative))
     return problems
 
 
@@ -1232,8 +1311,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the actual script and showcase suites, refusing empty modules")
     parser.add_argument("--verify-direct-collection", action="store_true",
                         help="compare positive test counts from direct and unittest runs of the repaired files")
+    parser.add_argument("--_collection-probe", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--repo", type=Path, default=ROOT)
     args = parser.parse_args(argv)
+    if args._collection_probe:
+        with redirect_stdout(sys.stderr):
+            observed = _observe_collection(*args._collection_probe)
+        print(json.dumps(observed, ensure_ascii=True))
+        return 0
     if args.verify_direct_collection:
         try:
             verify_direct_collection(args.repo)
@@ -1245,7 +1330,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_modules:
         print(" ".join(collectable_modules(args.repo)))
         return 0
-    problems = audit(args.repo)
+    try:
+        problems = audit(args.repo, probe=True)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, f"test suite: {error}\n")
     for problem in problems:
         print(f"test suite: {problem}", file=sys.stderr)
     return 1 if problems else 0

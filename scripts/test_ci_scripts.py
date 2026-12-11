@@ -2435,6 +2435,40 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         """)
         self.assertEqual(suite.audit(self.root), [])
 
+    def test_new_module_entry_layout_is_checked_against_real_unittest(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self):
+                    self.assertEqual(sum([1, 2]), 3)
+
+            class Runner:
+                @staticmethod
+                def start():
+                    unittest.main()
+            """)
+        late = '\nclass Later(unittest.TestCase):\n    def test_later(self): self.fail("later case ran")\n'
+        runner = '\nif __name__ == "__main__":\n    Runner.start()\n'
+        for early in (True, False):
+            with self.subTest(early=early):
+                path = self.write("scripts/test_static_runner.py",
+                                  before + (runner + late if early else late + runner))
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run(
+                    [sys.executable, "-m", "unittest", "scripts.test_static_runner"], cwd=self.root,
+                    capture_output=True, text=True, timeout=10)
+                result = self.suite_guard()
+                self.assertEqual(direct.returncode, 0 if early else 1, direct.stderr)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if early else 2])
+                self.assertEqual(discovered.returncode, 1, discovered.stderr)
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
+                self.assertEqual(result.returncode, int(early), result.stderr)
+                if early:
+                    self.assertIn("direct unittest collection omitted Later.test_later", result.stderr)
+                self.assertNotIn("later case ran", result.stderr)
+
     def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
         """`test_release_tools.py`'s shape must not come back as a passing module."""
         self.write("scripts/test_empty.py", """\
