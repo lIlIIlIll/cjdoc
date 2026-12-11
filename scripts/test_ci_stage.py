@@ -436,6 +436,46 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ci build identity verified", output)
 
+    def test_pages_identity_still_checks_both_binary_digests_and_sizes(self) -> None:
+        main = self.root / "main"
+        worker = self.root / "chir-worker"
+        main.write_bytes(b"main binary for a different platform\n")
+        worker.write_bytes(b"worker binary for a different platform\n")
+        manifest = self.manifest()
+        document = json.loads(manifest.read_bytes())
+        document["workerBinary"] = {"path": worker.name}
+        binaries = {"mainBinary": main, "workerBinary": worker}
+        for key, path in binaries.items():
+            document[key].update(sha256=ci_stage.sha256_file(path), size=path.stat().st_size)
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+        command = [sys.executable, ci_stage.__file__, "verify-identity",
+                   "--manifest", str(manifest), "--repo", str(self.repo),
+                   "--main-binary", str(main), "--worker-binary", str(worker)]
+
+        def invoke(*flags: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(command + list(flags), capture_output=True, text=True, timeout=30)
+
+        required_version = invoke()
+        self.assertEqual(required_version.returncode, 1, required_version.stderr)
+        self.assertIn("mainBinary.versionOutput: binary could not", required_version.stderr)
+        matching = invoke("--skip-version-check")
+        self.assertEqual(matching.returncode, 0, matching.stderr)
+        self.assertIn("ci build identity verified", matching.stdout)
+
+        for key, path in binaries.items():
+            for field, wrong in (("sha256", "0" * 64), ("size", path.stat().st_size + 1)):
+                with self.subTest(binary=key, field=field):
+                    record = document[key]
+                    original = record[field]
+                    record[field] = wrong
+                    manifest.write_text(json.dumps(document), encoding="utf-8")
+                    record[field] = original
+                    rejected = invoke("--skip-version-check")
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertNotIn("ci build identity verified", rejected.stdout)
+                    diagnostic, = rejected.stderr.splitlines()
+                    self.assertTrue(diagnostic.startswith(f"identity mismatch: {key}.{field}: "), diagnostic)
+
     def test_a_mismatched_commit_is_still_reported(self) -> None:
         code, output = self.run_gate(self.manifest(commit="a" * 40), self.repo)
         self.assertEqual(code, 1)

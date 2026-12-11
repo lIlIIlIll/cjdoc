@@ -63,16 +63,18 @@ RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
-HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』", "[": "]"}
+SQUARE_BRACKET = re.compile(r"[][]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}])?(?<![A-Za-z0-9+._-])(?i:https?)://"""
     rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
-    # Forward-slash UNC is valid as displayed text, independently of the
-    # protocol-relative URL prohibition for link attributes.
-    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}//(?!(?:home|tmp|Users|(?i:localhost))/)"""
-    rf"""[A-Za-z0-9_][A-Za-z0-9._-]*/[^/?#\s<>"'`\\]+/{RELATIVE_REFERENCE_PATH})"""
+    # Displayed UNC paths may mix slash styles. A colon terminates the
+    # share path; it cannot be part of a Windows path component.
+    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>\[)?[\\/]{{2}}"""
+    rf"""(?!(?:home|tmp|Users|(?i:localhost))[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
+    rf"""[^:/?#\s<>"'`\\]+[\\/][^:?#\s<>"'`]*)"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
@@ -88,21 +90,36 @@ SHORT_RELATIVE_WEB_TAIL = re.compile(
 )
 
 
+def _closing_square_bracket(text: str, start: int, end: int) -> int:
+    # IPv6 host literals and brackets inside the URL path are nested pairs.
+    depth = 0
+    for token in SQUARE_BRACKET.finditer(text, start, end):
+        if token[0] == "[":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            return token.start()
+    return -1
+
+
 def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int | None]]:
-    """Yield each path match, its effective end, and any closing prose quote."""
+    """Yield each reference, its effective path end, and any closing prose delimiter."""
     cursor = 0
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
         closing_quote = None
-        opening = reference["quoted"]
+        opening = reference["quoted"] or reference["unc_bracket"]
         if opening:
             tail = WEB_REFERENCE_TAIL.match(text, end)
-            start = reference.start("authority")
+            start = reference.start("authority") if reference["http"] is not None else reference.start("unc") + 1
             limit = tail.end() if tail else end
             if opening == "'":
                 quote = (HTTP_PROSE_CLOSE.search(text, start, limit)
                          or HTTP_ADJACENT_REFERENCE.search(text, start, limit))
                 closing = quote.start() if quote is not None else text.find(opening, start, limit)
+            elif opening == "[":
+                closing = _closing_square_bracket(text, start, limit)
             else:
                 closing = text.find(HTTP_QUOTE_PAIRS[opening], start, limit)
             if closing != -1:

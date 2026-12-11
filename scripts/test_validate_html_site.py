@@ -515,6 +515,12 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "'https://example.test/alice's-guide?topic=reader's&amp;source=%2Ftmp%2Fexample%2Fproject'",
                          r"https://example.test/guide-d:\users\example-user\project",
                          r"https://example.test/guide/C:\Users\example-user\project",
+                         "See [https://example.test/guide]/home/example-user/project",
+                         "See [https://example.test]/tmp/example-user/project",
+                         "[https://[2001:db8::1]:8443/Users/manual]/home/example-user/project",
+                         r"[\\files.example.test\share/Users/manual]/home/example-user/project",
+                         r"\\files.example.test\share\C:\Users\example-user\project",
+                         r"\\localhost/share\docs/Users/example-user",
                          "//Users/example-user/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
@@ -527,6 +533,12 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               r"\\files.example.test\share\Users\manual",
                               "//files.example.test/share/Users/manual",
                               "//build_server/share/Users/manual",
+                              r"\\files.example.test\share/Users/manual",
+                              r"//files.example.test/share\docs/Users/manual",
+                              "[https://example.test/guide/home/manual]",
+                              "[https://[2001:db8::1]:8443/Users/manual]",
+                              "[https://example.test/guide[detail]/home/manual]",
+                              r"[\\files.example.test\share/Users/manual]",
                               "https://example.test/guide/C:/Users/manual",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
