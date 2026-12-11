@@ -475,19 +475,21 @@ public enum Shape {
 
 def numeric_messages(runner: Runner) -> None:
     project = runner.project("numeric", QUALITY_SOURCE)
-    for option in NUMERIC_OPTIONS:
-        for value in INVALID_INTEGERS:
-            result = runner.check(project, option, value, expected=2)
-            first = result.stderr.splitlines()[0]
-            assert f"{option} must be an integer" in first, (option, value, first)
-            assert "convert failed" not in result.stderr, (option, value, result.stderr)
-    for option, value, message in (
-            ("--jobs", "0", "--jobs must be in 1..64"),
-            ("--max-doc-ir-mib", "0", "max-doc-ir-mib must be in 1..64"),
-            ("--min-symbol-coverage", "101", "coverage thresholds must be in 0..100"),
-            ("--min-parameter-coverage", "-1", "coverage thresholds must be in 0..100")):
-        result = runner.check(project, option, value, expected=2)
-        assert message in result.stderr, (option, value, result.stderr)
+    flags = ("--project", str(project), "--semantic", "source", "--no-cache")
+    for command in (("check", *flags), ("generate", *flags, "--format", "json", "--stdout")):
+        for option in NUMERIC_OPTIONS:
+            for value in INVALID_INTEGERS:
+                result = runner.run(*command, option, value, expected=2)
+                first = result.stderr.splitlines()[0]
+                assert first.startswith(f"error: {option} must be an integer"), (command[0], option, value, first)
+                assert "convert failed" not in result.stderr, (command[0], option, value, result.stderr)
+        for option, value, message in (
+                ("--jobs", "0", "--jobs must be in 1..64"),
+                ("--max-doc-ir-mib", "0", "max-doc-ir-mib must be in 1..64"),
+                ("--min-symbol-coverage", "101", "coverage thresholds must be in 0..100"),
+                ("--min-parameter-coverage", "-1", "coverage thresholds must be in 0..100")):
+            result = runner.run(*command, option, value, expected=2)
+            assert message in result.stderr, (command[0], option, value, result.stderr)
 
 
 def declarations(payload: dict) -> set[str]:

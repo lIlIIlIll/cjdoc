@@ -104,8 +104,16 @@ class _LocalModule:
     bindings: _Bindings
 
 
+@dataclass(frozen=True, eq=False)
+class _EntryMap:
+    entries: _Bindings
+
+    def __bool__(self) -> bool:
+        return bool(self.entries)
+
+
 _EntryCallable = ast.FunctionDef | ast.Lambda
-_Values = frozenset[str | bool | _EntryCallable | _Literal | _PartialCall | _LocalModule | None]
+_Values = frozenset[str | bool | _EntryCallable | _Literal | _PartialCall | _LocalModule | _EntryMap | None]
 _Bindings = dict[str, _Values]
 _ImportLookup = Callable[[int, str], _LocalModule | None]
 _UNKNOWN = frozenset({None})
@@ -140,6 +148,20 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
             else:
                 values |= _UNKNOWN
         return values
+    if isinstance(expression, ast.Dict):
+        entries = _literal_keywords(expression)
+        if None not in entries:
+            return frozenset({_EntryMap({key: _binding_values(item, bindings) for key, item in entries.items()})})
+    if isinstance(expression, ast.Subscript):
+        keys = _entry_map_keys(expression.slice, bindings)
+        result: _Values = frozenset()
+        for mapping in _binding_values(expression.value, bindings):
+            if isinstance(mapping, _EntryMap):
+                choices = mapping.entries if keys is None else keys
+                result |= frozenset().union(*(mapping.entries.get(key, _UNKNOWN) for key in choices))
+            else:
+                result |= _UNKNOWN
+        return result or _UNKNOWN
     if isinstance(expression, ast.Compare) and len(expression.ops) == 1:
         return _comparison_values(expression.left, expression.comparators[0], expression.ops[0], bindings)
     if isinstance(expression, ast.UnaryOp) and isinstance(expression.op, ast.Not):
@@ -155,10 +177,7 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
                 return result
         return result | _binding_values(expression.values[-1], bindings)
     if isinstance(expression, ast.IfExp):
-        test = _binding_values(expression.test, bindings)
-        choices = {False, True} if None in test else {bool(value) for value in test}
-        return frozenset().union(*(_binding_values(expression.body if choice else expression.orelse, bindings)
-                                  for choice in choices))
+        return frozenset().union(*(_binding_values(arm, bindings) for arm in _selected_expressions(expression, bindings)))
     if isinstance(expression, ast.Call) and "partial" in _binding_values(expression.func, bindings):
         target = _binding_values(next(_literal_positionals(expression.args), None), bindings)
         if any(isinstance(value, (_EntryCallable, _PartialCall)) or value == "runner" for value in target):
@@ -169,7 +188,39 @@ def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values
     return _UNKNOWN
 
 
-def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNOWN) -> None:
+def _selected_expressions(expression: ast.IfExp, bindings: _Bindings) -> Iterator[ast.expr]:
+    test = _binding_values(expression.test, bindings)
+    for choice, arm in ((True, expression.body), (False, expression.orelse)):
+        if None in test or any(bool(value) == choice for value in test):
+            yield arm
+
+
+def _entry_map_keys(expression: ast.expr, bindings: _Bindings) -> set[str] | None:
+    keys = _binding_values(expression, bindings)
+    if not all(isinstance(key, _Literal) and isinstance(key.value, str) for key in keys):
+        return None
+    return {key.value for key in keys}
+
+
+def _replace_entry_maps(bindings: _Bindings, replacements: dict[_EntryMap, _EntryMap | None]) -> None:
+    if not replacements:
+        return
+    for name, values in bindings.items():
+        if any(value in replacements for value in values):
+            bindings[name] = frozenset(replacements.get(value, value) for value in values)
+
+
+def _forget_escaped_maps(call: ast.Call, bindings: _Bindings) -> None:
+    arguments = [*(arg.value if isinstance(arg, ast.Starred) else arg for arg in call.args),
+                 *(item.value for item in call.keywords)]
+    if isinstance(call.func, ast.Attribute):
+        arguments.append(call.func.value)
+    _replace_entry_maps(bindings, {value: None for arg in arguments
+                                   for value in _binding_values(arg, bindings)
+                                   if isinstance(value, _EntryMap)})
+
+
+def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNOWN, *, delete: bool = False) -> None:
     if isinstance(target, ast.Name):
         if values == _UNKNOWN:
             bindings.pop(target.id, None)
@@ -177,9 +228,25 @@ def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNO
             bindings[target.id] = values
     elif isinstance(target, (ast.Tuple, ast.List)):
         for item in target.elts:
-            _bind_target(item, bindings)
+            _bind_target(item, bindings, delete=delete)
     elif isinstance(target, ast.Starred):
         _bind_target(target.value, bindings)
+    elif isinstance(target, ast.Subscript):
+        keys = _entry_map_keys(target.slice, bindings)
+        replacements: dict[_EntryMap, _EntryMap | None] = {}
+        for mapping in _binding_values(target.value, bindings):
+            if isinstance(mapping, _EntryMap):
+                if keys is not None and len(keys) == 1:
+                    key, = keys
+                    entries = mapping.entries.copy()
+                    if delete:
+                        entries.pop(key, None)
+                    else:
+                        entries[key] = values
+                    replacements[mapping] = _EntryMap(entries)
+                else:
+                    replacements[mapping] = None
+        _replace_entry_maps(bindings, replacements)
 
 
 def _unpacked_assignment(target: ast.expr, expression: ast.expr | None,
@@ -258,7 +325,7 @@ def _update_bindings(node: ast.stmt, bindings: _Bindings, lookup: _ImportLookup 
         _bind_target(node.target, bindings)
     elif isinstance(node, ast.Delete):
         for target in node.targets:
-            _bind_target(target, bindings)
+            _bind_target(target, bindings, delete=True)
     elif isinstance(node, ast.FunctionDef) and not node.decorator_list:
         bindings[node.name] = frozenset({node})
     elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -483,7 +550,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         module = _LocalModule(target, {"__name__": frozenset({_Literal(_IMPORTED_NAME)})})
         modules[target] = module
         parsed = ast.parse(target.read_text(encoding="utf-8"), filename=str(target))
-        for node in _module_statements(parsed.body, inventory=False):
+        for node in _module_statements(parsed.body):
             if isinstance(node, ast.FunctionDef) and not node.decorator_list:
                 functions[node] = _EntryDefinition(_entry_defaults(node.args, module.bindings), None, module)
             _update_bindings(node, module.bindings, lambda level, name: load_module(target, level, name))
@@ -536,7 +603,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
         return False
 
     def add_definitions(body: list[ast.stmt]) -> None:
-        trailing.update(node for node in _module_statements(body, inventory=False)
+        trailing.update(node for node in _module_statements(body)
                         if node in imported_nodes
                         and isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
 
@@ -568,7 +635,10 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
             simple_forward = (isinstance(node, ast.Expr) and node.value is call and not call.args
                               and all(isinstance(item.value, (ast.Constant, ast.Name))
                                       for item in call.keywords))
-            return invokes_entry(call, bindings, globals_, available_pack if simple_forward else None)
+            if invokes_entry(call, bindings, globals_, available_pack if simple_forward else None):
+                return True
+            _forget_escaped_maps(call, bindings)
+            return False
 
         def record_lambda(function: ast.Lambda) -> None:
             functions[function] = _EntryDefinition(_entry_defaults(function.args, bindings), scope, owner)
@@ -583,7 +653,7 @@ def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path 
                 if importable:
                     add_definitions([node])
                 if module_bindings is None:
-                    trailing.update(case for case in _module_statements([node], inventory=False, direct=True)
+                    trailing.update(case for case in _module_statements([node], direct=True)
                                     if is_direct_case(case))
             elif direct and _collects_unittest(node, bindings, invokes, record_lambda):
                 collected = True
@@ -793,8 +863,8 @@ def _can_iterate(node: ast.For | ast.AsyncFor | ast.While, *, direct: bool,
     return True
 
 
-def _module_blocks(node: ast.stmt, *, inventory: bool, direct: bool) -> Iterator[list[ast.stmt]]:
-    bindings = None if inventory else {}
+def _module_blocks(node: ast.stmt, *, direct: bool) -> Iterator[list[ast.stmt]]:
+    bindings: _Bindings = {}
     if isinstance(node, ast.If):
         if _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings):
             yield node.body
@@ -822,68 +892,106 @@ def _module_blocks(node: ast.stmt, *, inventory: bool, direct: bool) -> Iterator
             yield case.body
 
 
-def _module_statements(body: list[ast.stmt], *, inventory: bool,
-                       direct: bool = False) -> Iterator[ast.stmt]:
+def _module_statements(body: list[ast.stmt], *, direct: bool = False) -> Iterator[ast.stmt]:
     """Statements visible in the selected entry mode, without entering scopes."""
     for node in body:
         yield node
-        for block in _module_blocks(node, inventory=inventory, direct=direct):
-            yield from _module_statements(block, inventory=inventory, direct=direct)
+        for block in _module_blocks(node, direct=direct):
+            yield from _module_statements(block, direct=direct)
 
 
 _CaseReference = ast.ClassDef | tuple[int, str]
+_CaseBindings = dict[str, frozenset[_CaseReference]]
 
 
 @dataclass
 class _CaseModule:
     path: Path | None
-    references: dict[str, _CaseReference]
-    bases: dict[ast.ClassDef, tuple[_CaseReference, ...]]
+    references: _CaseBindings
+    bases: dict[ast.ClassDef, frozenset[_CaseReference]]
+    inactive: set[ast.ClassDef]
 
 
-def _case_reference(value: ast.expr | None, references: dict[str, _CaseReference]) -> _CaseReference | None:
+def _case_references(value: ast.expr | None, references: _CaseBindings,
+                     values: _Bindings) -> frozenset[_CaseReference]:
     if isinstance(value, ast.Name):
-        return references.get(value.id)
+        return references.get(value.id, frozenset())
     if isinstance(value, ast.Attribute):
-        owner = _case_reference(value.value, references)
-        if isinstance(owner, tuple):
-            level, target = owner
-            return level, f"{target}.{value.attr}"
-    return None
+        return frozenset((owner[0], f"{owner[1]}.{value.attr}")
+                         for owner in _case_references(value.value, references, values) if isinstance(owner, tuple))
+    if isinstance(value, ast.IfExp):
+        return frozenset().union(*(_case_references(arm, references, values)
+                                   for arm in _selected_expressions(value, values)))
+    return frozenset()
 
 
 def _case_module(tree: ast.Module, path: Path | None, *, direct: bool = False) -> _CaseModule:
-    references: dict[str, _CaseReference] = {}
-    bases: dict[ast.ClassDef, tuple[_CaseReference, ...]] = {}
-    for node in _module_statements(tree.body, inventory=True, direct=direct):
-        if isinstance(node, ast.ClassDef):
-            # Freeze bases at class creation, before later aliases can be rewritten.
-            bases[node] = tuple(reference for base in node.bases
-                                if (reference := _case_reference(base, references)) is not None)
-            references[node.name] = node
-        elif isinstance(node, ast.Import):
-            for item in node.names:
-                name = item.asname or item.name.split(".", 1)[0]
-                references[name] = (0, item.name if item.asname else name)
-        elif isinstance(node, ast.ImportFrom):
-            prefix = (node.module + ".") if node.module else ""
-            for item in node.names:
-                if item.name != "*":
-                    references[item.asname or item.name] = (node.level, prefix + item.name)
-                elif node.level == 0 and node.module in _UNITTEST_CASE_MODULES:
-                    references.update((name, (0, prefix + name)) for name in _UNITTEST_CASE_TYPES)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            reference = _case_reference(node.value, references)
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    if reference is None:
-                        references.pop(target.id, None)
-                    else:
-                        references[target.id] = reference
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            references.pop(node.name, None)
-    return _CaseModule(path, references, bases)
+    references: _CaseBindings = {}
+    bases: dict[ast.ClassDef, frozenset[_CaseReference]] = {}
+    inactive_cases: set[ast.ClassDef] = set()
+
+    def visit(body: list[ast.stmt], refs: _CaseBindings, values: _Bindings, inactive: bool = False) -> None:
+        for node in body:
+            if isinstance(node, (ast.If, ast.While)):
+                live = []
+                for truth, arm in ((True, node.body), (False, node.orelse)):
+                    reachable = _can_take_branch(node.test, direct=direct, when_true=truth, bindings=values)
+                    if not reachable and (direct or not _can_take_branch(node.test, direct=False, when_true=truth)):
+                        continue
+                    arm_refs = refs.copy()
+                    arm_values = values.copy()
+                    # Keep discovery candidates for the real loader's zero-test
+                    # check, but never merge writes from a dead branch.
+                    visit(arm, arm_refs, arm_values, inactive or not reachable)
+                    if reachable:
+                        live.append((arm_refs, arm_values))
+                refs.clear()
+                for arm_refs, _ in live:
+                    for name, candidates in arm_refs.items():
+                        refs[name] = refs.get(name, frozenset()) | candidates
+                _merge_bindings(values, [arm_values for _, arm_values in live])
+                continue
+            if isinstance(node, ast.ClassDef):
+                # Freeze bases at class creation, before aliases can be rewritten.
+                bases[node] = frozenset(reference for base in node.bases
+                                        for reference in _case_references(base, refs, values))
+                refs[node.name] = frozenset({node})
+                if inactive:
+                    inactive_cases.add(node)
+            else:
+                _update_case_references(node, refs, values)
+            _update_bindings(node, values)
+            for block in _module_blocks(node, direct=direct):
+                visit(block, refs, values, inactive)
+
+    module_name = "__main__" if direct else _IMPORTED_NAME
+    visit(tree.body, references, {"__name__": frozenset({_Literal(module_name)})})
+    return _CaseModule(path, references, bases, inactive_cases)
+
+
+def _update_case_references(node: ast.stmt, references: _CaseBindings, values: _Bindings) -> None:
+    if isinstance(node, ast.Import):
+        for item in node.names:
+            name = item.asname or item.name.split(".", 1)[0]
+            references[name] = frozenset({(0, item.name if item.asname else name)})
+    elif isinstance(node, ast.ImportFrom):
+        prefix = (node.module + ".") if node.module else ""
+        for item in node.names:
+            if item.name != "*":
+                references[item.asname or item.name] = frozenset({(node.level, prefix + item.name)})
+            elif node.level == 0 and node.module in _UNITTEST_CASE_MODULES:
+                references.update((name, frozenset({(0, prefix + name)})) for name in _UNITTEST_CASE_TYPES)
+    elif isinstance(node, ast.Assign) or isinstance(node, ast.AnnAssign) and node.value is not None:
+        candidates = _case_references(node.value, references, values)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if candidates:
+                    references[target.id] = candidates
+                else:
+                    references.pop(target.id, None)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        references.pop(node.name, None)
 
 
 def _case_module_path(root: Path, source: Path, level: int, module: str) -> Path | None:
@@ -915,21 +1023,24 @@ def _test_case_classes(tree: ast.Module, path: Path | None = None,
     own = _case_module(tree, path.resolve() if path is not None else None, direct=direct)
     modules = {own.path: own}
 
-    def case_methods(scope: _CaseModule, reference: _CaseReference | None,
+    def base_methods(scope: _CaseModule, candidates: frozenset[_CaseReference],
                      seen: frozenset[tuple[Path | None, _CaseReference]]) -> set[str] | None:
-        if reference is None:
-            return None
+        result = None
+        for reference in candidates:
+            inherited = case_methods(scope, reference, seen)
+            if inherited is not None:
+                if result is None:
+                    result = set()
+                result.update(inherited)
+        return result
+
+    def case_methods(scope: _CaseModule, reference: _CaseReference,
+                     seen: frozenset[tuple[Path | None, _CaseReference]]) -> set[str] | None:
         key = (scope.path, reference)
         if key in seen:
             return None
         if isinstance(reference, ast.ClassDef):
-            methods = None
-            for base in scope.bases[reference]:
-                inherited = case_methods(scope, base, seen | {key})
-                if inherited is not None:
-                    if methods is None:
-                        methods = set()
-                    methods.update(inherited)
+            methods = base_methods(scope, scope.bases[reference], seen | {key})
             if methods is not None:
                 methods.update(item.name for item in reference.body
                                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -948,10 +1059,10 @@ def _test_case_classes(tree: ast.Module, path: Path | None = None,
             parsed = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
             modules[module_path] = _case_module(parsed, module_path)
         foreign = modules[module_path]
-        return case_methods(foreign, foreign.references.get(member), seen | {key})
+        return base_methods(foreign, foreign.references.get(member, frozenset()), seen | {key})
 
-    nodes = dict.fromkeys(value for value in own.references.values() if isinstance(value, ast.ClassDef))
-    for node in nodes:
+    nodes = {value for choices in own.references.values() for value in choices if isinstance(value, ast.ClassDef)}
+    for node in sorted(nodes | own.inactive, key=lambda node: (node.lineno, node.col_offset)):
         methods = case_methods(own, node, frozenset())
         if methods:
             yield node, len(methods)

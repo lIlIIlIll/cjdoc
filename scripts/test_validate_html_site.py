@@ -520,7 +520,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("absolute filesystem path leaked", result.stderr)
                     self.assertIn(str(page.relative_to(root)), result.stderr)
-            for reference in (r"C:\assets\image.png", r"\\example.test\share",
+            # An ordinary UNC share is the comparison, not a host profile path.
+            for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:&#47;users&#47;reference",

@@ -2015,6 +2015,18 @@ class SuiteLayoutGuardTest(unittest.TestCase):
              'if __name__ == "__main__":\n    previous, launch = launch, previous\n    launch()\n', "", 1),
             ("tuple_setup", 'if __name__ == "__main__":\n'
              '    setup, launch = [unittest.installHandler, ut.main]\n    setup()\n', runner, 2),
+            ("runner_dispatch_table", 'runners = {"test": ut.main}\n'
+             'if __name__ == "__main__":\n    runners["test"]()\n', "", 1),
+            ("dispatch_selects_setup", 'runners = {"test": ut.main, "setup": unittest.installHandler}\n'
+             'if __name__ == "__main__":\n    runners["setup"]()\n', runner, 2),
+            ("dispatch_updates_through_alias", 'runners = {"test": ut.main}\nalias = runners\n'
+             'if __name__ == "__main__":\n    alias["test"] = unittest.installHandler\n    runners["test"]()\n',
+             runner, 2),
+            ("dispatch_saves_callable_before_update", 'runners = {"test": ut.main}\n'
+             'if __name__ == "__main__":\n    launch = runners["test"]\n'
+             '    runners["test"] = unittest.installHandler\n    launch()\n', "", 1),
+            ("empty_dispatch_after_delete", 'runners = {"test": ut.main}\n'
+             'if __name__ == "__main__":\n    del runners["test"]\n    runners and ut.main()\n', runner, 2),
             ("unpack_swap_setup", 'setup = ut.main\nprevious = unittest.installHandler\n'
              'if __name__ == "__main__":\n    previous, setup = setup, previous\n    setup()\n', runner, 2),
             ("empty_iteration_setup", 'if __name__ == "__main__":\n'
@@ -2371,16 +2383,19 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(sum([1, 2]), 3)
 
             if __name__ == "__main__":
-                from unittest import TestCase as DirectCase
+                DirectCase = unittest.TestCase
                 unittest.main()
         """
         filename = "scripts/test_direct_only.py"
-        path = self.write(filename, base.rstrip() + "\n" + """\
+        early_runner = base.rstrip() + "\n" + """\
                 if __name__ == "__main__":
+                    if False:
+                        DirectCase = object
                     class Late(DirectCase):
                         def test_omitted(self):
                             self.fail("this assertion must not disappear silently")
-        """)
+        """
+        path = self.write(filename, early_runner)
         for invocation in ([str(path)], ["-m", "unittest", "discover", "-s", "scripts"]):
             result = subprocess.run([sys.executable, *invocation], cwd=self.root,
                                     capture_output=True, text=True, timeout=20)
@@ -2389,6 +2404,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(suite.audit(self.root), [
             f"{filename}: unittest runner can collect before: Late; direct execution can omit those definitions"
         ])
+        delayed_runner = textwrap.dedent(early_runner).replace("    unittest.main()\n", "", 1)
+        delayed_runner += '\nif __name__ == "__main__":\n    unittest.main()\n'
+        self.write(filename, delayed_runner)
+        self.assertEqual(suite.audit(self.root), [])
+        direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(direct.returncode, 1, direct.stderr)
+        self.assertEqual(suite.positive_unittest_counts(direct.stderr), [2])
+        self.assertIn("this assertion must not disappear silently", direct.stderr)
         self.write(filename, base.rstrip() + "\n" + """\
                 class OrdinarySetup:
                     def test_not_a_unittest_case(self):
@@ -2557,8 +2581,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             Base = unittest.TestCase
             Alias: type = Base
+            if False:
+                Alias = object
+            if len(()) == 0:
+                ActiveBase = Alias
+            else:
+                ActiveBase = object
 
-            class AssignedBase(Alias):
+            ConditionalBase = ActiveBase if len(()) == 0 else object
+
+            class AssignedBase(ConditionalBase):
                 def test_assigned_base(self):
                     self.fail("an alias must not hide the test's assertion")
 
@@ -2572,7 +2604,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             import unittest
 
             Base = unittest.TestCase
-            Base = TestCase
+            if True:
+                Base = TestCase
 
             class Plain(Base):
                 def test_not_a_testcase(self):
