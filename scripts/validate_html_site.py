@@ -250,7 +250,6 @@ class _PathText:
         self.size = 0
         self.link: tuple[int, int] | None = None
         self.boundaries: list[int] = []
-        self.code_starts: list[int] = []
 
     def copy(self) -> _PathText:
         clone = _PathText()
@@ -258,7 +257,6 @@ class _PathText:
         clone.size = self.size
         clone.link = self.link
         clone.boundaries = self.boundaries.copy()
-        clone.code_starts = self.code_starts.copy()
         return clone
 
     def append(self, data: str) -> None:
@@ -292,21 +290,28 @@ class _PathText:
         return self.contains_inline_drive_path(text)
 
     def contains_inline_drive_path(self, text: str) -> bool:
-        # Code can introduce a path token without whitespace. Preserve joined
-        # text and reference bounds: splitting at every code tag would lose paths
-        # across tags and mistake code-styled segments of URLs for local paths.
+        if len(self.parts) < 2:
+            return False
+        # A text node can begin a drive token directly after prose. Match it
+        # in the joined flow so markup can neither split a local path nor turn
+        # a styled segment of an ordinary web reference into a local path.
         references = _web_reference_bounds(text)
         reference = None
-        for start in self.code_starts:
-            path = WINDOWS_PROFILE_PATH.match(text, start)
+        start = 0
+        for part in self.parts:
+            boundary = start
+            start += len(part)
+            if not boundary:
+                continue
+            path = WINDOWS_PROFILE_PATH.match(text, boundary)
             if path is None:
                 continue
-            while reference is None or reference[1] <= start:
+            while reference is None or reference[1] <= boundary:
                 reference = next(references, None)
                 if reference is None:
                     return True
             match, end, _ = reference
-            if start < match.start() or path.end() > end:
+            if boundary < match.start() or path.end() > end:
                 return True
         return False
 
@@ -315,7 +320,6 @@ class _PathText:
         self.size = 0
         self.link = None
         self.boundaries.clear()
-        self.code_starts.clear()
 
 
 class PageParser(HeadingParser):
@@ -386,10 +390,6 @@ class PageParser(HeadingParser):
                 self.errors.append(f"duplicate attribute {name!r} on <{tag}>")
             seen_attributes.add(name)
         values = {name.lower(): value for name, value in attrs}
-        if lowered_tag == "code" and not self.has_local_path and not self.script_depth:
-            self.path_text.code_starts.append(self.path_text.size)
-            if self.visible_path_text is not None and not hidden:
-                self.visible_path_text.code_starts.append(self.visible_path_text.size)
         if lowered_tag == "a" and values.get("href") and not self.has_local_path:
             self.path_text.open_link()
             if self.visible_path_text is not None and not hidden:
