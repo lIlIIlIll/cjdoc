@@ -63,18 +63,21 @@ RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
-HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』", "[": "]"}
-SQUARE_BRACKET = re.compile(r"[][]")
+HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+PROSE_BRACKETS = {"[": "]", "(": ")", "{": "}"}
+PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
+PROSE_BRACKET_TOKEN = re.compile(r"[][(){}]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 WEB_REFERENCE_PATH = re.compile(
-    rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}])?(?<![A-Za-z0-9+._-])(?i:https?)://"""
+    rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}])?"""
+    rf"""(?<![A-Za-z0-9+._-])(?i:https?)://"""
     rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
     # Displayed UNC paths may mix slash styles. A colon terminates the
     # share path; it cannot be part of a Windows path component.
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
-    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>\[)?"""
+    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])?"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
     rf"""[^:/?#\s<>"'`\\]+[\\/][^:?#\s<>"'`]*)"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
@@ -92,16 +95,17 @@ SHORT_RELATIVE_WEB_TAIL = re.compile(
 )
 
 
-def _closing_square_bracket(text: str, start: int, end: int) -> int:
-    # IPv6 host literals and brackets inside the URL path are nested pairs.
+def _closing_prose_bracket(text: str, opening: str, start: int, end: int) -> int:
+    # IPv6 host literals and parentheses in URL paths can be nested pairs.
+    closing = PROSE_BRACKETS[opening]
     depth = 0
-    for token in SQUARE_BRACKET.finditer(text, start, end):
-        if token[0] == "[":
+    for token in PROSE_BRACKET_TOKEN.finditer(text, start, end):
+        if token[0] == opening:
             depth += 1
-        elif depth:
+        elif token[0] == closing:
+            if depth == 0:
+                return token.start()
             depth -= 1
-        else:
-            return token.start()
     return -1
 
 
@@ -119,8 +123,8 @@ def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match
                 quote = (HTTP_PROSE_CLOSE.search(text, start, limit)
                          or HTTP_ADJACENT_REFERENCE.search(text, start, limit))
                 closing = quote.start() if quote is not None else text.find(opening, start, limit)
-            elif opening == "[":
-                closing = _closing_square_bracket(text, start, limit)
+            elif opening in PROSE_BRACKETS:
+                closing = _closing_prose_bracket(text, opening, start, limit)
             else:
                 closing = text.find(HTTP_QUOTE_PAIRS[opening], start, limit)
             if closing != -1:
@@ -194,7 +198,9 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
         # A known URI field can itself be a relative path. Outside fields
         # only an explicitly remote reference disambiguates a POSIX marker.
         if path["posix"] is not None and match["http"] is None and match["unc"] is None:
-            if not allow_relative_posix or text[match.start()] == "/":
+            # '=' can introduce an absolute value even after a single
+            # decode of an outer URI field with embedded assignments.
+            if not allow_relative_posix or text[match.start()] == "/" or text[path.start() - 1] == "=":
                 return True
     return False
 

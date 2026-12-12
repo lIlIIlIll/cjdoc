@@ -226,6 +226,12 @@ private func safeExternalDiagnosticPath(path: String): Bool {
         !hasExternalDiagnosticControl(path)
 }
 
+private func externalDiagnosticDriveLabel(name: String): Bool {
+    if (name.size < 2 || name[1] != b':') { return false }
+    let initial = name[0]
+    (initial >= b'A' && initial <= b'Z') || (initial >= b'a' && initial <= b'z')
+}
+
 internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
     let path = resolver.indexPath.removePrefix("./")
     if (safeExternalDiagnosticPath(path)) { return path }
@@ -234,7 +240,7 @@ internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): Strin
         // On hosts where backslash is a filename character, this is a leaf,
         // not a document route. Do not expose drive or rooted path labels.
         if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
-            !name.startsWith("\\") && !name.contains(":") && !name.contains("/") &&
+            !name.startsWith("\\") && !name.contains("/") && !externalDiagnosticDriveLabel(name) &&
             !hasExternalDiagnosticControl(name)) { return name }
     }
     "configured index"

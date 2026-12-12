@@ -270,6 +270,7 @@ class HtmlOwnerDocumentationContextTest {
             "public class Target", SemanticInfo("partial", "ast"),
             documentation: Some(ownerContextTestComment("Visible target summary",
                 "Visible target type explanation", tags: [
+                    DocTag("precondition", "", "Target constraint"),
                     DocTag("example", "", "target example payload")
                 ])))
         let hiddenTarget = SymbolDoc("owner-context-hidden-target", "class", "HiddenTarget",
@@ -322,6 +323,10 @@ class HtmlOwnerDocumentationContextTest {
         @Expect(resolvedHtml.contains("Extension constraint"))
         @Expect(resolvedHtml.contains("extend fixture.Target where T &lt;: Eq&lt;T&gt;"))
         @Expect(resolvedHtml.contains("Visible target type explanation"))
+        let targetContext = resolvedHtml.split("data-context-role=\"extension-target\"")[1].split("</section>")[0]
+        @Expect(targetContext.contains("<h4 "))
+        @Expect(targetContext.contains("Precondition</h5>"))
+        @Expect(targetContext.contains("Target constraint"))
         @Expect(resolvedHtml.contains("href=\"" +
             pageRootPrefix(projection.symbolFileHref(extensionMember.id)) +
             projection.symbolFileHref(target.id) + "\""))

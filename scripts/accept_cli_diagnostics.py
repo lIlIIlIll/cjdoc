@@ -642,6 +642,11 @@ def external_index_diagnostics(runner: Runner) -> None:
         backslash_name = r"partner\symbols.json"
         (index.parent / backslash_name).write_bytes(index.read_bytes())
         labels.append((f"docs/{backslash_name}", backslash_name))
+        for name, label in (("partner:v2.json", "partner:v2.json"),
+                            (r"D:\Users\example-user\symbols.json", "configured index")):
+            unusual = index.parent / name
+            unusual.write_bytes(index.read_bytes())
+            labels.append((unusual.as_posix(), label))
     for configured_path, display_name in labels:
         (project / "cjdoc.toml").write_text(
             '[external-docs.partner]\n'
