@@ -86,7 +86,10 @@ WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<unc_windows>(?=[\\/]\\|\\/|//{UNC_HOST}\\))?"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
     rf"""{UNC_SHARE_WORD}(?(unc_windows)(?: +{UNC_SHARE_WORD})*)[\\/][^:?#\s<>"'`]*)"""
-    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
+    # A drive at the root is also a Windows file URL pathname. A drive-like
+    # segment after a real web authority or a directory remains a URL segment.
+    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
+    rf"""(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 # A balanced prose quote takes priority over internal URI characters, even

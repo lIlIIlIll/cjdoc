@@ -1176,22 +1176,6 @@ def _probe_missing_cases(root: Path, relative: str) -> list[str]:
     return []
 
 
-def _has_early_collection_site(tree: ast.Module) -> bool:
-    # Select potential execution sites for the real unittest probe; decorators
-    # invoke a callable implicitly before the decorated definition is bound.
-    last_class = max((node.lineno for node in _module_statements(tree.body)
-                      if isinstance(node, ast.ClassDef)), default=0)
-    for node in _module_statements(tree.body, direct=True):
-        if node.lineno > last_class:
-            continue
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list:
-            return True
-        if (node.lineno < last_class or isinstance(node, ast.ClassDef)) and _collects_unittest(
-                node, {}, lambda _: True, lambda _: None):
-            return True
-    return False
-
-
 def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
     """Report layouts that may omit cases during direct execution."""
     problems: list[str] = []
@@ -1202,7 +1186,9 @@ def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
-        elif probe and _has_early_collection_site(tree):
+        elif probe:
+            # Assignments, imports and load_tests can contribute cases after
+            # the last class. Only the discovery loader knows the final suite.
             problems.extend(_probe_missing_cases(root, relative))
     return problems
 

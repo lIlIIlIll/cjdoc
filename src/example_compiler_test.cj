@@ -284,6 +284,18 @@ private func sourceWith(body: String): String {
     "${arithmeticSource}\n/**\n * Adds two values.\n *\n${body}\n * @param left left operand.\n */\npublic func probe(): Unit { () }\n"
 }
 
+// Write the value sent to stdout so a skipped run cannot satisfy a matching pin.
+private func createObservedExample(body: String): (Path, Path) {
+    let source = sourceWith(body).replace("import std.env.*", "import std.env.*\nimport std.fs.*")
+    let root = createExampleProject(source)
+    let marker = root.join("stdout-witness")
+    let markerLiteral = marker.toString().replace("\\", "\\\\").replace("\"", "\\\"")
+    let observed = source.replace("println(observedOutput)",
+        "File.writeTo(Path(\"${markerLiteral}\"), observedOutput.toArray())\n * println(observedOutput)")
+    File.writeTo(root.join("src/api.cj"), observed.toArray())
+    (root, marker)
+}
+
 @Test
 class ExampleCompilerTest {
     @TestCase
@@ -500,20 +512,23 @@ class ExampleCompilerTest {
         let body = """
              * @example Wrapping {run flags="--int-overflow wrapping"}
              * ```cangjie
-             * println(at([1, 2], 0) + 9223372036854775807)
+             * let observedOutput = (at([1, 2], 0) + 9223372036854775807).toString()
+             * println(observedOutput)
              * ```
              * ```output
              * -9223372036854775808
              * ```
             """
-        let root = createExampleProject(sourceWith(body))
+        let (root, marker) = createObservedExample(body)
         let withoutFlag = createExampleProject(sourceWith(
             body.replace("flags=\"--int-overflow wrapping\"", "")))
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(root, true))
             let unpinned = DocumentationEngine().generate(exampleRequest(withoutFlag, true))
             verifyExampleRun(pinned, "acceptedCompilerOptionReachesCjc/wrapping",
-                { => noExampleCheckDiagnostics(pinned) })
+                { => noExampleCheckDiagnostics(pinned) && exists(marker) &&
+                    String.fromUtf8(File.readFrom(marker)) == "-9223372036854775808" },
+                checkRefusal: { => !exists(marker) })
             verifyExampleRun(unpinned, "acceptedCompilerOptionReachesCjc/default",
                 { => hasExampleDiagnostic(unpinned, "CJDOC3071") })
         } finally {
@@ -530,7 +545,7 @@ class ExampleCompilerTest {
             proveExampleLinkFailure()
             return
         }
-        let matchingSource = sourceWith(
+        let (matching, marker) = createObservedExample(
             """
              * @example Prints {run}
              * ```cangjie
@@ -540,14 +555,7 @@ class ExampleCompilerTest {
              * ```output
              * 3
              * ```
-            """).replace("import std.env.*", "import std.env.*\nimport std.fs.*")
-        let matching = createExampleProject(matchingSource)
-        let marker = matching.join("stdout-witness")
-        let markerLiteral = marker.toString().replace("\\", "\\\\").replace("\"", "\\\"")
-        // Write the exact value sent to stdout, so a skipped run cannot look like a matching pin.
-        let observedSource = matchingSource.replace("println(observedOutput)",
-            "File.writeTo(Path(\"${markerLiteral}\"), observedOutput.toArray())\n * println(observedOutput)")
-        File.writeTo(matching.join("src/api.cj"), observedSource.toArray())
+            """)
         let differing = createExampleProject(sourceWith(
             """
              * @example Prints {run}

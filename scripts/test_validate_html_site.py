@@ -494,6 +494,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "Path-d:/users/example-user/project",
                          "位置：d:/users/example-user/project",
                          "file:///C:/users/example-user/project",
+                         "/C:/Users/example-user/project", "&#47;d:/users/example-user/project",
+                         "///C:/Users/example-user/project",
                          "FILE://localhost/d:/users/example-user/project",
                          "file:&#47;&#47;&#47;home&#47;example-user&#47;project",
                          "https://example.test/guide?source=&#47;home&#47;example-user&#47;project",
@@ -551,6 +553,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "[https://example.test/guide[detail]/home/manual]",
                               r"[\\files.example.test\share/Users/manual]",
                               "https://example.test/guide/C:/Users/manual",
+                              "https://example.test/C:/Users/manual", "guide/C:/Users/manual",
                               "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
                               "链接：https://example.test/guide-d:/users/reference",
                               "https://example.test/guide-C:&#47;users&#47;reference",
@@ -604,6 +607,10 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             original = page.read_text(encoding="utf-8")
             for href, should_reject in (
                 ("https://example.test/guide?source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("https://example.test/?file=%2FC%3A%2FUsers%2Fexample-user", True),
+                ("https://example.test/#file=/d:/users/example-user", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2FC%3A%2FUsers%2Fmanual", False),
+                ("https://example.test/#file=guide%2FC%3A%2FUsers%2Fmanual", False),
                 ("https://example.test#source=%2Ftmp%2Fexample%2Fproject", True),
                 ("https://example.test/guide#source=%2Fhome%2Fexample%2Fproject", True),
                 ("https://example.test/?next=https://docs.example.test/intro&amp;source=/home/example/project", True),

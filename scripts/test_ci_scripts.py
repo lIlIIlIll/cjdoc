@@ -2504,6 +2504,44 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn(f"direct unittest collection omitted Later.{method}", result.stderr)
                     self.assertNotIn("later case ran", result.stderr)
 
+    def test_collection_includes_methods_and_hooks_registered_after_the_last_class(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self): pass
+                def additional(self): self.fail('late case ran')
+            """)
+        runner = '\nif __name__ == "__main__":\n    getattr(unittest, "main")()\n'
+        hook = textwrap.dedent("""\
+
+            def load_tests(loader, tests, pattern):
+                tests.addTest(First("additional"))
+                return tests
+            """)
+        for registration, method in (
+            ("\nFirst.test_late = lambda self: self.fail('late case ran')\n", "test_late"),
+            ("\nsetattr(First, 'test_late', First.additional)\n", "test_late"),
+            (hook, "additional"),
+        ):
+            for early in (True, False):
+                with self.subTest(registration=registration, early=early):
+                    suffix = runner + registration if early else registration + runner
+                    path = self.write("scripts/test_registered.py", before + suffix)
+                    for args, count in (([str(path)], 1 if early else 2),
+                                        (["-m", "unittest", "discover", "-s", "scripts"], 2)):
+                        result = subprocess.run([sys.executable, *args], cwd=self.root,
+                                                capture_output=True, text=True, timeout=10)
+                        self.assertEqual(suite.positive_unittest_counts(result.stderr), [count])
+                        self.assertEqual(result.returncode, int(count == 2), result.stderr)
+                        if count == 2:
+                            self.assertIn("AssertionError: late case ran", result.stderr)
+                    result = self.suite_guard()
+                    self.assertEqual(result.returncode, int(early), result.stderr)
+                    if early:
+                        self.assertIn(f"direct unittest collection omitted First.{method}", result.stderr)
+                    self.assertNotIn("late case ran", result.stderr)
+
     def test_a_decorator_cannot_collect_before_its_class_is_bound(self) -> None:
         before = textwrap.dedent("""\
             import unittest
