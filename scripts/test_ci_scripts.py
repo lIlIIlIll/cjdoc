@@ -189,8 +189,15 @@ class ChangesRoutingTest(unittest.TestCase):
             (scripts / "new_gate_tool.py").write_text(
                 f"DOC_INPUTS: tuple[str, ...] = ({guide!r},)\nraise RuntimeError('do not import')\n",
                 encoding="utf-8")
+            nested = scripts / "showcase_contract" / "checks"
+            nested.mkdir(parents=True)
+            other = "docs/how-to/nested-guide.md"
+            (nested / "guide.py").write_text(
+                f"DOC_INPUTS = [{other!r}]\nraise RuntimeError('do not import')\n", encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
-                self.assertTrue(ci_changes.classify_paths([guide])["jobSet"]["linux-acceptance"])
+                for path in (guide, other):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(
                     ["docs/how-to/generate-and-publish.md"])["jobSet"]["linux-acceptance"])
 

@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 try:
     from .strict_json import strict_loads
@@ -182,8 +182,14 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
     for parameter in re.split("[&#]", components):
         name, _, value = parameter.partition("=")
         for field in (name, value):
-            if (("/" in field or "\\" in field or "%" in field)
-                    and _has_literal_filesystem_path(unquote(field), allow_relative_posix=True)):
+            if "/" not in field and "\\" not in field and "%" not in field:
+                continue
+            # A form separator is a space, but %2B is a literal plus. Keep
+            # plus signs in a complete nested web URL's pathname as URL data.
+            decoded = unquote(field)
+            if "+" in field and not HTTP_LINK_LABEL.fullmatch(decoded):
+                decoded = unquote_plus(field)
+            if _has_literal_filesystem_path(decoded, allow_relative_posix=True):
                 return True
     return False
 
@@ -193,8 +199,6 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
     references = _web_reference_bounds(text, start)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
-        if path["file_url"] is not None:
-            return True
         # Only exempt candidates fully inside the path. Backslashes, query
         # parameters and fragments can still carry raw local-file values.
         while reference is None or reference[1] <= path.start():
@@ -204,9 +208,15 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
         match, end, _ = reference
         if path.start() < match.start() or path.end() > end:
             return True
+        # Once inside an HTTP path, "file:" is segment text, not a scheme.
+        # A separate file URL, including one passed as a query value, is local.
+        if match["http"] is not None:
+            continue
+        if path["file_url"] is not None:
+            return True
         # A known URI field can itself be a relative path. Outside fields
         # only an explicitly remote reference disambiguates a POSIX marker.
-        if path["posix"] is not None and match["http"] is None and match["unc"] is None:
+        if path["posix"] is not None and match["unc"] is None:
             # '=' can introduce an absolute value even after a single
             # decode of an outer URI field with embedded assignments.
             if not allow_relative_posix or text[match.start()] == "/" or text[path.start() - 1] == "=":

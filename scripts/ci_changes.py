@@ -60,7 +60,7 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     tools; classification runs before their dependencies are available.
     """
     declared: set[str] = set()
-    for path in sorted((scripts or Path(__file__).resolve().parent).glob("*.py")):
+    for path in sorted((scripts or Path(__file__).resolve().parent).rglob("*.py")):
         try:
             source = path.read_text(encoding="utf-8")
             if "DOC_INPUTS" not in source:
