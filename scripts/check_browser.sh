@@ -62,6 +62,10 @@ for locale in en zh-CN; do
 done
 "${binary}" generate --project "${fixtures}/declaration-groups" \
     --format html --all-languages --output "${out}/groups" --no-cache
+for locale in en zh-CN; do
+    "${python_cmd}" scripts/validate_html_site.py "${out}/groups/html/${locale}" \
+        --publication-root "${out}/groups/html"
+done
 # Only the browser fixture intentionally gives distinct tag keys the same display title.
 cat "${harness}/fixtures/tag-facet-titles.toml" >> "${fixtures}/declaration-tags/cjdoc.toml"
 "${binary}" generate --project "${fixtures}/declaration-tags" \

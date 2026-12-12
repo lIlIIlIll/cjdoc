@@ -21,3 +21,19 @@ class ReleaseNotesTest(unittest.TestCase):
         artifacts = (REPO / "docs/reference/artifacts.md").read_text(encoding="utf-8")
         self.assertIn(f"`cjdoc.doc-ir/{version}` 是当前 Doc IR wire", artifacts)
         self.assertIn(f"都不接受 `/{version - 1}` 及更早版本", artifacts)
+
+    def test_historical_upgrade_instructions_keep_their_release_wire(self) -> None:
+        notes = (REPO / "docs/release-notes.md").read_text(encoding="utf-8")
+        guidance = (
+            ("0.7.9", (r"现有 Doc IR v18 快照仍可离线重放，无需迁移",)),
+            ("0.7.8", (r"采用 Doc IR v18",
+                       r"cjdoc 0\.7\.8 只读取 `cjdoc\.doc-ir/18`",
+                       r"`render` 只接受 `cjdoc\.doc-ir/18`")),
+        )
+        for release, claims in guidance:
+            with self.subTest(release=release):
+                section = re.search(rf"^## {re.escape(release)}(?=[（\n])[^\n]*\n(.*?)(?=^## |\Z)",
+                                    notes, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(section, f"missing release notes for {release}")
+                for claim in claims:
+                    self.assertRegex(section.group(1), claim)

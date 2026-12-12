@@ -161,7 +161,8 @@ private func loadQueryMachineManifest(path: Path, text: String, budget: QuerySou
     }
     let revision = queryString(manifest, "publicationRevision")
     let snapshot = query_render.DocumentationReadSnapshot.readPackaged(query_render.decodeDocIr(docIr.getOrThrow()),
-        if (revision.isEmpty()) { None } else { Some(revision) }, queryString(manifest, "projection"))
+        if (revision.isEmpty()) { None } else { Some(revision) }, queryString(manifest, "projection"),
+        { routes => packagedSymbolRoutesMatch(manifest.get("representations").getOrThrow().asArray(), routes) })
     budget.reserveModel(snapshot.encodedDocumentation.size)
     // Physical JSON whitespace cannot change content identity. Both accepted
     // encodings must still exactly represent the frozen publication projection.
@@ -245,7 +246,7 @@ protected func loadDocumentationQuerySources(paths: Array<String>): ArrayList<Qu
         let root = querySnapshotJson(text)
         let version = queryString(root, "schemaVersion")
         if (version == "cjdoc.machine-manifest/1" || version == "cjdoc.machine-manifest/2" ||
-            version == "cjdoc.machine-manifest/3") {
+            version == "cjdoc.machine-manifest/3" || version == "cjdoc.machine-manifest/4") {
             result.add(loadQueryMachineManifest(path, text, budget))
         }
         else if (version == "cjdoc.versions/2") { appendQueryVersionSources(result, path, root, budget) }

@@ -636,8 +636,9 @@ def qualify_api_routes(registration: dict, locale: str, before_site: Path, after
         _require(before_proof[name] == frozen[name], "baseline publisher identity changed: " + name)
     _require(before_proof["symbolIndexSha256"] == frozen["symbolIndexSha256"],
              "baseline publisher identity changed: symbolIndexSha256")
-    expected_projection = "cjdoc.read/3" if "package" in profile else "cjdoc.read/2"
-    _require(after_proof["manifestPair"][1] == expected_projection,
+    package_projections = {"cjdoc.read/3", "cjdoc.read/4"}
+    expected_projections = package_projections if "package" in profile else {"cjdoc.read/2"}
+    _require(after_proof["manifestPair"][1] in expected_projections,
              "expected readable API projection: " + locale)
     if not doc_ir_transition:
         # A routes-only exception stays narrow: the captured documentation model

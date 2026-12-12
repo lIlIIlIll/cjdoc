@@ -726,6 +726,13 @@ test.describe('generated HTML reference', () => {
       severity: 'warning',
       message: "external documentation index 'docs/std-symbol-index.json': invalid href for record 'html_reference_core.ReferenceState'",
     });
+    const rejectedDeclaration = docIR.declarations.find(
+      item => item.qualifiedName === 'html_reference_core.ReferenceState'
+    );
+    expect(rejectedDeclaration).toBeDefined();
+    expect(docIR.externalDocumentation).not.toContainEqual(
+      expect.objectContaining({ symbolId: rejectedDeclaration.id })
+    );
     await gotoFile(page, classUrl);
     await expect(page.locator('.cj-tree__link[aria-current="page"]')).toContainText('ReferenceBox');
     await expect(page.locator('.cj-toc .cj-toc__link').filter({hasText:'normalize'})).toHaveCount(1);
@@ -1429,7 +1436,7 @@ test.describe('generated HTML reference', () => {
       await expect(ownMember.locator('.cj-member__body')).toBeVisible();
       await expect(ownMember).toContainText('Member supplied by an extension.');
       const standalone = memberActions(ownMember).locator('.cj-member-actions__item--standalone');
-      await expect(standalone).toHaveAttribute('href', /\/extensionMarker\/signature-no-args\/index\.html$/);
+      await expect(standalone).toHaveAttribute('href', /\/ReferenceBox\/extensionMarker-case-9\/signature-[^/]+\/index\.html$/);
       const standaloneUrl = declarationUrl(await standalone.getAttribute('href'), extensionUrl);
       const target = page.locator('.cj-relations a.cj-relations__target');
       await expect(target).toHaveCount(1);
@@ -1447,6 +1454,7 @@ test.describe('generated HTML reference', () => {
         .toHaveCSS('opacity', '1');
       await standalone.click();
       await expect(page).toHaveURL(standaloneUrl);
+      await expect(page.locator('main h1')).toContainText('extensionMarker');
       const extensionCrumb = page.locator('.cj-breadcrumbs a').filter({ hasText: 'Extension ReferenceBox<T>' });
       await expect(extensionCrumb).toHaveCount(1);
       expect(declarationUrl(await extensionCrumb.getAttribute('href'), page.url()))
@@ -1802,10 +1810,15 @@ test.describe('authored declaration groups', () => {
       // Recreate the document to exercise initial fragment navigation as well as click/history.
       await page.goto(`${packageUrl}#${kind}`);
       await page.reload();
+      await expect(link(kind)).toHaveAttribute('aria-current', 'location');
+      const settleOutlineLayout = () => page.evaluate(
+        () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await openMobile();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'true');
+      await settleOutlineLayout();
       await expect(link(kind)).toHaveAttribute('aria-current', 'location');
       await toggle(spi).press('Space');
+      await settleOutlineLayout();
       await expect(link(spi)).toHaveAttribute('aria-current', 'location');
       await page.locator(`[id="${kind}"]`).scrollIntoViewIfNeeded();
       await expect(toggle(spi)).toHaveAttribute('aria-expanded', 'false');
@@ -1941,6 +1954,16 @@ test.describe('authored declaration groups', () => {
               await expect(mixed.locator('.cj-member-group__head > h3')).toHaveCount(2);
               await expect(single.locator('h3[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
               await expect(mixed.locator('h4[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
+              const migration = mixed.locator('.cj-deprecation-note').filter({hasText: 'Migration'});
+              await expect(migration.getByRole('heading', {
+                level: 5, name: 'Migration', exact: true, includeHidden: true,
+              })).toHaveCount(1);
+              await expect(migration.getByRole('link', {name: 'Migration guide', includeHidden: true}))
+                .toHaveAttribute('href', 'https://example.test/migration');
+              await expect(migration).toContainText('Unsafe migration link');
+              await expect(migration.getByRole('link', {
+                name: 'Unsafe migration link', includeHidden: true,
+              })).toHaveCount(0);
               const plain = page.locator('[data-cjdoc-member][data-member-name="zLast"]');
               const plainId = await plain.getAttribute('id');
               await expect(plain.locator('summary')).toHaveAttribute('data-cjdoc-toc-depth', '3');
@@ -2001,7 +2024,12 @@ test.describe('authored declaration groups', () => {
               }
               await page.locator('[data-cjdoc-members-expand]').click();
               await expect(single.locator('.cj-member__body h4').first()).toBeVisible();
-              await expect(mixed.locator('.cj-member__body h5').first()).toBeVisible();
+              const countedSupport = mixed.locator('details[data-cjdoc-member][data-member-name="support"]')
+                .filter({has: page.locator('summary').filter({hasText: /support\(count:/})});
+              await expect(countedSupport).toHaveCount(1);
+              await expect(countedSupport.getByRole('heading', {
+                level: 5, name: locale === 'en' ? 'Parameters' : '参数', exact: true,
+              })).toBeVisible();
               const outline = await page.locator('[data-cjdoc-toc] [data-toc-target]')
                 .evaluateAll(links => links.map(link => ({
                   target: link.dataset.tocTarget,
@@ -2062,6 +2090,27 @@ test.describe('authored declaration groups', () => {
               await testInfo.attach('group-layout-screen', {
                 body: await page.screenshot({fullPage: true}), contentType: 'image/png',
               });
+              if (width === 1440 && theme === 'light') {
+                const classHeader = page.locator('header.cj-page-header');
+                const contracts = locale === 'en' ? 'Behavioral constraints' : '行为约束';
+                const migration = locale === 'en' ? 'Application migration' : '应用迁移';
+                await expect(classHeader.locator('.cj-contracts')
+                  .getByRole('heading', {name: contracts, level: 2, exact: true})).toBeVisible();
+                await expect(classHeader.locator('.cj-deprecation-note')
+                  .getByRole('heading', {name: migration, level: 2, exact: true})).toBeVisible();
+                const name = locale === 'en' ? 'Input units' : '输入单位';
+                const inline = single.locator('details[data-cjdoc-member]').filter({
+                  has: page.locator('.cj-params__description').getByRole('heading', {name, includeHidden: true}),
+                });
+                await expect(inline.locator('.cj-params__title')).toHaveJSProperty('tagName', 'H4');
+                await expect(inline.getByRole('heading', {name, level: 5, includeHidden: true})).toHaveCount(1);
+                const href = await memberActions(inline).locator('.cj-member-actions__item--standalone')
+                  .getAttribute('href');
+                await openDeclarationPage(page, new URL(href, classUrl).href, transport);
+                await expect(page.locator('.cj-params__title')).toHaveJSProperty('tagName', 'H2');
+                await expect(page.getByRole('heading', {name, level: 3, exact: true})).toHaveCount(1);
+                expect(errors).toEqual([]);
+              }
             });
         }
       }

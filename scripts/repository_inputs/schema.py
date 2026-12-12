@@ -726,7 +726,8 @@ def validate_schema_version(name: str, value: dict, properties: dict) -> None:
     if name == "machine-manifest":
         pairs = [("cjdoc.machine-manifest/1", "cjdoc.read/1"),
                  ("cjdoc.machine-manifest/2", "cjdoc.read/2"),
-                 (expected_version, "cjdoc.read/3")]
+                 ("cjdoc.machine-manifest/3", "cjdoc.read/3"),
+                 (expected_version, "cjdoc.read/4")]
         if properties["schemaVersion"] != {"enum": [version for version, _ in pairs]} or \
                 properties["projection"] != {"enum": [projection for _, projection in pairs]} or \
                 value.get("oneOf") != [{"properties": {"schemaVersion": {"const": version},

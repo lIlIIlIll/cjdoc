@@ -61,7 +61,8 @@ class CompilePhaseTests(unittest.TestCase):
         self.repo = Path(self.temporary.name).resolve() / 'repo'
         scripts = self.repo / 'scripts'
         scripts.mkdir(parents=True)
-        for name in ['with_sts_cjpm.sh', 'sts_compile_override.py', 'apply_sts_override.py', 'log_invocation.py', 'verify_build_invocations.py']:
+        for name in ('with_sts_cjpm.sh', 'sts_compile_override.py', 'apply_sts_override.py',
+                     'log_invocation.py', 'verify_build_invocations.py', 'check_native_environment.py'):
             shutil.copy2(ROOT / 'scripts' / name, scripts / name)
         self.manifest = self.repo / 'cjpm.toml'
         self.original = b'[package]\nname = "cjdoc"\noverride-compile-option = ""\n'
@@ -104,6 +105,11 @@ class CompilePhaseTests(unittest.TestCase):
     def records(self, path):
         return [json.loads(line) for line in path.read_text().splitlines()]
 
+    def test_strict_unit_run_refuses_absent_suite_tally(self):
+        result = self.invoke('cjpm test --jobs 1', CJDOC_TEST_REQUIRE_VERIFIED='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('no native suite reported its own degradation count', result.stderr)
+
     def test_warning_suppression_is_product_only(self):
         self.assertEqual(UNIT_OPTION, '-O1')
         self.assertIn('-Woff', OPTION)
@@ -142,6 +148,11 @@ class CompilePhaseTests(unittest.TestCase):
         record = self.records(self.log)[0]
         self.assertEqual(record['exitCode'], 47)
         self.assertIsNone(record['binary'])
+
+    def test_a_green_native_run_without_ancestor_proof_is_rejected(self):
+        result = self.invoke('cjpm test --jobs 1', CJDOC_TEST_REQUIRE_LINK_ANCESTOR='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('did not prove rejection through a linked output ancestor', result.stderr)
 
     def test_each_unit_invocation_gets_a_new_target(self):
         result = self.invoke('cjpm test --jobs 1 && cjpm test --jobs 1')

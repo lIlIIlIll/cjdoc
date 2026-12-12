@@ -12,12 +12,12 @@ private let API_HTML_INDEX = "/index.html"
 private let API_HTML_DIGEST_START = 12
 private let API_HTML_COMPACT_TARGET_BYTES = 24
 private let API_HTML_SIGNATURE_PREFIX = "/signature-"
-private let API_HTML_TYPED_SIGNATURE_BYTES = 24
+private let API_HTML_COMPACT_SIGNATURE_BYTES = 24
 private let API_HTML_RESERVED_ROOTS = ["en", "zh-cn", "assets", "packages", "symbols", "agent",
     "schemas", "search", "api-surface", "coverage", "markdown", "html", "versions", "latest"]
 
 protected enum ApiRouteProjection {
-    | Historical | ReadableSymbols | ReadablePackages
+    | Historical | ReadableSymbols | ReadablePackagesV3 | ReadablePackages
 }
 
 protected class ApiHtmlChoice {
@@ -39,11 +39,12 @@ protected class ApiHtmlRoutes {
     private let choices = ArrayList<ApiHtmlChoice>()
     private let packageFiles = HashMap<String, String>()
 
-    protected init(documentation: DocumentationSet, symbols: ArrayList<SymbolDoc>,
+    protected init(documentation: DocumentationSet, symbols: HashMap<String, SymbolDoc>,
         members: HashMap<String, ArrayList<SymbolDoc>>, packages: Array<PackageDoc>,
-        projection: ApiRouteProjection) {
+        projection: ApiRouteProjection, flatExtensions!: Bool = false) {
         match (projection) {
-            case ReadablePackages => allocatePackageHtmlRoutes(documentation, packages, packageFiles)
+            case ReadablePackagesV3 | ReadablePackages =>
+                allocatePackageHtmlRoutes(documentation, packages, packageFiles)
             case _ =>
                 for (source in packages) {
                     packageFiles[routeKey(source.moduleId, source.name)] =
@@ -51,28 +52,23 @@ protected class ApiHtmlRoutes {
                 }
         }
         if (let Historical <- projection) {
-            for (symbol in symbols) { files[symbol.id] = symbolPagePath(symbol) }
+            for (symbol in symbols.values()) { files[symbol.id] = symbolPagePath(symbol) }
             return
         }
-        let allocator = ApiRouteAllocator(documentation, files, choices)
+        let stableSignatures = match (projection) {
+            case ReadablePackages => true
+            case _ => false
+        }
+        let allocator = ApiRouteAllocator(documentation, files, choices, stableSignatures)
         let roots = ArrayList<SymbolDoc>()
         let extensions = ArrayList<SymbolDoc>()
-        for (symbol in symbols where symbol.ownerId.isNone()) {
-            // An extension is a block of the type it augments, not a second
-            // declaration of that type's name. It is allocated after every
-            // ordinary route, so adding one never moves the type or its members.
-            if (symbol.kind == "extend") { extensions.add(symbol) } else { roots.add(symbol) }
+        for (symbol in symbols.values() where symbol.ownerId.isNone()) {
+            // Modern publications reserve the type's route before its extensions.
+            // Some legacy publishers treated extensions as ordinary declarations.
+            if (symbol.kind == "extend" && !flatExtensions) { extensions.add(symbol) } else { roots.add(symbol) }
         }
-        var level = roots
-        while (!level.isEmpty()) {
-            allocator.allocateLevel(level)
-            let next = ArrayList<SymbolDoc>()
-            for (symbol in level) {
-                if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
-            }
-            level = next
-        }
-        allocator.allocateExtensions(extensions, members)
+        allocator.allocateOwnerTree(roots, members)
+        allocator.allocateExtensions(extensions, members, symbols)
         if (files.size != symbols.size) {
             throw IllegalArgumentException("API routes require a visible declaration owner for every member")
         }
@@ -141,6 +137,25 @@ private func apiEscapedName(name: String): String {
     "~" + contractFingerprint(name)
 }
 
+private func extensionMemberStem(name: String): String {
+    if (!portableApiName(name)) { return apiEscapedName(name) }
+    if (portableFileNameKey(name) == name) { return name }
+    let out = StringBuilder()
+    out.append(name)
+    // Keep the name readable, but distinguish portable spellings even before
+    // a second extension exists. Hyphens cannot occur in the source name.
+    for (index in 0..name.size where name[index] >= 0x80) {
+        out.append("-utf8-")
+        for (offset in 0..name.size) { appendSlugByte(out, name[offset]) }
+        return out.toString()
+    }
+    out.append("-case")
+    for (index in 0..name.size where name[index] >= b'A' && name[index] <= b'Z') {
+        out.append("-${index}")
+    }
+    out.toString()
+}
+
 private func compactApiStem(name: String, bytes!: Int64 = 24): String {
     var end = if (name.size > bytes) { bytes } else { name.size }
     while (end < name.size && (name[end] & 0xC0) == 0x80) { end-- }
@@ -160,11 +175,8 @@ private func compactOverloadStem(name: String, bytes: Int64): String {
     if (portableApiName(tail)) { "${head}-${tail}" } else { head }
 }
 
-private func boundedOverloadStem(name: String, bytes: Int64): String {
-    if (name.size <= bytes && portableApiName(name)) { return name }
-    // Keep the readable ends but encode the omitted bytes too. Otherwise two
-    // distinct long names can exchange URLs just by changing allocation order.
-    let key = contractFingerprint(name)
+private func hashedOverloadStem(name: String, bytes: Int64, identity: String): String {
+    let key = contractFingerprint(identity)
     let stem = compactOverloadStem(name, bytes - API_HTML_DIGEST_START - 1)
     "${stem}-${key[..API_HTML_DIGEST_START]}"
 }
@@ -187,22 +199,66 @@ private func appendSignatureType(out: StringBuilder, spelling: String): Unit {
     }
 }
 
-private func extensionSignatureStem(symbol: SymbolDoc): String {
-    if (symbol.parameters.isEmpty() && symbol.genericParameters.isEmpty()) { return "no-args" }
+// Primitive spellings already identify their type. For named and generic
+// types, source spelling alone can name different declarations.
+private func signatureType(typeRef: TypeRef): String {
+    if (typeRef.kind != "primitive" && typeRef.semantic.state == "resolved" &&
+        let Some(canonical) <- typeRef.semantic.canonical) {
+        if (typeRef.arguments.isEmpty()) { return normalizeTypeSpelling(canonical) }
+        let name = StringBuilder()
+        name.append(normalizeTypeSpelling(canonical))
+        name.append("<")
+        for (index in 0..typeRef.arguments.size) {
+            if (index > 0) { name.append(",") }
+            name.append(signatureType(typeRef.arguments[index]))
+        }
+        name.append(">")
+        return name.toString()
+    }
+    normalizeTypeSpelling(typeRef.spelling)
+}
+
+private func appendExtensionRouteScope(out: StringBuilder, scope: ApiExtensionScope): Unit {
+    // An origin or receiver specialization can independently define the same
+    // member. Name that scope from the first publication, not on collision.
+    if (!scope.receiver.isEmpty()) {
+        out.append("-on-")
+        appendSignatureType(out, scope.receiver)
+    }
+    if (!scope.origin.isEmpty()) {
+        out.append("-from-")
+        appendSignatureType(out, scope.origin)
+    }
+}
+
+private func overloadSignatureStem(symbol: SymbolDoc, extension: ?ApiExtensionScope, stable: Bool): String {
+    if (symbol.parameters.isEmpty() && symbol.genericParameters.isEmpty()) {
+        match (extension) {
+            case None => return "no-args"
+            case Some(scope) => if (scope.receiver.isEmpty() && scope.origin.isEmpty()) { return "no-args" }
+        }
+    }
     let names = StringBuilder()
-    if (!symbol.genericParameters.isEmpty()) { names.append("g${symbol.genericParameters.size}-") }
+    if (!symbol.genericParameters.isEmpty()) {
+        names.append("g${symbol.genericParameters.size}-")
+        if (stable) {
+            // The same parameter types can refer to different binding slots.
+            // Include their declaration order before claiming any route.
+            for (parameter in symbol.genericParameters) {
+                appendSignatureType(names, parameter)
+                names.append("-")
+            }
+        }
+    }
     if (symbol.parameters.isEmpty()) { names.append("no-args") }
     if (symbol.parameters.size > 1) { names.append("${symbol.parameters.size}-") }
     for (index in 0..symbol.parameters.size) {
         if (index > 0) { names.append("-") }
-        appendSignatureType(names, symbol.parameters[index].typeRef.spelling)
+        let typeRef = symbol.parameters[index].typeRef
+        appendSignatureType(names, if (stable) { signatureType(typeRef) } else { typeRef.spelling })
     }
-    let label = names.toString()
-    if (label.size <= API_HTML_TYPED_SIGNATURE_BYTES) { return label }
-    let first = if (symbol.parameters.isEmpty()) { "args" } else { symbol.parameters[0].typeRef.spelling }
-    let prefix = compactApiStem(first, bytes: API_HTML_TYPED_SIGNATURE_BYTES - API_HTML_DIGEST_START - 2)
-    // Double hyphens never occur in the reversible short grammar.
-    "${prefix}--${contractFingerprint(label)[..API_HTML_DIGEST_START]}"
+    if (let Some(scope) <- extension) { appendExtensionRouteScope(names, scope) }
+    names.toString()
 }
 
 private func compactTargetStem(path: String): String {
@@ -268,8 +324,8 @@ private func declaredBefore(a: SymbolDoc, b: SymbolDoc): Bool {
     a.id < b.id
 }
 
-// The resolved target is the type that owns the extension directory. Without
-// one, the source spelling's head (without type arguments) names the same type.
+// The resolved owner supplies identity when available. Otherwise the source
+// spelling names a nominal type without arguments, or a whole structural type.
 private func extensionTargetId(symbol: SymbolDoc): ?String {
     for (relationship in symbol.symbolRelationships) {
         if (relationship.kind != "extensionTarget" || relationship.state != "resolved") { continue }
@@ -279,15 +335,34 @@ private func extensionTargetId(symbol: SymbolDoc): ?String {
 }
 
 private func extensionTargetHead(symbol: SymbolDoc): String {
+    if (symbol.name.startsWith("(")) { return normalizeTypeSpelling(symbol.name) }
     symbol.name.split("(", 2)[0].split("<", 2)[0].trimAscii()
         .replace(" ", "").replace("\n", "").replace("\r", "").replace("\t", "")
 }
 
-private func extensionTargetKey(symbol: SymbolDoc): String {
-    if (let Some(targetId) <- extensionTargetId(symbol)) { return targetId }
+private func extensionTargetKey(symbol: SymbolDoc, boundId: ?String): String {
+    if (let Some(targetId) <- boundId) { return targetId }
     let head = extensionTargetHead(symbol)
     routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
         routeIdentityPart(head)
+}
+
+private func extensionReceiver(symbol: SymbolDoc): String {
+    // The Doc IR name is the source AST's normalized receiver spelling.
+    let name = symbol.name
+    if (name.startsWith("(")) { return name }
+    if (name.endsWith(">") && let Some(start) <- name.indexOf("<")) {
+        return name[start + 1..name.size - 1].trimAscii()
+    }
+    ""
+}
+
+private func extensionOrigin(symbol: SymbolDoc, target: ?SymbolDoc): String {
+    if (let Some(owner) <- target) {
+        if (owner.moduleId != symbol.moduleId) { return "${symbol.moduleId}:${symbol.packageName}" }
+        if (owner.packageName != symbol.packageName) { return symbol.packageName }
+    }
+    ""
 }
 
 // A directory's spelling is part of the route, even if it has no index.
@@ -439,19 +514,19 @@ private class ApiRouteFamily {
     let key: String
     let symbols = ArrayList<SymbolDoc>()
     let candidate: String
-    let typedSignatures: Bool
+    let extensionSignatures: Bool
     var directory: String = ""
 
-    init(key: String, candidate: String, typedSignatures: Bool) {
+    init(key: String, candidate: String, extensionSignatures: Bool) {
         this.key = key
         this.candidate = candidate
-        this.typedSignatures = typedSignatures
+        this.extensionSignatures = extensionSignatures
     }
 
     prop overloaded: Bool { get() { symbols.size > 1 } }
-    prop hasSignaturePages: Bool { get() { typedSignatures || overloaded } }
-    prop signatureBudget: Int64 {
-        get() { if (typedSignatures) { API_HTML_TYPED_SIGNATURE_BYTES } else { 19 } }
+    prop hasSignaturePages: Bool { get() { extensionSignatures || overloaded } }
+    prop legacySignatureBudget: Int64 {
+        get() { if (extensionSignatures) { API_HTML_COMPACT_SIGNATURE_BYTES } else { 19 } }
     }
 }
 
@@ -459,11 +534,15 @@ private struct ApiExtensionScope {
     let memberParent: String
     let target: String
     let targetKey: String
+    let receiver: String
+    let origin: String
 
-    init(memberParent: String, target: String, targetKey: String) {
+    init(memberParent: String, target: String, targetKey: String, receiver: String, origin: String) {
         this.memberParent = memberParent
         this.target = target
         this.targetKey = targetKey
+        this.receiver = receiver
+        this.origin = origin
     }
 }
 
@@ -474,9 +553,11 @@ private class ApiRouteAllocator {
     private let packages = HashMap<String, String>()
     private let extensionsById = HashMap<String, ApiExtensionScope>()
     private let fallbackRoot: String
+    private let stableSignatures: Bool
 
     init(documentation: DocumentationSet, files: HashMap<String, String>,
-        choices: ArrayList<ApiHtmlChoice>) {
+        choices: ArrayList<ApiHtmlChoice>, stableSignatures: Bool) {
+        this.stableSignatures = stableSignatures
         this.files = files
         this.choices = choices
         for (page in documentation.pages) { claims.reserve(page.route) }
@@ -499,10 +580,12 @@ private class ApiRouteAllocator {
 
     private func candidateOf(symbol: SymbolDoc): String {
         let parent: String
+        var extension = None<ApiExtensionScope>
         if (let Some(owner) <- symbol.ownerId) {
             parent = match (extensionsById.get(owner)) {
                 case Some(scope) =>
                     if (scope.memberParent.isEmpty()) { return "" }
+                    extension = Some(scope)
                     scope.memberParent
                 case _ => files[owner].removeSuffix("index.html")
             }
@@ -517,7 +600,19 @@ private class ApiRouteAllocator {
             if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         }
         if (parent.size + symbol.name.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
-        parent + apiEscapedName(symbol.name)
+        let stem = if (stableSignatures && let Some(scope) <- extension) {
+            let name = extensionMemberStem(symbol.name)
+            if (canOverloadApiRoute(symbol) || (scope.origin.isEmpty() && scope.receiver.isEmpty())) {
+                name
+            } else {
+                let scoped = StringBuilder()
+                scoped.append(name)
+                appendExtensionRouteScope(scoped, scope)
+                scoped.toString()
+            }
+        } else { apiEscapedName(symbol.name) }
+        if (stableSignatures && parent.size + stem.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
+        parent + stem
     }
 
     private func extensionScope(symbol: SymbolDoc): ?ApiExtensionScope {
@@ -559,6 +654,19 @@ private class ApiRouteAllocator {
         for (family in families) { allocateFamily(family) }
     }
 
+    func allocateOwnerTree(roots: ArrayList<SymbolDoc>,
+        members: HashMap<String, ArrayList<SymbolDoc>>): Unit {
+        var level = roots
+        while (!level.isEmpty()) {
+            allocateLevel(level)
+            let next = ArrayList<SymbolDoc>()
+            for (symbol in level) {
+                if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
+            }
+            level = next
+        }
+    }
+
     /**
      * Extensions live under the type they augment, as `<type>/extensions/<n>/`.
      *
@@ -567,15 +675,16 @@ private class ApiRouteAllocator {
      * use target identity plus ordinal, never the block's member-dependent ID.
      */
     func allocateExtensions(extensions: ArrayList<SymbolDoc>,
-        members: HashMap<String, ArrayList<SymbolDoc>>): Unit {
+        members: HashMap<String, ArrayList<SymbolDoc>>, symbols: HashMap<String, SymbolDoc>): Unit {
         // The counter is per target; the sort only needs declaration order.
         sort(extensions, lessThan: { a, b => declaredBefore(a, b) })
         let ordinals = HashMap<String, Int64>()
         // Compact paths also use this per-target ordinal, never a global counter.
         for (symbol in extensions) {
-            let targetDirectory = extensionTargetDirectory(symbol)
+            let targetId = extensionTargetId(symbol)
+            let targetDirectory = extensionTargetDirectory(symbol, targetId)
             let root = targetDirectory + "/extensions"
-            let key = extensionTargetKey(symbol)
+            let key = extensionTargetKey(symbol, targetId)
             let ordinal = ordinals.get(key).getOrDefault({ => 0 }) + 1
             ordinals[key] = ordinal
             let memberParent = if (targetDirectory.isEmpty()) { "" } else { targetDirectory + "/" }
@@ -584,7 +693,11 @@ private class ApiRouteAllocator {
             } else { targetDirectory }
             let identity = routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
                 routeIdentityPart(key) + ordinal.toString()
-            extensionsById[symbol.id] = ApiExtensionScope(memberParent, target, key)
+            let origin = if (stableSignatures) {
+                extensionOrigin(symbol, targetId.flatMap({ id => symbols.get(id) }))
+            } else { "" }
+            let receiver = if (stableSignatures) { extensionReceiver(symbol) } else { "" }
+            extensionsById[symbol.id] = ApiExtensionScope(memberParent, target, key, receiver, origin)
             let directory = if (ordinal == 1) { root } else { root + "/" + ordinal.toString() }
             if (!targetDirectory.isEmpty() && allocateExtensionDirectory(symbol, directory, identity)) {
                 continue
@@ -600,7 +713,7 @@ private class ApiRouteAllocator {
         for (symbol in extensions) {
             if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
         }
-        if (!next.isEmpty()) { allocateLevel(next) }
+        allocateOwnerTree(next, members)
     }
 
     private func allocateExtensionDirectory(symbol: SymbolDoc, directory: String, identity: String): Bool {
@@ -624,7 +737,7 @@ private class ApiRouteAllocator {
 
     // The type an extension augments owns its directory. Without a resolved
     // extension target the source spelling's head still names that type.
-    private func extensionTargetDirectory(symbol: SymbolDoc): String {
+    private func extensionTargetDirectory(symbol: SymbolDoc, boundId: ?String): String {
         let parent = match (packages.get(symbol.packageName)) {
             case Some(path) => path
             case None =>
@@ -632,16 +745,43 @@ private class ApiRouteAllocator {
                 packages[symbol.packageName] = path
                 path
         }
-        if (let Some(targetId) <- extensionTargetId(symbol)) {
+        if (let Some(targetId) <- boundId) {
             if (let Some(path) <- files.get(targetId)) {
                 return path.removeSuffix(API_HTML_INDEX)
             }
         }
         if (parent.isEmpty() && !symbol.packageName.isEmpty()) { return "" }
         let head = extensionTargetHead(symbol)
-        let separator = head.lastIndexOf(".")
-        let tail = if (separator.isSome()) { head[separator.getOrThrow() + 1..] } else { head }
-        let escaped = apiEscapedName(tail.trimAscii())
+        if (head.startsWith("(")) {
+            // Structural receivers have no nominal page. Encode the whole
+            // type as for signatures, in a namespace names cannot occupy.
+            let stem = StringBuilder()
+            stem.append(parent)
+            stem.append("tuple-")
+            appendSignatureType(stem, head)
+            return stem.toString()
+        }
+        if (!stableSignatures) {
+            let separator = head.lastIndexOf(".")
+            let tail = if (separator.isSome()) { head[separator.getOrThrow() + 1..] } else { head }
+            let escaped = apiEscapedName(tail.trimAscii())
+            return if (escaped.isEmpty()) { "" } else { parent + escaped }
+        }
+        if (head.contains(".")) {
+            // Keep the qualifier when no rendered owner supplies its path.
+            // An interior dot is not a source identifier, so this spelling
+            // does not compete with the short name of a declared type.
+            let candidate = StringBuilder()
+            candidate.append(parent)
+            let parts = head.split(".")
+            for (index in 0..parts.size) {
+                if (parts[index].isEmpty()) { return "" }
+                if (index > 0) { candidate.append(".") }
+                candidate.append(extensionMemberStem(parts[index]))
+            }
+            return candidate.toString()
+        }
+        let escaped = apiEscapedName(head)
         if (escaped.isEmpty()) { "" } else { parent + escaped }
     }
 
@@ -660,81 +800,92 @@ private class ApiRouteAllocator {
     }
 
     private func claimFamily(directory: String, family: ApiRouteFamily): Bool {
-        if (family.typedSignatures) { return claimTypedFamily(directory, family) }
+        if (family.extensionSignatures) { return claimExtensionFamily(directory, family) }
         let file = directory + API_HTML_INDEX
         if (file.size > API_HTML_MAX_PATH || !claims.free(file)) { return false }
-        if (family.hasSignaturePages) {
-            sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
-            if (!reserveSignatureDirectories(directory, family)) {
-                // A fitting choice page keeps its address even if its children do not fit.
-                let compact = compactOverloadDirectory(family)
-                if (!reserveSignatureDirectories(compact, family)) {
-                    throw IllegalArgumentException("cannot allocate compact signatures for '${family.symbols[0].id}'")
-                }
+        if (family.overloaded) {
+            if (stableSignatures) {
+                let _ = reserveSignatureDirectories(directory, family)
+                sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
+            } else {
+                let _ = reserveLegacyFamily(directory, family)
             }
-            if (family.overloaded) {
-                choices.add(ApiHtmlChoice("overloads:" + family.key, directory, family.symbols.toArray(), true))
-            }
+            choices.add(ApiHtmlChoice("overloads:" + family.key, directory, family.symbols.toArray(), true))
         } else { files[family.symbols[0].id] = file }
         claims.reserve(file)
         family.directory = directory
         true
     }
 
-    private func claimTypedFamily(directory: String, family: ApiRouteFamily): Bool {
+    private func claimExtensionFamily(directory: String, family: ApiRouteFamily): Bool {
         if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
-        sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
-        var signatureDirectory = directory
-        if (!reserveSignatureDirectories(signatureDirectory, family)) {
-            signatureDirectory = compactOverloadDirectory(family)
-            if (!reserveSignatureDirectories(signatureDirectory, family)) {
-                throw IllegalArgumentException("cannot allocate compact signatures for '${family.symbols[0].id}'")
-            }
-        }
+        let compact = if (stableSignatures) { reserveSignatureDirectories(directory, family) }
+            else { reserveLegacyFamily(directory, family) }
         if (family.overloaded) {
             // A real choice can conflict with an existing index page without
             // occupying any of the signature files in its subdirectories.
             let identity = "overloads:" + family.key
             var choice = claimIndexDirectory(directory, identity)
-            if (choice.isEmpty() && signatureDirectory != directory) {
-                choice = claimIndexDirectory(signatureDirectory, identity)
+            if (choice.isEmpty() && !compact.isEmpty()) {
+                choice = claimIndexDirectory(compact, identity)
             }
             if (choice.isEmpty()) { choice = claimIndexDirectory(compactOverloadDirectory(family), identity) }
             if (choice.isEmpty()) {
                 throw IllegalArgumentException("cannot allocate distinct overload choice for '${family.symbols[0].id}'")
             }
+            if (stableSignatures) { sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) }) }
             choices.add(ApiHtmlChoice(identity, choice, family.symbols.toArray(), true))
         }
         family.directory = directory
         true
     }
 
-    // Extension signatures use type labels even before they have an overload,
-    // so another block cannot replace the singleton's address. Other overload
-    // families retain the readable declaration-order numbering.
-    private func reserveSignatureDirectories(directory: String, family: ApiRouteFamily): Bool {
-        if (family.typedSignatures &&
-            directory.size + API_HTML_SIGNATURE_PREFIX.size + family.signatureBudget + API_HTML_INDEX.size >
-                API_HTML_MAX_PATH) { return false }
-        let typedNames = if (family.typedSignatures) { Some(HashSet<String>()) } else { None<HashSet<String>> }
+    // Allocate per signature so a longer overload cannot move other entries.
+    // Source order is used for displaying the choice, never for its URL.
+    private func reserveSignatureDirectories(directory: String, family: ApiRouteFamily): String {
+        var compact = ""
+        for (symbol in family.symbols) {
+            let label = overloadSignatureStem(symbol, extensionScope(symbol), true)
+            var file = claimSignature(directory, label, symbol.id)
+            if (file.isEmpty()) {
+                if (compact.isEmpty()) { compact = compactOverloadDirectory(family) }
+                file = claimSignature(compact, label, symbol.id)
+            }
+            if (file.isEmpty()) {
+                throw IllegalArgumentException("cannot allocate distinct overload signature for '${symbol.id}'")
+            }
+            files[symbol.id] = file
+        }
+        compact
+    }
+
+    // Replay the declaration-order and whole-family budget of read/2 and read/3.
+    private func reserveLegacyFamily(directory: String, family: ApiRouteFamily): String {
+        sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
+        if (reserveLegacySignatures(directory, family)) { return "" }
+        let compact = compactOverloadDirectory(family)
+        if (!reserveLegacySignatures(compact, family)) {
+            throw IllegalArgumentException("cannot allocate compact signatures for '${family.symbols[0].id}'")
+        }
+        compact
+    }
+
+    private func reserveLegacySignatures(directory: String, family: ApiRouteFamily): Bool {
+        if (family.extensionSignatures && directory.size + API_HTML_SIGNATURE_PREFIX.size +
+            family.legacySignatureBudget + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
+        let names = if (family.extensionSignatures) { Some(HashSet<String>()) } else { None<HashSet<String>> }
         let assigned = ArrayList<String>()
         for (index in 0..family.symbols.size) {
-            let label = if (family.typedSignatures) { extensionSignatureStem(family.symbols[index]) }
+            let symbol = family.symbols[index]
+            let stem = if (family.extensionSignatures) { legacyExtensionSignatureStem(symbol) }
                 else { (index + 1).toString() }
-            let readable = directory + API_HTML_SIGNATURE_PREFIX + label + API_HTML_INDEX
+            let readable = directory + API_HTML_SIGNATURE_PREFIX + stem + API_HTML_INDEX
             if (readable.size > API_HTML_MAX_PATH) { return false }
-            let available = match (typedNames) {
-                case Some(names) => names.add(portableFileNameKey(label))
-                case None => true
-            }
-            if (available && claims.free(readable)) {
-                assigned.add(readable)
-                continue
-            }
-            let digest = contractFingerprint(family.symbols[index].id)
-            let fallback = overloadSignatureFile(directory, digest, assigned)
-            if (fallback.isEmpty()) { return false }
-            assigned.add(fallback)
+            let available = names.map({ seen => seen.add(portableFileNameKey(stem)) }).getOrDefault({ => true })
+            let file = if (available && claims.free(readable)) { readable }
+                else { signatureFallback(directory, symbol.id, Some(assigned)) }
+            if (file.isEmpty()) { return false }
+            assigned.add(file)
         }
         for (index in 0..assigned.size) {
             claims.reserve(assigned[index])
@@ -743,11 +894,38 @@ private class ApiRouteAllocator {
         true
     }
 
-    private func overloadSignatureFile(base: String, digest: String, assigned: ArrayList<String>): String {
+    private func legacyExtensionSignatureStem(symbol: SymbolDoc): String {
+        let label = overloadSignatureStem(symbol, None, false)
+        if (label.size <= API_HTML_COMPACT_SIGNATURE_BYTES) { return label }
+        let first = if (symbol.parameters.isEmpty()) { "args" } else { symbol.parameters[0].typeRef.spelling }
+        let prefix = compactApiStem(first, bytes: API_HTML_COMPACT_SIGNATURE_BYTES - API_HTML_DIGEST_START - 2)
+        "${prefix}--${contractFingerprint(label)[..API_HTML_DIGEST_START]}"
+    }
+
+    private func claimSignature(directory: String, label: String, identity: String): String {
+        let budget = API_HTML_MAX_PATH - directory.size - API_HTML_SIGNATURE_PREFIX.size - API_HTML_INDEX.size
+        var stem = label
+        if (label.size > budget) {
+            let prefixBytes = budget - API_HTML_DIGEST_START - 2
+            if (prefixBytes < 1) { return "" }
+            // Labels are ASCII, and double hyphens are reserved for length compaction.
+            stem = label[..prefixBytes] + "--" + contractFingerprint(label)[..API_HTML_DIGEST_START]
+        }
+        let readable = directory + API_HTML_SIGNATURE_PREFIX + stem + API_HTML_INDEX
+        if (claims.claim(readable)) { return readable }
+        let fallback = signatureFallback(directory, identity, None)
+        if (!fallback.isEmpty()) { claims.reserve(fallback) }
+        fallback
+    }
+
+    private func signatureFallback(directory: String, identity: String, assigned: ?ArrayList<String>): String {
+        let digest = contractFingerprint(identity)
         for (length in API_HTML_DIGEST_START..=digest.size) {
-            let file = base + "/~" + digest[..length] + API_HTML_INDEX
+            let file = directory + "/~" + digest[..length] + API_HTML_INDEX
             if (file.size > API_HTML_MAX_PATH) { break }
-            if (claims.free(file) && !assigned.contains(file)) { return file }
+            if (claims.free(file) && !assigned.map({ paths => paths.contains(file) }).getOrDefault({ => false })) {
+                return file
+            }
         }
         ""
     }
@@ -759,11 +937,22 @@ private class ApiRouteAllocator {
             root += compactTargetStem(scope.target) + "/"
         }
         // A family must fit future signatures too without changing addresses.
-        let available = API_HTML_MAX_PATH - root.size - API_HTML_SIGNATURE_PREFIX.size -
-            family.signatureBudget - API_HTML_INDEX.size
+        let budget = if (stableSignatures) { API_HTML_COMPACT_SIGNATURE_BYTES } else { family.legacySignatureBudget }
+        let available = API_HTML_MAX_PATH - root.size - API_HTML_SIGNATURE_PREFIX.size - budget - API_HTML_INDEX.size
         let name = symbol.name
         let bytes = if (available < 49) { available } else { 49 }
-        let readable = root + boundedOverloadStem(name, bytes)
+        let stem = if (!stableSignatures) {
+            if (name.size <= bytes && portableApiName(name)) { name }
+            else { hashedOverloadStem(name, bytes, name) }
+        } else if (family.extensionSignatures) {
+            let portable = extensionMemberStem(name)
+            if (portable.size <= bytes) { portable } else { hashedOverloadStem(name, bytes, name) }
+        } else {
+            // The compact root no longer contains the package or owner.
+            // Encode the family identity before checking for collisions.
+            hashedOverloadStem(name, bytes, family.key)
+        }
+        let readable = root + stem
         if (claims.free(readable)) { return readable }
         // A suffix is justified only when the compact directory is actually
         // occupied. Use the family identity, not its position in a traversal.

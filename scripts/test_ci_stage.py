@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -305,7 +306,7 @@ class IdentityGateTest(unittest.TestCase):
 
     def run_gate(self, manifest: Path, *, runnable: bool = True) -> int:
         return ci_stage.verify_identity(manifest, self.binary, None, None,
-                                        require_runnable=runnable)
+                                        require_runnable=runnable, require_worktree=False)
 
     def test_matching_identity_passes(self) -> None:
         self.assertEqual(self.run_gate(self.manifest()), 0)
@@ -341,15 +342,16 @@ class IdentityGateTest(unittest.TestCase):
             "size": not_a_program.stat().st_size})
         path = self.root / "not-a-program.json"
         path.write_text(json.dumps(document), encoding="utf-8")
-        self.assertEqual(ci_stage.verify_identity(path, not_a_program, None, None), 1)
+        self.assertEqual(ci_stage.verify_identity(path, not_a_program, None, None, require_worktree=False), 1)
         self.assertEqual(
-            ci_stage.verify_identity(path, not_a_program, None, None, require_runnable=False), 0)
+            ci_stage.verify_identity(path, not_a_program, None, None,
+                                     require_runnable=False, require_worktree=False), 0)
 
     def test_wrong_manifest_schema_is_rejected(self) -> None:
         path = self.root / "wrong.json"
         path.write_text(json.dumps({"schemaVersion": "other/1"}), encoding="utf-8")
         with self.assertRaises(SystemExit):
-            ci_stage.verify_identity(path, self.binary, None, None)
+            ci_stage.verify_identity(path, self.binary, None, None, require_worktree=False)
 
 
     def test_run_subcommand_returns_the_child_exit_code_and_logs(self) -> None:
@@ -434,6 +436,46 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ci build identity verified", output)
 
+    def test_pages_identity_still_checks_both_binary_digests_and_sizes(self) -> None:
+        main = self.root / "main"
+        worker = self.root / "chir-worker"
+        main.write_bytes(b"main binary for a different platform\n")
+        worker.write_bytes(b"worker binary for a different platform\n")
+        manifest = self.manifest()
+        document = json.loads(manifest.read_bytes())
+        document["workerBinary"] = {"path": worker.name}
+        binaries = {"mainBinary": main, "workerBinary": worker}
+        for key, path in binaries.items():
+            document[key].update(sha256=ci_stage.sha256_file(path), size=path.stat().st_size)
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+        command = [sys.executable, ci_stage.__file__, "verify-identity",
+                   "--manifest", str(manifest), "--repo", str(self.repo),
+                   "--main-binary", str(main), "--worker-binary", str(worker)]
+
+        def invoke(*flags: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(command + list(flags), capture_output=True, text=True, timeout=30)
+
+        required_version = invoke()
+        self.assertEqual(required_version.returncode, 1, required_version.stderr)
+        self.assertIn("mainBinary.versionOutput: binary could not", required_version.stderr)
+        matching = invoke("--skip-version-check")
+        self.assertEqual(matching.returncode, 0, matching.stderr)
+        self.assertIn("ci build identity verified", matching.stdout)
+
+        for key, path in binaries.items():
+            for field, wrong in (("sha256", "0" * 64), ("size", path.stat().st_size + 1)):
+                with self.subTest(binary=key, field=field):
+                    record = document[key]
+                    original = record[field]
+                    record[field] = wrong
+                    manifest.write_text(json.dumps(document), encoding="utf-8")
+                    record[field] = original
+                    rejected = invoke("--skip-version-check")
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertNotIn("ci build identity verified", rejected.stdout)
+                    diagnostic, = rejected.stderr.splitlines()
+                    self.assertTrue(diagnostic.startswith(f"identity mismatch: {key}.{field}: "), diagnostic)
+
     def test_a_mismatched_commit_is_still_reported(self) -> None:
         code, output = self.run_gate(self.manifest(commit="a" * 40), self.repo)
         self.assertEqual(code, 1)
@@ -445,11 +487,74 @@ class WorktreeIdentityTest(unittest.TestCase):
         code, output = self.run_gate(self.manifest(), not_a_repo)
         self.assertEqual(code, 1, "an unreadable worktree must not pass")
         self.assertIn("cannot read worktree identity", output)
+        self.assertNotIn("ci build identity verified", output)
 
     def test_a_missing_repository_path_fails_the_same_way(self) -> None:
-        code, output = self.run_gate(self.manifest(), self.root / "absent")
-        self.assertEqual(code, 1)
-        self.assertIn("cannot read worktree identity", output)
+        result = subprocess.run(
+            [sys.executable, ci_stage.__file__, "verify-identity",
+             "--manifest", str(self.manifest()), "--main-binary", str(self.binary),
+             "--repo", str(self.root / "absent")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot read worktree identity", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_inherited_git_selectors_do_not_replace_the_supplied_worktree(self) -> None:
+        checkout = self.root / "checkout"
+        self.git("worktree", "add", "--quiet", "--detach", str(checkout), self.commit)
+        (self.repo / "fixture.cj").write_text("different tree\n", encoding="utf-8")
+        self.git("add", "-f", "--", "fixture.cj")
+        self.git("commit", "-qm", "test: second fixture tree")
+        other_commit = self.git("rev-parse", "HEAD")
+        other_tree = self.git("rev-parse", "HEAD^{tree}")
+        environment = dict(os.environ, GIT_DIR=str(self.repo / ".git"), GIT_WORK_TREE=str(checkout))
+        command = [sys.executable, ci_stage.__file__, "verify-identity", "--repo", str(checkout),
+                   "--main-binary", str(self.binary), "--manifest"]
+        denied = subprocess.run(command + [str(self.manifest(commit=other_commit, tree=other_tree))],
+                                env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(denied.returncode, 1, denied.stderr)
+        self.assertEqual(denied.stdout, "")
+        self.assertIn(f"checkoutCommit: manifest {other_commit} != worktree {self.commit}", denied.stderr)
+        self.assertIn(f"checkoutTree: manifest {other_tree} != worktree {self.tree}", denied.stderr)
+
+        accepted = subprocess.run(command + [str(self.manifest())],
+                                  env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("ci build identity verified", accepted.stdout)
+
+        outside = self.root / "not-a-worktree"
+        outside.mkdir()
+        denied = subprocess.run(
+            [sys.executable, ci_stage.__file__, "verify-identity", "--repo", str(outside),
+             "--main-binary", str(self.binary), "--manifest", str(self.manifest())],
+            env=dict(environment, GIT_WORK_TREE=str(outside)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(denied.returncode, 1, denied.stderr)
+        self.assertEqual(denied.stdout, "")
+        self.assertIn("cannot read worktree identity", denied.stderr)
+
+    def test_matching_git_metadata_without_a_worktree_requires_the_opt_out(self) -> None:
+        metadata = Path(self.git("rev-parse", "--absolute-git-dir"))
+        bare = self.root / "bare.git"
+        subprocess.run(["git", "clone", "--bare", "--quiet", str(self.repo), str(bare)],
+                       capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(ci_stage.git_value(bare, "rev-parse", "--is-bare-repository"), "true")
+        manifest = self.manifest()
+        for git_directory in (metadata, bare):
+            with self.subTest(directory=git_directory.name):
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "HEAD"), self.commit)
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "HEAD^{tree}"), self.tree)
+                self.assertEqual(ci_stage.git_value(git_directory, "rev-parse", "--is-inside-work-tree"), "false")
+                command = [sys.executable, ci_stage.__file__, "verify-identity",
+                           "--manifest", str(manifest), "--main-binary", str(self.binary),
+                           "--repo", str(git_directory)]
+                denied = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                self.assertIn("cannot read worktree identity", denied.stderr)
+                self.assertEqual(denied.stdout, "")
+                accepted = subprocess.run(command + ["--no-worktree-identity"],
+                                          capture_output=True, text=True, timeout=30)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertIn("worktree identity is not compared", accepted.stdout)
 
     def test_skipping_the_worktree_comparison_is_explicit(self) -> None:
         """The escape hatch is a named flag, not an unreadable `--repo` passing."""
@@ -458,6 +563,44 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("worktree identity is not compared", output)
         self.assertNotIn("cannot read worktree identity", output)
+
+    def test_cli_requires_a_checkout_or_explicit_binary_only_verification(self) -> None:
+        command = [sys.executable, ci_stage.__file__, "verify-identity", "--manifest", str(self.manifest())]
+        binary = ["--main-binary", str(self.binary)]
+        opt_out = ["--no-worktree-identity"]
+        for arguments, diagnostic in (
+            ([], "cannot read worktree identity without --repo"),
+            (binary, "cannot read worktree identity without --repo"),
+            (opt_out, "--no-worktree-identity requires --main-binary or --worker-binary"),
+        ):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(command + arguments, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(result.stdout, "")
+        result = subprocess.run(command + opt_out + binary, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("worktree identity is not compared", result.stdout)
+        self.assertIn("ci build identity verified", result.stdout)
+
+    def test_matching_head_with_an_unreadable_tree_is_not_verified(self) -> None:
+        # Remove the fixture's loose commit object without altering its HEAD
+        # ref, so the checkout itself has an unreadable tree.
+        commit_object = self.repo / ".git" / "objects" / self.commit[:2] / self.commit[2:]
+        commit_object.rename(self.root / "removed-commit")
+        git = ["git", "-C", str(self.repo), "rev-parse"]
+        head = subprocess.run(git + ["HEAD"], capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(head.stdout.strip(), self.commit)
+        tree = subprocess.run(git + [f"{self.commit}^{{tree}}"], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(tree.returncode, 0)
+        result = subprocess.run(
+            [sys.executable, ci_stage.__file__, "verify-identity", "--manifest", str(self.manifest()),
+             "--main-binary", str(self.binary), "--repo", str(self.repo)],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("checkoutTree: cannot read worktree identity", result.stderr)
+        self.assertNotIn("checkoutCommit:", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_git_value_separates_unreadable_from_empty(self) -> None:
         self.assertIsNone(ci_stage.git_value(self.root / "absent", "rev-parse", "HEAD"))

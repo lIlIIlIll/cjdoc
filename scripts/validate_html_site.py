@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -21,8 +21,18 @@ EXPECTED_CSP = (
     "base-uri 'none'; form-action 'none'"
 )
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-CANONICAL_SEARCH_JS_SHA256 = "6858c0c6c3a27fbd87a6b20bf9bb9912b29dc7f66b5b28173c19babf0cf6f4b0"
-CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "eca378040412e2172fade496784f19c560a923802155438690895fd38376a5b5"
+# Check paths in parsed text flows, not in raw markup. Inline formatting
+# and <wbr> do not interrupt text; blocks and replaced content do.
+PATH_TEXT_BREAKS = (VOID_ELEMENTS - {"wbr"}) | {
+    "address", "article", "aside", "audio", "blockquote", "body", "canvas", "caption", "dd",
+    "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
+    "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "html", "iframe",
+    "legend", "li", "main", "math", "menu", "nav", "object", "ol", "p", "pre", "script",
+    "section", "select", "style", "summary", "svg", "table", "tbody", "td", "textarea",
+    "tfoot", "th", "thead", "title", "tr", "ul", "video",
+}
+CANONICAL_SEARCH_JS_SHA256 = "e90ae3a85b7dbf79342a92d6e7ffd139214d52e01d26b8075b0b3b508e50af38"
+CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "e058305b8f58747504bb4383e77c8fbeff6cf941326f8d7032b400fcfbe54a02"
 CANONICAL_THEME_BOOTSTRAP_JS_SHA256 = "3dc968472190aab99c8a0db38a612cf95640e5a45b88f759d67480aa9fd115fd"
 CANONICAL_SYMBOL_ALIAS_JS_SHA256 = "601425eaed9db6165c2097148280088c6df3c85a001618e27926e90c54c3e2a4"
 TAG_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -36,7 +46,163 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-WINDOWS_USER_PATH = re.compile(r"(?<![\w./-])[A-Za-z]:[\\/](?i:Users)[\\/]")
+# A local profile-shaped path is suspicious unless it lies within a complete
+# remote reference. The surrounding reference, not the character before a
+# drive letter, distinguishes URL segments from Windows paths.
+LOCAL_FILESYSTEM_PATH = re.compile(
+    r"(?:(?<![A-Za-z0-9_])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
+    r"[A-Za-z]:[\\/](?i:Users)[\\/]|(?P<posix>/(?:home|tmp|Users)/)"
+)
+# A plain relative reference has a nonempty first segment without a colon
+# before its first slash. A drive path does not qualify as such a reference.
+# Relative text keeps a narrower boundary than an explicitly qualified URL.
+RELATIVE_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
+RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
+# RFC 3986 permits apostrophes in both user-info and a registered name.
+# Prose quotes are delimited separately, rather than excluded from the URI.
+HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
+HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
+HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
+HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+PROSE_BRACKETS = {"[": "]", "(": ")", "{": "}"}
+PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
+PROSE_BRACKET_TOKEN = re.compile(r"[][(){}]")
+URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
+WEB_REFERENCE_PATH = re.compile(
+    rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}])?"""
+    rf"""(?<![A-Za-z0-9+._-])(?i:https?)://"""
+    rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
+    rf"""[^?#\s<>"`\\]*"""
+    # Displayed UNC paths may mix slash styles. A colon terminates the
+    # share path; it cannot be part of a Windows path component.
+    # //home/... can name /home/... on POSIX. Only those ambiguous
+    # forward-slash prefixes are excluded, not an explicit UNC spelling.
+    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])?"""
+    rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
+    rf"""[^:/?#\s<>"'`\\]+[\\/][^:?#\s<>"'`]*)"""
+    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
+)
+WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
+# A balanced prose quote takes priority over internal URI characters, even
+# when an apostrophe occurs immediately before a path separator.
+HTTP_PROSE_CLOSE = re.compile(r"""'(?=[.,;:!?)}\]]*$)""")
+HTTP_ADJACENT_REFERENCE = re.compile(
+    r"""'(?=[/?#\\)\]},]|\.{1,2}/|[A-Za-z][A-Za-z0-9+.-]*:/|[A-Za-z]:\\)"""
+)
+# A relative URL displayed as text can have a single segment or just a tail.
+SHORT_RELATIVE_WEB_TAIL = re.compile(
+    rf"""{RELATIVE_REFERENCE_BOUNDARY}[^:/?#=&\s<>"'`\\]*[?#](?P<components>[^\s<>"'`]*)"""
+)
+
+
+def _closing_prose_bracket(text: str, opening: str, start: int, end: int) -> int:
+    # IPv6 host literals and parentheses in URL paths can be nested pairs.
+    closing = PROSE_BRACKETS[opening]
+    depth = 0
+    for token in PROSE_BRACKET_TOKEN.finditer(text, start, end):
+        if token[0] == opening:
+            depth += 1
+        elif token[0] == closing:
+            if depth == 0:
+                return token.start()
+            depth -= 1
+    return -1
+
+
+def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match[str], int, int | None]]:
+    """Yield each reference, its effective path end, and any closing prose delimiter."""
+    while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
+        end = reference.end()
+        closing_quote = None
+        opening = reference["quoted"] or reference["unc_bracket"]
+        if opening:
+            tail = WEB_REFERENCE_TAIL.match(text, end)
+            start = reference.start("authority") if reference["http"] is not None else reference.start("unc") + 1
+            limit = tail.end() if tail else end
+            if opening == "'":
+                quote = (HTTP_PROSE_CLOSE.search(text, start, limit)
+                         or HTTP_ADJACENT_REFERENCE.search(text, start, limit))
+                closing = quote.start() if quote is not None else text.find(opening, start, limit)
+            elif opening in PROSE_BRACKETS:
+                closing = _closing_prose_bracket(text, opening, start, limit)
+            else:
+                closing = text.find(HTTP_QUOTE_PAIRS[opening], start, limit)
+            if closing != -1:
+                closing_quote = closing
+                end = min(end, closing)
+        yield reference, end, closing_quote
+        cursor = end + 1 if end == closing_quote else end
+
+
+def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
+    if uri:
+        # URL parsing ignores these characters even when they appeared in
+        # the HTML as character references. Prose still uses its own bounds.
+        text = text.translate(URL_IGNORED_WHITESPACE)
+    if "?" not in text and "#" not in text:
+        return ("/" in text or "\\" in text) and _has_literal_filesystem_path(text)
+    if uri:
+        # The entire attribute is the URI, including whitespace in its tail.
+        separator = re.search("[?#]", text)
+        assert separator is not None
+        return (_has_literal_filesystem_path(text, stop=separator.start())
+                or _has_filesystem_path_in_uri_tail(text[separator.end():]))
+
+    # Check a displayed URI's tail as URI fields, not a second time as prose.
+    # Everything outside those bounds still uses the unrelaxed prose check.
+    start = 0
+    for _, end, closing_quote in _web_reference_bounds(text):
+        if end < start:
+            continue
+        tail = WEB_REFERENCE_TAIL.match(text, end)
+        if tail is None:
+            continue
+        tail_end = min(tail.end(), closing_quote) if closing_quote is not None else tail.end()
+        if (_has_literal_filesystem_path(text, start, end)
+                or _has_filesystem_path_in_uri_tail(text[end + 1:tail_end])):
+            return True
+        start = tail_end
+    return (_has_literal_filesystem_path(text, start)
+            or "%" in text and any(_has_filesystem_path_in_uri_tail(reference["components"])
+                                   for reference in SHORT_RELATIVE_WEB_TAIL.finditer(text)))
+
+
+def _has_filesystem_path_in_uri_tail(components: str) -> bool:
+    # Split before decoding so a URL in one value cannot absorb a path
+    # in the next parameter or fragment.
+    for parameter in re.split("[&#]", components):
+        name, _, value = parameter.partition("=")
+        for field in (name, value):
+            if (("/" in field or "\\" in field or "%" in field)
+                    and _has_literal_filesystem_path(unquote(field), allow_relative_posix=True)):
+                return True
+    return False
+
+
+def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
+                                 allow_relative_posix: bool = False) -> bool:
+    references = _web_reference_bounds(text, start)
+    reference = None
+    for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
+        if path["file_url"] is not None:
+            return True
+        # Only exempt candidates fully inside the path. Backslashes, query
+        # parameters and fragments can still carry raw local-file values.
+        while reference is None or reference[1] <= path.start():
+            reference = next(references, None)
+            if reference is None:
+                return True
+        match, end, _ = reference
+        if path.start() < match.start() or path.end() > end:
+            return True
+        # A known URI field can itself be a relative path. Outside fields
+        # only an explicitly remote reference disambiguates a POSIX marker.
+        if path["posix"] is not None and match["http"] is None and match["unc"] is None:
+            # '=' can introduce an absolute value even after a single
+            # decode of an outer URI field with embedded assignments.
+            if not allow_relative_posix or text[match.start()] == "/" or text[path.start() - 1] == "=":
+                return True
+    return False
 
 
 def valid_classification_title(value: object) -> bool:
@@ -49,12 +215,84 @@ def valid_classification_title(value: object) -> bool:
     )
 
 
-class PageParser(HTMLParser):
+class HeadingParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        self.errors: list[str] = []
+        self.heading_level = 0
+        self.h1_count = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+            level = int(tag[1])
+            if level > self.heading_level + 1:
+                prior = f"h{self.heading_level}" if self.heading_level else "page start"
+                self.errors.append(f"heading level skips from {prior} to h{level}")
+            self.heading_level = level
+            if level == 1:
+                self.h1_count += 1
+
+    def close(self) -> None:
+        super().close()
+        if self.h1_count != 1:
+            self.errors.append(f"expected exactly one h1, found {self.h1_count}")
+
+
+class _PathText:
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.size = 0
+        self.link: tuple[int, int] | None = None
+        self.boundaries: list[int] = []
+
+    def copy(self) -> _PathText:
+        clone = _PathText()
+        clone.parts = self.parts.copy()
+        clone.size = self.size
+        clone.link = self.link
+        clone.boundaries = self.boundaries.copy()
+        return clone
+
+    def append(self, data: str) -> None:
+        self.parts.append(data)
+        self.size += len(data)
+
+    def open_link(self) -> None:
+        self.link = len(self.parts), self.size
+
+    def close_link(self) -> None:
+        if self.link is not None:
+            index, start = self.link
+            self.link = None
+            label = "".join(self.parts[index:])
+            if HTTP_LINK_LABEL.fullmatch(label):
+                # A complete web label is an explicit token; it cannot
+                # make following prose part of the remote path.
+                self.boundaries.extend((start, self.size))
+
+    def contains_local_path(self) -> bool:
+        if not self.parts:
+            return False
+        text = self.parts[0] if len(self.parts) == 1 else "".join(self.parts)
+        start = 0
+        for boundary in self.boundaries:
+            if start < boundary and has_absolute_filesystem_path(text[start:boundary]):
+                return True
+            start = boundary
+        return start < self.size and has_absolute_filesystem_path(text[start:])
+
+    def clear(self) -> None:
+        self.parts.clear()
+        self.size = 0
+        self.link = None
+        self.boundaries.clear()
+
+
+class PageParser(HeadingParser):
+    def __init__(self) -> None:
+        super().__init__()
         self.ids: set[str] = set()
         self.links: list[str] = []
-        self.errors: list[str] = []
         self.script_depth = 0
         self.stack: list[str] = []
         self.csp_policies: list[str] = []
@@ -77,28 +315,51 @@ class PageParser(HTMLParser):
         self.idrefs: list[tuple[str, str]] = []
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
-        self.heading_level = 0
-        self.h1_count = 0
+        self.has_local_path = False
+        self.path_text = _PathText()
+        self.visible_path_text: _PathText | None = None
+        self.hidden_depth: int | None = None
+
+    def finish_path_text(self, *, visible_boundary: bool = True) -> None:
+        if not self.has_local_path:
+            self.has_local_path = self.path_text.contains_local_path()
+        self.path_text.clear()
+        if visible_boundary and self.visible_path_text is not None:
+            if not self.has_local_path:
+                self.has_local_path = self.visible_path_text.contains_local_path()
+            self.visible_path_text = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
+        attribute_names = [name.lower() for name, _ in attrs]
+        starts_hidden = "hidden" in attribute_names
+        hidden = starts_hidden or self.hidden_depth is not None
+        if starts_hidden and self.visible_path_text is None and not self.has_local_path:
+            # Retain the source-text check because hidden content still ships,
+            # but also check the contiguous text visible around hidden markup.
+            self.visible_path_text = self.path_text.copy()
+        if lowered_tag in PATH_TEXT_BREAKS:
+            self.finish_path_text(visible_boundary=not hidden)
+        # HTMLParser has already decoded the values, including URL schemes.
+        if not self.has_local_path:
+            self.has_local_path = any(
+                value is not None and has_absolute_filesystem_path(
+                    value, uri=name in {"href", "src", "action", "formaction", "poster", "cite"})
+                for name, value in attrs
+            )
         if lowered_tag in {"iframe", "object", "embed"}:
             self.errors.append(f"forbidden element <{tag}>")
-        if len(lowered_tag) == 2 and lowered_tag[0] == "h" and lowered_tag[1] in "123456":
-            level = int(lowered_tag[1])
-            if level > self.heading_level + 1:
-                prior = f"h{self.heading_level}" if self.heading_level else "page start"
-                self.errors.append(f"heading level skips from {prior} to h{level}")
-            self.heading_level = level
-            if level == 1:
-                self.h1_count += 1
-        attribute_names = [name.lower() for name, _ in attrs]
         seen_attributes: set[str] = set()
         for name in attribute_names:
             if name in seen_attributes:
                 self.errors.append(f"duplicate attribute {name!r} on <{tag}>")
             seen_attributes.add(name)
         values = {name.lower(): value for name, value in attrs}
+        if lowered_tag == "a" and values.get("href") and not self.has_local_path:
+            self.path_text.open_link()
+            if self.visible_path_text is not None and not hidden:
+                self.visible_path_text.open_link()
         if lowered_tag == "html":
             self.language = values.get("lang")
         if lowered_tag == "link" and values.get("rel") == "canonical":
@@ -136,6 +397,8 @@ class PageParser(HTMLParser):
             self.errors.append("inline style element is forbidden")
         if lowered_tag not in VOID_ELEMENTS:
             self.stack.append(lowered_tag)
+            if starts_hidden and self.hidden_depth is None:
+                self.hidden_depth = len(self.stack)
         if lowered_tag == "script":
             self.script_depth += 1
             source = values.get("src")
@@ -198,6 +461,8 @@ class PageParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
+        if lowered in PATH_TEXT_BREAKS:
+            self.finish_path_text(visible_boundary=self.hidden_depth is None)
         if lowered in VOID_ELEMENTS:
             self.errors.append(f"void element </{tag}> must not have an end tag")
             return
@@ -205,13 +470,30 @@ class PageParser(HTMLParser):
             expected = self.stack[-1] if self.stack else "none"
             self.errors.append(f"mismatched end tag </{tag}> (expected {expected})")
             return
+        if lowered == "a":
+            self.path_text.close_link()
+            if self.visible_path_text is not None and self.hidden_depth is None:
+                self.visible_path_text.close_link()
         self.stack.pop()
+        if self.hidden_depth is not None and len(self.stack) < self.hidden_depth:
+            self.hidden_depth = None
         if lowered == "title" and self.title_depth:
             self.title_depth -= 1
         if lowered == "script" and self.script_depth:
             self.script_depth -= 1
 
+    def check_markup_metadata_path(self, data: str) -> None:
+        # These source nodes are not rendered or decoded, but still ship.
+        if not self.has_local_path:
+            self.has_local_path = has_absolute_filesystem_path(data)
+
+    handle_comment = handle_decl = handle_pi = unknown_decl = check_markup_metadata_path
+
     def handle_data(self, data: str) -> None:
+        if not self.has_local_path and not self.script_depth:
+            self.path_text.append(data)
+            if self.visible_path_text is not None and self.hidden_depth is None:
+                self.visible_path_text.append(data)
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
         elif self.title_depth:
@@ -219,8 +501,7 @@ class PageParser(HTMLParser):
 
     def close(self) -> None:
         super().close()
-        if self.h1_count != 1:
-            self.errors.append(f"expected exactly one h1, found {self.h1_count}")
+        self.finish_path_text()
         if self.stack:
             self.errors.append(f"unclosed element <{self.stack[-1]}>")
 
@@ -566,13 +847,11 @@ def main() -> int:
     prefixes: dict[Path, str] = {}
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
-        if WINDOWS_USER_PATH.search(page_text) or any(
-            marker in page_text for marker in ("/home/", "/tmp/", "/Users/")
-        ):
-            raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         parser = PageParser()
         parser.feed(page_text)
         parser.close()
+        if parser.has_local_path:
+            raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         if parser.errors:
             raise ValueError(f"{page.relative_to(publication_root)}: {'; '.join(parser.errors)}")
         if parser.csp_policies != [EXPECTED_CSP]:

@@ -44,8 +44,8 @@ private func appendSourceDeprecationMessage(w: HtmlWriter, message: String, loca
 // The caller resolves the selected author prose, the source message and the
 // verified action once for this occurrence; this only renders that decision.
 internal func appendApiDeprecationNote(w: HtmlWriter, projection: RenderProjection,
-    symbol: SymbolDoc, explanation: ?DocTag, sourceMessage: ?String, action: ?DeprecationAction,
-    rootPrefix: String, locale: String, assets: HashMap<String, String>): Unit {
+    explanation: ?DocTag, sourceMessage: ?String, action: ?DeprecationAction,
+    rootPrefix: String, locale: String, assets: HashMap<String, String>, headingBase!: Int64): Unit {
     let reason = if (explanation.isNone()) { sourceMessage } else { None<String> }
     if (explanation.isNone() && reason.isNone() && action.isNone()) { return }
     w.element("aside", [htmlClass(if (explanation.isNone() && reason.isSome()) {
@@ -59,8 +59,7 @@ internal func appendApiDeprecationNote(w: HtmlWriter, projection: RenderProjecti
                 appendReplacementLink(body, choice, projection, rootPrefix, locale)
             }
             if (let Some(tag) <- explanation) {
-                appendDocumentationTagHtml(body, tag, locale, assets, rootPrefix,
-                    markdownHtmlContext(symbol.documentation.getOrThrow(), symbol, 4, locale: locale))
+                appendDocumentationTagHtml(body, tag, locale, assets, rootPrefix, headingBase: headingBase)
             } else if (let Some(message) <- reason) {
                 appendSourceDeprecationMessage(body, message, locale)
             }

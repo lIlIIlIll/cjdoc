@@ -44,7 +44,8 @@ private func appendOwnerContextSource(w: HtmlWriter,
     let sourceFieldNamespace = sourcePrefix + ":"
     let headingId = "${sourcePrefix}-heading"
     let targetContext = contextRole == "extension-target"
-    let headingTag = if (targetContext) { "h4" } else { "h3" }
+    let headingLevel = if (targetContext) { 4 } else { 3 }
+    let headingTag = "h${headingLevel}"
     w.open("section", attrs: [htmlClass("cj-owner-context__source"),
         htmlAttr("data-cjdoc-owner-context-source", source.id),
         htmlAttr("data-context-role", contextRole)])
@@ -68,7 +69,7 @@ private func appendOwnerContextSource(w: HtmlWriter,
         })
     }
     appendOwnerContextDocumentation(w, source, assetLookup, rootPrefix, locale, targetContext,
-        sourceFieldNamespace)
+        sourceFieldNamespace, headingLevel + 1)
     w.close("section")
 }
 
@@ -85,18 +86,18 @@ private func ownerContextResponsibilityNote(targetContext: Bool, locale: String)
 
 private func appendOwnerContextDocumentation(w: HtmlWriter, source: SymbolDoc,
     assetLookup: HashMap<String, String>, rootPrefix: String, locale: String,
-    targetContext: Bool, sourceFieldNamespace: String): Unit {
+    targetContext: Bool, sourceFieldNamespace: String, sectionLevel: Int64): Unit {
     match (source.documentation) {
         case Some(comment) =>
-            let markdownContext = markdownHtmlContext(comment, source, 4, locale: locale,
+            let markdownContext = markdownHtmlContext(comment, source, sectionLevel, locale: locale,
                 fieldAnchorNamespace: sourceFieldNamespace)
             appendSummaryHtml(w, comment, source, assetLookup, rootPrefix,
                 locale: locale, fieldAnchorNamespace: sourceFieldNamespace)
             appendDocumentationIntroductionHtml(w, source, rootPrefix,
-                assetLookup, 4, locale, context: Some(markdownContext))
+                assetLookup, sectionLevel, locale, context: Some(markdownContext))
             appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(source),
                 assetLookup: assetLookup, rootPrefix: rootPrefix,
-                markdownContext: markdownContext, headingLevel: 4)
+                markdownContext: markdownContext, headingLevel: sectionLevel)
         case None =>
             w.textElement("p", ownerContextMissingText(targetContext, locale),
                 attrs: [htmlClass("cj-empty cj-owner-context__empty")])

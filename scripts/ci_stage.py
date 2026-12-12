@@ -13,7 +13,7 @@ CLI use:
     python scripts/ci_stage.py run --id cli --kind cli --evidence DIR -- <command...>
     python scripts/ci_stage.py summarize --evidence DIR --output SUMMARY.md
     python scripts/ci_stage.py wallclock --run RUN_ID --attempt 1
-    python scripts/ci_stage.py verify-identity --manifest PATH [--main-binary PATH]
+    python scripts/ci_stage.py verify-identity --manifest PATH --repo PATH [--main-binary PATH]
 """
 
 from __future__ import annotations
@@ -69,6 +69,14 @@ REPORTABLE_IDENTITY = frozenset({"browserVersion", "browserIdentity", "fontSetDi
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _RECORDS: list[dict] = []
 _COMPILE_OPTIONS = ("--jobs 1", *PRODUCT_OPTIONS)
+# These process-local overrides can redirect Git metadata, refs or objects
+# away from the checkout that the CI stage was asked to identify.
+_GIT_IDENTITY_OVERRIDES = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+})
 
 
 def utc_now() -> str:
@@ -91,8 +99,11 @@ def git_value(repo: Path, *args: str) -> str | None:
     non-repository `--repo` printed `ci build identity verified` without ever
     comparing the manifest to a worktree. `None` keeps the two apart.
     """
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in _GIT_IDENTITY_OVERRIDES}
     try:
-        completed = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        completed = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+                                   env=environment, capture_output=True, text=True)
     except OSError:
         # A missing `git` executable is the same condition, not a crash.
         return None
@@ -186,9 +197,10 @@ def stage_environment(repo: Path | None = None, *, kind: str | None = None) -> d
     if wrapped and kind == "native":
         compile_options = ["--jobs 1", *UNIT_OPTIONS]
         compile_reason = UNIT_REASON
+    checkout = git_value(repo, "rev-parse", "HEAD")
     return {
-        "checkoutCommit": os.environ.get("GITHUB_SHA") or git_value(repo, "rev-parse", "HEAD") or "",
-        "checkoutTree": git_value(repo, "rev-parse", "HEAD^{tree}") or "",
+        "checkoutCommit": os.environ.get("GITHUB_SHA") or checkout or "",
+        "checkoutTree": (git_value(repo, "rev-parse", f"{checkout}^{{tree}}") or "") if checkout else "",
         "platform": platform_id,
         "os": os_name,
         "architecture": machine.machine(),
@@ -634,28 +646,36 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
     Pages site assembly job, which only needs the bytes) cannot execute it. Set
     `require_runnable=False` there; the digest still binds the artifact.
 
-    The worktree comparison is the manifest's promise that the bytes were built from
-    this checkout. It used to be skipped whenever `git` could not answer, which
-    turned an unreadable `--repo` into a reported success; `--repo` given but
-    unreadable is now a problem, and a caller that genuinely has no worktree passes
-    an explicit `--no-worktree-identity` (`require_worktree=False`) instead.
+    By default the manifest must bind to a real checkout. Jobs with no checkout
+    must explicitly opt out and still bind at least one supplied binary.
     """
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if manifest.get("schemaVersion") != BUILD_MANIFEST_SCHEMA:
         raise SystemExit(f"ci_stage.py: unexpected build manifest schema: {manifest.get('schemaVersion')}")
     problems: list[str] = []
-    if repo is not None:
-        if not require_worktree:
-            print("identity note: worktree identity is not compared for this job; "
-                  "the digest and size still bind the artifact")
-        else:
-            for key, args in (("checkoutCommit", ("rev-parse", "HEAD")),
-                              ("checkoutTree", ("rev-parse", "HEAD^{tree}"))):
-                actual = git_value(Path(repo), *args)
-                if actual is None:
-                    problems.append(f"{key}: cannot read worktree identity from {repo}")
-                elif actual != manifest.get(key):
-                    problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
+    if require_worktree:
+        if repo is None:
+            print("identity mismatch: cannot read worktree identity without --repo; "
+                  "use --no-worktree-identity for binary-only verification", file=sys.stderr)
+            return 1
+        if git_value(repo, "rev-parse", "--is-inside-work-tree") != "true":
+            print(f"identity mismatch: cannot read worktree identity from {repo}; "
+                  "use --no-worktree-identity for binary-only verification", file=sys.stderr)
+            return 1
+        checkout = git_value(repo, "rev-parse", "HEAD")
+        tree = git_value(repo, "rev-parse", f"{checkout}^{{tree}}") if checkout else None
+        for key, actual in (("checkoutCommit", checkout), ("checkoutTree", tree)):
+            if actual is None:
+                problems.append(f"{key}: cannot read worktree identity from {repo}")
+            elif actual != manifest.get(key):
+                problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
+    else:
+        if main_binary is None and worker_binary is None:
+            print("identity mismatch: --no-worktree-identity requires --main-binary or --worker-binary",
+                  file=sys.stderr)
+            return 1
+        print("identity note: worktree identity is not compared for this job; "
+              "the digest and size still bind the artifact")
     for key, path in (("mainBinary", main_binary), ("workerBinary", worker_binary)):
         if path is None:
             continue
@@ -730,14 +750,13 @@ def main(argv: list[str] | None = None) -> int:
     identity_parser.add_argument("--manifest", type=Path, required=True)
     identity_parser.add_argument("--main-binary", type=Path)
     identity_parser.add_argument("--worker-binary", type=Path)
-    identity_parser.add_argument("--repo", type=Path)
+    identity_parser.add_argument("--repo", type=Path, help="required unless --no-worktree-identity is set")
     identity_parser.add_argument(
         "--skip-version-check", action="store_true",
         help="the binary cannot run here; digest and size still bind the artifact")
     identity_parser.add_argument(
         "--no-worktree-identity", action="store_true",
-        help="this job has no worktree to compare; say so instead of reading an "
-             "unreadable `--repo` as a match")
+        help="compare supplied binary identities only; requires --main-binary or --worker-binary")
     args = parser.parse_args(argv)
 
     if args.command == "run":

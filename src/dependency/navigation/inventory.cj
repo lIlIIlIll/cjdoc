@@ -3,6 +3,8 @@ protected package cjdoc.dependency.navigation
 import cjdoc.dependency.graph.DependencyGraphIndex
 
 import cjdoc.filesystem.readTextBounded
+import cjdoc.filesystem.safeSourceRepositoryPath
+import cjdoc.manifest.decodeTomlString
 import std.collection.*
 import std.fs.*
 import yjson.*
@@ -116,6 +118,9 @@ protected class ExternalDocResolver {
     }
 
     protected func matchTarget(target: String): (String, Bool) {
+        // Parsing can record diagnostics before a later entry invalidates the
+        // inventory. Its partially read URLs are not available for navigation.
+        if (state != "available") { return ("", false) }
         match (targets.get(target)) {
             case Some(url) => (url, url.isEmpty())
             case None => ("", false)
@@ -123,8 +128,18 @@ protected class ExternalDocResolver {
     }
 }
 
-private func externalTomlValue(value: String): String {
+private func externalTomlValue(value: String, isIndex: Bool): String {
     var cleaned = value.trimAscii()
+    if (isIndex && (cleaned.startsWith("\"") || cleaned.startsWith("'"))) {
+        let decoded = decodeTomlString(cleaned, 0)
+        if (!decoded.invalid) {
+            let tail = cleaned[decoded.nextOffset..].trimAscii()
+            if (tail.isEmpty() || tail.startsWith("#")) {
+                return decoded.value.getOrDefault({ => "" })
+            }
+        }
+    }
+    // Keep legacy unquoted values and old index spellings that use a raw backslash.
     match (cleaned.indexOf("#")) {
         case Some(index) => cleaned = cleaned[..index].trimAscii()
         case None => ()
@@ -146,9 +161,7 @@ internal func safeExternalHref(baseUrl: String, href: String): ?String {
 
 private func externalIndexLabel(value: String): String {
     if (value.startsWith("/") || value.startsWith("\\") || value.contains(":")) {
-        let name = Path(value).fileName
-        if (name.size <= 512 && safeLocalExternalPath(name)) { return name }
-        return "configured index"
+        return Path(value).fileName
     }
     value
 }
@@ -180,8 +193,10 @@ private func externalRecordLabel(object: JsonObject): String {
 }
 
 private func hasExternalDiagnosticControl(value: String): Bool {
-    for (index in 0..value.size) {
-        if (value[index] < 0x20 || value[index] == 0x7f) { return true }
+    for (rune in value.runes()) {
+        let code = UInt32(rune)
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+            code == 0x2028 || code == 0x2029) { return true }
     }
     false
 }
@@ -205,9 +220,29 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     url
 }
 
+private func safeExternalDiagnosticPath(path: String): Bool {
+    // This label is text, not an href: filenames can contain spaces or Unicode.
+    path.size <= 512 && !path.contains(":") && safeSourceRepositoryPath(path) &&
+        !hasExternalDiagnosticControl(path)
+}
+
+private func externalDiagnosticDriveLabel(name: String): Bool {
+    if (name.size < 2 || name[1] != b':') { return false }
+    let initial = name[0]
+    (initial >= b'A' && initial <= b'Z') || (initial >= b'a' && initial <= b'z')
+}
+
 internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
-    let path = resolver.indexPath
-    if (path.size <= 512 && safeLocalExternalPath(path)) { return path }
+    let path = resolver.indexPath.removePrefix("./")
+    if (safeExternalDiagnosticPath(path)) { return path }
+    if (!path.isEmpty()) {
+        let name = Path(path).fileName
+        // On hosts where backslash is a filename character, this is a leaf,
+        // not a document route. Do not expose drive or rooted path labels.
+        if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
+            !name.startsWith("\\") && !name.contains("/") && !externalDiagnosticDriveLabel(name) &&
+            !hasExternalDiagnosticControl(name)) { return name }
+    }
     "configured index"
 }
 
@@ -349,7 +384,7 @@ internal func configuredExternalInventories(projectRoot: String,
         let parts = line.split("=", 2)
         if (parts.size != 2) { continue }
         let key = parts[0].trimAscii()
-        let value = externalTomlValue(parts[1])
+        let value = externalTomlValue(parts[1], key == "index")
         match (key) {
             case "index" => indexPath = value
             case "base-url" => baseUrl = if (value.endsWith("/")) { value[..value.size - 1] } else { value }

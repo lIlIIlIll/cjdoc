@@ -20,12 +20,13 @@ private func publicationForReading(documentation: DocumentationSet, locale: Stri
     projectPublicationDocumentation(selected, audience: audience)
 }
 
-internal let CJDOC_READ_PROJECTION = "cjdoc.read/3"
+internal let CJDOC_READ_PROJECTION = "cjdoc.read/4"
 
 private func apiRouteProjectionForReading(readProjection: String): ApiRouteProjection {
     match (readProjection) {
         case "cjdoc.read/1" => Historical
         case "cjdoc.read/2" => ReadableSymbols
+        case "cjdoc.read/3" => ReadablePackagesV3
         case version where version == CJDOC_READ_PROJECTION => ReadablePackages
         case _ => throw IllegalArgumentException("unsupported documentation reading projection")
     }
@@ -60,16 +61,16 @@ public class DocumentationReadSnapshot {
 
     public init(documentation: DocumentationSet, locale!: ?String = None,
         audience!: ?String = None, version!: ?String = None) {
-        this(documentation, locale, audience, version, CJDOC_READ_PROJECTION)
+        this(documentation, locale, audience, version, CJDOC_READ_PROJECTION, { _ => true })
     }
 
     protected static func readPackaged(documentation: DocumentationSet, version: ?String,
-        readProjection: String): DocumentationReadSnapshot {
-        DocumentationReadSnapshot(documentation, None, None, version, readProjection)
+        readProjection: String, legacyRoutesMatch: (ApiHtmlRoutes) -> Bool): DocumentationReadSnapshot {
+        DocumentationReadSnapshot(documentation, None, None, version, readProjection, legacyRoutesMatch)
     }
 
     private init(documentation: DocumentationSet, locale: ?String, audience: ?String,
-        version: ?String, readProjection: String) {
+        version: ?String, readProjection: String, legacyRoutesMatch: (ApiHtmlRoutes) -> Bool) {
         if (version == Some("")) { throw IllegalArgumentException("publication revision must not be empty when specified") }
         this.locale = locale.getOrDefault({ => documentation.readingLanguage.getOrDefault({ => "en" }) })
         this.publicationRevision = version.getOrDefault({ => documentation.documentationRevision })
@@ -80,7 +81,7 @@ public class DocumentationReadSnapshot {
         encodedDocumentation = encodeDocIr(this.documentation)
         snapshotId = readSnapshotContentId(encodedDocumentation, publicationRevision, readProjection)
         projection = RenderProjection(this.documentation, snapshotId: snapshotId, buildApiRoutes: true,
-            routeProjection: apiRouteProjectionForReading(readProjection))
+            routeProjection: apiRouteProjectionForReading(readProjection), legacyRoutesMatch: legacyRoutesMatch)
         markdown = DeclarationMarkdownProjection(this.documentation, projection, this.locale)
         pageMarkdown = AgentPageMarkdownProjection(this.documentation, projection, this.locale)
     }

@@ -81,14 +81,8 @@ protected class DocumentationQualityConfig {
         for (entry in ruleSeverities) {
             if (entry.rule == rule) { return entry.severityValue }
         }
+        if (rule == "example-not-compiling" && defaultSeverity != "off") { return "error" }
         defaultSeverity
-    }
-
-    protected func ruleSeverity(rule: String): ?String {
-        for (entry in ruleSeverities) {
-            if (entry.rule == rule) { return Some(entry.severityValue) }
-        }
-        None
     }
 
     protected func packageThreshold(packageName: String, metric: String): ?Int64 {
@@ -128,6 +122,7 @@ private func isQualityRule(key: String): Bool {
         key == "unresolved-type-link" || key == "invalid-since-version" ||
         key == "deprecated-without-message" || key == "duplicate-param" ||
         key == "duplicate-return" || key == "duplicate-throws" ||
+        key == "unknown-param" || key == "unexpected-return" ||
         key == "example-not-compiling" || key == "trivial-summary" ||
         key == "trivial-param-description" || key == "trivial-return-description"
 }

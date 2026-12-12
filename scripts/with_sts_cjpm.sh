@@ -220,22 +220,50 @@ set +e
 if [[ "${run_unit_tests}" == "1" ]]; then
   if [[ -n "${unit_progress_flag}" ]]; then set -- "$@" "${unit_progress_flag}"; fi
   if [[ -n "${unit_capture_flag}" ]]; then set -- "$@" "${unit_capture_flag}"; fi
-  "${CJDOC_REAL_CJPM}" "$@" 2>&1 | tee "${backup_dir}/native-tests.log"
+  ancestor_receipt=""
+  ancestor_native_path=""
+  ancestor_kind=symbolic-link
+  if [[ "${CJDOC_TEST_REQUIRE_LINK_ANCESTOR:-0}" == "1" ]]; then
+    ancestor_receipt="${backup_dir}/link-ancestor-proof"
+    ancestor_native_path="${ancestor_receipt}"
+    if command -v cygpath >/dev/null 2>&1; then
+      ancestor_native_path="$(cygpath -m "${ancestor_receipt}")"
+      ancestor_kind=directory-junction
+    fi
+  fi
+  CJDOC_TEST_LINK_ANCESTOR_RECEIPT="${ancestor_native_path}" \
+    "${CJDOC_REAL_CJPM}" "$@" 2>&1 | tee "${backup_dir}/native-tests.log"
   outcomes=("${PIPESTATUS[@]}")
   status="${outcomes[0]}"
   if [[ "${status}" == "0" && "${outcomes[1]}" != "0" ]]; then status="${outcomes[1]}"; fi
   if [[ "${status}" == "0" ]]; then
     log="${backup_dir}/native-tests.log"
-    degraded="$(count_marker 'CJDOC_TEST_DEGRADED ' "${log}")"
+    if [[ -n "${ancestor_receipt}" ]]; then
+      ancestor_marker="CJDOC_TEST_LINK_ANCESTOR fixture=${ancestor_kind} targetIntact=true refused=linked-output,missing-normalized form=force-owned"
+      if [[ -f "${ancestor_receipt}" && "$(< "${ancestor_receipt}")" == "${ancestor_marker}" ]]; then
+        printf '%s\n' "${ancestor_marker}"
+      else
+        echo "native suite did not prove rejection through a linked output ancestor" >&2
+        status=1
+      fi
+    fi
+    tally_args=(--requirement-log "${log}")
+    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" ]]; then tally_args+=(--require-total); fi
+    if tally="$("${CJDOC_PYTHON:-python}" "${CJDOC_STS_OVERRIDE_MODULE}/check_native_environment.py" \
+        "${tally_args[@]}")"; then
+      read -r verified degraded <<< "${tally}"
+      printf 'Native test requirements — verified: %s / degraded: %s\n' "${verified}" "${degraded}"
+      if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
+        echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2
+        tr -d '\r' < "${log}" | grep -o 'CJDOC_TEST_DEGRADED [^[:cntrl:]]*' | sort -u >&2 || true
+        status=1
+      fi
+    else
+      status=1
+    fi
     refused="$(count_marker 'CJDOC_TEST_PLATFORM_REFUSAL ' "${log}")"
-    printf 'Native test requirements — degraded: %s\n' "${degraded}"
     if [[ "${refused}" != "0" ]]; then
       printf 'Native platform refusals verified: %s\n' "${refused}"
-    fi
-    if [[ "${CJDOC_TEST_REQUIRE_VERIFIED:-0}" == "1" && "${degraded}" != "0" ]]; then
-      echo "native suite left required behavior unverified: ${degraded} degradation record(s)" >&2
-      tr -d '\r' < "${log}" | grep -o 'CJDOC_TEST_DEGRADED [^[:cntrl:]]*' | sort -u >&2 || true
-      status=1
     fi
     # A platform refusal is a verified contract only where it is documented. On
     # hosts that must execute examples it means required behavior did not run.
@@ -263,6 +291,7 @@ if [[ "${run_unit_tests}" == "1" ]]; then
       set +e
       env -u CJDOC_CHIR_WORKER CJDOC_TEST_MISSING_WORKER_CONTROL=1 \
         CJDOC_TEST_REQUIRE_VERIFIED=1 CJDOC_TEST_PLATFORM_REFUSALS= \
+        CJDOC_TEST_REQUIRE_LINK_ANCESTOR=0 \
         CJDOC_TEST_WRAPPER_UNIT_TARGET="${test_target}" \
         "${CJDOC_STS_WRAPPER_CJPM}" test --skip-build --jobs 1 --parallel 1 \
         --no-progress --no-capture-output \
@@ -271,7 +300,7 @@ if [[ "${run_unit_tests}" == "1" ]]; then
       control_status=$?
       set -e
       control_total="$(tr -d '\r' < "${control_log}" \
-        | sed -n 's/.*Native test requirements — degraded: \([0-9][0-9]*\).*/\1/p' | tail -n 1 || true)"
+        | sed -n 's/.*Native test requirements — verified: 0 \/ degraded: \([0-9][0-9]*\).*/\1/p' | tail -n 1 || true)"
       control_case="${CJDOC_TEST_MISSING_WORKER_CASE:-extensionTargetsKeepPackageIdentityWhenNamesCollide}"
       control_records="$(count_marker "CJDOC_TEST_DEGRADED ${control_case}: " "${control_log}")"
       printf 'missing-worker control — degraded: %s (selected case: %s), exit %s\n' \

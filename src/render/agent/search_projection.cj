@@ -34,10 +34,11 @@ private func searchProjectionBody(value: String, profile: String,
 }
 
 /** Emit one selected tag body; localizedTexts are identity/source evidence, not another search copy. */
-private func searchTagBodyText(tag: DocTag): String {
+private func searchTagBodyText(tag: DocTag, kind!: String = ""): String {
     let out = RenderTextBuffer()
     out.append(tag.name)
-    if (!tag.subject.isEmpty()) { out.append(" " + tag.subject) }
+    let subject = if (tag.name == "param") { parameterSubjectDisplay(kind, tag.subject) } else { tag.subject }
+    if (!subject.isEmpty()) { out.append(" " + subject) }
     if (tag.name == "deprecated" && tag.translationState.isEmpty()) {
         // The legacy prose tree is presentation-only; keep its retrieval text.
         if (!tag.description.isEmpty()) { out.append(" " + tag.description) }
@@ -64,21 +65,16 @@ private func searchFullBody(symbol: SymbolDoc): String {
     let out = RenderTextBuffer()
     out.append(markdownNodeText(comment.markdown))
     for (tag in comment.tags where tag.name != "replacement") {
-        let text = searchTagBodyText(tag)
+        let text = searchTagBodyText(tag, kind: symbol.kind)
         if (!text.isEmpty()) { out.append(" " + text) }
     }
     for (parameter in symbol.parameters) {
-        if (parameter.documentation.isNone()) { continue }
-        var hasTag = false
-        for (tag in comment.tags) {
-            if (tag.name == "param" && tag.subject == parameter.name) {
-                hasTag = true
-                break
-            }
-        }
-        if (!hasTag) {
+        if (parameter.documentation.isSome() &&
+            findParameterTag(symbol.kind, comment.tags, parameter.name).isNone()) {
             let text = parameter.documentation.getOrDefault({ => "" })
-            if (!text.isEmpty()) { out.append(" " + parameter.name + " " + text) }
+            if (!text.isEmpty()) {
+                out.append(" " + parameterDisplayName(symbol.kind, parameter.name) + " " + text)
+            }
         }
     }
     out.toString()
@@ -99,20 +95,14 @@ private func searchOwnerSymbol(projection: RenderProjection, symbol: SymbolDoc):
 private func searchParameterSectionText(symbol: SymbolDoc, comment: DocComment): String {
     let out = RenderTextBuffer()
     for (parameter in symbol.parameters) {
-        var matchedTag: ?DocTag = None
-        for (tag in comment.tags) {
-            if (tag.name == "param" && tag.subject == parameter.name) {
-                matchedTag = Some(tag)
-                break
-            }
-        }
+        let matchedTag = findParameterTag(symbol.kind, comment.tags, parameter.name)
         let text = match (matchedTag) {
-            case Some(tag) => searchTagBodyText(tag)
+            case Some(tag) => searchTagBodyText(tag, kind: symbol.kind)
             case None => parameter.documentation.getOrDefault({ => "" })
         }
         if (text.isEmpty()) { continue }
         if (out.size > 0) { out.append(" ") }
-        out.append(parameter.name + " " + text)
+        out.append(parameterDisplayName(symbol.kind, parameter.name) + " " + text)
     }
     out.toString()
 }
