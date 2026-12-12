@@ -521,6 +521,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"[\\files.example.test\share/Users/manual]/home/example-user/project",
                          r"\\files.example.test\share\C:\Users\example-user\project",
                          r"\\localhost/share\docs/Users/example-user",
+                         "//home/share/folder",
                          "//Users/example-user/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
@@ -531,6 +532,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             # An ordinary UNC share is the comparison, not a host profile path.
             for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
                               r"\\files.example.test\share\Users\manual",
+                              r"\\home\share/Users/manual",
+                              r"//home\share/Users/manual",
                               "//files.example.test/share/Users/manual",
                               "//build_server/share/Users/manual",
                               r"\\files.example.test\share/Users/manual",

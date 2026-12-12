@@ -72,8 +72,10 @@ WEB_REFERENCE_PATH = re.compile(
     rf"""[^?#\s<>"`\\]*"""
     # Displayed UNC paths may mix slash styles. A colon terminates the
     # share path; it cannot be part of a Windows path component.
-    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>\[)?[\\/]{{2}}"""
-    rf"""(?!(?:home|tmp|Users|(?i:localhost))[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
+    # //home/... can name /home/... on POSIX. Only those ambiguous
+    # forward-slash prefixes are excluded, not an explicit UNC spelling.
+    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>\[)?"""
+    rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
     rf"""[^:/?#\s<>"'`\\]+[\\/][^:?#\s<>"'`]*)"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )

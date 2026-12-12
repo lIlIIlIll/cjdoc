@@ -547,6 +547,23 @@ def cfg_selection(runner: Runner) -> None:
     windows = runner.generate(project, "--cfg", "os=Windows")
     assert "linuxOnly" not in declarations(windows)
 
+    # This fixture has exactly one undecided declaration. Resolving its
+    # selector must restore complete, not just add the missing declaration.
+    status_project = runner.project("cfg-status-recovery", """package cli_diagnostics
+
+public func common(): Int64 { 0 }
+
+@When[os == "Linux"]
+public func linuxOnly(): Int64 { 1 }
+""")
+    undecided = runner.generate(status_project)
+    assert declarations(undecided) == {"common"} and undecided["status"] == "partial", undecided
+    messages = cfg_diagnostics(undecided)
+    assert len(messages) == 1 and "no os condition value was provided" in messages[0], messages
+    decided = runner.generate(status_project, "--cfg", "os=Linux")
+    assert declarations(decided) == {"common", "linuxOnly"} and decided["status"] == "complete", decided
+    assert not cfg_diagnostics(decided)
+
     # In both forms the branch containing `os` is already known, so only the
     # remaining undefined condition can affect selection.
     for debug, inner, outer in (("false", "&&", "||"), ("true", "||", "&&")):
@@ -559,10 +576,12 @@ public func available(): Int64 {{ 1 }}
         messages = cfg_diagnostics(unresolved)
         assert len(messages) == 1 and "undefined condition 'feature'" in messages[0], messages
         assert "available" not in declarations(unresolved)
+        assert unresolved["status"] == "partial", unresolved["status"]
         selected = runner.generate(short_circuit, "--cfg", f"debug={debug}",
                                    "--cfg", "feature=extra")
         assert "available" in declarations(selected)
         assert not cfg_diagnostics(selected)
+        assert selected["status"] == "complete", selected["status"]
 
     feature = runner.generate(project, "--cfg", "feature=extra")
     assert "featureOnly" in declarations(feature)
