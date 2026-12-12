@@ -605,6 +605,12 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("index.html?next=https://example.test/tmp/manual&amp;source=%2Fhome%2Fexample%2Fproject", True),
                 ("?source=C%3A%5CUsers%5Cexample%5Cproject", True),
                 ("#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://docs.example.test/view?file=help/home/index.html&amp;source=/home/example-user/project", True),
+                ("https://docs.example.test/view?file=help%2Fhome%2Findex.html#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://docs.example.test/view?file=help/home/index.html", False),
+                ("https://docs.example.test/view?file=help%2Fhome%2Findex.html", False),
+                ("https://docs.example.test/view#file=help%2FUsers%2Findex.html", False),
+                ("https://docs.example.test/view#file=help/tmp/index.html", False),
                 ("https://example.test/guide?redirect=https%3A%2F%2Fexample.test%2Fhome%2Fguide", False),
                 ("https://example.test/?next=https://docs.example.test/home/intro"
                  "&amp;see=https%3A%2F%2Fdocs.example.test%2FUsers%2Fmanual", False),

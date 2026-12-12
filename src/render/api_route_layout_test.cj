@@ -279,12 +279,13 @@ class SymbolPageHeadingTiersTest {
             exampleMarkdown: Some(tree))
     }
 
-    private func headingField(name: String, subject: String, title: String): DocTag {
+    private func headingField(name: String, subject: String, title: String, level!: Int64 = 1): DocTag {
         let tree = MarkdownNode("document", children: [
-            MarkdownNode("heading", MarkdownNodeMetadata.forHeading(1),
+            MarkdownNode("heading", MarkdownNodeMetadata.forHeading(level),
                 children: [MarkdownNode("text", literal: title)])
         ])
-        DocTag(name, subject, "# ${title}", contentLanguage: Some("en"),
+        let prefix = if (level == 1) { "#" } else { "##" }
+        DocTag(name, subject, "${prefix} ${title}", contentLanguage: Some("en"),
             translationState: "complete", descriptionMarkdown: Some(tree))
     }
 
@@ -306,12 +307,13 @@ class SymbolPageHeadingTiersTest {
         if (withMember) {
             declarations.add(SymbolDoc("heading:class:Box:run", "function", "run",
                 "fixture.Box.run", "fixture", ROUTE_TEST_MODULE, "public", routeTestSource(1),
-                "public func run(repeat: Int64): Unit", SemanticInfo("partial", "ast"),
+                "public func run(repeat: Int64, stride: Int64): Unit", SemanticInfo("partial", "ast"),
                 ownerId: Some(owner.id),
-                parameters: [ParameterDoc("repeat", TypeRef("primitive", "Int64",
-                    SemanticType("unavailable")))],
+                parameters: [ParameterDoc("repeat", TypeRef("primitive", "Int64", SemanticType("unavailable"))),
+                    ParameterDoc("stride", TypeRef("primitive", "Int64", SemanticType("unavailable")))],
                 documentation: Some(DocComment("raw", "Runs.", "", MarkdownNode("document"),
                     tags: [headingField("param", "repeat", "Input units"),
+                        headingField("param", "stride", "Step units", level: 2),
                         headingField("return", "", "Return units"),
                         headingField("throws", "IllegalArgumentException", "Invalid inputs"),
                         headingField("precondition", "", "Input range"),
@@ -319,7 +321,7 @@ class SymbolPageHeadingTiersTest {
                         headingField("see", "fixture.Box", "Related usage"),
                         headingField("since", "", "Version notes"),
                         headingField("deprecated", "", "Member migration"),
-                        headingExample("Member usage", "Member setup", "Run the box twice.", "Box().run(2)")]))))
+                        headingExample("Member usage", "Member setup", "Run the box twice.", "Box().run(2, 1)")]))))
         }
         let documentation = routeTestDocumentation(declarations.toArray())
         let projection = RenderProjection(documentation, buildApiRoutes: true)
@@ -374,7 +376,8 @@ class SymbolPageHeadingTiersTest {
         expectNoHeadingSkip(standalone)
         @Expect(headingRankOf(standalone, ">Member migration<"), 2)
         for ((section, field) in [
-            ("Parameters", "Input units"), ("Returns", "Return units"), ("Throws", "Invalid inputs"),
+            ("Parameters", "Input units"), ("Parameters", "Step units"),
+            ("Returns", "Return units"), ("Throws", "Invalid inputs"),
             ("Behavioral constraints", "Input range"), ("Behavioral constraints", "Result range"),
             ("See also", "Related usage"), ("Since", "Version notes")
         ]) {

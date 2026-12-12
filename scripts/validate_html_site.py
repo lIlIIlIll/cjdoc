@@ -103,9 +103,8 @@ def _closing_square_bracket(text: str, start: int, end: int) -> int:
     return -1
 
 
-def _web_reference_bounds(text: str) -> Iterator[tuple[re.Match[str], int, int | None]]:
+def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match[str], int, int | None]]:
     """Yield each reference, its effective path end, and any closing prose delimiter."""
-    cursor = 0
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
         closing_quote = None
@@ -134,27 +133,32 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
         # URL parsing ignores these characters even when they appeared in
         # the HTML as character references. Prose still uses its own bounds.
         text = text.translate(URL_IGNORED_WHITESPACE)
-    has_literal_separator = "/" in text or "\\" in text
-    if has_literal_separator and _has_literal_filesystem_path(text):
-        return True
     if "?" not in text and "#" not in text:
-        return False
+        return ("/" in text or "\\" in text) and _has_literal_filesystem_path(text)
     if uri:
-        # The whole attribute is one URI. Whitespace here is data, not a
-        # prose boundary before the rest of its query or fragment.
+        # The entire attribute is the URI, including whitespace in its tail.
         separator = re.search("[?#]", text)
-        return separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():])
-    if has_literal_separator:
-        for _, end, closing_quote in _web_reference_bounds(text):
-            tail = WEB_REFERENCE_TAIL.match(text, end)
-            if tail is None:
-                continue
-            tail_end = min(tail.end(), closing_quote) if closing_quote is not None else tail.end()
-            components = text[end + 1:tail_end]
-            if _has_filesystem_path_in_uri_tail(components):
-                return True
-    return "%" in text and any(_has_filesystem_path_in_uri_tail(reference["components"])
-                               for reference in SHORT_RELATIVE_WEB_TAIL.finditer(text))
+        assert separator is not None
+        return (_has_literal_filesystem_path(text, stop=separator.start())
+                or _has_filesystem_path_in_uri_tail(text[separator.end():]))
+
+    # Check a displayed URI's tail as URI fields, not a second time as prose.
+    # Everything outside those bounds still uses the unrelaxed prose check.
+    start = 0
+    for _, end, closing_quote in _web_reference_bounds(text):
+        if end < start:
+            continue
+        tail = WEB_REFERENCE_TAIL.match(text, end)
+        if tail is None:
+            continue
+        tail_end = min(tail.end(), closing_quote) if closing_quote is not None else tail.end()
+        if (_has_literal_filesystem_path(text, start, end)
+                or _has_filesystem_path_in_uri_tail(text[end + 1:tail_end])):
+            return True
+        start = tail_end
+    return (_has_literal_filesystem_path(text, start)
+            or "%" in text and any(_has_filesystem_path_in_uri_tail(reference["components"])
+                                   for reference in SHORT_RELATIVE_WEB_TAIL.finditer(text)))
 
 
 def _has_filesystem_path_in_uri_tail(components: str) -> bool:
@@ -163,15 +167,17 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
     for parameter in re.split("[&#]", components):
         name, _, value = parameter.partition("=")
         for field in (name, value):
-            if ("/" in field or "\\" in field or "%" in field) and _has_literal_filesystem_path(unquote(field)):
+            if (("/" in field or "\\" in field or "%" in field)
+                    and _has_literal_filesystem_path(unquote(field), allow_relative_posix=True)):
                 return True
     return False
 
 
-def _has_literal_filesystem_path(text: str) -> bool:
-    references = _web_reference_bounds(text)
+def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
+                                 allow_relative_posix: bool = False) -> bool:
+    references = _web_reference_bounds(text, start)
     reference = None
-    for path in LOCAL_FILESYSTEM_PATH.finditer(text):
+    for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
         if path["file_url"] is not None:
             return True
         # Only exempt candidates fully inside the path. Backslashes, query
@@ -183,9 +189,11 @@ def _has_literal_filesystem_path(text: str) -> bool:
         match, end, _ = reference
         if path.start() < match.start() or path.end() > end:
             return True
-        # Only an explicitly remote reference disambiguates a POSIX marker.
+        # A known URI field can itself be a relative path. Outside fields
+        # only an explicitly remote reference disambiguates a POSIX marker.
         if path["posix"] is not None and match["http"] is None and match["unc"] is None:
-            return True
+            if not allow_relative_posix or text[match.start()] == "/":
+                return True
     return False
 
 

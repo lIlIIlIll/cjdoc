@@ -58,7 +58,10 @@ private func appendDocumentationTagBodyHtml(w: HtmlWriter, tag: DocTag, locale: 
             collectMarkdownHeadings(tree, "field-" + contractFingerprint(
                 fieldIdentity + tag.name + tag.subject),
                 HashMap<String, Int64>(), fieldContext)
+            // Field Markdown belongs to this row, not to the preceding row.
+            let enclosingHeadingRanks = w.enterHeadingScope(headingBase)
             appendMarkdownNodeHtml(w, tree, assets, rootPrefix, fieldContext)
+            w.leaveHeadingScope(enclosingHeadingRanks)
         case None => appendStructuredTextHtml(w, tag.description)
     }
 }
