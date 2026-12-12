@@ -1176,13 +1176,20 @@ def _probe_missing_cases(root: Path, relative: str) -> list[str]:
     return []
 
 
-def _has_call_before_class(tree: ast.Module) -> bool:
-    # Use lexical order only to select possible layouts for the real probe.
-    # The kind of entry guard and how it invokes unittest are immaterial.
+def _has_early_collection_site(tree: ast.Module) -> bool:
+    # Select potential execution sites for the real unittest probe; decorators
+    # invoke a callable implicitly before the decorated definition is bound.
     last_class = max((node.lineno for node in _module_statements(tree.body)
                       if isinstance(node, ast.ClassDef)), default=0)
-    return any(node.lineno < last_class and _collects_unittest(node, {}, lambda _: True, lambda _: None)
-               for node in _module_statements(tree.body, direct=True))
+    for node in _module_statements(tree.body, direct=True):
+        if node.lineno > last_class:
+            continue
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list:
+            return True
+        if (node.lineno < last_class or isinstance(node, ast.ClassDef)) and _collects_unittest(
+                node, {}, lambda _: True, lambda _: None):
+            return True
+    return False
 
 
 def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
@@ -1195,7 +1202,7 @@ def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
         if trailing:
             problems.append(f"{relative}: unittest runner can collect before: "
                             f"{', '.join(trailing)}; direct execution can omit those definitions")
-        elif probe and _has_call_before_class(tree):
+        elif probe and _has_early_collection_site(tree):
             problems.extend(_probe_missing_cases(root, relative))
     return problems
 

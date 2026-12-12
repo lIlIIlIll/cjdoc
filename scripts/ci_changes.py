@@ -50,31 +50,39 @@ FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
 # the decoder's accepted versions, so a stale edit there fails the stage that reads
 # it -- which only runs when the change is classified as native work.
 MAINTAINED_DOC_INPUTS = ("docs/release-notes.md", "docs/reference/artifacts.md")
-# Tools declare the documentation they read: `smoke` executes the heap remedy,
-# and `cli` checks that each guide explains the non-host example diagnostic.
-DECLARING_TOOLS = ("check_heap_guide", "accept_cli_diagnostics")
 
 
 def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     """Paths the checked-in tools declare as inputs, read from their own sources.
 
-    Each declaring module exposes `DOC_INPUTS` as repository-relative POSIX paths.
-    They are parsed with `ast` rather than imported: this classifier runs in the
-    five-minute `changes` job before any dependency is installed, and an import
-    would execute tool code (and its imports) just to read a constant.
+    Gate tools in `scripts/` declare literal `DOC_INPUTS` collections of
+    repository-relative POSIX paths. Parse declarations without importing the
+    tools; classification runs before their dependencies are available.
     """
     declared: set[str] = set()
-    for module in DECLARING_TOOLS:
-        path = (scripts or Path(__file__).resolve().parent) / f"{module}.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
-        values = [node.value for node in tree.body
-                  if isinstance(node, (ast.Assign, ast.AnnAssign))
-                  and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
-                          for target in ([node.target] if isinstance(node, ast.AnnAssign)
-                                         else node.targets))]
-        if not values:
-            raise LookupError(f"{module}.py declares no DOC_INPUTS")
-        declared.update(ast.literal_eval(values[0]))
+    for path in sorted((scripts or Path(__file__).resolve().parent).glob("*.py")):
+        try:
+            source = path.read_text(encoding="utf-8")
+            if "DOC_INPUTS" not in source:
+                continue
+            tree = ast.parse(source, filename=path.name)
+            values = [node.value for node in tree.body
+                      if isinstance(node, (ast.Assign, ast.AnnAssign))
+                      and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
+                              for target in ([node.target] if isinstance(node, ast.AnnAssign)
+                                             else node.targets))]
+            if not values:
+                continue
+            value, = values
+            entries = ast.literal_eval(value)
+            if not isinstance(entries, (tuple, list)) or not all(
+                    isinstance(entry, str) and entry for entry in entries):
+                raise ValueError("expected a literal sequence of paths")
+            declared.update(entries)
+        except (OSError, SyntaxError, ValueError, TypeError) as error:
+            raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
+    if not declared:
+        raise LookupError("no gate documentation inputs declared in scripts/")
     return frozenset(declared)
 
 

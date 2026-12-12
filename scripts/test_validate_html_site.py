@@ -523,6 +523,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"[\\files.example.test\share/Users/manual]/home/example-user/project",
                          r"\\files.example.test\share\C:\Users\example-user\project",
                          r"\\localhost/share\docs/Users/example-user",
+                         r"\\files.example.test\Team Share /Users/example-user/project",
+                         r"[\\files.example.test\Team Share/Users/manual]/home/example-user/project",
                          "//home/share/folder",
                          "//Users/example-user/project"):
                 with self.subTest(path=path):
@@ -539,6 +541,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "//files.example.test/share/Users/manual",
                               "//build_server/share/Users/manual",
                               r"\\files.example.test\share/Users/manual",
+                              r"\\files.example.test\Team Share/Users/manual",
+                              r"//files.example.test\Team  Share/Users/manual",
                               r"//files.example.test/share\docs/Users/manual",
                               "[https://example.test/guide/home/manual]",
                               "(https://docs.example.test/guide(detail)/home/manual)",
@@ -669,6 +673,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             for markup, should_reject in (
                 (r"<p><strong>C:</strong>\Users\example-user\project</p>", True),
                 ("<p><code>C</code>:<wbr>&#92;Us<em>ers</em>&#92;example-user</p>", True),
+                ("<p>Path<code>C:</code><code>&#92;Users&#92;example-user&#92;project</code></p>", True),
+                ("<p>Path<code>C:</code><br><code>&#92;Users&#92;example-user</code></p>", False),
+                ("<p>https://example.test/guide-<code>C:</code>/Users/manual</p>", False),
                 ("<p>/<strong>ho</strong>me/example-user/project</p>", True),
                 ("<p>C:<output>&#92;Users&#92;example-user&#92;project</output></p>", True),
                 ("<p>C:<span hidden>separator</span>&#92;Users&#92;example-user&#92;project</p>", True),

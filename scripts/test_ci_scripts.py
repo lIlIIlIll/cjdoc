@@ -15,6 +15,7 @@ import time
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -181,13 +182,28 @@ class ChangesRoutingTest(unittest.TestCase):
                                 for target in node.targets))
         self.assertEqual(tuple(ast.literal_eval(declared)), ("docs/how-to/troubleshoot.md",))
 
-    def test_a_tool_that_stops_declaring_its_input_is_loud(self) -> None:
-        """The classifier refuses to silently fall back to a docs-only route."""
+    def test_a_new_gate_tool_routes_its_declared_docs_without_importing_it(self) -> None:
+        guide = "docs/how-to/new-guide.md"
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
-            (scripts / "check_heap_guide.py").write_text("GUIDE = 'docs/how-to/x.md'\n",
-                                                        encoding="utf-8")
-            with self.assertRaises(LookupError):
+            (scripts / "new_gate_tool.py").write_text(
+                f"DOC_INPUTS: tuple[str, ...] = ({guide!r},)\nraise RuntimeError('do not import')\n",
+                encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                self.assertTrue(ci_changes.classify_paths([guide])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(
+                    ["docs/how-to/generate-and-publish.md"])["jobSet"]["linux-acceptance"])
+
+    def test_a_malformed_or_missing_doc_inventory_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            known = scripts / "check_heap_guide.py"
+            known.write_text("GUIDE = 'docs/how-to/x.md'\n", encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "no gate documentation inputs"):
+                ci_changes.declared_tool_inputs(scripts)
+            known.write_text("DOC_INPUTS = ('docs/how-to/troubleshoot.md',)\n", encoding="utf-8")
+            (scripts / "new_gate_tool.py").write_text("DOC_INPUTS = 'docs/how-to/x.md'\n", encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "new_gate_tool.py: cannot read DOC_INPUTS"):
                 ci_changes.declared_tool_inputs(scripts)
 
     def test_an_unclassified_path_is_an_error_not_a_silent_skip(self) -> None:
@@ -2487,6 +2503,35 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if early:
                         self.assertIn(f"direct unittest collection omitted Later.{method}", result.stderr)
                     self.assertNotIn("later case ran", result.stderr)
+
+    def test_a_decorator_cannot_collect_before_its_class_is_bound(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+
+            class First(unittest.TestCase):
+                def test_first(self): pass
+
+            def collect(candidate):
+                if __name__ == "__main__":
+                    unittest.main()
+                return candidate
+            """)
+        helper = "\n@collect\nclass Bootstrap: pass\n"
+        case = "\nclass Later(First): pass\n"
+        for suffix, skipped in ((helper + case, True), ("\n@collect" + case, True),
+                                (case + helper, False)):
+            with self.subTest(suffix=suffix):
+                path = self.write("scripts/test_decorated_runner.py", before + suffix)
+                for args, count in (([str(path)], 1 if skipped else 2),
+                                    (["-m", "unittest", "discover", "-s", "scripts"], 2)):
+                    result = subprocess.run([sys.executable, *args], cwd=self.root,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [count])
+                result = self.suite_guard()
+                self.assertEqual(result.returncode, int(skipped), result.stderr)
+                if skipped:
+                    self.assertIn("direct unittest collection omitted Later.test_first", result.stderr)
 
     def test_a_module_with_no_test_cases_is_only_accepted_when_something_runs_it(self) -> None:
         """`test_release_tools.py`'s shape must not come back as a passing module."""

@@ -49,9 +49,10 @@ CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
 # A local profile-shaped path is suspicious unless it lies within a complete
 # remote reference. The surrounding reference, not the character before a
 # drive letter, distinguishes URL segments from Windows paths.
+WINDOWS_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/](?i:Users)[\\/]")
 LOCAL_FILESYSTEM_PATH = re.compile(
     r"(?:(?<![A-Za-z0-9_])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
-    r"[A-Za-z]:[\\/](?i:Users)[\\/]|(?P<posix>/(?:home|tmp|Users)/)"
+    rf"{WINDOWS_PROFILE_PATH.pattern}|(?P<posix>/(?:home|tmp|Users)/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
@@ -68,6 +69,8 @@ PROSE_BRACKETS = {"[": "]", "(": ")", "{": "}"}
 PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
 PROSE_BRACKET_TOKEN = re.compile(r"[][(){}]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
+UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
+UNC_SHARE_WORD = r"""[^:/?#\s<>"'`\\]+"""
 WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}])?"""
     rf"""(?<![A-Za-z0-9+._-])(?i:https?)://"""
@@ -78,8 +81,11 @@ WEB_REFERENCE_PATH = re.compile(
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
     rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])?"""
-    rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/])[A-Za-z0-9_][A-Za-z0-9._-]*[\\/]"""
-    rf"""[^:/?#\s<>"'`\\]+[\\/][^:?#\s<>"'`]*)"""
+    # Interior spaces in a share name require an explicit Windows separator
+    # in its prefix. Whitespace next to the share's end still delimits prose.
+    rf"""(?P<unc_windows>(?=[\\/]\\|\\/|//{UNC_HOST}\\))?"""
+    rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
+    rf"""{UNC_SHARE_WORD}(?(unc_windows)(?: +{UNC_SHARE_WORD})*)[\\/][^:?#\s<>"'`]*)"""
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
@@ -244,6 +250,7 @@ class _PathText:
         self.size = 0
         self.link: tuple[int, int] | None = None
         self.boundaries: list[int] = []
+        self.code_starts: list[int] = []
 
     def copy(self) -> _PathText:
         clone = _PathText()
@@ -251,6 +258,7 @@ class _PathText:
         clone.size = self.size
         clone.link = self.link
         clone.boundaries = self.boundaries.copy()
+        clone.code_starts = self.code_starts.copy()
         return clone
 
     def append(self, data: str) -> None:
@@ -279,13 +287,35 @@ class _PathText:
             if start < boundary and has_absolute_filesystem_path(text[start:boundary]):
                 return True
             start = boundary
-        return start < self.size and has_absolute_filesystem_path(text[start:])
+        if start < self.size and has_absolute_filesystem_path(text[start:]):
+            return True
+        return self.contains_inline_drive_path(text)
+
+    def contains_inline_drive_path(self, text: str) -> bool:
+        # Code can introduce a path token without whitespace. Preserve joined
+        # text and reference bounds: splitting at every code tag would lose paths
+        # across tags and mistake code-styled segments of URLs for local paths.
+        references = _web_reference_bounds(text)
+        reference = None
+        for start in self.code_starts:
+            path = WINDOWS_PROFILE_PATH.match(text, start)
+            if path is None:
+                continue
+            while reference is None or reference[1] <= start:
+                reference = next(references, None)
+                if reference is None:
+                    return True
+            match, end, _ = reference
+            if start < match.start() or path.end() > end:
+                return True
+        return False
 
     def clear(self) -> None:
         self.parts.clear()
         self.size = 0
         self.link = None
         self.boundaries.clear()
+        self.code_starts.clear()
 
 
 class PageParser(HeadingParser):
@@ -356,6 +386,10 @@ class PageParser(HeadingParser):
                 self.errors.append(f"duplicate attribute {name!r} on <{tag}>")
             seen_attributes.add(name)
         values = {name.lower(): value for name, value in attrs}
+        if lowered_tag == "code" and not self.has_local_path and not self.script_depth:
+            self.path_text.code_starts.append(self.path_text.size)
+            if self.visible_path_text is not None and not hidden:
+                self.visible_path_text.code_starts.append(self.visible_path_text.size)
         if lowered_tag == "a" and values.get("href") and not self.has_local_path:
             self.path_text.open_link()
             if self.visible_path_text is not None and not hidden:
