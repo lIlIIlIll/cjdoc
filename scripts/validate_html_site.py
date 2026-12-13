@@ -56,9 +56,12 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
-# Relative text keeps a narrower boundary than an explicitly qualified URL.
-RELATIVE_REFERENCE_PATH = r"""[^?#\s<>"'`\\]*"""
-RELATIVE_REFERENCE_BOUNDARY = r"""(?<![^\s<>"'`(=\[{,;])"""
+# Unlike an explicit HTTP URL, a relative reference cannot absorb the
+# delimiter introducing another value. In particular, the opening bracket
+# in "source=[/home/...]" is not a directory name.
+RELATIVE_DELIMITERS = r"""\s<>"'`(=\[{,;&“‘«‹「『（【"""
+RELATIVE_REFERENCE_PATH = rf"""[^?#{RELATIVE_DELIMITERS}\\]*"""
+RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 # RFC 3986 permits apostrophes in both user-info and a registered name.
 # Prose quotes are delimited separately, rather than excluded from the URI.
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
@@ -89,7 +92,7 @@ WEB_REFERENCE_PATH = re.compile(
     # A drive at the root is also a Windows file URL pathname. A drive-like
     # segment after a real web authority or a directory remains a URL segment.
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
-    rf"""(?:/|[^:/?#\s<>"'`\\]+/){RELATIVE_REFERENCE_PATH}"""
+    rf"""(?:/|[^:/?#{RELATIVE_DELIMITERS}\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 # A balanced prose quote takes priority over internal URI characters, even
@@ -217,9 +220,7 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
         # A known URI field can itself be a relative path. Outside fields
         # only an explicitly remote reference disambiguates a POSIX marker.
         if path["posix"] is not None and match["unc"] is None:
-            # '=' can introduce an absolute value even after a single
-            # decode of an outer URI field with embedded assignments.
-            if not allow_relative_posix or text[match.start()] == "/" or text[path.start() - 1] == "=":
+            if not allow_relative_posix or text[match.start()] == "/":
                 return True
     return False
 
