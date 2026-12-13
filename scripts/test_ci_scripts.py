@@ -2511,6 +2511,43 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn(f"direct unittest collection omitted Later.{method}", result.stderr)
                     self.assertNotIn("later case ran", result.stderr)
 
+    def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
+        source = textwrap.dedent("""\
+            import argparse
+            import sys
+            import unittest
+
+            class Current(unittest.TestCase):
+                def test_current(self):
+                    self.assertEqual(sum([1, 2]), 3)
+            """)
+        for entry, status, ran, omitted in (
+            ("sys.exit()\n    unittest.main()", 0, False, True),
+            ("raise SystemExit(0)", 0, False, True),
+            ("sys.exit(unittest.main())", 0, True, False),
+            ("unittest.installHandler()", 0, False, False),
+            ('parser = argparse.ArgumentParser()\n    parser.add_argument("--binary", required=True)\n'
+             '    parser.parse_args()\n    unittest.main()', 2, False, False),
+        ):
+            with self.subTest(entry=entry):
+                path = self.write("scripts/test_exit.py", source + f'if __name__ == "__main__":\n    {entry}\n')
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_exit"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, status, direct.stderr)
+                self.assertEqual(discovered.returncode, 0, discovered.stderr)
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [1])
+                if ran:
+                    self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1])
+                else:
+                    self.assertNotIn("Ran ", direct.stderr)
+                result = self.suite_guard()
+                self.assertEqual(result.returncode, int(omitted), result.stderr)
+                if omitted:
+                    self.assertIn("test_exit.py: direct unittest collection omitted Current.test_current",
+                                  result.stderr)
+
     def test_collection_includes_methods_and_hooks_registered_after_the_last_class(self) -> None:
         before = textwrap.dedent("""\
             import unittest

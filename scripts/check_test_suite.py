@@ -1167,7 +1167,12 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     sys.path[:0] = [str(path.parent), str(root)]
     try:
         run_path(str(path), run_name="__main__")
-    except (_CollectionObserved, SystemExit, ImportError, unittest.SkipTest):
+    except SystemExit as error:
+        # A successful early exit silently omits every discovered case.
+        # A CLI driver rejecting missing arguments did not report success.
+        if observed is None and error.code in (None, 0):
+            return []
+    except (_CollectionObserved, ImportError, unittest.SkipTest):
         pass
     return observed
 
