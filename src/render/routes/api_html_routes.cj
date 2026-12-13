@@ -20,6 +20,12 @@ protected enum ApiRouteProjection {
     | Historical | ReadableSymbols | ReadablePackagesV3 | ReadablePackages
 }
 
+// The first read/2 and read/3 publishers allocated flat extensions and
+// digest signature pages. Later read/3 bundles used numbered signatures.
+private enum ApiSignatureLayout {
+    | DigestPaths | NumberedPaths | StablePaths
+}
+
 protected class ApiHtmlChoice {
     protected let id: String
     protected let file: String
@@ -41,7 +47,7 @@ protected class ApiHtmlRoutes {
 
     protected init(documentation: DocumentationSet, symbols: HashMap<String, SymbolDoc>,
         members: HashMap<String, ArrayList<SymbolDoc>>, packages: Array<PackageDoc>,
-        projection: ApiRouteProjection, flatExtensions!: Bool = false) {
+        projection: ApiRouteProjection, flatLegacyLayout!: Bool = false) {
         match (projection) {
             case ReadablePackagesV3 | ReadablePackages =>
                 allocatePackageHtmlRoutes(documentation, packages, packageFiles)
@@ -55,17 +61,17 @@ protected class ApiHtmlRoutes {
             for (symbol in symbols.values()) { files[symbol.id] = symbolPagePath(symbol) }
             return
         }
-        let stableSignatures = match (projection) {
-            case ReadablePackages => true
-            case _ => false
+        let layout = match (projection) {
+            case ReadablePackages => ApiSignatureLayout.StablePaths
+            case _ => if (flatLegacyLayout) { ApiSignatureLayout.DigestPaths } else { ApiSignatureLayout.NumberedPaths }
         }
-        let allocator = ApiRouteAllocator(documentation, files, choices, stableSignatures)
+        let allocator = ApiRouteAllocator(documentation, files, choices, layout)
         let roots = ArrayList<SymbolDoc>()
         let extensions = ArrayList<SymbolDoc>()
         for (symbol in symbols.values() where symbol.ownerId.isNone()) {
             // Modern publications reserve the type's route before its extensions.
             // Some legacy publishers treated extensions as ordinary declarations.
-            if (symbol.kind == "extend" && !flatExtensions) { extensions.add(symbol) } else { roots.add(symbol) }
+            if (symbol.kind == "extend" && !flatLegacyLayout) { extensions.add(symbol) } else { roots.add(symbol) }
         }
         allocator.allocateOwnerTree(roots, members)
         allocator.allocateExtensions(extensions, members, symbols)
@@ -554,10 +560,18 @@ private class ApiRouteAllocator {
     private let extensionsById = HashMap<String, ApiExtensionScope>()
     private let fallbackRoot: String
     private let stableSignatures: Bool
+    private let digestSignatures: Bool
 
     init(documentation: DocumentationSet, files: HashMap<String, String>,
-        choices: ArrayList<ApiHtmlChoice>, stableSignatures: Bool) {
-        this.stableSignatures = stableSignatures
+        choices: ArrayList<ApiHtmlChoice>, layout: ApiSignatureLayout) {
+        stableSignatures = match (layout) {
+            case StablePaths => true
+            case _ => false
+        }
+        digestSignatures = match (layout) {
+            case DigestPaths => true
+            case _ => false
+        }
         this.files = files
         this.choices = choices
         for (page in documentation.pages) { claims.reserve(page.route) }
@@ -804,7 +818,9 @@ private class ApiRouteAllocator {
         let file = directory + API_HTML_INDEX
         if (file.size > API_HTML_MAX_PATH || !claims.free(file)) { return false }
         if (family.overloaded) {
-            if (stableSignatures) {
+            if (digestSignatures) {
+                if (!reserveDigestSignatures(directory, family)) { return false }
+            } else if (stableSignatures) {
                 let _ = reserveSignatureDirectories(directory, family)
                 sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
             } else {
@@ -859,7 +875,27 @@ private class ApiRouteAllocator {
         compact
     }
 
-    // Replay the declaration-order and whole-family budget of read/2 and read/3.
+    // The original allocator moved the entire family when even one child
+    // did not fit. Do not claim a partial set before trying another directory.
+    private func reserveDigestSignatures(directory: String, family: ApiRouteFamily): Bool {
+        if (directory.size + API_HTML_INDEX.size + API_HTML_DIGEST_START + 2 > API_HTML_MAX_PATH) {
+            return false
+        }
+        let assigned = ArrayList<String>()
+        let pending = HashSet<String>()
+        for (symbol in family.symbols) {
+            let file = signatureFallback(directory, symbol.id, Some(pending))
+            if (file.isEmpty()) { return false }
+            assigned.add(file)
+        }
+        for (index in 0..assigned.size) {
+            claims.reserve(assigned[index])
+            files[family.symbols[index].id] = assigned[index]
+        }
+        true
+    }
+
+    // Replay the declaration-order and whole-family budget of the later publisher.
     private func reserveLegacyFamily(directory: String, family: ApiRouteFamily): String {
         sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) })
         if (reserveLegacySignatures(directory, family)) { return "" }
@@ -875,6 +911,7 @@ private class ApiRouteAllocator {
             family.legacySignatureBudget + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
         let names = if (family.extensionSignatures) { Some(HashSet<String>()) } else { None<HashSet<String>> }
         let assigned = ArrayList<String>()
+        let pending = HashSet<String>()
         for (index in 0..family.symbols.size) {
             let symbol = family.symbols[index]
             let stem = if (family.extensionSignatures) { legacyExtensionSignatureStem(symbol) }
@@ -883,7 +920,7 @@ private class ApiRouteAllocator {
             if (readable.size > API_HTML_MAX_PATH) { return false }
             let available = names.map({ seen => seen.add(portableFileNameKey(stem)) }).getOrDefault({ => true })
             let file = if (available && claims.free(readable)) { readable }
-                else { signatureFallback(directory, symbol.id, Some(assigned)) }
+                else { signatureFallback(directory, symbol.id, Some(pending)) }
             if (file.isEmpty()) { return false }
             assigned.add(file)
         }
@@ -918,12 +955,12 @@ private class ApiRouteAllocator {
         fallback
     }
 
-    private func signatureFallback(directory: String, identity: String, assigned: ?ArrayList<String>): String {
+    private func signatureFallback(directory: String, identity: String, pending: ?HashSet<String>): String {
         let digest = contractFingerprint(identity)
         for (length in API_HTML_DIGEST_START..=digest.size) {
             let file = directory + "/~" + digest[..length] + API_HTML_INDEX
             if (file.size > API_HTML_MAX_PATH) { break }
-            if (claims.free(file) && !assigned.map({ paths => paths.contains(file) }).getOrDefault({ => false })) {
+            if (claims.free(file) && pending.map({ paths => paths.add(file) }).getOrDefault({ => true })) {
                 return file
             }
         }
@@ -978,7 +1015,7 @@ private class ApiRouteAllocator {
     private func allocateFamily(family: ApiRouteFamily): Unit {
         if (!family.directory.isEmpty()) { return }
         let symbol = family.symbols[0]
-        if (family.hasSignaturePages && (family.candidate.isEmpty() ||
+        if (!digestSignatures && family.hasSignaturePages && (family.candidate.isEmpty() ||
             family.candidate.size + API_HTML_INDEX.size > API_HTML_MAX_PATH)) {
             if (claimFamily(compactOverloadDirectory(family), family)) { return }
             throw IllegalArgumentException("cannot allocate compact overload route for '${symbol.id}'")

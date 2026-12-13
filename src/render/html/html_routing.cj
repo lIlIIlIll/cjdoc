@@ -276,7 +276,7 @@ protected class RenderProjection {
             let symbols = visibleIndex
             let members = membersByOwner
             let allocate = { flat: Bool => ApiHtmlRoutes(documentation, symbols, members,
-                sources, routeProjection, flatExtensions: flat) }
+                sources, routeProjection, flatLegacyLayout: flat) }
             Some(match (routeProjection) {
                 case ReadableSymbols | ReadablePackagesV3 => legacyApiRoutes(visibleSymbols, allocate, legacyRoutesMatch)
                 case _ => allocate(false)
@@ -301,19 +301,18 @@ protected class RenderProjection {
     }
 }
 
-// read/2 and read/3 predate, or straddle, the introduction of the extension
-// subtree. Rebuild the other publisher's layout only when that layout differs.
+// A projection version can identify two publishers. Ordinary overloads
+// changed at the same time as extension placement, even on pages without
+// extensions. Try complete layouts, never a mix of captured route strings.
 private func legacyApiRoutes(symbols: ArrayList<SymbolDoc>, allocate: (Bool) -> ApiHtmlRoutes,
     matches: (ApiHtmlRoutes) -> Bool): ApiHtmlRoutes {
-    var hasExtensions = false
     for (symbol in symbols where symbol.kind == "extend" && symbol.ownerId.isNone()) {
         // The first extension-subtree publisher could not allocate a nameless
         // head. A frozen tuple extension therefore came from the flat allocator.
         if (symbol.name.startsWith("(")) { return allocate(true) }
-        hasExtensions = true
     }
     let current = allocate(false)
-    if (!hasExtensions || matches(current)) { return current }
+    if (matches(current)) { return current }
     allocate(true)
 }
 

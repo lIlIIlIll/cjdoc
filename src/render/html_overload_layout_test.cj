@@ -78,7 +78,8 @@ private func overloadLayoutContent(artifacts: Array<RenderArtifact>, path: Strin
 
 // Route allocation sees the same visible declaration set the HTML renderer does.
 private func routeAllocationProjection(declarations: Array<SymbolDoc>,
-    pages!: Array<DocumentationPage> = [], routeProjection!: ApiRouteProjection = ReadablePackages):
+    pages!: Array<DocumentationPage> = [], routeProjection!: ApiRouteProjection = ReadablePackages,
+    legacyRoutesMatch!: (ApiHtmlRoutes) -> Bool = { _ => true }):
     (RenderProjection, HashMap<String, String>) {
     let ids = ArrayList<String>()
     for (symbol in declarations) { ids.add(symbol.id) }
@@ -91,7 +92,8 @@ private func routeAllocationProjection(declarations: Array<SymbolDoc>,
             sourceFiles: ["src/api.cj"], symbolIds: ids.toArray())],
         files: [FileDoc("src/api.cj", "cjdoc:module:v1:route-allocation", "fixture")],
         declarations: declarations, pages: pages)
-    let projection = RenderProjection(documentation, buildApiRoutes: true, routeProjection: routeProjection)
+    let projection = RenderProjection(documentation, buildApiRoutes: true, routeProjection: routeProjection,
+        legacyRoutesMatch: legacyRoutesMatch)
     let paths = HashMap<String, String>()
     for (symbol in declarations where projection.visibleIndex.contains(symbol.id)) {
         paths[symbol.id] = projection.symbolFileHref(symbol.id)
@@ -336,6 +338,19 @@ class HtmlOverloadContractLayoutTest {
         let (_, historical) = routeAllocationProjection([existing, integer], routeProjection: ReadablePackagesV3)
         @Expect(historical[integer.id], "fixture/set/signature-1/index.html")
         @Expect(historical[existing.id], "fixture/set/signature-2/index.html")
+
+        // The original publisher used the same read version but named each
+        // overload by the first twelve hex digits of its symbol ID's SHA-256.
+        let intPath = "fixture/set/~944a7fa69028/index.html"
+        let namedPath = "fixture/set/~7616db3e9942/index.html"
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            let (_, replay) = routeAllocationProjection([existing, integer], routeProjection: version,
+                legacyRoutesMatch: { routes =>
+                    routes.filePath(integer.id) == Some(intPath) && routes.filePath(existing.id) == Some(namedPath)
+                })
+            @Expect(replay[integer.id], intPath)
+            @Expect(replay[existing.id], namedPath)
+        }
     }
 
     @TestCase

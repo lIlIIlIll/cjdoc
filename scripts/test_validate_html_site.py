@@ -526,6 +526,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"\\files.example.test\share\C:\Users\example-user\project",
                          r"\\localhost/share\docs/Users/example-user",
                          r"\\files.example.test\Team Share /Users/example-user/project",
+                         r"\\files.example.test\share\Team Folder /Users/example-user/project",
+                         r"\\files.example.test\share\Team Folder C:\Users\example-user",
                          r"[\\files.example.test\Team Share/Users/manual]/home/example-user/project",
                          "//home/share/folder",
                          "//Users/example-user/project"):
@@ -544,6 +546,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "//build_server/share/Users/manual",
                               r"\\files.example.test\share/Users/manual",
                               r"\\files.example.test\Team Share/Users/manual",
+                              r"<code>\\files.example.test\share\Team Folder/Users/manual</code>",
+                              r"\\files.example.test\Team Share\Nested Folder/Other Folder/Users/manual",
+                              "//files.example.test/share/Team Folder/home/manual",
                               r"//files.example.test\Team  Share/Users/manual",
                               r"//files.example.test/share\docs/Users/manual",
                               "[https://example.test/guide/home/manual]",

@@ -914,7 +914,13 @@ test.describe('generated HTML reference', () => {
     await expect(tokenPage.getByRole('link', { name: 'safe link', exact: true }))
       .toHaveAttribute('href', 'https://example.test/reference');
     await expect(tokenPage.getByRole('heading', { name: 'Details', exact: true })).toBeVisible();
-    await expect(tokenPage.getByText('A documented item.', { exact: true })).toBeVisible();
+    const documentedList = tokenPage.locator('ul').filter({
+      has: page.getByText('A documented item.', { exact: true }),
+    });
+    await expect(documentedList).toBeVisible();
+    await expect(documentedList.locator(':scope > li')).toHaveText([
+      'A documented item.', 'Another documented item.',
+    ]);
     await expect(tokenPage.locator('pre code[data-language="cangjie"]')).toContainText('let answer = 42');
     await page.goBack();
     await expect(page).toHaveURL(beforeTypeNavigation);

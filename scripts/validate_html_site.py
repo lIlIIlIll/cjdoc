@@ -70,7 +70,10 @@ PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
 PROSE_BRACKET_TOKEN = re.compile(r"[][(){}]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
-UNC_SHARE_WORD = r"""[^:/?#\s<>"'`\\]+"""
+UNC_WORD = r"""[^:/?#\s<>"'`\\]+"""
+# A space belongs to a path component only between words. Do not join
+# whitespace-separated local paths to the preceding network path.
+UNC_COMPONENT = rf"{UNC_WORD}(?: +{UNC_WORD})*"
 WEB_REFERENCE_PATH = re.compile(
     rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}])?"""
     rf"""(?<![A-Za-z0-9+._-])(?i:https?)://"""
@@ -81,11 +84,8 @@ WEB_REFERENCE_PATH = re.compile(
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
     rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])?"""
-    # Interior spaces in a share name require an explicit Windows separator
-    # in its prefix. Whitespace next to the share's end still delimits prose.
-    rf"""(?P<unc_windows>(?=[\\/]\\|\\/|//{UNC_HOST}\\))?"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
-    rf"""{UNC_SHARE_WORD}(?(unc_windows)(?: +{UNC_SHARE_WORD})*)[\\/][^:?#\s<>"'`]*)"""
+    rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
     # A drive at the root is also a Windows file URL pathname. A drive-like
     # segment after a real web authority or a directory remains a URL segment.
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
