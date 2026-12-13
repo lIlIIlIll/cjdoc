@@ -90,8 +90,12 @@ WEB_REFERENCE_PATH = re.compile(
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
     rf"""|(?P<unc>(?:(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
+    r"""(?i:file:)?"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
     rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
+    # Match file URLs after HTTP and UNC so a file-like web segment or
+    # remote share retains its own path boundaries.
+    r"""|(?P<file>(?<![A-Za-z0-9+._-])(?i:file):[^?#\s<>"`]+)"""
     # A drive at the root is also a Windows file URL pathname. A drive-like
     # segment after a real web authority or a directory remains a URL segment.
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
@@ -154,21 +158,28 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
         # URL parsing ignores these characters even when they appeared in
         # the HTML as character references. Prose still uses its own bounds.
         text = text.translate(URL_IGNORED_WHITESPACE)
-    if "?" not in text and "#" not in text:
-        return ("/" in text or "\\" in text) and _has_literal_filesystem_path(text)
-    if uri:
-        # The entire attribute is the URI, including whitespace in its tail.
+        # Split before decoding. An escaped delimiter is path data, and a
+        # query value must not receive a second round of percent decoding.
         separator = re.search("[?#]", text)
-        assert separator is not None
-        return (_has_literal_filesystem_path(text, stop=separator.start())
-                or _has_filesystem_path_in_uri_tail(text[separator.end():]))
+        end = separator.start() if separator else len(text)
+        if text.find("%", 0, end) != -1:
+            path = unquote(text[:end]).lstrip()
+            if re.match(r"(?i:file:|[a-z]:|[/\\])", path) and _has_literal_filesystem_path(path):
+                return True
+        return (_has_literal_filesystem_path(text, stop=end)
+                or separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():]))
 
+    if "?" not in text and "#" not in text and "%" not in text:
+        return ("/" in text or "\\" in text) and _has_literal_filesystem_path(text)
     # Check a displayed URI's tail as URI fields, not a second time as prose.
     # Everything outside those bounds still uses the unrelaxed prose check.
     start = 0
-    for _, end, closing_quote in _web_reference_bounds(text):
+    for reference, end, closing_quote in _web_reference_bounds(text):
         if end < start:
             continue
+        file_path = reference["file"]
+        if file_path and "%" in file_path and _has_literal_filesystem_path(unquote(file_path)):
+            return True
         tail = WEB_REFERENCE_TAIL.match(text, end)
         if tail is None:
             continue
@@ -218,7 +229,7 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
         # A separate file URL, including one passed as a query value, is local.
         if match["http"] is not None:
             continue
-        if path["file_url"] is not None:
+        if match["file"] is not None or path["file_url"] is not None:
             return True
         # A known URI field can itself be a relative path. Outside fields
         # only an explicitly remote reference disambiguates a POSIX marker.

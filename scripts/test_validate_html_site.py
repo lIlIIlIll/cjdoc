@@ -610,6 +610,37 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_file_uri_paths_are_decoded_once_without_reinterpreting_web_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for url, local in (
+                ("file:///%68ome/example-user/cjdoc", True),
+                ("file&#58;///%55sers/example-user/cjdoc?view=1", True),
+                ("FILE://localhost/%74mp/example-user#part", True),
+                ("file:///D:/%75sers/example-user", True),
+                ("file:///C%3A%5CUsers%5Cexample-user", True),
+                ("file:%2Fhome%2Fexample-user", True),
+                ("file:///usr/share/doc?source=%2Fhome%2Fexample-user", True),
+                ("file:///%2568ome/example-user", False),
+                ("file:///usr/share/doc?source=%252Fhome%252Fexample-user", False),
+                ("file://files.example.test/share/%55sers/manual", False),
+                ("file://files.example.test/share/Users/manual", False),
+                ("https://docs.example.test/%68ome/manual", False),
+                ("https://docs.example.test/docs/file:///%68ome/manual", False),
+                ("https://docs.example.test/guide/C%3A%2FUsers%2Fmanual", False),
+            ):
+                for markup in (f'<blockquote cite="{url}">Guide</blockquote>', f"<p>See <code>{url}</code></p>"):
+                    with self.subTest(markup=markup):
+                        page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(local), result.stderr)
+                        if local:
+                            self.assertIn("absolute filesystem path leaked", result.stderr)
+                            self.assertIn(str(page.relative_to(root)), result.stderr)
+
     def test_query_and_fragment_paths_are_checked_after_one_url_decode(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
