@@ -137,7 +137,7 @@ bash scripts/check.sh
 | `smoke` | 真实仓库双次生成 smoke |
 | `html-a11y` | 真实 Chromium 包索引响应式/语义/可访问性矩阵；需要 Playwright + Chromium，不在默认链路里 |
 | `browser` | 真实生成站点上的六个 Node Playwright spec；独立于默认链路，在 Linux CI 中是必需步骤 |
-| `render-mutations` | 可选；要求干净的 Git 工作树根目录，在该提交的独立源码副本中分别引入四个回归，验证对应断言失败 |
+| `render-mutations` | 可选；要求干净的 Git 工作树根目录。先验证四个用例通过，再在独立源码副本中逐一引入五个回归，确认对应断言失败。其中 API surface `/1` 和 `/2` 分别验证 |
 
 `scripts/check.sh` 负责阶段分发和证据记录；`scripts/check_cli.sh` 负责 `cli` 阶段内的检查。
 

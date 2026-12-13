@@ -2549,6 +2549,41 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn(f"direct unittest collection omitted First.{method}", result.stderr)
                     self.assertNotIn("late case ran", result.stderr)
 
+    def test_explicit_selection_does_not_hide_late_registration_in_a_nested_package(self) -> None:
+        directory = self.root / "tests/showcase_contract/guide/pages"
+        directory.mkdir(parents=True)
+        for package in (directory.parent, directory):
+            (package / "__init__.py").write_text("", encoding="utf-8")
+        before = textwrap.dedent("""\
+            import unittest
+
+            class Early(unittest.TestCase):
+                def test_first(self): pass
+            class Later(unittest.TestCase): pass
+            def second(self): self.fail('late registration ran')
+            """)
+        registration = "\nLater.test_second = second\n"
+        path = directory / "test_selection.py"
+        for options in ('defaultTest="Early"', 'argv=[__file__, "-k", "first"]'):
+            runner = f'\nif __name__ == "__main__": unittest.main({options})\n'
+            for early in (True, False):
+                with self.subTest(options=options, early=early):
+                    path.write_text(before + (runner + registration if early else registration + runner),
+                                    encoding="utf-8")
+                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(direct.returncode, 0, direct.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1])
+                    registered = self.suite_guard("--run-registered", "showcase")
+                    self.assertEqual(registered.returncode, 1, registered.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(registered.stderr), [2])
+                    self.assertIn("AssertionError: late registration ran", registered.stderr)
+                    audit = self.suite_guard()
+                    self.assertEqual(audit.returncode, int(early), audit.stderr)
+                    if early:
+                        self.assertIn("guide/pages/test_selection.py: direct unittest collection omitted "
+                                      "Later.test_second", audit.stderr)
+
     def test_a_decorator_cannot_collect_before_its_class_is_bound(self) -> None:
         before = textwrap.dedent("""\
             import unittest

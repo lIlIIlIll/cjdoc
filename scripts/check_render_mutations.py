@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require four real renderer test failures after isolated source mutations."""
+"""Require real renderer test failures after isolated source mutations."""
 from __future__ import annotations
 
 import argparse
@@ -45,9 +45,10 @@ _MUTATIONS = (
     Mutation("changed anchor hash input order", "subjectOnlyDefaultReferenceKeepsFallbackProvenanceAndResolvedLink",
              "src/render/html/html_language.cj", '"doc-field-" + contractFingerprint(fieldId)',
              '"doc-field-" + contractFingerprint(fieldId[1..] + fieldId[..1])'),
-    Mutation("admitted legacy API surface", "rejectsLegacyApiSurfaceVersions",
-             "src/render/api_contract_codec.cj", 'if (version != API_SURFACE_SCHEMA_VERSION) {',
-             'if (version != API_SURFACE_SCHEMA_VERSION && version != "cjdoc.api-surface/1") {'),
+    *(Mutation(f"admitted legacy API surface /{version}", "rejectsLegacyApiSurfaceVersions",
+               "src/render/api_contract_codec.cj", 'if (version != API_SURFACE_SCHEMA_VERSION) {',
+               f'if (version != API_SURFACE_SCHEMA_VERSION && version != "cjdoc.api-surface/{version}") {{')
+      for version in (1, 2)),
     Mutation("removed group limit", "rejectsOneGroupBeyondTheWireLimit",
              "src/schema_data/schema_doc_ir.cj",
              '"groups": {"type": "array", "maxItems": 2048, "items":',
@@ -114,7 +115,7 @@ def prove(repo: Path, work: Path) -> None:
     patch([source / "cjpm.toml"], backup, command="test")
     target = work / "target"
     print(f"Mutation source: {revision}", flush=True)
-    cases = [row.case for row in _MUTATIONS]
+    cases = list(dict.fromkeys(row.case for row in _MUTATIONS))
     baseline = run(source, target, work, cases)
     require(baseline.returncode == 0 and all(case_result(baseline, name, "PASSED") for name in cases),
             "baseline did not pass every selected test", baseline, work)

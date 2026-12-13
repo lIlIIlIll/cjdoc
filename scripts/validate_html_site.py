@@ -59,7 +59,14 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 # Unlike an explicit HTTP URL, a relative reference cannot absorb the
 # delimiter introducing another value. In particular, the opening bracket
 # in "source=[/home/...]" is not a directory name.
-RELATIVE_DELIMITERS = r"""\s<>"'`(=\[{,;&“‘«‹「『（【"""
+HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+PROSE_BRACKETS = {
+    "[": "]", "(": ")", "{": "}", "（": "）", "［": "］", "｛": "｝", "【": "】",
+    "〈": "〉", "《": "》", "〔": "〕", "〖": "〗", "〘": "〙", "〚": "〛",
+}
+PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
+PROSE_BRACKET_TOKEN = re.compile(f"[{PROSE_BRACKET_OPEN}{re.escape(''.join(PROSE_BRACKETS.values()))}]")
+RELATIVE_DELIMITERS = rf"""\s<>"'`=,;&{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}"""
 RELATIVE_REFERENCE_PATH = rf"""[^?#{RELATIVE_DELIMITERS}\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 # RFC 3986 permits apostrophes in both user-info and a registered name.
@@ -67,10 +74,6 @@ RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
-HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
-PROSE_BRACKETS = {"[": "]", "(": ")", "{": "}"}
-PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
-PROSE_BRACKET_TOKEN = re.compile(r"[][(){}]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 UNC_WORD = r"""[^:/?#\s<>"'`\\]+"""
@@ -86,7 +89,7 @@ WEB_REFERENCE_PATH = re.compile(
     # share path; it cannot be part of a Windows path component.
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
-    rf"""|(?P<unc>{RELATIVE_REFERENCE_BOUNDARY}(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])?"""
+    rf"""|(?P<unc>(?:(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
     rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
     # A drive at the root is also a Windows file URL pathname. A drive-like

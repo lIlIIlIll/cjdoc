@@ -60,11 +60,16 @@ RUN_TEST_TOTAL = re.compile(r"^[ \t]*Ran ([0-9]+) tests?\b", re.MULTILINE)
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
-    """Every `test_*.py` the python-tools stage is responsible for, sorted."""
-    found: list[Path] = []
-    for directory in MODULE_DIRS:
-        found += sorted((root / directory).glob("test_*.py"))
-    return found
+    """Mirror the script module list and unittest's recursive showcase discovery."""
+    scripts, showcase = (root / directory for directory in MODULE_DIRS)
+    found = list(scripts.glob("test_*.py"))
+    packages = [showcase]
+    while packages:
+        directory = packages.pop()
+        found.extend(directory.glob("test_*.py"))
+        packages.extend(init.parent for init in directory.glob("*/__init__.py")
+                        if init.is_file() and not init.parent.is_symlink())
+    return sorted(found)
 
 
 @dataclass(frozen=True)
@@ -1129,13 +1134,22 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
     def stop(program: unittest.TestProgram) -> None:
         nonlocal observed
-        if program.testNames is None and not program.testNamePatterns:
-            observed = list(_case_ids(program.test, "__main__"))
+        tests = program.test
+        if program.testNames is not None or program.testNamePatterns:
+            # A selector can deliberately narrow a complete suite. Compare
+            # what was registered at this instant, not just that selection.
+            tests = unittest.TestLoader().loadTestsFromModule(sys.modules["__main__"])
+        observed = list(_case_ids(tests, "__main__"))
         raise _CollectionObserved
 
     unittest.TestProgram.runTests = stop
     if mode == "discovery":
-        module = f"scripts.{path.stem}" if path.parent.name == "scripts" else path.stem
+        showcase = Path.cwd() / "tests/showcase_contract"
+        if path.is_relative_to(showcase):
+            sys.path.insert(0, str(showcase))
+            module = ".".join(path.relative_to(showcase).with_suffix("").parts)
+        else:
+            module = f"scripts.{path.stem}"
         loader = unittest.TestLoader()
         try:
             tests = loader.loadTestsFromName(module)
