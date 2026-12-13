@@ -1127,9 +1127,11 @@ def _case_ids(suite: unittest.TestSuite, module: str) -> Iterator[str]:
 
 
 def _observe_collection(mode: str, filename: str) -> list[str] | None:
-    path = Path(filename).resolve()
+    # Keep the registered spelling: resolving only the file expands Windows
+    # short names and symlinks, losing its relationship to the discovery root.
+    root = Path.cwd()
+    path = root / filename
     sys.argv[:] = [str(path)]
-    sys.path[:0] = [str(path.parent), str(Path.cwd())]
     observed = None
 
     def stop(program: unittest.TestProgram) -> None:
@@ -1144,7 +1146,8 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
     unittest.TestProgram.runTests = stop
     if mode == "discovery":
-        showcase = Path.cwd() / "tests/showcase_contract"
+        sys.path[:0] = [str(root), str(root / "scripts")]
+        showcase = root / "tests/showcase_contract"
         if path.is_relative_to(showcase):
             sys.path.insert(0, str(showcase))
             module = ".".join(path.relative_to(showcase).with_suffix("").parts)
@@ -1158,9 +1161,10 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         except _CollectionObserved as error:
             raise ValueError(f"{filename}: unittest starts during discovery import") from error
         if loader.errors:
-            raise ValueError(f"{filename}: unittest discovery could not load the probe module")
+            raise ValueError(f"{filename}: unittest discovery could not load {module}: {loader.errors[0]}")
         return list(_case_ids(tests, module))
 
+    sys.path[:0] = [str(path.parent), str(root)]
     try:
         run_path(str(path), run_name="__main__")
     except (_CollectionObserved, SystemExit, ImportError, unittest.SkipTest):

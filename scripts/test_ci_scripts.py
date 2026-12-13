@@ -2584,6 +2584,27 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn("guide/pages/test_selection.py: direct unittest collection omitted "
                                       "Later.test_second", audit.stderr)
 
+    @unittest.skipUnless(os.name == "posix", "directory symlink fixture")
+    def test_showcase_probe_keeps_the_registered_name_through_a_directory_alias(self) -> None:
+        showcase = self.root / "tests/showcase_contract"
+        target = showcase.rename(self.root / "actual-showcase")
+        showcase.symlink_to(target, target_is_directory=True)
+        (target / "guide").mkdir()
+        (target / "guide/__init__.py").touch()
+        path = self.write("tests/showcase_contract/guide/test_alias.py", """\
+            import unittest
+            class First(unittest.TestCase):
+                def test_first(self): pass
+            if __name__ == "__main__": unittest.main()
+            """)
+        complete = self.suite_guard()
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("First.test_late = lambda self: self.fail('late case ran')\n")
+        early = self.suite_guard()
+        self.assertEqual(early.returncode, 1, early.stderr)
+        self.assertIn("guide/test_alias.py: direct unittest collection omitted First.test_late", early.stderr)
+
     def test_a_decorator_cannot_collect_before_its_class_is_bound(self) -> None:
         before = textwrap.dedent("""\
             import unittest
