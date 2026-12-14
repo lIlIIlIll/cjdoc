@@ -716,7 +716,15 @@ private class ApiRouteAllocator {
             if (!targetDirectory.isEmpty() && allocateExtensionDirectory(symbol, directory, identity)) {
                 continue
             }
-            let compact = "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
+            let compact = if (stableSignatures) {
+                // Keep the short name and ordinal in the same component: a
+                // case-only clash must not leave a conflicting parent directory.
+                // Only a failed claim of this spelling needs the block identity.
+                let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
+                "${fallbackRoot}/extensions/${stem}-extension-${ordinal}"
+            } else {
+                "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
+            }
             if (!allocateExtensionDirectory(symbol, compact, identity)) {
                 throw IllegalArgumentException("cannot allocate distinct extension route for '${symbol.id}'")
             }
@@ -1021,9 +1029,13 @@ private class ApiRouteAllocator {
             throw IllegalArgumentException("cannot allocate compact overload route for '${symbol.id}'")
         }
         if (stableSignatures && family.candidate.isEmpty()) {
-            // A short member name can fit below a compact owner. Keep that
-            // entire subtree free of collision suffixes when only length forced
-            // compaction, retaining both ends of the name and its full identity.
+            // Top-level declarations can abbreviate their names in a separate
+            // namespace. A detached member must retain its owner and origin
+            // from the first publication, even without a competing sibling.
+            if (symbol.ownerId.isNone()) {
+                let name = compactOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES)
+                if (claimFamily("${fallbackRoot}/declarations/${name}", family)) { return }
+            }
             let stem = hashedOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES, symbol.id)
             if (claimFamily("${fallbackRoot}/${stem}", family)) { return }
         }

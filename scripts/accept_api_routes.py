@@ -24,6 +24,7 @@ the generated sites live under a new --workdir.
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import os
 import re
@@ -469,6 +470,59 @@ def check_compact_ordinary_overloads(binary: Path, repo: Path, work: Path, failu
             check_scope(solo, combined, scope)
 
 
+def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # The first three nested paths take 115, 116 and 117 bytes. The final
+    # pair has distinct full names but equal portable abbreviations.
+    limit = 116 - len(f"{ROUTES}//extensions/index.html")
+    owners = [letter * (limit + delta) for letter, delta in (("T", -1), ("U", 0), ("V", 1))]
+    owners += ["长类型" + "界" * 25, "Case" + "L" * 40 + "A" + "R" * 42,
+               "case" + "L" * 40 + "B" + "R" * 42]
+
+    def publish(label: str, extra: str) -> dict[tuple[str, int], str]:
+        source = f"package {ROUTES}\n"
+        for owner in owners:
+            source += f"public class {owner} {{}}\n"
+            source += f"extend {owner} {{ public func first(): Unit {{}}\n{extra} }}\n"
+            source += f"extend {owner} {{ public func second(): Unit {{}} }}\n"
+        project = write_project(work / label, source)
+        html = generate(binary, repo, project, work / f"{label}-site", work)
+        pages = page_paths(html)
+        routes = {match[1]: path for path, body in pages.items() if (match := SYMBOL_PAGE.search(body))}
+        doc = json.loads((html / "agent/docs.json").read_bytes())
+        block_paths = {}
+        for owner in owners:
+            blocks = sorted((d for d in doc["declarations"] if d["kind"] == "extend" and d["name"] == owner),
+                            key=lambda d: d["source"]["start"]["byteOffset"])
+            require(len(blocks) == 2, f"expected two blocks for {owner}", failures)
+            for ordinal, block in enumerate(blocks, 1):
+                path = routes.get(block["id"], "")
+                block_paths[owner, ordinal] = path
+                nested = f"{ROUTES}/{owner}/extensions" + ("" if ordinal == 1 else f"/{ordinal}") + "/index.html"
+                if len(nested.encode()) <= 116:
+                    require(path == nested, f"fitting extension moved: {nested} → {path}", failures)
+                    continue
+                require(path.startswith("~api/extensions/") and len(path.encode()) <= 116,
+                        f"missing or over-budget compact extension: {path}", failures)
+                if owner != owners[-1]:
+                    require(not re.search(r"[0-9a-f]{12,}", path),
+                            f"length alone introduced a digest: {path}", failures)
+                    continue
+                # Only the last target collides. Its block key uses the resolved
+                # type, not the extension ID (which changes with its members).
+                target, = (r["targetSymbolId"] for r in block["symbolRelationships"]
+                           if r["kind"] == "extensionTarget" and r["state"] == "resolved")
+                key = "".join(f"{len(part.encode())}:{part}" for part in
+                              (block["moduleId"], block["packageName"], target)) + str(ordinal)
+                suffix = re.search(r"~([0-9a-f]{12,})/index\.html$", path)
+                require(bool(suffix and sha256(key.encode()).hexdigest().startswith(suffix[1])),
+                        f"missing or incorrect compact collision identity: {path}", failures)
+        return block_paths
+
+    before = publish("compact-blocks", "")
+    after = publish("compact-blocks-extra", "public func added(): Unit {}")
+    require(before == after, "adding a member changed a compact extension block's address", failures)
+
+
 def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
     # Each owner alone exceeds the path limit. Their visible ends match, but
     # neither they nor their methods have a portable spelling collision.
@@ -557,29 +611,43 @@ def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, 
                 f"{family} did not publish one choice that opens both signatures", failures)
 
 
-def check_extension_property_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+def check_extension_property_routes(binary: Path, repo: Path, work: Path, failures: list[str],
+                                    *, compact: bool = False) -> None:
+    owner = "A" * (116 - len(f"{ROUTES}//index.html")) if compact else "Counter"
+    source = f"package {ROUTES}\npublic class {owner} {{}}\n"
+    if compact:
+        # The owner fits exactly. Its detached members must not claim either
+        # of the portable parent directories needed by extension routes.
+        source = (f"package {ROUTES}\npublic class {owner} {{\n"
+                  "    public func Extensions(): Unit {}\n"
+                  "    public func Overloads(): Unit {}\n}\n"
+                  f"extend {owner} {{ public func f(): Unit {{}} }}\n")
+
     def publish(label: str, active: tuple[str, ...]) -> dict[str, str]:
-        project = write_project(work / label, f"package {ROUTES}\npublic class Counter {{}}\n")
+        if compact:
+            label = "compact-" + label
+        project = write_project(work / label, source)
         for origin in ("a", "z"):
             folder = project / "src" / origin
             folder.mkdir()
-            source = f"package {ROUTES}.{origin}\n"
+            sibling = f"package {ROUTES}.{origin}\n"
             if origin in active:
-                source += (f"import {ROUTES}\nextend {ROUTES}.Counter {{\n"
-                           f"    /** Label from {origin}. */\n"
-                           f'    public prop label: String {{ get() {{ "{origin}" }} }}\n'
-                           "}\n")
-            (folder / "api.cj").write_text(source, encoding="utf-8")
+                sibling += (f"import {ROUTES}\nextend {ROUTES}.{owner} {{\n"
+                            f"    /** Label from {origin}. */\n"
+                            f'    public prop label: String {{ get() {{ "{origin}" }} }}\n'
+                            "}\n")
+            (folder / "api.cj").write_text(sibling, encoding="utf-8")
         return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
 
     combined = publish("property-both", ("a", "z"))
-    owner_path = f"{ROUTES}/Counter/index.html"
+    owner_path = f"{ROUTES}/{owner}/index.html"
+    prefix = "~api/label" if compact else f"{ROUTES}/{owner}/label"
     targets = set()
     for origin in ("a", "z"):
         solo = publish(f"property-only-{origin}", (origin,))
         description = f"Label from {origin}."
         matches = [path for path, body in solo.items()
-                   if SYMBOL_PAGE.search(body) and path.startswith(f"{ROUTES}/Counter/label")
+                   if SYMBOL_PAGE.search(body) and path.startswith(prefix)
                    and description in main_content(body)]
         if len(matches) != 1:
             failures.append(f"{description} did not have a readable site route: {matches}")
@@ -591,12 +659,12 @@ def check_extension_property_routes(binary: Path, repo: Path, work: Path, failur
         require(SYMBOL_PAGE.findall(old) == SYMBOL_PAGE.findall(new)
                 and len(canonical) == 1 and canonical == CANONICAL.findall(new)
                 and description in main_content(new)
-                and "~" not in path,
+                and "~" not in path.removeprefix("~api/") and len(path.encode()) <= 116,
                 f"adding only a sibling extension moved or reassigned {path}", failures)
     links = {urljoin(f"/{owner_path}", link).lstrip("/") for link in
              re.findall(r'href="([^"]+)"', main_content(combined.get(owner_path, "")))}
     require(len(targets) == 2 and targets <= links,
-            "the Counter page did not link to both stable extension property pages", failures)
+            "the owner page did not link to both stable extension property pages", failures)
 
 
 def check_preserved_paths(before: dict[str, str], after: dict[str, str],
@@ -828,11 +896,14 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     existing_pages = page_paths(existing_html)
     check_cross_package_overloads(existing_pages, extend_pages, failures)
     check_extension_property_routes(binary, repo, work, failures)
+    check_extension_property_routes(binary, repo, work, failures, compact=True)
     existing = directories(existing_pages)
     compact_paths = [route for route, page in existing.items() if route.startswith("~api/extensions/")
                      and "Established compact extension." in main_content(page)]
     require(len(compact_paths) == 1, f"expected a compact extension route: {compact_paths}", failures)
     for route in compact_paths:
+        require(not re.search(r"[0-9a-f]{12,}", route),
+                f"uncontested compact extension acquired a digest: {route}", failures)
         before, after = existing[route], extended.get(route, "")
         ids = SYMBOL_PAGE.findall(before)
         require(len(ids) == 1 and ids == SYMBOL_PAGE.findall(after)
@@ -928,6 +999,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_compact_ordinary_overloads(binary, repo, work, failures)
+    check_compact_extension_blocks(binary, repo, work, failures)
     check_compact_owner_overloads(binary, repo, work, failures)
     check_generic_overload_routes(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
