@@ -13,8 +13,10 @@ import subprocess
 import tempfile
 
 if __package__:
+    from .guide_table import read_table
     from .real_repository_smoke import resolve_binary
 else:
+    from guide_table import read_table
     from real_repository_smoke import resolve_binary
 
 REPO = Path(__file__).resolve().parent.parent
@@ -34,20 +36,6 @@ SIZE_THRESHOLD = re.compile(
     rf"|{COUNT}\s*(?:{FILE_COUNT}|{LINE_COUNT})[^。！？；\n]{{0,32}}?"
     r"(?:以上|起就|必须|一定|才(?:能|够))"
 )
-
-
-def read_table(section: str, columns: tuple[str, ...]) -> tuple[list[tuple[str, ...]], tuple[int, int]]:
-    tables = []
-    for block in re.finditer(r"(?:^\|[^\n]*\|[ \t]*\n)+", section, flags=re.M):
-        rows = [tuple(cell.strip().strip("`") for cell in line.strip().split("|")[1:-1])
-                for line in block[0].splitlines()]
-        if len(rows) >= 2 and rows[0] == columns and len(rows[1]) == len(columns) and all(
-            re.fullmatch(r":?-{3,}:?", cell) for cell in rows[1]
-        ):
-            tables.append((rows[2:], block.span()))
-    if len(tables) != 1:
-        raise ValueError(f"Out of memory guide must provide exactly one table {columns}")
-    return tables[0]
 
 
 def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
@@ -72,13 +60,13 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     ):
         raise ValueError("Out of memory remedy must use a new output under the fixture's target/")
 
-    limits, _ = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"))
+    limits, _ = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"), source="Out of memory guide")
     if limits != [("cjHeapSize", "运行时堆", "是"), ("--max-doc-ir-mib", "编码后的 Doc IR 大小", "否")]:
         raise ValueError("Out of memory guide must distinguish the runtime heap from Doc IR size")
     # #229 observed these two heaps on the same repository snapshot. The modern
     # smoke test is not a remeasurement of the 256 MiB failure.
     observations, (start, end) = read_table(
-        section, ("记录性质", "仓颉源文件", "源码行数", "256 MiB 堆", "2 GB 堆"))
+        section, ("记录性质", "仓颉源文件", "源码行数", "256 MiB 堆", "2 GB 堆"), source="Out of memory guide")
     if observations != [("单次观测（非项目规模阈值）", "522", "113,212", "Out of memory", "完成生成")]:
         raise ValueError("Out of memory guide must report the #229 observation, not a project-size threshold")
     prose = bash_fence.sub("", section[:start] + section[end:])

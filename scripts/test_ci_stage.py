@@ -436,6 +436,60 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ci build identity verified", output)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable and PATH lookup")
+    def test_version_runs_only_the_verified_local_candidate_after_all_identity_checks(self) -> None:
+        main = self.root / "main"
+        worker = self.root / "worker"
+        worker.write_bytes(b"worker")
+        other = self.root / "bin"
+        other.mkdir()
+        launches = self.root / "launches"
+        for program, label in ((main, "local"), (other / "main", "other")):
+            program.write_text(
+                f'#!/bin/sh\necho "{label} $1" >> launches\necho "cjdoc 1.0"\nexit "$PROBE_EXIT"\n',
+                encoding="utf-8")
+            program.chmod(0o700)
+        manifest = self.manifest()
+        document = json.loads(manifest.read_bytes())
+        document["workerBinary"] = {"path": worker.name}
+        document["mainBinary"]["versionOutput"] = "cjdoc 1.0"
+        for key, path in (("mainBinary", main), ("workerBinary", worker)):
+            document[key].update(sha256=ci_stage.sha256_file(path), size=path.stat().st_size)
+
+        def invoke(*flags: str, probe_exit: int = 0) -> subprocess.CompletedProcess[str]:
+            launches.unlink(missing_ok=True)
+            manifest.write_text(json.dumps(document), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, ci_stage.__file__, "verify-identity", "--repo", str(self.repo),
+                 "--manifest", str(manifest), "--main-binary", "./main", "--worker-binary", "./worker", *flags],
+                cwd=self.root, env=dict(os.environ, PATH=f"{other}{os.pathsep}{os.environ['PATH']}",
+                                        PROBE_EXIT=str(probe_exit)),
+                capture_output=True, text=True, timeout=30)
+
+        accepted = invoke()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(launches.read_text(encoding="utf-8"), "local --version\n")
+        failed = invoke(probe_exit=7)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("mainBinary.versionOutput: binary could not run here (exit 7)", failed.stderr)
+        pages = invoke("--skip-version-check")
+        self.assertEqual(pages.returncode, 0, pages.stderr)
+        self.assertFalse(launches.exists())
+
+        for key, field in (("", "checkoutCommit"), ("", "checkoutTree"),
+                           ("mainBinary", "sha256"), ("mainBinary", "size"),
+                           ("workerBinary", "sha256"), ("workerBinary", "size")):
+            with self.subTest(binary=key, field=field):
+                record = document[key] if key else document
+                original = record[field]
+                record[field] = original + 1 if field == "size" else "0" * len(original)
+                denied = invoke()
+                record[field] = original
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                self.assertIn(f"{field}: manifest", denied.stderr)
+                self.assertNotIn("verified", denied.stdout)
+                self.assertFalse(launches.exists())
+
     def test_pages_identity_still_checks_both_binary_digests_and_sizes(self) -> None:
         main = self.root / "main"
         worker = self.root / "chir-worker"

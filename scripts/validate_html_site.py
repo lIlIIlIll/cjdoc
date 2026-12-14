@@ -59,14 +59,15 @@ LOCAL_FILESYSTEM_PATH = re.compile(
 # Unlike an explicit HTTP URL, a relative reference cannot absorb the
 # delimiter introducing another value. In particular, the opening bracket
 # in "source=[/home/...]" is not a directory name.
-HTTP_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
+PROSE_QUOTE_PAIRS = {"“": "”", "‘": "’", "«": "»", "‹": "›", "「": "」", "『": "』"}
 PROSE_BRACKETS = {
     "[": "]", "(": ")", "{": "}", "（": "）", "［": "］", "｛": "｝", "【": "】",
     "〈": "〉", "《": "》", "〔": "〕", "〖": "〗", "〘": "〙", "〚": "〛",
 }
 PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
 PROSE_BRACKET_TOKEN = re.compile(f"[{PROSE_BRACKET_OPEN}{re.escape(''.join(PROSE_BRACKETS.values()))}]")
-RELATIVE_DELIMITERS = rf"""\s<>"'`=,;&{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}"""
+PROSE_OPEN = f"'{''.join(PROSE_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}"
+RELATIVE_DELIMITERS = rf"""\s<>"`=,;&{PROSE_OPEN}"""
 RELATIVE_REFERENCE_PATH = rf"""[^?#{RELATIVE_DELIMITERS}\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 # RFC 3986 permits apostrophes in both user-info and a registered name.
@@ -76,12 +77,13 @@ HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
-UNC_WORD = r"""[^:/?#\s<>"'`\\]+"""
-# A space belongs to a path component only between words. Do not join
-# whitespace-separated local paths to the preceding network path.
-UNC_COMPONENT = rf"{UNC_WORD}(?: +{UNC_WORD})*"
+# Apostrophes belong to share and directory names. As with HTTP, only a
+# matching opening quote establishes a quoted reference.
+UNC_WORD = r"""[^:/?#\s<>"`\\]+"""
+# A space joins words, not a separate (possibly quoted) absolute path.
+UNC_COMPONENT = rf"{UNC_WORD}(?: +(?![{PROSE_OPEN}][\\/]){UNC_WORD})*"
 WEB_REFERENCE_PATH = re.compile(
-    rf"""(?P<http>(?P<quoted>['{''.join(HTTP_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}])?"""
+    rf"""(?P<http>(?P<quoted>[{PROSE_OPEN}])?"""
     rf"""(?<![A-Za-z0-9+._-])(?i:https?)://"""
     rf"""(?P<authority>{HTTP_AUTHORITY})(?:/|(?=[?#])))"""
     rf"""[^?#\s<>"`\\]*"""
@@ -89,7 +91,7 @@ WEB_REFERENCE_PATH = re.compile(
     # share path; it cannot be part of a Windows path component.
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
-    rf"""|(?P<unc>(?:(?P<unc_bracket>[{PROSE_BRACKET_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
+    rf"""|(?P<unc>(?:(?P<unc_quoted>[{PROSE_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
     r"""(?i:file:)?"""
     rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
     rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
@@ -104,8 +106,8 @@ WEB_REFERENCE_PATH = re.compile(
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 # A balanced prose quote takes priority over internal URI characters, even
 # when an apostrophe occurs immediately before a path separator.
-HTTP_PROSE_CLOSE = re.compile(r"""'(?=[.,;:!?)}\]]*$)""")
-HTTP_ADJACENT_REFERENCE = re.compile(
+PROSE_QUOTE_CLOSE = re.compile(r"""'(?=[.,;:!?)}\]]*(?:\s|$))""")
+ADJACENT_REFERENCE = re.compile(
     r"""'(?=[/?#\\)\]},]|\.{1,2}/|[A-Za-z][A-Za-z0-9+.-]*:/|[A-Za-z]:\\)"""
 )
 # A relative URL displayed as text can have a single segment or just a tail.
@@ -133,19 +135,19 @@ def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
         closing_quote = None
-        opening = reference["quoted"] or reference["unc_bracket"]
+        opening = reference["quoted"] or reference["unc_quoted"]
         if opening:
             tail = WEB_REFERENCE_TAIL.match(text, end)
             start = reference.start("authority") if reference["http"] is not None else reference.start("unc") + 1
             limit = tail.end() if tail else end
             if opening == "'":
-                quote = (HTTP_PROSE_CLOSE.search(text, start, limit)
-                         or HTTP_ADJACENT_REFERENCE.search(text, start, limit))
+                quote = (PROSE_QUOTE_CLOSE.search(text, start, limit)
+                         or ADJACENT_REFERENCE.search(text, start, limit))
                 closing = quote.start() if quote is not None else text.find(opening, start, limit)
             elif opening in PROSE_BRACKETS:
                 closing = _closing_prose_bracket(text, opening, start, limit)
             else:
-                closing = text.find(HTTP_QUOTE_PAIRS[opening], start, limit)
+                closing = text.find(PROSE_QUOTE_PAIRS[opening], start, limit)
             if closing != -1:
                 closing_quote = closing
                 end = min(end, closing)

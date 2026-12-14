@@ -635,6 +635,21 @@ def wallclock(run_id: str, attempt: int, repository: str) -> dict[str, object]:
     return document
 
 
+def _main_version_problem(path: Path, expected: str) -> str | None:
+    # Path("./main") has no directory component left. Never search PATH for
+    # a namesake instead of running the file we just measured.
+    try:
+        completed = subprocess.run([path.absolute(), "--version"], capture_output=True, text=True)
+    except OSError as error:
+        return f"binary could not be executed: {error}"
+    actual = completed.stdout.strip()
+    if completed.returncode != 0 or not actual:
+        return f"binary could not run here (exit {completed.returncode}): {completed.stderr.strip()[:160]}"
+    if actual != expected:
+        return f"manifest {expected!r} != actual {actual!r}"
+    return None
+
+
 def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary: Path | None,
                     repo: Path | None, require_runnable: bool = True,
                     require_worktree: bool = True) -> int:
@@ -644,7 +659,7 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
     meaningful where the binary can actually start: the Cangjie executable is
     dynamically linked, so a job without the toolchain runtime (for example the
     Pages site assembly job, which only needs the bytes) cannot execute it. Set
-    `require_runnable=False` there; the digest still binds the artifact.
+    `require_runnable=False` there to check the bytes without launching a process.
 
     By default the manifest must bind to a real checkout. Jobs with no checkout
     must explicitly opt out and still bind at least one supplied binary.
@@ -689,35 +704,15 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
             problems.append(f"{key}.sha256: manifest {recorded.get('sha256')} != actual {digest}")
         if recorded.get("size") != size:
             problems.append(f"{key}.size: manifest {recorded.get('size')} != actual {size}")
-        if key != "mainBinary":
-            continue
-        recorded_version = recorded.get("versionOutput")
-        if not recorded_version:
-            problems.append(f"{key}.versionOutput: manifest does not record the binary version")
-            continue
-        try:
-            completed = subprocess.run([str(path), "--version"], capture_output=True, text=True)
-        except OSError as error:
-            # A file that cannot be executed here (wrong platform, missing
-            # interpreter, not a program) is a reported condition, not a crash.
-            if require_runnable:
-                problems.append(f"{key}.versionOutput: binary could not be executed: {error}")
-            else:
-                print(f"identity note: {key} cannot be executed in this job ({error}); "
-                      "the digest and size still bind the artifact")
-            continue
-        actual_version = completed.stdout.strip()
-        if actual_version != recorded_version:
-            if actual_version:
-                problems.append(
-                    f"{key}.versionOutput: manifest {recorded_version!r} != actual {actual_version!r}")
-            elif require_runnable:
-                problems.append(
-                    f"{key}.versionOutput: binary could not run here (exit {completed.returncode}): "
-                    f"{completed.stderr.strip()[:160]}")
-            else:
-                print(f"identity note: {key} --version is unavailable in this job; "
-                      "the digest and size still bind the artifact")
+        if key == "mainBinary" and not recorded.get("versionOutput"):
+            problems.append("mainBinary.versionOutput: manifest does not record the binary version")
+
+    # The checkout and both supplied artifacts must agree before running any
+    # candidate code. Pages defers execution to a separate job with a runtime.
+    if not problems and require_runnable and main_binary is not None:
+        problem = _main_version_problem(main_binary, manifest["mainBinary"]["versionOutput"])
+        if problem:
+            problems.append(f"mainBinary.versionOutput: {problem}")
     if problems:
         for problem in problems:
             print(f"identity mismatch: {problem}", file=sys.stderr)
@@ -753,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
     identity_parser.add_argument("--repo", type=Path, help="required unless --no-worktree-identity is set")
     identity_parser.add_argument(
         "--skip-version-check", action="store_true",
-        help="the binary cannot run here; digest and size still bind the artifact")
+        help="do not launch the binary; digest and size still bind the artifact")
     identity_parser.add_argument(
         "--no-worktree-identity", action="store_true",
         help="compare supplied binary identities only; requires --main-binary or --worker-binary")

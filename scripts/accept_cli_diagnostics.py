@@ -30,8 +30,14 @@ import subprocess
 from pathlib import Path
 from shutil import copytree
 
+if __package__:
+    from .guide_table import read_table
+else:
+    from guide_table import read_table
+
 # Consumed by ci_changes.py without importing this acceptance script.
-DOC_INPUTS = ("docs/how-to/select-inputs.md", "docs/how-to/troubleshoot.md")
+DOC_INPUTS = ("docs/how-to/select-inputs.md", "docs/how-to/troubleshoot.md", "docs/reference/configuration.md")
+*CFG_GUIDES, LINT_REFERENCE = DOC_INPUTS
 CFG_GUIDE_REMEDIES = (
     "不传非宿主条件值，或在对应平台上运行",
     "把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例",
@@ -183,6 +189,22 @@ class Runner:
 
 def diagnostics(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, str]]:
     return DIAGNOSTIC.findall(result.stderr)
+
+
+def check_lint_reference(repo: Path) -> None:
+    text = NON_PROSE.sub("\n", (repo / LINT_REFERENCE).read_text(encoding="utf-8"))
+    sections = re.split(r"^## ", text, flags=re.M)
+    lint = next((section for section in sections if section.startswith("`[lint]`")), "")
+    rows, _ = read_table(lint, ("规则", "检查内容"), source=LINT_REFERENCE)
+    criteria = {
+        "trivial-summary": ("摘要只重复声明名", "声明名前加", "API"),
+        "trivial-param-description": ("@param", "只重复参数名", "参数名前加", "parameter"),
+        "trivial-return-description": ("@return", "只重复返回类型", "类型前加", "返回"),
+    }
+    for rule, code in TRIVIAL_RULES.items():
+        descriptions = [row[1] for row in rows if len(row) == 2 and row[0] == rule]
+        if len(descriptions) != 1 or not all(part in descriptions[0] for part in (code, *criteria[rule])):
+            raise ValueError(f"{LINT_REFERENCE}: expected one [lint] row explaining {rule} ({code})")
 
 
 def lint_matrix(runner: Runner) -> None:
@@ -476,20 +498,24 @@ public enum Shape {
 def numeric_messages(runner: Runner) -> None:
     project = runner.project("numeric", QUALITY_SOURCE)
     flags = ("--project", str(project), "--semantic", "source", "--no-cache")
+
+    def reject(command: tuple[str, ...], option: str, value: str, message: str) -> None:
+        result = runner.run(*command, option, value, expected=2)
+        first = result.stderr.partition("\n")[0]
+        assert first == f"error: {message}", (command[0], option, value, first)
+        for output in (result.stdout, result.stderr):
+            assert "convert failed" not in output, (command[0], option, value, output)
+
     for command in (("check", *flags), ("generate", *flags, "--format", "json", "--stdout")):
         for option in NUMERIC_OPTIONS:
             for value in INVALID_INTEGERS:
-                result = runner.run(*command, option, value, expected=2)
-                first = result.stderr.splitlines()[0]
-                assert first.startswith(f"error: {option} must be an integer"), (command[0], option, value, first)
-                assert "convert failed" not in result.stderr, (command[0], option, value, result.stderr)
+                reject(command, option, value, f"{option} must be an integer")
         for option, value, message in (
                 ("--jobs", "0", "--jobs must be in 1..64"),
                 ("--max-doc-ir-mib", "0", "max-doc-ir-mib must be in 1..64"),
                 ("--min-symbol-coverage", "101", "coverage thresholds must be in 0..100"),
                 ("--min-parameter-coverage", "-1", "coverage thresholds must be in 0..100")):
-            result = runner.run(*command, option, value, expected=2)
-            assert message in result.stderr, (command[0], option, value, result.stderr)
+            reject(command, option, value, message)
 
 
 def declarations(payload: dict) -> set[str]:
@@ -504,7 +530,7 @@ def cfg_diagnostics(payload: dict) -> list[str]:
 def check_cfg_guides(repo: Path) -> None:
     # Require the concrete mismatch and its remedy together in prose on each
     # page. Mentions elsewhere (such as the diagnostics table) do not suffice.
-    for path, remedy in zip(DOC_INPUTS, CFG_GUIDE_REMEDIES, strict=True):
+    for path, remedy in zip(CFG_GUIDES, CFG_GUIDE_REMEDIES, strict=True):
         text = (repo / path).read_text(encoding="utf-8")
         paragraphs = re.split(r"\n[ \t]*\n", NON_PROSE.sub("\n", text))
         required = ("`--cfg os=Windows`", "`--check-examples`", "示例需要编译", "`CJDOC3031`",
@@ -795,6 +821,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         check_cfg_guides(args.repo)
+        check_lint_reference(args.repo)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     binary = args.binary.resolve(strict=True)
