@@ -1020,6 +1020,13 @@ private class ApiRouteAllocator {
             if (claimFamily(compactOverloadDirectory(family), family)) { return }
             throw IllegalArgumentException("cannot allocate compact overload route for '${symbol.id}'")
         }
+        if (stableSignatures && family.candidate.isEmpty()) {
+            // A short member name can fit below a compact owner. Keep that
+            // entire subtree free of collision suffixes when only length forced
+            // compaction, retaining both ends of the name and its full identity.
+            let stem = hashedOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES, symbol.id)
+            if (claimFamily("${fallbackRoot}/${stem}", family)) { return }
+        }
         let digest = contractFingerprint(if (family.hasSignaturePages) { family.key } else { symbol.id })
         if (!family.candidate.isEmpty() && claimSuffixed(family.candidate + "~", digest, family)) { return }
         if (!claimSuffixed("${fallbackRoot}/${compactApiStem(symbol.name)}~", digest, family)) {

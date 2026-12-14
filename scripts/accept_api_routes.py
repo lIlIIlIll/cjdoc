@@ -469,6 +469,34 @@ def check_compact_ordinary_overloads(binary: Path, repo: Path, work: Path, failu
             check_scope(solo, combined, scope)
 
 
+def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # Each owner alone exceeds the path limit. Their visible ends match, but
+    # neither they nor their methods have a portable spelling collision.
+    source = f"package {ROUTES}\n"
+    additions = ""
+    families = []
+    for tag in ("A", "B"):
+        owner = "Long" + "X" * 46 + tag + "X" * 45 + "Type"
+        source += f"public class {owner} {{\n" + overload_source("set", f"Owned {tag}") + "}\n"
+        source += overload_extension("adjust", f"Extended {tag}", owner)
+        additions += f"extend {owner} {{ public func extra(): Unit {{}} }}\n"
+        families.extend(((f"{owner}.set", f"Owned {tag}", False),
+                         (f"{owner}.adjust", f"Extended {tag}", False)))
+
+    def publish(label: str, text: str) -> dict[str, str]:
+        project = write_project(work / label, text)
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+
+    before = publish("compact-owner", source)
+    after = publish("compact-owner-extended", source + additions)
+    check_preserved_paths(before, after, "extending compact owners", failures, preserve_declarations=True)
+    check_long_overloads(before, after, failures, tuple(families))
+    for path, page in after.items():
+        if SYMBOL_PAGE.search(page) or 'data-cjdoc-route="api-choice"' in page:
+            require(len(path.encode()) <= 116 and not re.search(r"~[0-9a-f]{12,}/", path),
+                    f"length-only owner compaction produced a collision route or exceeded the budget: {path}", failures)
+
+
 def check_generic_overload_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
     source = (f"package {ROUTES}\n"
               "public func bind(first: Int64): Unit {}\n"
@@ -900,6 +928,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(base_pages, extend_pages, failures)
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_compact_ordinary_overloads(binary, repo, work, failures)
+    check_compact_owner_overloads(binary, repo, work, failures)
     check_generic_overload_routes(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)
     check_qualified_extension_routes(binary, repo, work, failures)

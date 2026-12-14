@@ -683,6 +683,9 @@ def external_index_diagnostics(runner: Runner) -> None:
                     if entry["code"] == "CJDOC2313"]
         label = f"external documentation index '{display_name}': invalid href for record"
         assert sorted(warnings) == sorted(("warning", f"{label} '{name}'") for name in expected), warnings
+        reference, = payload["externalDocumentation"]
+        assert reference["state"] == "available" and reference["url"].endswith("/echo.html"), reference
+        assert reference["index"].removeprefix("./") == display_name, reference
 
     incomplete = runner.project("external-index-incomplete", QUALITY_SOURCE)
     broken = incomplete / "docs" / "mixed.json"
@@ -702,6 +705,39 @@ def external_index_diagnostics(runner: Runner) -> None:
     echo, = [decl["id"] for decl in payload["declarations"] if decl["qualifiedName"] == "cli_diagnostics.echo"]
     reference, = [ref for ref in payload["externalDocumentation"] if ref["symbolId"] == echo]
     assert reference["state"] == "unavailable" and not reference["url"], reference
+
+
+def external_index_publication(runner: Runner) -> None:
+    project = runner.project("external-index-publication", QUALITY_SOURCE)
+    indexes = {
+        "relative": ("docs/missing.json", "docs/missing.json"),
+        "absolute": ((project / "private-folder" / "absent.json").as_posix(), "absent.json"),
+    }
+    if os.name != "nt":
+        # A foreign path can be a single filename on POSIX. Neither the
+        # snapshot nor its consumers should display it as an index label.
+        indexes["drive"] = (r"C:\Users\example-user\symbols.json", "configured index")
+        indexes["share"] = (r"\\files.example.test\private-folder\index.json", "configured index")
+    config = "".join(
+        f'[external-docs.{name}]\nindex = {json.dumps(path, ensure_ascii=False)}\n'
+        'base-url = "https://docs.example.test/api"\n' for name, (path, _) in indexes.items())
+    (project / "cjdoc.toml").write_text(config, encoding="utf-8")
+    output = runner.root / "external-index-output"
+    runner.run("generate", "--project", str(project), "--semantic", "source", "--no-cache",
+               "--lint-profile", "off", "--format", "json", "--format", "html", "--format", "markdown",
+               "--output", str(output))
+    references = json.loads((output / "docs.json").read_bytes())["externalDocumentation"]
+    assert {ref["name"] for ref in references} == indexes.keys()
+    for ref in references:
+        assert ref["state"] == "unavailable" and ref["index"] == indexes[ref["name"]][1], ref
+    for directory, pattern in (("html", "*.html"), ("markdown", "*.md")):
+        pages = "\n".join(path.read_text(encoding="utf-8") for path in (output / directory).rglob(pattern))
+        for _, label in indexes.values():
+            assert label in pages, (directory, label)
+        assert "private-folder" not in pages and "example-user" not in pages, directory
+    entries = json.loads((output / "html/search-index.json").read_bytes())["entries"]
+    assert {(ref["name"], ref["index"]) for entry in entries for ref in entry.get("externalDocs", [])} == {
+        (name, label) for name, (_, label) in indexes.items()}
 
 
 def external_index_original_fixture(runner: Runner, repo: Path) -> None:
@@ -839,6 +875,7 @@ def main() -> None:
     cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
+    external_index_publication(runner)
     external_index_original_fixture(runner, repo)
     print(f"CLI diagnostics: {runner.calls} checks passed")
 

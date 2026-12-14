@@ -102,7 +102,9 @@ protected class ExternalDocResolver {
         this.name = name
         this.baseUrl = baseUrl
         this.version = version
-        this.indexPath = indexPath
+        // Only ExternalDocInventory needs the host path. The resolver label
+        // is shared by diagnostics and published references, even on failure.
+        this.indexPath = externalIndexLabel(indexPath)
         this.fingerprint = fingerprint
         this.format = format
         this.state = state
@@ -157,13 +159,6 @@ private func safeExternalBaseUrl(value: String): Bool {
 
 internal func safeExternalHref(baseUrl: String, href: String): ?String {
     safeDependencyExternalHref(baseUrl, href)
-}
-
-private func externalIndexLabel(value: String): String {
-    if (value.startsWith("/") || value.startsWith("\\") || value.contains(":")) {
-        return Path(value).fileName
-    }
-    value
 }
 
 private func externalDocFingerprint(value: String): String {
@@ -232,18 +227,20 @@ private func externalDiagnosticDriveLabel(name: String): Bool {
     (initial >= b'A' && initial <= b'Z') || (initial >= b'a' && initial <= b'z')
 }
 
-internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
-    let path = resolver.indexPath.removePrefix("./")
-    if (safeExternalDiagnosticPath(path)) { return path }
-    if (!path.isEmpty()) {
-        let name = Path(path).fileName
-        // On hosts where backslash is a filename character, this is a leaf,
-        // not a document route. Do not expose drive or rooted path labels.
-        if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
-            !name.startsWith("\\") && !name.contains("/") && !externalDiagnosticDriveLabel(name) &&
-            !hasExternalDiagnosticControl(name)) { return name }
-    }
+private func externalIndexLabel(value: String): String {
+    if (value.isEmpty() || safeExternalDiagnosticPath(value.removePrefix("./"))) { return value }
+    let name = Path(value).fileName
+    // On POSIX a backslash can be part of a real leaf, but a whole Windows
+    // drive or rooted path can also survive fileName unchanged.
+    if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
+        !name.startsWith("\\") && !name.contains("/") && !externalDiagnosticDriveLabel(name) &&
+        !hasExternalDiagnosticControl(name)) { return name }
     "configured index"
+}
+
+internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
+    if (resolver.indexPath.isEmpty()) { return "configured index" }
+    resolver.indexPath.removePrefix("./")
 }
 
 
@@ -337,7 +334,7 @@ internal func loadExternalInventories(inventories: ArrayList<ExternalDocInventor
 private func appendExternalInventory(result: ArrayList<ExternalDocInventory>, projectRoot: String,
     name: String, indexPath: String, baseUrl: String, version: ?String): Unit {
     if (name.isEmpty() || result.size > 256) { return }
-    let resolver = ExternalDocResolver(name, baseUrl, version: version, indexPath: externalIndexLabel(indexPath))
+    let resolver = ExternalDocResolver(name, baseUrl, version: version, indexPath: indexPath)
     resolver.legacyReference = true
     if (result.size == 256) {
         resolver.state = "unavailable"

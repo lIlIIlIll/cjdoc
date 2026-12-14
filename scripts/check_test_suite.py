@@ -63,12 +63,17 @@ def test_files(root: Path = ROOT) -> list[Path]:
     """Mirror the script module list and unittest's recursive showcase discovery."""
     scripts, showcase = (root / directory for directory in MODULE_DIRS)
     found = list(scripts.glob("test_*.py"))
-    packages = [showcase]
+    packages = [(showcase, ())]
     while packages:
-        directory = packages.pop()
+        directory, ancestors = packages.pop()
+        # Discovery imports each alias under its own module name. Resolve only
+        # for cycle detection, and never deduplicate sibling aliases.
+        target = directory.resolve()
+        if target in ancestors:
+            raise ValueError(f"{directory.relative_to(root).as_posix()}: cyclic showcase test package")
         found.extend(directory.glob("test_*.py"))
-        packages.extend(init.parent for init in directory.glob("*/__init__.py")
-                        if init.is_file() and not init.parent.is_symlink())
+        parents = (*ancestors, target)
+        packages.extend((init.parent, parents) for init in directory.glob("*/__init__.py") if init.is_file())
     return sorted(found)
 
 

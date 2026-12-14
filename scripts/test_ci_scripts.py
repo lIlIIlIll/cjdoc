@@ -2642,6 +2642,46 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(early.returncode, 1, early.stderr)
         self.assertIn("guide/test_alias.py: direct unittest collection omitted First.test_late", early.stderr)
 
+    @unittest.skipUnless(os.name == "posix", "directory symlink fixture")
+    def test_nested_showcase_aliases_are_audited_under_each_discovered_name(self) -> None:
+        nested = self.root / "tests/showcase_contract/guide"
+        nested.mkdir()
+        (nested / "__init__.py").touch()
+        target = self.root / "shared"
+        target.mkdir()
+        (target / "__init__.py").touch()
+        aliases = [nested / name for name in ("first", "second")]
+        for alias in aliases:
+            alias.symlink_to(target, target_is_directory=True)
+        path = self.write("shared/test_alias.py", """\
+            import unittest
+            class First(unittest.TestCase):
+                def test_first(self): pass
+            if __name__ == "__main__": unittest.main()
+            """)
+        complete = self.suite_guard()
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("First.test_late = lambda self: self.fail('late case ran')\n")
+        direct = subprocess.run([sys.executable, str(aliases[0] / path.name)], cwd=self.root,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1])
+        registered = self.suite_guard("--run-registered", "showcase")
+        self.assertEqual(registered.returncode, 1, registered.stderr)
+        self.assertEqual(suite.positive_unittest_counts(registered.stderr), [4])
+        self.assertEqual(registered.stderr.count("AssertionError: late case ran"), 2)
+        audit = self.suite_guard()
+        self.assertEqual(audit.returncode, 1, audit.stderr)
+        for alias in aliases:
+            self.assertIn(f"guide/{alias.name}/test_alias.py: direct unittest collection omitted First.test_late",
+                          audit.stderr)
+
+        (target / "back").symlink_to(nested, target_is_directory=True)
+        cycle = self.suite_guard()
+        self.assertEqual(cycle.returncode, 1, cycle.stderr)
+        self.assertIn("back: cyclic showcase test package", cycle.stderr)
+
     def test_a_decorator_cannot_collect_before_its_class_is_bound(self) -> None:
         before = textwrap.dedent("""\
             import unittest
