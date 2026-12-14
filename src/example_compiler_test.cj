@@ -248,13 +248,20 @@ private func refusedExactlyAtTheAddressSpaceLimit(
 }
 
 private func verifyExampleRun(documentation: public_model.DocumentationSet, requirement: String,
-    checkExecution: () -> Bool, checkRefusal!: () -> Bool = { => true }): Unit {
+    marker: Path, checkExecution: () -> Bool, expectedMarker!: String = "started"): Unit {
     match (exampleRunAvailability(documentation, requirement)) {
         case ExampleRunAvailability.Executed =>
+            // A supervisor can fail before entering the example. Keep that
+            // distinct from an actual run with the wrong result.
+            if (!exists(marker) && hasExampleDiagnostic(documentation, "CJDOC3071")) {
+                reportNativeDegraded(requirement, "CJDOC3071 without an example execution witness")
+                return
+            }
             @Assert(checkExecution(), true)
+            @Assert(String.fromUtf8(File.readFrom(marker)), expectedMarker)
         case ExampleRunAvailability.RefusedByPlatform =>
             @Assert(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
-            @Assert(checkRefusal(), true)
+            @Assert(!exists(marker))
             reportNativePlatformRefusal(requirement, EXAMPLE_LIMIT_REFUSAL)
         case ExampleRunAvailability.Unavailable => return
     }
@@ -284,14 +291,18 @@ private func sourceWith(body: String): String {
     "${arithmeticSource}\n/**\n * Adds two values.\n *\n${body}\n * @param left left operand.\n */\npublic func probe(): Unit { () }\n"
 }
 
-// Write the value sent to stdout so a skipped run cannot satisfy a matching pin.
+// A launcher failure can report the same runtime diagnostic as a panic.
+// Record evidence inside the example, independently of its exit status.
 private func createObservedExample(body: String): (Path, Path) {
-    let source = sourceWith(body).replace("import std.env.*", "import std.env.*\nimport std.fs.*")
+    createObservedProject(sourceWith(body).replace("import std.env.*", "import std.env.*\nimport std.fs.*"))
+}
+
+private func createObservedProject(source: String): (Path, Path) {
     let root = createExampleProject(source)
-    let marker = root.join("stdout-witness")
+    let marker = root.join("run-witness")
     let markerLiteral = marker.toString().replace("\\", "\\\\").replace("\"", "\\\"")
-    let observed = source.replace("println(observedOutput)",
-        "File.writeTo(Path(\"${markerLiteral}\"), observedOutput.toArray())\n * println(observedOutput)")
+    let observed = source + "\npublic func recordRun(value: String): Unit {\n" +
+        "    File.writeTo(Path(\"${markerLiteral}\"), value.toArray())\n}\n"
     File.writeTo(root.join("src/api.cj"), observed.toArray())
     (root, marker)
 }
@@ -512,7 +523,9 @@ class ExampleCompilerTest {
         let body = """
              * @example Wrapping {run flags="--int-overflow wrapping"}
              * ```cangjie
+             * recordRun("started")
              * let observedOutput = (at([1, 2], 0) + 9223372036854775807).toString()
+             * recordRun(observedOutput)
              * println(observedOutput)
              * ```
              * ```output
@@ -520,16 +533,13 @@ class ExampleCompilerTest {
              * ```
             """
         let (root, marker) = createObservedExample(body)
-        let withoutFlag = createExampleProject(sourceWith(
-            body.replace("flags=\"--int-overflow wrapping\"", "")))
+        let (withoutFlag, defaultMarker) = createObservedExample(body.replace("flags=\"--int-overflow wrapping\"", ""))
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(root, true))
             let unpinned = DocumentationEngine().generate(exampleRequest(withoutFlag, true))
-            verifyExampleRun(pinned, "acceptedCompilerOptionReachesCjc/wrapping",
-                { => noExampleCheckDiagnostics(pinned) && exists(marker) &&
-                    String.fromUtf8(File.readFrom(marker)) == "-9223372036854775808" },
-                checkRefusal: { => !exists(marker) })
-            verifyExampleRun(unpinned, "acceptedCompilerOptionReachesCjc/default",
+            verifyExampleRun(pinned, "acceptedCompilerOptionReachesCjc/wrapping", marker,
+                { => noExampleCheckDiagnostics(pinned) }, expectedMarker: "-9223372036854775808")
+            verifyExampleRun(unpinned, "acceptedCompilerOptionReachesCjc/default", defaultMarker,
                 { => hasExampleDiagnostic(unpinned, "CJDOC3071") })
         } finally {
             let _ = removeIfExists(root, recursive: true)
@@ -550,30 +560,30 @@ class ExampleCompilerTest {
              * @example Prints {run}
              * ```cangjie
              * let observedOutput = add(1, 2).toString()
+             * recordRun(observedOutput)
              * println(observedOutput)
              * ```
              * ```output
              * 3
              * ```
             """)
-        let differing = createExampleProject(sourceWith(
+        let (differing, mismatchMarker) = createObservedExample(
             """
              * @example Prints {run}
              * ```cangjie
+             * recordRun("started")
              * println(add(1, 2))
              * ```
              * ```output
              * result: 4
              * ```
-            """))
+            """)
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(matching, true))
-            verifyExampleRun(pinned, "runExamplePinsItsStandardOutput/matching",
-                { => noExampleCheckDiagnostics(pinned) && exists(marker) &&
-                    String.fromUtf8(File.readFrom(marker)) == "3" },
-                checkRefusal: { => !exists(marker) })
+            verifyExampleRun(pinned, "runExamplePinsItsStandardOutput/matching", marker,
+                { => noExampleCheckDiagnostics(pinned) }, expectedMarker: "3")
             let mismatched = DocumentationEngine().generate(exampleRequest(differing, true))
-            verifyExampleRun(mismatched, "runExamplePinsItsStandardOutput/mismatch",
+            verifyExampleRun(mismatched, "runExamplePinsItsStandardOutput/mismatch", mismatchMarker,
                 { => hasExampleDiagnosticAbout(mismatched, "CJDOC3072", "expected result: 4, got 3") })
         } finally {
             let _ = removeIfExists(matching, recursive: true)
@@ -583,14 +593,17 @@ class ExampleCompilerTest {
 
     @TestCase
     func existingMainKeywordIsReusedForRunExamples(): Unit {
-        let root = createExampleProject(
+        let (root, marker) = createObservedProject(
             """
             package example_compile
+
+            import std.fs.*
 
             /**
              * Runs a documented example with the existing entry point.
              * @example Existing entry point {run}
              * ```cangjie
+             * recordRun("started")
              * println("example output")
              * ```
              * ```output
@@ -608,7 +621,7 @@ class ExampleCompilerTest {
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3030"))
             @Expect(!hasExampleDiagnostic(documentation, "CJDOC3031"))
             // Only the staged example, not the original main, yields this mismatch.
-            verifyExampleRun(documentation, "existingMainKeywordIsReusedForRunExamples",
+            verifyExampleRun(documentation, "existingMainKeywordIsReusedForRunExamples", marker,
                 { => hasExampleDiagnosticAbout(documentation, "CJDOC3072",
                     "expected output probe, got example output") })
         } finally {
@@ -618,17 +631,18 @@ class ExampleCompilerTest {
 
     @TestCase
     func runtimeFailureReportsCapturedEvidence(): Unit {
-        let root = createExampleProject(sourceWith(
+        let (root, marker) = createObservedExample(
             """
              * @example Exits {run}
              * ```cangjie
+             * recordRun("started")
              * exit(3)
              * ```
-            """))
+            """)
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
-            verifyExampleRun(documentation, "runtimeFailureReportsCapturedEvidence",
-                { => hasExampleDiagnosticAbout(documentation, "CJDOC3071", "exit code 3") })
+            verifyExampleRun(documentation, "runtimeFailureReportsCapturedEvidence", marker,
+                { => hasExampleDiagnosticAbout(documentation, "CJDOC3071", "exit code 3)") })
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -646,6 +660,7 @@ class ExampleCompilerTest {
              * Spawns a child that keeps inherited output pipes open.
              * @example Descendant timeout {run}
              * ```cangjie
+             * recordRun("started")
              * let descendant = try {
              *     launch("sleep", ["60"],
              *         stdIn: ProcessRedirect.Discard,
@@ -662,21 +677,15 @@ class ExampleCompilerTest {
              */
             public func exampleEntry(): Unit { () }
             """
-        let root = createExampleProject(source)
-        let marker = root.join("run-marker")
-        let markerLiteral = marker.toString().replace("\\", "\\\\").replace("\"", "\\\"")
-        let markedSource = source.replace("let descendant = try {",
-            "File.writeTo(Path(\"${markerLiteral}\"), \"executed\".toArray())\n * let descendant = try {")
-        File.writeTo(root.join("src/api.cj"), markedSource.toArray())
+        let (root, marker) = createObservedProject(source)
         let start = MonoTime.now()
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
             let elapsed = (MonoTime.now() - start).toMilliseconds()
             // Includes compilation while remaining below the descendant's 60s lifetime.
             @Assert(elapsed < 45000, true)
-            verifyExampleRun(documentation, "timedOutExampleTerminatesDescendantProcesses",
-                { => hasExampleDiagnostic(documentation, "CJDOC3073") && exists(marker) },
-                checkRefusal: { => !exists(marker) })
+            verifyExampleRun(documentation, "timedOutExampleTerminatesDescendantProcesses", marker,
+                { => hasExampleDiagnostic(documentation, "CJDOC3073") })
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -684,19 +693,17 @@ class ExampleCompilerTest {
 
     @TestCase
     func uncaughtPanicIsReportedAsARuntimeFailure(): Unit {
-        // Only the code is asserted: the exception rendering, and the absolute temporary
-        // paths it embeds, are platform-shaped. `<temporary>` normalisation is covered by
-        // the determinism case below.
-        let root = createExampleProject(sourceWith(
+        let (root, marker) = createObservedExample(
             """
              * @example Out of range {run}
              * ```cangjie
+             * recordRun("started")
              * println(at([1, 2], 5))
              * ```
-            """))
+            """)
         try {
             let documentation = DocumentationEngine().generate(exampleRequest(root, true))
-            verifyExampleRun(documentation, "uncaughtPanicIsReportedAsARuntimeFailure",
+            verifyExampleRun(documentation, "uncaughtPanicIsReportedAsARuntimeFailure", marker,
                 { => hasExampleDiagnostic(documentation, "CJDOC3071") })
         } finally {
             let _ = removeIfExists(root, recursive: true)

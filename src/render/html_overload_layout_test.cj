@@ -354,6 +354,29 @@ class HtmlOverloadContractLayoutTest {
     }
 
     @TestCase
+    func flatExtensionReplaySurvivesAnImpossibleSubtreeLayout(): Unit {
+        let moduleId = "cjdoc:module:v1:route-allocation"
+        let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
+        let declarations = ArrayList<SymbolDoc>()
+        for (name in ["Foo", "foo", "FOO"]) {
+            let id = "extend:${name}"
+            declarations.add(SymbolDoc(id, "extend", name, "fixture.${name}", "fixture", moduleId, "public",
+                source, "extend ${name}", SemanticInfo("partial", "ast")))
+            declarations.add(SymbolDoc("member:${name}", "function", "get", "fixture.${name}.get", "fixture",
+                moduleId, "public", source, "public func get(): Unit", SemanticInfo("partial", "ast"),
+                ownerId: Some(id)))
+        }
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            let (_, paths) = routeAllocationProjection(declarations.toArray(), routeProjection: version)
+            for (name in ["Foo", "foo", "FOO"]) {
+                let path = paths["extend:${name}"]
+                @Expect(path.startsWith("fixture/${name}~"))
+                @Expect(paths["member:${name}"], path.removeSuffix("index.html") + "get/index.html")
+            }
+        }
+    }
+
+    @TestCase
     func canonicalUnicodeClaimsProtectBothApiAndAuthoredRoutes(): Unit {
         let moduleId = "cjdoc:module:v1:route-allocation"
         let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))

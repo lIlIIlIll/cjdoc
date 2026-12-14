@@ -552,6 +552,22 @@ private struct ApiExtensionScope {
     }
 }
 
+// A package prefix names a namespace, not a claim on a particular block.
+// Keep it lossless when it fits; otherwise retain the package identity from
+// the first publication, even when no other package exists yet.
+private func compactExtensionPackage(scope: SymbolDoc): String {
+    let name = scope.packageName
+    if (name.isEmpty()) { return "" }
+    if (name.size <= API_HTML_COMPACT_TARGET_BYTES) {
+        let encoded = name.replace("_", "_u").replace(".", "_p")
+        if (encoded.size <= API_HTML_COMPACT_TARGET_BYTES && portableApiName(encoded)) {
+            let stem = extensionMemberStem(encoded)
+            if (stem.size <= API_HTML_COMPACT_TARGET_BYTES) { return stem + "-" }
+        }
+    }
+    hashedOverloadStem(name, API_HTML_COMPACT_TARGET_BYTES, routeKey(scope.moduleId, name)) + "-"
+}
+
 private class ApiRouteAllocator {
     private let files: HashMap<String, String>
     private let choices: ArrayList<ApiHtmlChoice>
@@ -722,12 +738,7 @@ private class ApiRouteAllocator {
                 let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
                 // The whole target directory was dropped, even when it was
                 // the block's final component that crossed the byte limit.
-                let packageName = owner.map({ item => item.packageName }).getOrDefault({ => symbol.packageName })
-                let prefix = if (packageName.isEmpty()) { "" } else {
-                    // Encode the escape itself so a.b and a_b remain distinct.
-                    let scope = packageName.replace("_", "_u").replace(".", "_p")
-                    compactOverloadStem(scope, API_HTML_COMPACT_TARGET_BYTES) + "-"
-                }
+                let prefix = compactExtensionPackage(owner.getOrDefault({ => symbol }))
                 "${fallbackRoot}/extensions/${prefix}${stem}-extension-${ordinal}"
             } else {
                 "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"

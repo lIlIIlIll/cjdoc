@@ -311,7 +311,13 @@ private func legacyApiRoutes(symbols: ArrayList<SymbolDoc>, allocate: (Bool) -> 
         // head. A frozen tuple extension therefore came from the flat allocator.
         if (symbol.name.startsWith("(")) { return allocate(true) }
     }
-    let current = allocate(false)
+    // A valid flat publication may have no portable subtree layout at
+    // all. Only trial allocation can fail here, not the manifest check.
+    let current = try {
+        allocate(false)
+    } catch (_: IllegalArgumentException) {
+        return allocate(true)
+    }
     if (matches(current)) { return current }
     allocate(true)
 }

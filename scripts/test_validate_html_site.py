@@ -756,6 +756,129 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertIn("absolute filesystem path leaked", result.stderr)
                         self.assertIn(str(page.relative_to(root)), result.stderr)
 
+    def test_reader_routes_distinguish_root_members_from_local_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for attributes, reject in (
+                ('data-cjdoc-copy-link="../../pkg/Config/root/index.html"', False),
+                ('data-cjdoc-current-page="pkg/Config/root/index.html"', False),
+                ('data-cjdoc-tree-key="packages/var/index.html" data-cjdoc-tree-item="package"', False),
+                ('data-cjdoc-copy-link="/root/checkout"', True),
+                ('data-cjdoc-copy-link="pkg/Config/root/index.html?src=%2Fvar%2Fbuild"', True),
+                ('data-cjdoc-current-page="file:///var/build"', True),
+                ('data-cjdoc-tree-item="package" data-cjdoc-tree-key="C:/Users/example-user"', True),
+                ('data-cjdoc-tree-item="member" data-cjdoc-tree-key="note/root/checkout"', True),
+            ):
+                with self.subTest(attributes=attributes):
+                    page.write_text(original.replace("</main>", f"<span {attributes}></span></main>"),
+                                    encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_link_labels_keep_uri_context_without_hiding_adjacent_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for name in ("docs/var/guide.txt", "docs/root/guide.txt", "docs/home/guide.txt", "me/var/guide.txt",
+                         "docs/guide.txt", "localhost/home/guide.txt"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("Guide", encoding="utf-8")
+            link = '<a href="https://example.test/guide">Read https://example.test/guide</a>'
+            for markup, reject in (
+                (link + "<code>/home/example/project</code>", True),
+                (link + "<code>C:/Users/example/project</code>", True),
+                (link + "<span>/ro<em>ot</em>/checkout</span>", True),
+                ("<samp>See <code>https://example.test/guide</code><code>C:/Users/example/project</code></samp>", True),
+                ("<code>GET https://example.test/?src=C:</code><em>&#92;Users&#92;example</em>", True),
+                ("<code>GET https://example.test/?src=C:</code><br><em>&#92;Users&#92;example</em>", False),
+                ("<code>GET https://example.test/?src=%2Fho</code><em>me%2Fexample</em>", True),
+                ("<code>GET https://example.test/?src=%2Fho</code><br><em>me%2Fexample</em>", False),
+                ('<a href="docs/home/guide.txt?view=full">docs/home/guide.txt?view=full</a>', False),
+                ('<a href="docs/home/guide.txt?view=full">docs/home/guide.txt?view=full</a>'
+                 '<code>/home/example/project</code>', True),
+                ('<a href="docs/var/guide.txt?view=full">docs/var/guide.txt?view=full</a>'
+                 '<em>/va</em>r/example/project', True),
+                ('<a href="index.html#top">index.html#top</a><code>/root/build</code>', True),
+                (link + '<a href="docs/var/guide.txt">docs/var/guide.txt</a>', False),
+                ('<a href="https://example.test/guide">Read <code>https://example.test</code>/home/doc</a>', False),
+                ('<a href="docs/var/guide.txt">docs/var/guide.txt</a>', False),
+                ('<a href="docs/var/guide.txt">docs/var/guide.txt</a><code>D:/users/example/project</code>', True),
+                ('<a href="docs/guide.txt">Read docs/guide.txt</a><code>D:/users/example</code>', True),
+                ('<a href="docs/guide.txt?view=full">Read docs/guide.txt?view=full</a><code>/home/example</code>', True),
+                ('<a href="docs/root/guide.txt?next=https://example.test/guide">'
+                 'Read docs/root/guide.txt?next=https://example.test/guide</a>', False),
+                ('<a href="docs/var/guide.txt">/home/example docs/var/guide.txt</a>', True),
+                ('<a href="localhost/home/guide.txt">localhost/home/guide.txt</a>', False),
+                ('file://<a href="localhost/home/guide.txt">localhost/home/guide.txt</a>', True),
+                ('<a href="https://example.test/redirect">Read <code>https://example.test/guide</code>'
+                 '<code>D:/users/example/project</code></a>', True),
+                ('See<a href="https://example.test/redirect"><em>https</em>://example.test/home/manual</a>', False),
+                ('See<a href="https://example.test/redirect"><em>https</em>://example.test/?src=%2Fhome%2Fexample</a>', True),
+                ('See<code>h<em>tt</em>ps://example.test/C:/Users/manual</code>', False),
+                ('See<code>h<em>tt</em>ps://example.test/#src=%2Fvar%2Fbuild</code>', True),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=docs/home/guide.txt</a>', False),
+                ('<a href="https://example.test/redirect"><code>https://example.test</code>'
+                 '<code>#file=docs/var/guide.txt</code></a>', False),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=%2Fhome%2Fexample</a>', True),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=docs/home/guide.txt</a>'
+                 '<code>/var/build</code>', True),
+                ('<code>https://example.test</code>?file=docs<a href="#top">/home/example</a>', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs/home/manual', False),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=%2Fhome%2Fmanual', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs<a href="#top">/home/example</a>', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs/home/manual <code>/var/build</code>', True),
+                ('<code>GET https://example.test/?file=</code><em>docs/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=</code><em>/home/manual</em>', True),
+                ('<code>GET https://example.test/?file=do</code><em>cs/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><em>%2Fhome%2Fmanual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><em>/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=h</code><em>ttps%3A%2F%2Fexample.test%2Fvar%2Fmanual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><code>/home/manual</code>', True),
+                ('<code>https://example.test/</code><code>?file=docs</code><code>/home/manual</code>', True),
+                ('<code>https://example.test/</code><code>?file=docs</code><em>/home/manual</em>', False),
+                ('<code>https://example.test/</code><code>?file=docs</code><code></code><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><a href="#top"></a><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><samp hidden></samp><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><code><kbd></kbd>/home/manual</code>', True),
+                ('<code>https://example.test/</code><em>?a=1</em><code>&amp;file=docs</code>'
+                 '<code>/home/manual</code>', True),
+                ('<a href="#top">返回</a> 参考（https://example.test/<code>guide</code>/home/manual）', False),
+                ('<code>https://example.test/old</code> https://example.test/?file=<code>docs</code>/home/manual', False),
+                ('<a href="#top">返回</a> https://example.test/?file=<code>/ho</code>me/manual', True),
+                ('(<a href="https://example.test/C:/Users/manual">https://example.test/<em>C:</em>/Users/manual</a>)', False),
+                ('‘<a href="https://example.test/C:/Users/manual">https://example.test/<em>C:</em>/Users/manual</a>’'
+                 '<code>D:/users/example</code>', True),
+                ('<a href="docs/root/guide.txt">docs/root/guide.txt</a><em>D:</em>/users/example', True),
+                ('<a href="https://example.test/guide">Read <code>https://example.test/guide</code>'
+                 '<code hidden>C:/Users/example/project</code></a>', True),
+                ('<a href="https://example.test/guide">Read <code>https://example.test/guide</code>'
+                 '<code>D:/users/example/project</code></a>', True),
+                ('<a href="https://example.test/guide/home/manual">Read <code>https://example.test/guide</code>'
+                 '<code>/home/manual</code></a>', False),
+                ('<a href="https://example.test/guide">https://example.test/guide'
+                 '<span hidden>/va<em>r</em>/build</span></a>', True),
+                ('<a href="https://example.test/guide">https://example.test/guide'
+                 '<span hidden>https://example.test/var/build</span></a>', False),
+                ('<a href="docs/root/guide.txt">docs/<em>root</em>/guide.txt</a>', False),
+                ('<a href="docs/var/guide.txt">/var/guide.txt</a>', True),
+                ('<a href="docs/root/guide.txt">docs/root/guide.txt</a><code>/var/build</code>', True),
+                ('/ho<a href="me/var/guide.txt">me/var/guide.txt</a>', True),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", f"<p>{markup}</p></main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
     def test_checks_joined_inline_path_text_without_crossing_rendered_breaks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

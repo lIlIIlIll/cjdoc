@@ -599,12 +599,18 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
     # on both sides of the path budget, with both singleton and overload pages.
     exact = 116 - len(f"{ROUTES}//")
     shared = "x" * exact
+    # Escaping the underscore pushes the distinguishing letter out of
+    # the abbreviated package name. Neither block may take the other's URL.
     packages = {"m": "m" * exact, "a": "a" * (exact + 1), "z": "z" * (exact + 2),
-                "d": shared + ".b", "u": shared + "_b"}
+                "d": shared + ".b", "u": shared + "_b",
+                "f": shared[:-10] + "a_123456789", "l": shared[:-10] + "z_123456789"}
 
-    def publish(active: str) -> dict[str, str]:
-        project = write_project(work / f"p-{active}", f"package {ROUTES}\npublic class Marker {{}}\n")
+    def publish(active: str, *, only_active: bool = False) -> dict[str, str]:
+        label = f"only-{active}" if only_active else active
+        project = write_project(work / f"p-{label}", f"package {ROUTES}\npublic class Marker {{}}\n")
         for tag, name in packages.items():
+            if only_active and tag not in active:
+                continue
             folder = project.joinpath("src", *name.split("."))
             folder.mkdir(parents=True)
             source = f"package {ROUTES}.{name}\n"
@@ -612,7 +618,7 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
                 source += ("extend Missing {\n" + overload_source("set", f"Scope {tag}")
                            + f"/** Solo {tag}. */\npublic func solo(): Unit {{}}\n}}\n")
             (folder / "api.cj").write_text(source, encoding="utf-8")
-        return page_paths(generate(binary, repo, project, work / f"s-{active}", work, audience="all"))
+        return page_paths(generate(binary, repo, project, work / f"s-{label}", work, audience="all"))
 
     combined = publish("".join(packages))
     for tag, name in packages.items():
@@ -622,6 +628,13 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
         require(len(blocks) == 1, f"missing compact extension for {tag}", failures)
         check_preserved_paths(blocks, combined, f"adding a sibling block to {tag}", failures,
                               preserve_declarations=True)
+        if tag in ("f", "l"):
+            # The other package may itself be new, not just its extension.
+            isolated = publish(tag, only_active=True)
+            original = {path: page for path, page in isolated.items() if path.startswith("~api/")}
+            require(len(original) == 5, f"incomplete isolated extension family for {tag}", failures)
+            check_preserved_paths(original, combined, f"adding packages beside {tag}", failures,
+                                  preserve_declarations=True)
         check_long_overloads(solo, combined, failures, ((f"{name}.Missing.set", f"Scope {tag}", False),))
         methods = {path: page for path, page in solo.items()
                    if path.startswith("~api/overloads/") and SYMBOL_PAGE.search(page)}
