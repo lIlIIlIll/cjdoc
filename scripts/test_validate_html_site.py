@@ -791,6 +791,18 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p>“https://docs.example.test/guide/home/manual”</p>", False),
                 ("<p>“https://docs.example.test/guide?topic=manual#home”</p>", False),
                 ("<p>https://docs.example.test/Reader’s-guide/home/manual</p>", False),
+                ("<p>‘https://docs.example.test/Reader’s-guide/home/manual’</p>", False),
+                ("<p>参考‘https://docs.example.test/Reader&rsquo;s/Users/manual’。</p>", False),
+                ("<p>‘https://docs.example.test/Reader<em>’s</em>/tmp/manual’</p>", False),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual’/tmp/example-user</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual’C:/Users/example-user</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s?source=%2Ftmp%2Fexample-user’</p>", True),
+                ("<p>‘https://docs.example.test/a’、‘C:/Users/example-user’</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual&rsquo;、‘/tmp/example-user’</p>", True),
+                ("<p>'https://example.test/reader's-guide','/home/example-user'</p>", True),
+                ("<p>‘https://example.test/a’、‘https://docs.example.test/Reader’s/home/manual’</p>", False),
+                (r"<p>‘\\files.example.test\Reader’s Share/Users/manual’</p>", False),
+                (r"<p>‘\\files.example.test\Reader’s Share/Users/manual’/home/example-user</p>", True),
                 ('<p><a href="https://example.test/?source=C%3A&#9;%5CUsers%5Cexample%5Cproject">'
                  'Reference</a></p>', True),
                 ('<p><a href="https://example.test/#source=%2Fhome%0D%2Fexample&#10;%2Fproject">'

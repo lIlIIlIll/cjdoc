@@ -721,7 +721,10 @@ private class ApiRouteAllocator {
                 // case-only clash must not leave a conflicting parent directory.
                 // Only a failed claim of this spelling needs the block identity.
                 let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
-                "${fallbackRoot}/extensions/${stem}-extension-${ordinal}"
+                let origin = if (targetDirectory.isEmpty() && !symbol.packageName.isEmpty()) {
+                    compactOverloadStem(symbol.packageName, API_HTML_COMPACT_TARGET_BYTES) + "-"
+                } else { "" }
+                "${fallbackRoot}/extensions/${origin}${stem}-extension-${ordinal}"
             } else {
                 "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
             }
@@ -979,7 +982,13 @@ private class ApiRouteAllocator {
         let symbol = family.symbols[0]
         var root = "${fallbackRoot}/overloads/"
         if (let Some(scope) <- extensionScope(symbol)) {
-            root += compactTargetStem(scope.target) + "/"
+            // Without an owner directory, the readable target can be just
+            // the receiver name. Keep its full module/package scope even
+            // before a second package publishes the same member.
+            let target = if (stableSignatures && scope.memberParent.isEmpty()) {
+                hashedOverloadStem(scope.target, API_HTML_COMPACT_TARGET_BYTES, scope.targetKey)
+            } else { compactTargetStem(scope.target) }
+            root += target + "/"
         }
         // A family must fit future signatures too without changing addresses.
         let budget = if (stableSignatures) { API_HTML_COMPACT_SIGNATURE_BYTES } else { family.legacySignatureBudget }

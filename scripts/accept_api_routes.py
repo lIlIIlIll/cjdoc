@@ -307,11 +307,13 @@ def write_sibling_extension(project: Path, package: str, value_type: str, summar
 
 
 def generate(binary: Path, repo: Path, project: Path, site: Path, work: Path,
-             *, audience: str = "external") -> Path:
+             *, audience: str = "external", all_languages: bool = False) -> Path:
     environment = {**os.environ, "TMPDIR": str(work), "TMP": str(work), "TEMP": str(work)}
     command = [str(binary), "generate", "--project", str(project),
                "--semantic", "source", "--no-cache", "--audience", audience,
                "--format", "html", "--output", str(site)]
+    if all_languages:
+        command.append("--all-languages")
     result = subprocess.run(command, text=True, capture_output=True, cwd=str(repo), env=environment)
     html = site / "html"
     if result.returncode != 0 or not html.is_dir():
@@ -384,6 +386,47 @@ def check_member_outline(pages: dict[str, str], failures: list[str]) -> None:
             target = re.findall(r'<a\b[^>]*\bhref="([^"]*)"[^>]*>' + label + r"</a>", page)
             require(target == ([url] if url else []) and label in page,
                     f"unexpected destination for {label}: {target}", failures)
+
+
+def check_localized_owner_outline(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    project = write_project(work / "summary", f"package {ROUTES}\n" + """\
+/**
+ * 普通摘要。
+ * @summary[lang=en] ## Target summary
+ * ### Target details
+ * #### Deep detail
+ * ## Summary peer
+ * @precondition Must be ready.
+ */
+public class Target { public func owned(): Unit {} }
+/**
+ * 扩展摘要。
+ * @summary[lang=en] ## Extension summary
+ * ### Extension details
+ */
+extend Target { public func extra(): Unit {} }
+""")
+    (project / "cjdoc.toml").write_text(
+        '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n', encoding="utf-8")
+    html = generate(binary, repo, project, work / "summary-site", work, all_languages=True)
+    for language in ("en", "zh-CN"):
+        pages = page_paths(html / language)
+        for path, page in pages.items():
+            check_headings(f"{language}/{path}", page, failures)
+        for suffix, rank in (("", 2), ("owned/", 4), ("extra/signature-no-args/", 5)):
+            path = f"{ROUTES}/Target/{suffix}index.html"
+            body = main_content(pages.get(path, ""))
+            contract = "Precondition" if language == "en" else "前置条件"
+            require(f">{contract}</h{rank}>" in body, f"{language}/{path}: misplaced contract", failures)
+            if language == "en":
+                expected = [(rank, "Target summary"), (min(6, rank + 1), "Target details"),
+                            (min(6, rank + 2), "Deep detail"), (rank, "Summary peer"), (rank, contract)]
+                if rank == 5:
+                    expected[:0] = [(4, "Extension summary"), (5, "Extension details")]
+                labels = {label for _, label in expected}
+                seen = [(int(level), label) for level, label in re.findall(r"<h([1-6])[^>]*>([^<]+)</h\1>", body)
+                        if label in labels]
+                require(seen == expected, f"{path}: expected {expected}, got {seen}", failures)
 
 
 def check_long_overloads(base: dict[str, str], extended: dict[str, str],
@@ -549,6 +592,40 @@ def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures
         if SYMBOL_PAGE.search(page) or 'data-cjdoc-route="api-choice"' in page:
             require(len(path.encode()) <= 116 and not re.search(r"~[0-9a-f]{12,}/", path),
                     f"length-only owner compaction produced a collision route or exceeded the budget: {path}", failures)
+
+
+def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # No published owner can supply the directory. Exercise package prefixes
+    # on both sides of the path budget, with both singleton and overload pages.
+    exact = 116 - len(f"{ROUTES}//")
+    packages = {"m": "m" * exact, "a": "a" * (exact + 1), "z": "z" * (exact + 2)}
+
+    def publish(active: str) -> dict[str, str]:
+        project = write_project(work / f"p-{active}", f"package {ROUTES}\npublic class Marker {{}}\n")
+        for tag, name in packages.items():
+            folder = project / "src" / name
+            folder.mkdir()
+            source = f"package {ROUTES}.{name}\n"
+            if tag in active:
+                source += ("extend Missing {\n" + overload_source("set", f"Scope {tag}")
+                           + f"/** Solo {tag}. */\npublic func solo(): Unit {{}}\n}}\n")
+            (folder / "api.cj").write_text(source, encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"s-{active}", work, audience="all"))
+
+    combined = publish("amz")
+    for tag, name in packages.items():
+        solo = publish(tag)
+        check_long_overloads(solo, combined, failures, ((f"{name}.Missing.set", f"Scope {tag}", False),))
+        methods = {path: page for path, page in solo.items()
+                   if path.startswith("~api/overloads/") and SYMBOL_PAGE.search(page)}
+        require(len(methods) == 3 and any(f"Solo {tag}." in main_content(page) for page in methods.values()),
+                f"scope {tag} is missing a compact member", failures)
+        check_preserved_paths(methods, combined, f"adding a sibling to {tag}", failures,
+                              preserve_declarations=True)
+    for path in combined:
+        if path.startswith("~api/overloads/"):
+            require(not re.search(r"~[0-9a-f]{12,}/", path) and len(path.encode()) <= 116,
+                    f"unrelated package scopes competed for {path}", failures)
 
 
 def check_generic_overload_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -1000,6 +1077,8 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_compact_extension_blocks(binary, repo, work, failures)
+    check_unpublished_target_scopes(binary, repo, work, failures)
+    check_localized_owner_outline(binary, repo, work, failures)
     check_compact_owner_overloads(binary, repo, work, failures)
     check_generic_overload_routes(binary, repo, work, failures)
     check_case_only_extension_routes(binary, repo, work, failures)

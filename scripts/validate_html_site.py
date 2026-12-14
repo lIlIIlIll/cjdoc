@@ -106,10 +106,12 @@ WEB_REFERENCE_PATH = re.compile(
 WEB_REFERENCE_TAIL = re.compile(r"""[?#][^\s<>"`]*""")
 # A balanced prose quote takes priority over internal URI characters, even
 # when an apostrophe occurs immediately before a path separator.
-PROSE_QUOTE_CLOSE = re.compile(r"""'(?=[.,;:!?)}\]]*(?:\s|$))""")
-ADJACENT_REFERENCE = re.compile(
-    r"""'(?=[/?#\\)\]},]|\.{1,2}/|[A-Za-z][A-Za-z0-9+.-]*:/|[A-Za-z]:\\)"""
-)
+APOSTROPHE_BOUNDS = {
+    # Do not search past a new quoted value, even without whitespace.
+    opening: (re.compile(closing + rf"(?=[.,;:!?)}}\]。，、；：！？）】]*(?:\s|$|[{PROSE_OPEN}]))"),
+              re.compile(closing + r"(?=[/?#\\)\]},]|\.{1,2}/|[A-Za-z][A-Za-z0-9+.-]*:/|[A-Za-z]:\\)"))
+    for opening, closing in (("'", "'"), ("‘", PROSE_QUOTE_PAIRS["‘"]))
+}
 # A relative URL displayed as text can have a single segment or just a tail.
 SHORT_RELATIVE_WEB_TAIL = re.compile(
     rf"""{RELATIVE_REFERENCE_BOUNDARY}[^:/?#=&\s<>"'`\\]*[?#](?P<components>[^\s<>"'`]*)"""
@@ -140,10 +142,10 @@ def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match
             tail = WEB_REFERENCE_TAIL.match(text, end)
             start = reference.start("authority") if reference["http"] is not None else reference.start("unc") + 1
             limit = tail.end() if tail else end
-            if opening == "'":
-                quote = (PROSE_QUOTE_CLOSE.search(text, start, limit)
-                         or ADJACENT_REFERENCE.search(text, start, limit))
-                closing = quote.start() if quote is not None else text.find(opening, start, limit)
+            if opening in APOSTROPHE_BOUNDS:
+                trailing, adjacent = APOSTROPHE_BOUNDS[opening]
+                quote = trailing.search(text, start, limit) or adjacent.search(text, start, limit)
+                closing = quote.start() if quote else text.find(PROSE_QUOTE_PAIRS.get(opening, opening), start, limit)
             elif opening in PROSE_BRACKETS:
                 closing = _closing_prose_bracket(text, opening, start, limit)
             else:

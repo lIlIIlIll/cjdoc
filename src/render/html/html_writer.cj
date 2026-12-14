@@ -197,7 +197,9 @@ protected class HtmlWriter {
     // captured fragments do not, and are normalized when they are spliced into
     // a page that does.
     private var trackHeadings = false
-    private var headingRanks: UInt8 = 0
+    // A Markdown heading can request rank 11 (base 6 plus five levels).
+    // Keep those ranks distinct until gaps have been removed.
+    private var headingRanks: UInt16 = 0
     // Set when this writer emits a heading tag, so a captured fragment knows
     // whether splicing it needs the heading pass at all.
     private var emittedHeadings = false
@@ -223,22 +225,31 @@ protected class HtmlWriter {
     }
 
     // A member owns its descendants, but must leave the group's outline intact.
-    func enterHeadingScope(firstRank: Int64): UInt8 {
+    func enterHeadingScope(firstRank: Int64): UInt16 {
         let previous = headingRanks
-        headingRanks = headingRanks & ((UInt8(1) << (firstRank - 1)) - 1)
+        headingRanks = headingRanks & ((UInt16(1) << (firstRank - 1)) - 1)
         previous
     }
 
-    func leaveHeadingScope(previous: UInt8): Unit {
+    func leaveHeadingScope(previous: UInt16): Unit {
         headingRanks = previous
     }
 
+    func openHeading(level: Int64, attrs: Array<HtmlAttr>): String {
+        let tag = HEADING_TAGS[min(6, level) - 1]
+        openElement(tag, attrs, level)
+        tag
+    }
+
     protected func open(tag: String, attrs!: Array<HtmlAttr> = []): Unit {
+        openElement(tag, attrs, headingLevel(tag))
+    }
+
+    private func openElement(tag: String, attrs: Array<HtmlAttr>, level: Int64): Unit {
         validateElement(tag)
         if (HTML_VOID_ELEMENTS.contains(tag)) {
             throw IllegalArgumentException("void element <${tag}> has no closing tag")
         }
-        let level = headingLevel(tag)
         if (level > 0) { emittedHeadings = true }
         let emitted = if (trackHeadings && level > 0) { normalizeHeading(level) } else { tag }
         appendStartTag(emitted, attrs)
@@ -349,9 +360,9 @@ protected class HtmlWriter {
             headingRanks = 1
             return 1
         }
-        let rankBit = UInt8(1) << (max(2, requested) - 1)
+        let rankBit = UInt16(1) << (max(2, requested) - 1)
         headingRanks = (headingRanks & (rankBit - 1)) | rankBit | 1
-        countOnes(headingRanks)
+        min(6, countOnes(headingRanks))
     }
 
     private func normalizeHeading(level: Int64): String {

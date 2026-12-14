@@ -92,7 +92,7 @@ private func appendOwnerContextDocumentation(w: HtmlWriter, source: SymbolDoc,
             let markdownContext = markdownHtmlContext(comment, source, sectionLevel, locale: locale,
                 fieldAnchorNamespace: sourceFieldNamespace)
             appendSummaryHtml(w, comment, source, assetLookup, rootPrefix,
-                locale: locale, fieldAnchorNamespace: sourceFieldNamespace)
+                locale: locale, context: Some(markdownContext))
             appendDocumentationIntroductionHtml(w, source, rootPrefix,
                 assetLookup, sectionLevel, locale, context: Some(markdownContext))
             appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(source),
