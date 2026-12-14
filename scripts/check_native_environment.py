@@ -37,7 +37,10 @@ EXAMPLE_LINK_CONTROL = "CJDOC_TEST_PROVE_EXAMPLE_LINK_FAILURE"
 FIXTURE_REPLAY_CASE = "RendererSafetyTest.frozenSourceOnlyOldParseRendersItsAnnotationReason"
 RAW_DEGRADED_CASES = {
     WORKER_CASE: "missing CJDOC_CHIR_WORKER",
+    "explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr": "missing CJDOC_CHIR_WORKER",
     "chirSemanticFixtureUsesStructuredPackageRecords": "missing CJDOC_CHIR_WORKER",
+    "chirDoesNotMixSameLogicalPathsAcrossModules": "missing CJDOC_CHIR_WORKER",
+    "builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches": "missing CJDOC_CHIR_WORKER",
     "quotedCompilerOptionKeysPreserveManifestGuardSemantics": "missing CJDOC_CHIR_WORKER",
     "realBinaryHighlightsPinnedAdapterWhenProvisioned": "pinned Highlight.js adapter or Node is unavailable",
 }

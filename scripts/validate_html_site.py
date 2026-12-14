@@ -50,9 +50,11 @@ CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
 # remote reference. The surrounding reference, not the character before a
 # drive letter, distinguishes URL segments from Windows paths.
 WINDOWS_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/](?i:Users)[\\/]")
+POSIX_LOCAL_ROOTS = r"(?:home|tmp|Users|root|var)"
+INLINE_REFERENCE_TAGS = {"a", "code", "kbd", "samp", "tt", "var"}
 LOCAL_FILESYSTEM_PATH = re.compile(
     r"(?:(?<![A-Za-z0-9_])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
-    rf"{WINDOWS_PROFILE_PATH.pattern}|(?P<posix>/(?:home|tmp|Users)/)"
+    rf"{WINDOWS_PROFILE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
@@ -93,7 +95,7 @@ WEB_REFERENCE_PATH = re.compile(
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
     rf"""|(?P<unc>(?:(?P<unc_quoted>[{PROSE_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
     r"""(?i:file:)?"""
-    rf"""(?!//(?:home|tmp|Users)/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
+    rf"""(?!//{POSIX_LOCAL_ROOTS}/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
     rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
     # Match file URLs after HTTP and UNC so a file-like web segment or
     # remote share retains its own path boundaries.
@@ -170,7 +172,7 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False) -> bool:
             path = unquote(text[:end]).lstrip()
             if re.match(r"(?i:file:|[a-z]:|[/\\])", path) and _has_literal_filesystem_path(path):
                 return True
-        return (_has_literal_filesystem_path(text, stop=end)
+        return (_has_literal_filesystem_path(text, stop=end, allow_relative_posix=True)
                 or separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():]))
 
     if "?" not in text and "#" not in text and "%" not in text:
@@ -279,47 +281,45 @@ class HeadingParser(HTMLParser):
 class _PathText:
     def __init__(self) -> None:
         self.parts: list[str] = []
-        self.size = 0
-        self.link: tuple[int, int] | None = None
-        self.boundaries: list[int] = []
+        self.labels: list[int] = []
 
     def copy(self) -> _PathText:
         clone = _PathText()
         clone.parts = self.parts.copy()
-        clone.size = self.size
-        clone.link = self.link
-        clone.boundaries = self.boundaries.copy()
+        clone.labels = self.labels.copy()
         return clone
 
     def append(self, data: str) -> None:
+        # Formatting can start a URL immediately after a word. A partial
+        # local path, on the other hand, must survive the same markup.
+        if (self.parts and data.startswith(("h", "H")) and re.match(r"(?i:https?)://", data)
+                and re.search(r"[A-Za-z0-9+._-]$", self.parts[-1])):
+            self.parts.append(" ")
         self.parts.append(data)
-        self.size += len(data)
 
-    def open_link(self) -> None:
-        self.link = len(self.parts), self.size
+    def open_label(self) -> None:
+        self.labels.append(len(self.parts))
 
-    def close_link(self) -> None:
-        if self.link is not None:
-            index, start = self.link
-            self.link = None
-            label = "".join(self.parts[index:])
-            if HTTP_LINK_LABEL.fullmatch(label):
-                # A complete web label is an explicit token; it cannot
-                # make following prose part of the remote path.
-                self.boundaries.extend((start, self.size))
+    def close_label(self) -> None:
+        if not self.labels:
+            return
+        index = self.labels.pop()
+        # A styled prefix inside a link is not the end of its URL. Let the
+        # surrounding label decide once its remaining text has arrived.
+        if index == len(self.parts) or (self.labels and self.labels[-1] == index):
+            return
+        label = self.parts[index] if index + 1 == len(self.parts) else "".join(self.parts[index:])
+        if HTTP_LINK_LABEL.fullmatch(label.strip()):
+            # Both the ordinary scan and the inline drive scan must use the
+            # same complete-token boundaries, even for styled URL segments.
+            self.parts[index] = " " + self.parts[index]
+            self.parts.append(" ")
 
     def contains_local_path(self) -> bool:
         if not self.parts:
             return False
         text = self.parts[0] if len(self.parts) == 1 else "".join(self.parts)
-        start = 0
-        for boundary in self.boundaries:
-            if start < boundary and has_absolute_filesystem_path(text[start:boundary]):
-                return True
-            start = boundary
-        if start < self.size and has_absolute_filesystem_path(text[start:]):
-            return True
-        return self.contains_inline_drive_path(text)
+        return has_absolute_filesystem_path(text) or self.contains_inline_drive_path(text)
 
     def contains_inline_drive_path(self, text: str) -> bool:
         if len(self.parts) < 2:
@@ -349,9 +349,7 @@ class _PathText:
 
     def clear(self) -> None:
         self.parts.clear()
-        self.size = 0
-        self.link = None
-        self.boundaries.clear()
+        self.labels.clear()
 
 
 class PageParser(HeadingParser):
@@ -422,10 +420,10 @@ class PageParser(HeadingParser):
                 self.errors.append(f"duplicate attribute {name!r} on <{tag}>")
             seen_attributes.add(name)
         values = {name.lower(): value for name, value in attrs}
-        if lowered_tag == "a" and values.get("href") and not self.has_local_path:
-            self.path_text.open_link()
+        if lowered_tag in INLINE_REFERENCE_TAGS and not self.has_local_path:
+            self.path_text.open_label()
             if self.visible_path_text is not None and not hidden:
-                self.visible_path_text.open_link()
+                self.visible_path_text.open_label()
         if lowered_tag == "html":
             self.language = values.get("lang")
         if lowered_tag == "link" and values.get("rel") == "canonical":
@@ -536,10 +534,10 @@ class PageParser(HeadingParser):
             expected = self.stack[-1] if self.stack else "none"
             self.errors.append(f"mismatched end tag </{tag}> (expected {expected})")
             return
-        if lowered == "a":
-            self.path_text.close_link()
+        if lowered in INLINE_REFERENCE_TAGS:
+            self.path_text.close_label()
             if self.visible_path_text is not None and self.hidden_depth is None:
-                self.visible_path_text.close_link()
+                self.visible_path_text.close_label()
         self.stack.pop()
         if self.hidden_depth is not None and len(self.stack) < self.hidden_depth:
             self.hidden_depth = None

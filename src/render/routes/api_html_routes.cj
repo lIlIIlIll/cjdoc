@@ -707,9 +707,8 @@ private class ApiRouteAllocator {
             } else { targetDirectory }
             let identity = routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
                 routeIdentityPart(key) + ordinal.toString()
-            let origin = if (stableSignatures) {
-                extensionOrigin(symbol, targetId.flatMap({ id => symbols.get(id) }))
-            } else { "" }
+            let owner = targetId.flatMap({ id => symbols.get(id) })
+            let origin = if (stableSignatures) { extensionOrigin(symbol, owner) } else { "" }
             let receiver = if (stableSignatures) { extensionReceiver(symbol) } else { "" }
             extensionsById[symbol.id] = ApiExtensionScope(memberParent, target, key, receiver, origin)
             let directory = if (ordinal == 1) { root } else { root + "/" + ordinal.toString() }
@@ -721,10 +720,15 @@ private class ApiRouteAllocator {
                 // case-only clash must not leave a conflicting parent directory.
                 // Only a failed claim of this spelling needs the block identity.
                 let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
-                let origin = if (targetDirectory.isEmpty() && !symbol.packageName.isEmpty()) {
-                    compactOverloadStem(symbol.packageName, API_HTML_COMPACT_TARGET_BYTES) + "-"
-                } else { "" }
-                "${fallbackRoot}/extensions/${origin}${stem}-extension-${ordinal}"
+                // The whole target directory was dropped, even when it was
+                // the block's final component that crossed the byte limit.
+                let packageName = owner.map({ item => item.packageName }).getOrDefault({ => symbol.packageName })
+                let prefix = if (packageName.isEmpty()) { "" } else {
+                    // Encode the escape itself so a.b and a_b remain distinct.
+                    let scope = packageName.replace("_", "_u").replace(".", "_p")
+                    compactOverloadStem(scope, API_HTML_COMPACT_TARGET_BYTES) + "-"
+                }
+                "${fallbackRoot}/extensions/${prefix}${stem}-extension-${ordinal}"
             } else {
                 "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
             }
@@ -982,11 +986,12 @@ private class ApiRouteAllocator {
         let symbol = family.symbols[0]
         var root = "${fallbackRoot}/overloads/"
         if (let Some(scope) <- extensionScope(symbol)) {
-            // Without an owner directory, the readable target can be just
-            // the receiver name. Keep its full module/package scope even
-            // before a second package publishes the same member.
-            let target = if (stableSignatures && scope.memberParent.isEmpty()) {
-                hashedOverloadStem(scope.target, API_HTML_COMPACT_TARGET_BYTES, scope.targetKey)
+            // A case or Unicode collision in a parent cannot be resolved by
+            // renaming the method. Allocate one portable, scoped component
+            // for the receiver, independent of which sibling appears first.
+            let target = if (stableSignatures) {
+                let start = scope.target.lastIndexOf("/").getOrDefault({ => -1 }) + 1
+                hashedOverloadStem(scope.target[start..], API_HTML_COMPACT_TARGET_BYTES, scope.targetKey)
             } else { compactTargetStem(scope.target) }
             root += target + "/"
         }

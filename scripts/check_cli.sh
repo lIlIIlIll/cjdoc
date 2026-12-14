@@ -92,14 +92,30 @@ check_cli_wire() {
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
         >"${check_dir}/chir-worker-cli.json" 2>"${check_dir}/chir-worker-cli.stderr"
-    "${python_cmd}" -c 'import json,sys; document=json.load(open(sys.argv[1], encoding="utf-8")); names={item["name"] for item in document["declarations"]}; assert document["providers"][0]["name"]=="chir" and {"State","extra"} <= names and not any(item["code"]=="CJDOC2101" for item in document["diagnostics"])' \
-        "${check_dir}/chir-worker-cli.json"
 
     "${binary}" generate --project tests/fixtures/projects/basic \
         --format json --stdout >"${check_dir}/chir-default-cli.json" \
         2>"${check_dir}/chir-default-cli.stderr"
-    "${python_cmd}" -c 'import json,sys; document=json.load(open(sys.argv[1], encoding="utf-8")); assert len(document["declarations"])==25 and document["providers"][0]["name"]=="chir" and not any(item["code"]=="CJDOC2101" for item in document["diagnostics"])' \
-        "${check_dir}/chir-default-cli.json"
+    "${python_cmd}" - "${check_dir}/chir-worker-cli.json" "${check_dir}/chir-default-cli.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+explicit, default = (json.loads(Path(path).read_bytes()) for path in sys.argv[1:])
+for doc in (explicit, default):
+    provider, = doc["providers"]
+    assert provider["name"] == "chir" and provider["capabilities"]["sourceBinding"], provider
+    failed = [item["code"] for item in doc["diagnostics"]
+              if item["code"] in {"CJDOC2101", "CJDOC2102", "CJDOC2103", "CJDOC2104"}]
+    assert not failed, failed
+assert len(default["declarations"]) == 25
+state, = (item for item in explicit["declarations"] if item["name"] == "State")
+assert state["semantic"]["state"] == "partial"
+extra, = (item for item in explicit["declarations"] if item["name"] == "extra")
+result = extra["returnType"]
+assert (result["semanticState"], result["semanticProvider"], result["semanticCanonical"]) == (
+    "resolved", "chir", "Int64"), result
+PY
 
     "${python_cmd}" scripts/check_schemas.py --repo . --binary "${binary}" \
         --output "${check_dir}/schemas"

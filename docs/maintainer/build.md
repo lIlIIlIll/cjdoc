@@ -165,7 +165,7 @@ python3 scripts/with_stdx.py --variant static -- \
   python3 scripts/check_native_environment.py --repo .
 ```
 
-通过时，裸 `cjpm test` 的四个对照要求报告零项验证、四项降级（缺 worker 三项，缺适配器一项）。STS wrapper 的严格模式拒绝降级；给同一选定用例补齐 worker 后，汇总为 `verified: 1 / degraded: 0`。依赖齐备时，不设 `CJDOC_TEST_ROOT` 从仓库外运行，验证计数与仓库内运行一致，降级均为零。
+缺少 CHIR worker 和高亮适配器时，裸 `cjpm test` 的七个对照应报告零项验证、七项降级（缺 worker 六项，缺适配器一项）。STS wrapper 的严格模式拒绝降级；给同一选定用例补齐 worker 后，汇总为 `verified: 1 / degraded: 0`。依赖齐备时，不设 `CJDOC_TEST_ROOT` 从仓库外运行，验证计数与仓库内运行一致，降级均为零。
 
 `browser` 阶段使用 Node.js 26.11.1，并安装锁定的 Playwright 和 Chromium。Linux 上 `TMPDIR` 应使用路径较短的私有目录，以免 Chromium 原生缩放测试的 Unix socket 路径超长；生成站点和测试报告仍写入 `--output-root`。
 

@@ -598,13 +598,15 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
     # No published owner can supply the directory. Exercise package prefixes
     # on both sides of the path budget, with both singleton and overload pages.
     exact = 116 - len(f"{ROUTES}//")
-    packages = {"m": "m" * exact, "a": "a" * (exact + 1), "z": "z" * (exact + 2)}
+    shared = "x" * exact
+    packages = {"m": "m" * exact, "a": "a" * (exact + 1), "z": "z" * (exact + 2),
+                "d": shared + ".b", "u": shared + "_b"}
 
     def publish(active: str) -> dict[str, str]:
         project = write_project(work / f"p-{active}", f"package {ROUTES}\npublic class Marker {{}}\n")
         for tag, name in packages.items():
-            folder = project / "src" / name
-            folder.mkdir()
+            folder = project.joinpath("src", *name.split("."))
+            folder.mkdir(parents=True)
             source = f"package {ROUTES}.{name}\n"
             if tag in active:
                 source += ("extend Missing {\n" + overload_source("set", f"Scope {tag}")
@@ -612,9 +614,14 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
             (folder / "api.cj").write_text(source, encoding="utf-8")
         return page_paths(generate(binary, repo, project, work / f"s-{active}", work, audience="all"))
 
-    combined = publish("amz")
+    combined = publish("".join(packages))
     for tag, name in packages.items():
         solo = publish(tag)
+        blocks = {path: page for path, page in solo.items()
+                  if path.startswith("~api/extensions/") and SYMBOL_PAGE.search(page)}
+        require(len(blocks) == 1, f"missing compact extension for {tag}", failures)
+        check_preserved_paths(blocks, combined, f"adding a sibling block to {tag}", failures,
+                              preserve_declarations=True)
         check_long_overloads(solo, combined, failures, ((f"{name}.Missing.set", f"Scope {tag}", False),))
         methods = {path: page for path, page in solo.items()
                    if path.startswith("~api/overloads/") and SYMBOL_PAGE.search(page)}
@@ -626,6 +633,48 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
         if path.startswith("~api/overloads/"):
             require(not re.search(r"~[0-9a-f]{12,}/", path) and len(path.encode()) <= 116,
                     f"unrelated package scopes competed for {path}", failures)
+
+
+def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # Both owner pages fit, but adding /extensions to either does not.
+    owner = "Long" + "Q" * 86
+
+    def blocks(active: str) -> dict[str, str]:
+        project = write_project(work / f"b-{active}", f"package {ROUTES}\npublic class Marker {{}}\n")
+        for scope in "az":
+            folder = project / "src" / scope
+            folder.mkdir()
+            source = f"package {ROUTES}.{scope}\npublic class {owner} {{}}\n"
+            if scope in active:
+                source += f"/** Block {scope}. */\nextend {owner} {{ public func f(): Unit {{}} }}\n"
+            (folder / "api.cj").write_text(source, encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"blocks-{active}", work))
+
+    combined = blocks("az")
+    for scope in "az":
+        solo = blocks(scope)
+        require(f"{ROUTES}/{scope}/{owner}/index.html" in solo, f"wrong owner for package {scope}", failures)
+        matches = [path for path, body in solo.items() if path.startswith("~api/extensions/")
+                   and f"Block {scope}." in main_content(body)]
+        require(len(matches) == 1, f"missing compact block for package {scope}", failures)
+        check_preserved_paths(solo, combined, f"adding an extension beside {scope}", failures,
+                              preserve_declarations=True)
+
+    # A suffix on a method cannot repair a non-portable receiver directory.
+    method = "fetch" + "X" * 108
+    targets = ("Missing", "missing")
+
+    def methods(label: str, names: tuple[str, ...]) -> dict[str, str]:
+        source = f"package {ROUTES}\n" + "".join(overload_extension(method, name, name) for name in names)
+        project = write_project(work / f"r-{label}", source)
+        return page_paths(generate(binary, repo, project, work / f"receiver-{label}", work, audience="all"))
+
+    forward = methods("forward", targets)
+    reverse = methods("reverse", targets[::-1])
+    for index, name in enumerate(targets):
+        solo = methods(str(index), (name,))
+        for merged in (forward, reverse):
+            check_long_overloads(solo, merged, failures, ((f"{name}.{method}", name, False),))
 
 
 def check_generic_overload_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -1078,6 +1127,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_compact_extension_blocks(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
+    check_compact_receiver_identity(binary, repo, work, failures)
     check_localized_owner_outline(binary, repo, work, failures)
     check_compact_owner_overloads(binary, repo, work, failures)
     check_generic_overload_routes(binary, repo, work, failures)

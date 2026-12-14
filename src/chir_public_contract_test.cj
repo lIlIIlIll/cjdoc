@@ -26,6 +26,28 @@ private func chirTestReportsMissingWorker(documentation: public_model.Documentat
     false
 }
 
+// Source declarations and the requested provider name survive a failed
+// compile. They do not establish that the worker returned a usable batch.
+private func assertChirCompilation(documentation: public_model.DocumentationSet): Unit {
+    for (code in ["CJDOC2101", "CJDOC2102", "CJDOC2103", "CJDOC2104"]) {
+        @Assert(publicHasDiagnostic(documentation, code), false)
+    }
+    @Assert(documentation.providers.size > 0)
+    for (provider in documentation.providers) {
+        @Assert(provider.name, "chir")
+        @Assert(provider.capabilities.sourceBinding)
+    }
+}
+
+private func assertChirInt64Result(declaration: public_model.SymbolDoc): Unit {
+    @Assert(declaration.semantic.provider, "chir")
+    @Assert(declaration.semantic.state, "partial")
+    let result = declaration.returnType.getOrThrow().semantic
+    @Assert(result.state, "resolved")
+    @Assert(result.provider, Some("chir"))
+    @Assert(result.canonical, Some("Int64"))
+}
+
 @Test
 class ChirPublicContracts {
     @TestCase
@@ -191,16 +213,7 @@ class ChirPublicContracts {
                 reportNativeDegraded("explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var compilerFailure = ""
-            for (diagnostic in documentation.diagnostics) {
-                if (diagnostic.code == "CJDOC2101" ||
-                    diagnostic.code == "CJDOC2102" ||
-                    diagnostic.code == "CJDOC2103" ||
-                    diagnostic.code == "CJDOC2104") {
-                    compilerFailure = diagnostic.message
-                }
-            }
-            @Assert(compilerFailure, "")
+            assertChirCompilation(documentation)
             var foundImportedFunction = false
             for (declaration in documentation.declarations) {
                 if (declaration.kind == "function" && declaration.name == "useWidget") {
@@ -227,18 +240,18 @@ class ChirPublicContracts {
             reportNativeDegraded("chirSemanticFixtureUsesStructuredPackageRecords", "missing CJDOC_CHIR_WORKER")
             return
         }
-        var compilerUnavailable = ""
-        for (diagnostic in documentation.diagnostics) {
-            if (diagnostic.code == "CJDOC2101") {
-                compilerUnavailable = diagnostic.message
-            }
-        }
-        @Assert(compilerUnavailable, "")
+        assertChirCompilation(documentation)
         var sawState = false
         var sawExtra = false
         for (declaration in documentation.declarations) {
-            if (declaration.name == "State") { sawState = true }
-            if (declaration.name == "extra") { sawExtra = true }
+            if (declaration.name == "State") {
+                @Assert(declaration.semantic.state, "partial")
+                sawState = true
+            }
+            if (declaration.name == "extra") {
+                assertChirInt64Result(declaration)
+                sawExtra = true
+            }
         }
         @Assert(sawState, true)
         @Assert(sawExtra, true)
@@ -370,22 +383,28 @@ class ChirPublicContracts {
             @Assert(publicHasDiagnostic(native, "CJDOC2104"), false)
             let workerAvailable = getVariable("CJDOC_CHIR_WORKER").isSome()
             if (workerAvailable) {
+                assertChirCompilation(native)
                 @Assert(native.declarations[0].name, "selectedApi")
-                @Assert(native.declarations[0].semantic.provider, "chir")
+                assertChirInt64Result(native.declarations[0])
             } else {
-                @Expect(chirTestReportsMissingWorker(native), true)
-                reportNativeDegraded("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches", "missing CJDOC_CHIR_WORKER")
+                @Assert(chirTestReportsMissingWorker(native))
+                @Assert(native.declarations[0].name, "selectedApi")
+                @Assert(native.declarations[0].semantic.state, "unavailable")
             }
             let mismatch = DocumentationEngine().generate(GenerationRequest(root.toString(),
                 cfgValues: [CfgValue("debug", "true"), userCfg],
                 lintProfile: "off", chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-            @Assert(publicHasDiagnostic(mismatch, "CJDOC2102"), true)
             @Assert(mismatch.declarations[0].name, "selectedApi")
             @Assert(mismatch.declarations[0].semantic.state, "unavailable")
             @Assert(mismatch.declarations[0].returnType.getOrThrow().spelling, "Int64")
             if (workerAvailable) {
+                @Assert(publicHasDiagnostic(mismatch, "CJDOC2102"))
                 reportNativeVerified("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches")
+            } else {
+                // Worker availability is checked before compiler cfg arguments.
+                @Assert(chirTestReportsMissingWorker(mismatch))
+                reportNativeDegraded("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches", "missing CJDOC_CHIR_WORKER")
             }
         } finally {
             let _ = removeIfExists(root, recursive: true)
