@@ -10,12 +10,16 @@ from html import escape
 import json
 import os
 from pathlib import Path
+import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-SCHEMA = 1
+SCHEMA = 2
 BRANCH = "metrics"
 REPOSITORY = "lIlIIlIll/cjdoc"
+PLATFORMS = {"linux-x64": ".tar.gz", "macos-arm64": ".tar.gz", "windows-x64": ".zip"}
+CHANNELS = ("stable", "nightly", "other_prerelease")
+KINDS = ("archive", "executable", "other")
 
 
 def number(value: object) -> int:
@@ -35,7 +39,26 @@ def new_history() -> dict:
     return {
         "schema": SCHEMA, "repository": REPOSITORY,
         "clones": {}, "release_history": {}, "releases": [],
+        "archive_history": {}, "download_intervals": {},
     }
+
+
+def classify_asset(name: str) -> tuple[str, str | None]:
+    # Match the published cjdoc naming contract, not arbitrary zip/SBOM files.
+    for platform, extension in PLATFORMS.items():
+        stem = rf"cjdoc-[0-9][A-Za-z0-9.+-]*-{platform}"
+        if re.fullmatch(stem + re.escape(extension), name):
+            return "archive", platform
+        executable = ".exe" if platform == "windows-x64" else ""
+        if re.fullmatch(stem + re.escape(executable), name):
+            return "executable", platform
+    return "other", None
+
+
+def channel(release: dict) -> str:
+    if not release["prerelease"]:
+        return "stable"
+    return "nightly" if release["tag"].startswith("nightly-") else "other_prerelease"
 
 
 def release_snapshot(pages: list) -> list[dict]:
@@ -45,23 +68,86 @@ def release_snapshot(pages: list) -> list[dict]:
             if release["draft"]:
                 continue
             # Release assets are counted once by their stable ID.
-            assets = {asset["id"]: number(asset["download_count"])
-                      for asset in release["assets"]}
+            assets = {}
+            for asset in release["assets"]:
+                kind, platform = classify_asset(asset["name"])
+                assets[str(asset["id"])] = {
+                    "name": asset["name"], "kind": kind, "platform": platform,
+                    "downloads": number(asset["download_count"]),
+                    "created_at": asset["created_at"],
+                }
+            totals = {kind: sum(a["downloads"] for a in assets.values() if a["kind"] == kind)
+                      for kind in KINDS}
             releases[release["id"]] = {
                 "id": release["id"],
                 "tag": release["tag_name"],
                 "prerelease": release["prerelease"],
                 "published_at": release["published_at"],
                 "assets": len(assets),
-                "downloads": sum(assets.values()),
+                "downloads": sum(totals.values()), "download_kinds": totals,
+                "asset_details": assets,
             }
     return sorted(releases.values(),
                   key=lambda row: (row["published_at"], row["id"]), reverse=True)
 
 
+def archive_observation(releases: list[dict], observed_at: str) -> dict:
+    return {"observed_at": observed_at, "assets": {
+        asset_id: {"downloads": asset["downloads"], "created_at": asset["created_at"],
+                   "platform": asset["platform"], "channel": channel(release)}
+        for release in releases for asset_id, asset in release["asset_details"].items()
+        if asset["kind"] == "archive"
+    }}
+
+
+def download_interval(previous: dict, current: dict) -> dict:
+    """A conservative observed increase, not an exact UTC-day download total."""
+    before, after = previous["assets"], current["assets"]
+    start = datetime.fromisoformat(previous["observed_at"])
+    end = datetime.fromisoformat(current["observed_at"])
+    interval = {"from": previous["observed_at"], "to": current["observed_at"],
+                **dict.fromkeys(CHANNELS, 0), "new_assets": 0,
+                "unmatched_assets": 0, "removed_assets": len(before.keys() - after.keys())}
+    for asset_id, asset in after.items():
+        old = before.get(asset_id)
+        count = asset["downloads"]
+        if old is None:
+            interval["new_assets"] += 1
+            if not start < datetime.fromisoformat(asset["created_at"]) <= end:
+                interval["unmatched_assets"] += 1
+                continue
+        else:
+            if (old["channel"], old["platform"]) != (asset["channel"], asset["platform"]) \
+                    or count < old["downloads"]:
+                interval["unmatched_assets"] += 1
+                continue
+            count -= old["downloads"]
+        interval[asset["channel"]] += count
+    return interval
+
+
+def update_archive_history(history: dict, releases: list[dict], observed_at: str) -> dict:
+    day = datetime.fromisoformat(observed_at).date().isoformat()
+    current = archive_observation(releases, observed_at)
+    previous = history.get("archive_observation")
+    baseline = history.get("archive_baseline")
+    # Repeated observations on one UTC date replace the interval, still using
+    # the last observation from an earlier date as the baseline.
+    if previous and datetime.fromisoformat(previous["observed_at"]).date().isoformat() != day:
+        baseline = previous
+    intervals = dict(history.get("download_intervals", {}))
+    if baseline:
+        intervals[day] = download_interval(baseline, current)
+    snapshots = dict(history.get("archive_history", {}))
+    snapshots[day] = {name: sum(a["downloads"] for a in current["assets"].values()
+                               if a["channel"] == name) for name in CHANNELS}
+    return {"archive_baseline": baseline, "archive_observation": current,
+            "download_intervals": intervals, "archive_history": snapshots}
+
+
 def update_history(history: dict, traffic: dict, release_pages: list,
                    observed_at: str) -> dict:
-    if history["schema"] != SCHEMA or history["repository"] != REPOSITORY:
+    if history["schema"] not in (1, SCHEMA) or history["repository"] != REPOSITORY:
         raise ValueError("unexpected metrics history")
     observed = datetime.fromisoformat(observed_at)
     if observed.utcoffset() != timedelta(0):
@@ -86,9 +172,10 @@ def update_history(history: dict, traffic: dict, release_pages: list,
         "prerelease": sum(row["downloads"] for row in releases if row["prerelease"]),
     }
     return {
-        **history, "clones": days, "release_history": release_history,
+        **history, "schema": SCHEMA, "clones": days, "release_history": release_history,
         "releases": releases,
         "latest": {"observed_at": observed_at, **counters(traffic)},
+        **update_archive_history(history, releases, observed_at),
     }
 
 
@@ -133,6 +220,95 @@ def chart(rows: dict, end: date, series: tuple, title: str) -> str:
     return "\n".join([*svg, "</svg>", ""])
 
 
+def clone_window(days: dict, end: date, length: int) -> tuple[int, int]:
+    keys = [(end - timedelta(days=i)).isoformat() for i in range(length)]
+    return sum(days[key]["count"] for key in keys if key in days), sum(key in days for key in keys)
+
+
+def clone_trends(days: dict, end: date) -> list[str]:
+    lines = ["| Completed UTC window | Observed clones | Coverage | Change vs prior window |",
+             "| :--- | ---: | ---: | ---: |"]
+    for length in (7, 30, 90):
+        count, covered = clone_window(days, end, length)
+        prior, prior_covered = clone_window(days, end - timedelta(days=length), length)
+        change = "n/a"
+        if covered == prior_covered == length and prior:
+            change = f"{(count - prior) / prior:+.1%}"
+        lines.append(f"| {length} days | {count:,} | {covered}/{length} | {change} |")
+    return lines
+
+
+def platform_totals(releases: list[dict]) -> dict:
+    totals = {platform: dict.fromkeys(("archive", "executable"), 0) for platform in PLATFORMS}
+    for release in releases:
+        for asset in release["asset_details"].values():
+            if asset["kind"] != "other":
+                totals[asset["platform"]][asset["kind"]] += asset["downloads"]
+    return totals
+
+
+def stable_ranking(releases: list[dict]) -> list[dict]:
+    return sorted((row for row in releases if not row["prerelease"]),
+                  key=lambda row: (row["download_kinds"]["archive"], row["published_at"], row["id"]),
+                  reverse=True)[:10]
+
+
+def bar_chart(rows: list[tuple[str, int]], title: str) -> str:
+    height = 72 + 32 * max(1, len(rows))
+    maximum = max((value for _, value in rows), default=0) or 1
+    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 {height}" role="img">',
+           f'<title>{escape(title)}</title>',
+           f'<rect width="880" height="{height}" rx="12" fill="#101820"/>',
+           f'<text x="28" y="33" font-family="sans-serif" font-size="18" fill="#e8edf4">{escape(title)}</text>']
+    for i, (label, count) in enumerate(rows):
+        y = 52 + 32 * i
+        short = label if len(label) <= 24 else label[:21] + "…"
+        svg.extend([f'<text x="28" y="{y+15}" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>{escape(label)}</title>{escape(short)}</text>',
+                    f'<rect x="240" y="{y}" width="{count / maximum * 525:.2f}" height="20" rx="3" fill="#7aa2f7"/>',
+                    f'<text x="848" y="{y+15}" text-anchor="end" font-size="13" fill="#e8edf4">{count:,}</text>'])
+    if not rows:
+        svg.append('<text x="440" y="80" text-anchor="middle" fill="#c8d2dd">No published releases</text>')
+    return "\n".join([*svg, "</svg>", ""])
+
+
+def release_details(history: dict, today: date) -> list[str]:
+    releases = history["releases"]
+    current = history["archive_history"][today.isoformat()]
+    packages = sum(current.values())
+    binaries = sum(row["download_kinds"]["executable"] for row in releases)
+    other = sum(row["download_kinds"]["other"] for row in releases)
+    lines = ["", "### Distribution downloads (current assets)", "",
+             "| Metric | Downloads |", "| :--- | ---: |",
+             f"| Installable archives — total | {packages:,} |",
+             f"| Stable archives | {current['stable']:,} |",
+             f"| Nightly archives | {current['nightly']:,} |",
+             f"| Other prerelease archives | {current['other_prerelease']:,} |",
+             f"| Standalone executables (not included above) | {binaries:,} |",
+             f"| Other assets (checksums and unrecognized files) | {other:,} |", "",
+             "![Current installable archive downloads by platform](platforms.svg)", "",
+             "| Platform | Archives | Standalone executables |", "| :--- | ---: | ---: |"]
+    for platform, counts in platform_totals(releases).items():
+        lines.append(f"| {platform} | {counts['archive']:,} | {counts['executable']:,} |")
+    lines.extend(["", "### Observed archive download increases", "",
+                  "![Observed archive download increases between consecutive observation dates](download-increases.svg)", "",
+                  "Intervals use observation times, not midnight boundaries. A missing day is not zero; multi-day intervals are retained in JSON but not plotted as daily values. New assets are counted only if created after the previous observation; deleted, reclassified or reset counters can cause undercounting."])
+    interval = history["download_intervals"].get(today.isoformat())
+    if interval:
+        lines.extend(["", f"Latest interval: {interval['from']} → {interval['to']} (UTC)", "",
+                      f"Stable: {interval['stable']:,} · Nightly: {interval['nightly']:,} · Other prerelease: {interval['other_prerelease']:,}. "
+                      f"New assets: {interval['new_assets']:,}; unmatched/reset: {interval['unmatched_assets']:,}; removed: {interval['removed_assets']:,}."])
+    else:
+        lines.extend(["", "Waiting for a second observation on a later UTC date; pre-upgrade totals cannot reconstruct per-asset increases."])
+    lines.extend(["", "### Stable releases ranked by current archive downloads", "",
+                  "![Top stable releases by installable archive downloads](versions.svg)", "",
+                  "| Version | Archives | Standalone executables |", "| :--- | ---: | ---: |"])
+    for row in stable_ranking(releases):
+        tag = escape(row["tag"]).replace("|", "&#124;")
+        totals = row["download_kinds"]
+        lines.append(f"| <code>{tag}</code> | {totals['archive']:,} | {totals['executable']:,} |")
+    return lines
+
+
 def dashboard(history: dict) -> str:
     latest = history["latest"]
     today = datetime.fromisoformat(latest["observed_at"]).date()
@@ -156,22 +332,28 @@ def dashboard(history: dict) -> str:
         "![Daily clone count and daily unique cloners over the last 90 days](clones.svg)",
         "", f"Archived dates: {first} through {last}. The current UTC day is excluded from the daily archive.",
         "Missing dates are not inferred. Unique cloners are deduplicated by GitHub within each reporting period, not across days. CI and other automation may be included.",
+        "", *clone_trends(days, today - timedelta(days=1)), "",
+        "Window totals cover observed dates only; comparison requires both windows to be complete and a nonzero prior total.",
         "", "## Release downloads", "",
         "![Observed current asset download counters over the last 90 days](downloads.svg)",
         "", "Counts include only published releases and their current assets, not source archives or unique users. Deleting assets or releases can reduce the snapshot total.",
+        *release_details(history, today),
         "", "### Most recent published releases", "",
-        "| Release | Channel | Assets | Downloads |", "| :--- | :--- | ---: | ---: |",
+        "| Release | Channel | Assets | All downloads | Archive downloads |", "| :--- | :--- | ---: | ---: | ---: |",
     ]
     for row in history["releases"][:15]:
         tag = escape(row["tag"]).replace("|", "&#124;")
-        channel = "Prerelease" if row["prerelease"] else "Stable"
-        lines.append(f"| <code>{tag}</code> | {channel} | {row['assets']:,} | {row['downloads']:,} |")
+        label = channel(row).replace("_", " ").title()
+        lines.append(f"| <code>{tag}</code> | {label} | {row['assets']:,} | {row['downloads']:,} | {row['download_kinds']['archive']:,} |")
     lines.extend(["", "[Machine-readable archive and all release totals](metrics.json)", ""])
     return "\n".join(lines)
 
 
 def artifacts(history: dict) -> dict[str, str]:
     today = datetime.fromisoformat(history["latest"]["observed_at"]).date()
+    releases = history["releases"]
+    daily_intervals = {day: row for day, row in history["download_intervals"].items()
+                       if (date.fromisoformat(day) - datetime.fromisoformat(row["from"]).date()).days == 1}
     return {
         "metrics.json": json.dumps(history, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         "README.md": dashboard(history),
@@ -183,6 +365,17 @@ def artifacts(history: dict) -> dict[str, str]:
             history["release_history"], today,
             (("stable", "Stable assets", "#7aa2f7"), ("prerelease", "Prerelease assets", "#4fd1b5")),
             "Current release asset counters · last 90 UTC days"),
+        "download-increases.svg": chart(
+            daily_intervals, today,
+            (("stable", "Stable", "#7aa2f7"), ("nightly", "Nightly", "#4fd1b5"),
+             ("other_prerelease", "Other prerelease", "#e0af68")),
+            "Observed archive increases · last 90 UTC dates"),
+        "platforms.svg": bar_chart([(platform, counts["archive"])
+                                    for platform, counts in platform_totals(releases).items()],
+                                   "Installable archive downloads by platform"),
+        "versions.svg": bar_chart([(row["tag"], row["download_kinds"]["archive"])
+                                   for row in stable_ranking(releases)],
+                                  "Top stable releases · current archive downloads"),
     }
 
 

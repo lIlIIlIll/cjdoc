@@ -130,6 +130,15 @@ cjdoc check --project . --check-examples
 
 修改 cjdoc 请读[维护者文档](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/README.md)。升级请查[发布记录](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/release-notes.md)。
 
+<details>
+<summary>仓库流量与发行包下载统计</summary>
+
+[完整统计仪表盘](https://github.com/lIlIIlIll/cjdoc/tree/metrics)（含克隆趋势、发行包下载、平台分布和版本排名）。下载次数不等于独立下载人数。
+
+![最近 90 个已结束 UTC 日的克隆趋势](https://raw.githubusercontent.com/lIlIIlIll/cjdoc/metrics/clones.svg)
+
+</details>
+
 ## 许可证
 
 [MIT](https://github.com/lIlIIlIll/cjdoc/blob/main/LICENSE)。随工具分发的组件见[第三方声明](https://github.com/lIlIIlIll/cjdoc/blob/main/THIRD_PARTY_NOTICES.md)。
