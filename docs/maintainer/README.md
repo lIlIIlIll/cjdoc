@@ -26,6 +26,7 @@
 | 跨文档链接 | [document-links.md](document-links.md) | `--doc-source`/`--doc-inventory-pin`/`--build-context` 契约、identity、DL05/E2E2、验收脚本 |
 | 发布流程 | [release-process.md](release-process.md) | 证据层级、性能基线、三平台 CI、tag release 与 checklist |
 | CI/Pages 编排测量 | [ci-orchestration.md](ci-orchestration.md) | issue #82 的配对样本语义、阶段耗时来源与并行决策 |
+| 仓库克隆与下载统计 | [repository-metrics.md](repository-metrics.md) | 定时归档、公开仪表盘及权限配置 |
 | CI 墙钟数据 | [ci-wallclock.md](ci-wallclock.md) | 从 GitHub API 读回的 CI/Pages/Release 墙钟样本 |
 | 配对样本快照 | [paired-samples-main.md](paired-samples-main.md) | `main` 分支配对样本的时间点快照；用脚本重新生成，不要手改 |
 | Codex 复审门禁 | [codex-review-gate.md](codex-review-gate.md) | `codex-review-current-head` 的工作机制、Required Check 启用与语义边界 |
