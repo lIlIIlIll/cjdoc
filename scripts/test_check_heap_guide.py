@@ -44,7 +44,8 @@ class HeapGuideTest(unittest.TestCase):
     def test_rejects_modified_or_additional_observations(self) -> None:
         row, = (line for line in self.guide.splitlines() if line.startswith("| 单次观测"))
         for replacement in (row.replace("522", "500"), row.replace("113,212", "100,000"),
-                            row + "\n" + row):
+                            row.replace("无法确定失败阶段", "编码阶段失败"),
+                            row.replace("未发布", "已发布"), row + "\n" + row):
             with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "#229 observation"):
                 read_remedy(self.guide.replace(row, replacement))
 

@@ -125,14 +125,41 @@ class ChirPublicContracts {
                 reportNativeDegraded("extensionTargetsKeepPackageIdentityWhenNamesCollide", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var matchedFunctions: Int64 = 0
-            for (declaration in documentation.declarations) {
-                if (declaration.packageName != "extension_identity" ||
-                    declaration.kind != "function" || declaration.name != "extra") { continue }
-                matchedFunctions++
-                @Assert(declaration.semantic.state, "partial")
+            assertChirCompilation(documentation)
+            let targets = HashMap<String, String>()
+            let owners = HashMap<String, String>()
+            for (symbol in documentation.declarations) {
+                if (symbol.kind == "class" && symbol.name == "Foo") {
+                    targets[symbol.packageName + ".Foo"] = symbol.id
+                }
+                if (symbol.kind == "extend" && symbol.packageName == "extension_identity") {
+                    owners[symbol.name] = symbol.id
+                }
             }
-            @Assert(matchedFunctions, 2)
+            @Assert(targets.size, 2)
+            @Assert(owners.size, 2)
+            @Assert(targets["a.Foo"] != targets["b.Foo"])
+            @Assert(owners["a.Foo"] != owners["b.Foo"])
+            for (name in ["a.Foo", "b.Foo"]) {
+                let block = declarationNamed(documentation, name)
+                @Assert(block.id, owners[name])
+                @Assert(block.typeRelationships.size, 1)
+                let relation = block.typeRelationships[0]
+                @Assert(relation.kind, "extensionTarget")
+                @Assert(relation.target.spelling, name)
+                let navigation = relation.target.navigation.getOrThrow()
+                @Assert(navigation.state, "resolved")
+                @Assert(navigation.matchLevel, "exact")
+                @Assert(navigation.symbolKey, targets[name])
+                var matches: Int64 = 0
+                for (member in documentation.declarations where member.ownerId == Some(block.id)) {
+                    if (member.kind != "function" || member.name != "extra") { continue }
+                    @Assert(member.qualifiedName, "extension_identity.${name}.extra")
+                    assertChirInt64Result(member)
+                    matches++
+                }
+                @Assert(matches, 1)
+            }
             reportNativeVerified("extensionTargetsKeepPackageIdentityWhenNamesCollide")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
@@ -219,6 +246,11 @@ class ChirPublicContracts {
             for (declaration in documentation.declarations) {
                 if (declaration.kind == "function" && declaration.name == "useWidget") {
                     foundImportedFunction = true
+                    let result = declaration.returnType.getOrThrow()
+                    @Assert(result.semantic.state, "resolved")
+                    @Assert(result.semantic.provider, Some("chir"))
+                    @Assert(result.semantic.canonical, Some("chir_dependency.Widget"))
+                    @Assert(result.navigation.getOrThrow().symbolKey, declarationNamed(documentation, "Widget").id)
                 }
             }
             @Assert(foundImportedFunction, true)
@@ -322,13 +354,14 @@ class ChirPublicContracts {
                 reportNativeDegraded("chirDoesNotMixSameLogicalPathsAcrossModules", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var rootApiState = "missing"
-            for (declaration in documentation.declarations) {
-                if (declaration.name == "rootApi" && declaration.packageName == "collision") {
-                    rootApiState = declaration.semantic.state
-                }
-            }
-            @Assert(rootApiState, "partial")
+            let localApi = declarationNamed(documentation, "rootApi")
+            let foreignApi = declarationNamed(documentation, "foreignApi")
+            @Assert(localApi.packageName, "collision")
+            @Assert(foreignApi.packageName, localApi.packageName)
+            @Assert(localApi.moduleId != foreignApi.moduleId)
+            assertChirInt64Result(localApi)
+            @Assert(foreignApi.semantic.state, "unavailable")
+            @Assert(foreignApi.returnType.getOrThrow().semantic.state, "unavailable")
             reportNativeVerified("chirDoesNotMixSameLogicalPathsAcrossModules")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
@@ -467,7 +500,8 @@ class ChirPublicContracts {
                     workerAvailable = false
                     @Assert(supported.declarations[0].semantic.state, "unavailable")
                 } else {
-                    @Assert(supported.declarations[0].semantic.state, "partial")
+                    assertChirCompilation(supported)
+                    assertChirInt64Result(declarationNamed(supported, "stableApi"))
                 }
             }
             if (workerAvailable) {

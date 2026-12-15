@@ -73,7 +73,9 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     # smoke test is not a remeasurement of the 256 MiB failure.
     observations, (start, end) = read_table(
         section, ("记录性质", "仓颉源文件", "源码行数", "256 MiB 堆", "2 GB 堆"), source="Out of memory guide")
-    if observations != [("单次观测（非项目规模阈值）", "522", "113,212", "Out of memory", "完成生成")]:
+    if observations != [("单次观测（非项目规模阈值）", "522", "113,212",
+                         "Out of memory，日志无堆栈，无法确定失败阶段",
+                         "完成生成，但目标目录已存在且不属于 cjdoc，未发布")]:
         raise ValueError("Out of memory guide must report the #229 observation, not a project-size threshold")
     prose = bash_fence.sub("", section[:start] + section[end:])
     if SIZE_THRESHOLD.search(prose.replace("`", "")):

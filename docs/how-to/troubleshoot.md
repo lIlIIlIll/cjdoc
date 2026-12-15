@@ -52,7 +52,7 @@ cjHeapSize=2GB cjdoc generate --project . --format html --output target/doc-retr
 
 | 记录性质 | 仓颉源文件 | 源码行数 | 256 MiB 堆 | 2 GB 堆 |
 |---|---:|---:|---|---|
-| 单次观测（非项目规模阈值） | 522 | 113,212 | `Out of memory` | 完成生成 |
+| 单次观测（非项目规模阈值） | 522 | 113,212 | Out of memory，日志无堆栈，无法确定失败阶段 | 完成生成，但目标目录已存在且不属于 cjdoc，未发布 |
 
 ## 生成报项目根错误
 

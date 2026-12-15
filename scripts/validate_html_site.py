@@ -77,6 +77,8 @@ PROSE_BRACKETS = {
 PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
 PROSE_BRACKET_TOKEN = re.compile(f"[{PROSE_BRACKET_OPEN}{re.escape(''.join(PROSE_BRACKETS.values()))}]")
 PROSE_OPEN = f"'{''.join(PROSE_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}"
+CAPTION_OPEN = "\"'" + "".join(PROSE_BRACKETS) + "".join(PROSE_QUOTE_PAIRS)
+CAPTION_CLOSE = ".,;:!?，。；：！？、'\"" + "".join(PROSE_BRACKETS.values()) + "".join(PROSE_QUOTE_PAIRS.values())
 RELATIVE_DELIMITERS = rf"""\s<>"`=,;&{PROSE_OPEN}"""
 RELATIVE_REFERENCE_PATH = rf"""[^?#{RELATIVE_DELIMITERS}\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
@@ -374,13 +376,15 @@ class _PathText:
         # Bind an exact displayed destination before looking for an embedded
         # URL: its query value may itself end with another web address.
         offset = self.size - len(label)
-        start = len(trimmed) - len(href) if href and trimmed.endswith(href) else -1
-        if start >= 0 and (start == 0 or trimmed[start - 1].isspace()):
+        start = trimmed.rfind(href) if href else -1
+        end = start + len(href) if href else 0
+        if (start >= 0 and (start == 0 or trimmed[start - 1].isspace() or trimmed[start - 1] in CAPTION_OPEN)
+                and not trimmed[end:].strip(CAPTION_CLOSE)):
             # Only an exact destination proves that a nested token was
             # merely a styled prefix of this URL.
             begin = offset + start
             del self.uri_spans[bisect_right(self.uri_spans, begin, key=itemgetter(1)):]
-            self.uri_spans.append((begin, offset + len(trimmed)))
+            self.uri_spans.append((begin, offset + end))
             self.uri_spans.append((self.size, self.size))
             return
         trailing = TRAILING_HTTP_LABEL.search(trimmed) or EXPLICIT_RELATIVE_LABEL.fullmatch(trimmed)
