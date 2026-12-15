@@ -41,9 +41,12 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
       - name: Fetch trusted collector and published release inventory
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/contents/scripts/repository_metrics.py?ref=$GITHUB_SHA" \
@@ -52,7 +55,7 @@ jobs:
             "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
       - name: Read clone traffic
         env:
-          GH_TOKEN: ${{ secrets.CJDOC_TRAFFIC_TOKEN }
+          GH_TOKEN: ${{ secrets.CJDOC_TRAFFIC_TOKEN }}
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
@@ -63,10 +66,10 @@ jobs:
           date -u '+%Y-%m-%dT%H:%M:%SZ' > "$RUNNER_TEMP/metrics-observed-at"
       - name: Publish history and dashboard without cloning the repository
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 "$RUNNER_TEMP/repository_metrics.py" \
+          python "$RUNNER_TEMP/repository_metrics.py" \
             --traffic "$RUNNER_TEMP/clones.json" \
             --releases "$RUNNER_TEMP/releases.json" \
             --observed-at "$(cat "$RUNNER_TEMP/metrics-observed-at")"
