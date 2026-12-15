@@ -6,9 +6,11 @@ import cjdoc.model as public_model
 import cjdoc.source.cfg.CfgProfile
 import cjdoc.source.cfg.compilerBuiltinCfgAssignment as compilerBuiltinCfgValue
 import std.collection.*
+import std.convert.*
 import std.env.*
 import std.fs.*
 import std.io.*
+import std.net.*
 import std.time.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -248,7 +250,7 @@ private func refusedExactlyAtTheAddressSpaceLimit(
 }
 
 private func verifyExampleRun(documentation: public_model.DocumentationSet, requirement: String,
-    marker: Path, checkExecution: () -> Bool, expectedMarker!: String = "started"): Unit {
+    marker: Path, checkExecution: () -> Bool, checkMarker!: (String) -> Bool = { value => value == "started" }): Unit {
     match (exampleRunAvailability(documentation, requirement)) {
         case ExampleRunAvailability.Executed =>
             // A supervisor can fail before entering the example. Keep that
@@ -258,7 +260,7 @@ private func verifyExampleRun(documentation: public_model.DocumentationSet, requ
                 return
             }
             @Assert(checkExecution(), true)
-            @Assert(String.fromUtf8(File.readFrom(marker)), expectedMarker)
+            @Assert(checkMarker(String.fromUtf8(File.readFrom(marker))))
         case ExampleRunAvailability.RefusedByPlatform =>
             @Assert(refusedExactlyAtTheAddressSpaceLimit(documentation), true)
             @Assert(!exists(marker))
@@ -305,6 +307,28 @@ private func createObservedProject(source: String): (Path, Path) {
         "    File.writeTo(Path(\"${markerLiteral}\"), value.toArray())\n}\n"
     File.writeTo(root.join("src/api.cj"), observed.toArray())
     (root, marker)
+}
+
+// The descendant holds an exclusive listener until it exits. Its release
+// proves more than a supervisor timeout and does not depend on PID reuse
+// or on how quickly the host reaps orphaned processes.
+private func descendantReleasedPort(value: String): Bool {
+    let port = UInt16.parse(value)
+    if (port == 0) { return false }
+    let start = MonoTime.now()
+    while ((MonoTime.now() - start).toMilliseconds() < 2000) {
+        let listener = TcpServerSocket(bindAt: IPSocketAddress(IPv4Address.localhost, port))
+        try {
+            listener.reuseAddress = false
+            listener.bind()
+            return true
+        } catch (_: SocketException) {
+            sleep(Duration.millisecond * 20)
+        } finally {
+            listener.close()
+        }
+    }
+    false
 }
 
 @Test
@@ -538,7 +562,7 @@ class ExampleCompilerTest {
             let pinned = DocumentationEngine().generate(exampleRequest(root, true))
             let unpinned = DocumentationEngine().generate(exampleRequest(withoutFlag, true))
             verifyExampleRun(pinned, "acceptedCompilerOptionReachesCjc/wrapping", marker,
-                { => noExampleCheckDiagnostics(pinned) }, expectedMarker: "-9223372036854775808")
+                { => noExampleCheckDiagnostics(pinned) }, checkMarker: { value => value == "-9223372036854775808" })
             verifyExampleRun(unpinned, "acceptedCompilerOptionReachesCjc/default", defaultMarker,
                 { => hasExampleDiagnostic(unpinned, "CJDOC3071") })
         } finally {
@@ -581,7 +605,7 @@ class ExampleCompilerTest {
         try {
             let pinned = DocumentationEngine().generate(exampleRequest(matching, true))
             verifyExampleRun(pinned, "runExamplePinsItsStandardOutput/matching", marker,
-                { => noExampleCheckDiagnostics(pinned) }, expectedMarker: "3")
+                { => noExampleCheckDiagnostics(pinned) }, checkMarker: { value => value == "3" })
             let mismatched = DocumentationEngine().generate(exampleRequest(differing, true))
             verifyExampleRun(mismatched, "runExamplePinsItsStandardOutput/mismatch", mismatchMarker,
                 { => hasExampleDiagnosticAbout(mismatched, "CJDOC3072", "expected result: 4, got 3") })
@@ -654,25 +678,36 @@ class ExampleCompilerTest {
             package example_compile
 
             import std.process.*
+            import std.env.*
             import std.fs.*
+            import std.net.*
 
             /**
              * Spawns a child that keeps inherited output pipes open.
              * @example Descendant timeout {run}
              * ```cangjie
-             * recordRun("started")
-             * let descendant = try {
-             *     launch("sleep", ["60"],
+             * let args = getCommandLine()
+             * if (args.size == 1) {
+             *     let descendant = launch(args[0], ["hold-port"],
              *         stdIn: ProcessRedirect.Discard,
              *         stdOut: ProcessRedirect.Inherit,
              *         stdErr: ProcessRedirect.Inherit)
-             * } catch (_: Exception) {
-             *     launch("cmd.exe", ["/c", "ping", "-n", "61", "127.0.0.1"],
-             *         stdIn: ProcessRedirect.Discard,
-             *         stdOut: ProcessRedirect.Inherit,
-             *         stdErr: ProcessRedirect.Inherit)
+             *     let _ = descendant.pid
+             * } else {
+             *     let listener = TcpServerSocket(bindAt: IPSocketAddress(IPv4Address.localhost, 0))
+             *     try {
+             *         listener.reuseAddress = false
+             *         listener.bind()
+             *         let port = match (listener.localAddress) {
+             *             case address: IPSocketAddress => address.port
+             *             case _ => throw IllegalStateException("missing loopback endpoint")
+             *         }
+             *         recordRun(port.toString())
+             *         sleep(Duration.second * 60)
+             *     } finally {
+             *         listener.close()
+             *     }
              * }
-             * let _ = descendant.pid
              * ```
              */
             public func exampleEntry(): Unit { () }
@@ -685,7 +720,7 @@ class ExampleCompilerTest {
             // Includes compilation while remaining below the descendant's 60s lifetime.
             @Assert(elapsed < 45000, true)
             verifyExampleRun(documentation, "timedOutExampleTerminatesDescendantProcesses", marker,
-                { => hasExampleDiagnostic(documentation, "CJDOC3073") })
+                { => hasExampleDiagnostic(documentation, "CJDOC3073") }, checkMarker: descendantReleasedPort)
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }

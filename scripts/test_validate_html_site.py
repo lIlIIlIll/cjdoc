@@ -713,6 +713,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("https://docs.example.test/view?file=help/home/index.html", False),
                 ("https://example.test/?next=file%3D%2Fhome%2Fexample-user", True),
                 ("https://example.test/guide?mode=full;source=/home/example-user/project", True),
+                ("https://example.test/guide?mode=./docs;source=/home/example", True),
+                ("https://example.test/guide#mode=../docs;source=%2Froot%2Fbuild", True),
+                ("https://example.test/guide?mode=./docs;source=help/home/manual", False),
                 ("https://example.test/view?next=file%3Dhelp%2Fhome%2Fmanual", False),
                 ("https://example.test/view?mode=full;file=help/home/manual", False),
                 ("https://docs.example.test/view?file=help%2Fhome%2Findex.html", False),
@@ -755,6 +758,45 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     if should_reject:
                         self.assertIn("absolute filesystem path leaked", result.stderr)
                         self.assertIn(str(page.relative_to(root)), result.stderr)
+
+    def test_relative_uri_punctuation_does_not_start_a_filesystem_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for punctuation in (";", ",", "=", "&", "(", "[", "'"):
+                for component in ("root", "var"):
+                    path = f"manual{punctuation}/{component}/guide.txt"
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("Guide", encoding="utf-8")
+                    uri = path.replace("&", "&amp;")
+                    with self.subTest(path=path):
+                        link = f'<a href="{uri}">{uri}</a>'
+                        page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+            for markup, reject in (
+                ("<code>./docs/var/guide.html</code>", False),
+                ("<code>../docs/root/guide.html</code>", False),
+                ("<code>./manual;/home/guide.html</code>", False),
+                ("<code>./run;OUT='/root/build'</code>", True),
+                ("<code>../run;OUT=/home/example</code>", True),
+                ("<code>./run;OUT=../docs/root/guide.html</code>", False),
+                ("<code>['./docs','/root/build']</code>", True),
+                ("<code>['../docs','/var/build']</code>", True),
+                ("<code>['./docs','../docs/root/guide.html']</code>", False),
+                ("<code>/var/guide.html</code>", True),
+                ("<code>./docs/var/guide.html</code><code>/root/build</code>", True),
+                ('<a href="manual;/var/guide.txt?src=%2Froot%2Fbuild">Guide</a>', True),
+                ('<a href="manual;/var/guide.txt">/var/build</a>', True),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
 
     def test_reader_routes_distinguish_root_members_from_local_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

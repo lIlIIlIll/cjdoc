@@ -232,10 +232,13 @@ def run_wrapper_control(repo: Path, target: Path, elsewhere: Path,
         cwd=repo, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def qualify_raw_cjpm(repo: Path, target: Path, elsewhere: Path) -> None:
+def qualify_raw_cjpm(repo: Path, target: Path, elsewhere: Path, *, missing_path: bool = False) -> None:
     """The SDK itself must expose every selected passing-but-degraded case."""
     environment = degrade_free_environment()
-    environment.pop("CJDOC_CHIR_WORKER", None)
+    if missing_path:
+        environment["CJDOC_CHIR_WORKER"] = str(elsewhere / "absent-worker")
+    else:
+        environment.pop("CJDOC_CHIR_WORKER", None)
     environment["CJDOC_TEST_HIGHLIGHT_ADAPTER"] = str(elsewhere / "absent-highlight-adapter.mjs")
     cjpm = environment.get("CJDOC_REAL_CJPM")
     if not cjpm:
@@ -255,7 +258,8 @@ def qualify_raw_cjpm(repo: Path, target: Path, elsewhere: Path) -> None:
             or tally.verified != 0 or tally.degraded != len(expected) or sorted(records) != sorted(expected)):
         print(result.stdout, end="", file=sys.stderr)
         raise ValueError("unwrapped cjpm test did not report the selected degradations")
-    print(f"missing worker and highlight adapter: unwrapped cjpm test — degraded: {tally.degraded}")
+    worker = "nonexistent worker path" if missing_path else "missing worker"
+    print(f"{worker} and highlight adapter: unwrapped cjpm test — degraded: {tally.degraded}")
 
 
 def qualify_wrapper(repo: Path, target: Path, elsewhere: Path) -> None:
@@ -318,6 +322,7 @@ def qualify_tests(repo: Path, target: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="cjdoc-test-cwd-", dir=environment["RUNNER_TEMP"]) as temporary:
         elsewhere = Path(temporary).resolve()
         qualify_raw_cjpm(repo, target, elsewhere)
+        qualify_raw_cjpm(repo, target, elsewhere, missing_path=True)
         qualify_wrapper(repo, target, elsewhere)
         suite_directory = test_binaries(target)[0].parent
         qualify_example_link_failure(executable(suite_directory, "cjdoc"), elsewhere)

@@ -286,8 +286,10 @@ private func compactTargetStem(path: String): String {
     "${title}-${key[..API_HTML_DIGEST_START]}"
 }
 
-private func apiPackageDirectory(name: String): String {
-    if (name.isEmpty()) { return "" }
+private func apiPackageDirectory(name: String, stable: Bool): String {
+    // A long segment is not a reserved name. Let the current allocator
+    // compact the whole family; old publishers escaped the segment first.
+    if (name.isEmpty() || (stable && name.size >= API_HTML_MAX_PATH)) { return "" }
     let out = StringBuilder()
     let segments = name.split(".")
     for (i in 0..segments.size) {
@@ -555,14 +557,14 @@ private struct ApiExtensionScope {
 // A package prefix names a namespace, not a claim on a particular block.
 // Keep it lossless when it fits; otherwise retain the package identity from
 // the first publication, even when no other package exists yet.
-private func compactExtensionPackage(scope: SymbolDoc): String {
+private func compactExtensionPackage(scope: SymbolDoc, budget: Int64): String {
     let name = scope.packageName
     if (name.isEmpty()) { return "" }
-    if (name.size <= API_HTML_COMPACT_TARGET_BYTES) {
+    if (name.size < budget) {
         let encoded = name.replace("_", "_u").replace(".", "_p")
-        if (encoded.size <= API_HTML_COMPACT_TARGET_BYTES && portableApiName(encoded)) {
+        if (encoded.size < budget && portableApiName(encoded)) {
             let stem = extensionMemberStem(encoded)
-            if (stem.size <= API_HTML_COMPACT_TARGET_BYTES) { return stem + "-" }
+            if (stem.size < budget) { return stem + "-" }
         }
     }
     hashedOverloadStem(name, API_HTML_COMPACT_TARGET_BYTES, routeKey(scope.moduleId, name)) + "-"
@@ -574,6 +576,7 @@ private class ApiRouteAllocator {
     private let claims = ApiRouteClaims()
     private let packages = HashMap<String, String>()
     private let extensionsById = HashMap<String, ApiExtensionScope>()
+    private let privateScopes = HashMap<String, ApiExtensionScope>()
     private let fallbackRoot: String
     private let stableSignatures: Bool
     private let digestSignatures: Bool
@@ -612,7 +615,7 @@ private class ApiRouteAllocator {
         let parent: String
         var extension = None<ApiExtensionScope>
         if (let Some(owner) <- symbol.ownerId) {
-            parent = match (extensionsById.get(owner)) {
+            parent = match (extensionScope(symbol)) {
                 case Some(scope) =>
                     if (scope.memberParent.isEmpty()) { return "" }
                     extension = Some(scope)
@@ -623,7 +626,7 @@ private class ApiRouteAllocator {
             parent = match (packages.get(symbol.packageName)) {
                 case Some(path) => path
                 case None =>
-                    let path = apiPackageDirectory(symbol.packageName)
+                    let path = apiPackageDirectory(symbol.packageName, stableSignatures)
                     packages[symbol.packageName] = path
                     path
             }
@@ -646,7 +649,9 @@ private class ApiRouteAllocator {
     }
 
     private func extensionScope(symbol: SymbolDoc): ?ApiExtensionScope {
-        symbol.ownerId.flatMap({ id => extensionsById.get(id) })
+        let owner = symbol.ownerId.getOrDefault({ => "" })
+        if (stableSignatures && symbol.visibility == "private") { return privateScopes.get(symbol.id) }
+        extensionsById.get(owner)
     }
 
     func allocateLevel(level: ArrayList<SymbolDoc>): Unit {
@@ -719,7 +724,7 @@ private class ApiRouteAllocator {
             ordinals[key] = ordinal
             let memberParent = if (targetDirectory.isEmpty()) { "" } else { targetDirectory + "/" }
             let target = if (targetDirectory.isEmpty()) {
-                apiPackageDirectory(symbol.packageName) + extensionTargetHead(symbol)
+                apiPackageDirectory(symbol.packageName, stableSignatures) + extensionTargetHead(symbol)
             } else { targetDirectory }
             let identity = routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
                 routeIdentityPart(key) + ordinal.toString()
@@ -738,8 +743,16 @@ private class ApiRouteAllocator {
                 let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
                 // The whole target directory was dropped, even when it was
                 // the block's final component that crossed the byte limit.
-                let prefix = compactExtensionPackage(owner.getOrDefault({ => symbol }))
-                "${fallbackRoot}/extensions/${prefix}${stem}-extension-${ordinal}"
+                let parent = "${fallbackRoot}/extensions/"
+                let leaf = "${stem}-extension-${ordinal}"
+                let budget = API_HTML_MAX_PATH - parent.size - leaf.size - API_HTML_INDEX.size
+                let scope = owner.getOrDefault({ => symbol })
+                var prefix = compactExtensionPackage(scope, budget)
+                if (prefix.size + API_HTML_DIGEST_START + 1 > budget &&
+                    !claims.free(parent + prefix + leaf + API_HTML_INDEX)) {
+                    prefix = compactExtensionPackage(scope, budget - API_HTML_DIGEST_START - 1)
+                }
+                parent + prefix + leaf
             } else {
                 "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
             }
@@ -750,10 +763,45 @@ private class ApiRouteAllocator {
         // Distinct blocks can add overloads to the same method on the target.
         // Treat them as one family, with member URLs independent of block order.
         let next = ArrayList<SymbolDoc>()
+        let privateOrdinals = HashMap<String, Int64>()
         for (symbol in extensions) {
-            if (let Some(children) <- members.get(symbol.id)) { next.add(all: children) }
+            if (let Some(children) <- members.get(symbol.id)) {
+                next.add(all: children)
+                if (stableSignatures) { registerPrivateScopes(symbol, children, privateOrdinals) }
+            }
         }
         allocateOwnerTree(next, members)
+    }
+
+    private func registerPrivateScopes(block: SymbolDoc, children: ArrayList<SymbolDoc>,
+        ordinals: HashMap<String, Int64>): Unit {
+        // A block ID changes with its member list. Count only blocks in this
+        // file that actually declare the same private family, once per block.
+        var prefix = ""
+        let families = HashMap<String, ApiExtensionScope>()
+        for (child in children where child.visibility == "private") {
+            let name = routeIdentityPart(child.kind) + routeIdentityPart(child.name)
+            if (let Some(scope) <- families.get(name)) {
+                privateScopes[child.id] = scope
+                continue
+            }
+            let base = extensionsById[block.id]
+            if (prefix.isEmpty()) {
+                prefix = routeIdentityPart(block.moduleId) + routeIdentityPart(block.packageName) +
+                    routeIdentityPart(block.source.path) + routeIdentityPart(base.targetKey) +
+                    routeIdentityPart(base.receiver)
+            }
+            let key = prefix + name
+            let ordinal = ordinals.get(key).getOrDefault({ => 0 }) + 1
+            ordinals[key] = ordinal
+            let identity = "private:" + key + ordinal.toString()
+            let parent = if (base.memberParent.isEmpty()) { "" } else {
+                base.memberParent + "private-" + contractFingerprint(identity)[..API_HTML_DIGEST_START] + "/"
+            }
+            let scope = ApiExtensionScope(parent, base.target, identity, base.receiver, base.origin)
+            families[name] = scope
+            privateScopes[child.id] = scope
+        }
     }
 
     private func allocateExtensionDirectory(symbol: SymbolDoc, directory: String, identity: String): Bool {
@@ -781,7 +829,7 @@ private class ApiRouteAllocator {
         let parent = match (packages.get(symbol.packageName)) {
             case Some(path) => path
             case None =>
-                let path = apiPackageDirectory(symbol.packageName)
+                let path = apiPackageDirectory(symbol.packageName, stableSignatures)
                 packages[symbol.packageName] = path
                 path
         }
@@ -807,6 +855,7 @@ private class ApiRouteAllocator {
             let escaped = apiEscapedName(tail.trimAscii())
             return if (escaped.isEmpty()) { "" } else { parent + escaped }
         }
+        if (head.size > API_HTML_MAX_PATH) { return "" }
         if (head.contains(".")) {
             // Keep the qualifier when no rendered owner supplies its path.
             // An interior dot is not a source identifier, so this spelling
@@ -821,8 +870,9 @@ private class ApiRouteAllocator {
             }
             return candidate.toString()
         }
-        let escaped = apiEscapedName(head)
-        if (escaped.isEmpty()) { "" } else { parent + escaped }
+        // No published type supplies the spelling. Claim a portable name
+        // from the outset, including for a short unqualified receiver.
+        parent + extensionMemberStem(head)
     }
 
     private func claim(directory: String): Bool { claims.claim(directory + API_HTML_INDEX) }
@@ -1061,7 +1111,10 @@ private class ApiRouteAllocator {
                 let name = compactOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES)
                 if (claimFamily("${fallbackRoot}/declarations/${name}", family)) { return }
             }
-            let stem = hashedOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES, symbol.id)
+            let identity = if (symbol.visibility == "private" && let Some(scope) <- extensionScope(symbol)) {
+                apiFamilyKey(symbol, Some(scope))
+            } else { symbol.id }
+            let stem = hashedOverloadStem(symbol.name, API_HTML_COMPACT_TARGET_BYTES, identity)
             if (claimFamily("${fallbackRoot}/${stem}", family)) { return }
         }
         let digest = contractFingerprint(if (family.hasSignaturePages) { family.key } else { symbol.id })

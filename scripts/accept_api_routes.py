@@ -678,7 +678,9 @@ def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failur
     targets = ("Missing", "missing")
 
     def methods(label: str, names: tuple[str, ...]) -> dict[str, str]:
-        source = f"package {ROUTES}\n" + "".join(overload_extension(method, name, name) for name in names)
+        source = f"package {ROUTES}\n" + "".join(
+            overload_extension(method, name, name) + overload_extension("set", f"Short {name}", name)
+            + f"extend {name} {{ public func fetchOne(): Unit {{}} }}\n" for name in names)
         project = write_project(work / f"r-{label}", source)
         return page_paths(generate(binary, repo, project, work / f"receiver-{label}", work, audience="all"))
 
@@ -687,7 +689,111 @@ def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failur
     for index, name in enumerate(targets):
         solo = methods(str(index), (name,))
         for merged in (forward, reverse):
-            check_long_overloads(solo, merged, failures, ((f"{name}.{method}", name, False),))
+            check_long_overloads(solo, merged, failures, (
+                (f"{name}.{method}", name, False), (f"{name}.set", f"Short {name}", False)))
+            check_preserved_paths(solo, merged, f"adding a case-equivalent receiver beside {name}", failures,
+                                  preserve_declarations=True)
+        require(any("/fetchOne-case-5/signature-no-args/" in path and SYMBOL_PAGE.search(page) for path, page in solo.items()),
+                f"missing short singleton on {name}", failures)
+
+
+def check_private_extension_scopes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # Identical blocks have distinct private scopes, even before a second
+    # declaration forces the public extension ID to become disambiguated.
+    def publish(active: str, extra: str = "", prefix: str = "") -> dict[str, str]:
+        label = active + ("-extra" if extra else "-prefix" if prefix else "")
+        project = write_project(work / f"private-{label}", f"package {ROUTES}\npublic class Box {{}}\n")
+        for tag in active:
+            source = (f"package {ROUTES}\n{prefix}extend Box {{\n"
+                      f"/** Private {tag}. */\nprivate func probe(): Unit {{}}\n"
+                      "private func probe(n: Int64): Unit {}\n"
+                      "private prop size: Int64 { get() { 1 } }\n" + extra + "}\n")
+            (project / f"src/{tag}.cj").write_text(source, encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"private-site-{label}", work, audience="all"))
+
+    combined = publish("az")
+    grown = publish("az", "private func probe(s: String): Unit {}\n")
+    prefixed = publish("az", prefix="extend Box { private func other(): Unit {} }\n")
+    for tag in "az":
+        solo = publish(tag)
+        members = {path: page for path, page in solo.items() if (match := SYMBOL_PAGE.search(page))
+                   and "::extension-block:" in match[1]}
+        choices = [path for path, page in solo.items() if 'data-cjdoc-route="api-choice"' in page]
+        require(len(members) == 3 and len(choices) == 1, f"missing private members or choice for {tag}", failures)
+        for merged in (combined, prefixed):
+            check_preserved_paths(members, merged, f"adding a private sibling to {tag}", failures,
+                                  preserve_declarations=True)
+        for choice in choices:
+            links = API_LINK.findall(main_content(solo[choice]))
+            targets = [urljoin(f"/{choice}", link).lstrip("/") for link in links]
+            expected = {path for path, page in members.items() if "::function:probe#" in SYMBOL_PAGE.search(page)[1]}
+            require(len(targets) == len(expected) == 2 and set(targets) == expected
+                    and all(links == API_LINK.findall(main_content(site.get(choice, "")))
+                            for site in (combined, prefixed)),
+                    f"private choice no longer selects its own two signatures: {choice}", failures)
+            expanded = API_LINK.findall(main_content(grown.get(choice, "")))
+            require(len(expanded) == 3 and expanded[:2] == links
+                    and all(f"Private {tag}." in main_content(site.get(targets[0], ""))
+                            for site in (solo, grown)) and len(set(expanded)) == 3,
+                    f"adding a private overload moved the choice or signatures for {tag}", failures)
+        for path in [*members, *choices]:
+            require(not re.search(r"~[0-9a-f]{12,}/", path), f"private scope misclassified as collision: {path}", failures)
+
+
+def check_package_and_reserved_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    project = write_project(work / "seg", f"package {ROUTES}\npublic class Marker {{}}\n")
+    names = ("a" * 116, "b" * 117, "界" * 39)
+    for name in names:
+        folder = project / "src" / name
+        folder.mkdir()
+        (folder / "api.cj").write_text(f"package {ROUTES}.{name}\n" + overload_source("set", "Long package"),
+                                       encoding="utf-8")
+    pages = page_paths(generate(binary, repo, project, work / "seg-site", work))
+    choices = [path for path, page in pages.items() if 'data-cjdoc-route="api-choice"' in page]
+    require(len(choices) == len(names), f"expected three long-package choices, got {choices}", failures)
+    for name in names:
+        package = f"{ROUTES}.{name}"
+        matches = [path for path in choices if f">{package}.set</code>" in main_content(pages[path])]
+        if len(matches) != 1:
+            failures.append(f"expected a distinct choice for {package}: {matches}")
+            continue
+        path = matches[0]
+        children = [urljoin(f"/{path}", link).lstrip("/") for link in API_LINK.findall(main_content(pages[path]))]
+        require(len(children) == 2 and all(
+            (match := SYMBOL_PAGE.search(pages.get(child, "")))
+            and match[1].endswith(f"::{package}::function:set#g0({kind})")
+            for child, kind in zip(children, ("Int64", "String"))),
+            f"long package lost a distinct set signature at {path}", failures)
+        for target in [path, *children]:
+            require(len(target.encode()) <= 116 and not re.search(r"~[0-9a-f]{12,}/", target),
+                    f"over-budget package component introduced a collision suffix: {target}", failures)
+
+    package = "p" * 25
+    owner = "T" * 72
+    source = f"package {package}\npublic class {owner} {{}}\npublic class con {{}}\n"
+    def reserved(label: str, extra: str) -> dict[str, str]:
+        project = write_project(work / label, source + extra)
+        manifest = project / "cjpm.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(ROUTES, package), encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"{label}-site", work))
+
+    before = reserved("reserved", "")
+    device_extension = overload_extension("set", "Device", "con")
+    extended = reserved("reserved-extend", device_extension)
+    after = reserved("reserved-both", device_extension
+                     + f"\n/** Long block. */\nextend {owner} {{ public func f(): Unit {{}} }}\n")
+    check_preserved_paths(before, after, "extending a Windows device name", failures, preserve_declarations=True)
+    devices = [p for p, html in before.items() if (match := SYMBOL_PAGE.search(html)) and "::class:con#" in match[1]]
+    require(len(devices) == 1, "missing Windows device-name declaration", failures)
+    for path in devices:
+        directory = path.removesuffix("index.html")
+        require(all(part.casefold() != "con" for part in directory.split("/"))
+                and SYMBOL_PAGE.search(after.get(directory + "extensions/index.html", "")),
+                f"device name did not get a usable extension subtree: {directory}", failures)
+    check_long_overloads(extended, after, failures, (("con.set", "Device", False),))
+    compact = [p for p, html in after.items() if p.startswith("~api/extensions/") and "Long block." in main_content(html)]
+    require(len(compact) == 1 and compact[0].startswith(f"~api/extensions/{package}-")
+            and not re.search(r"[0-9a-f]{12,}", compact[0]), f"fitting package prefix was lost: {compact}", failures)
 
 
 def check_generic_overload_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -1141,6 +1247,8 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_extension_blocks(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
     check_compact_receiver_identity(binary, repo, work, failures)
+    check_private_extension_scopes(binary, repo, work, failures)
+    check_package_and_reserved_routes(binary, repo, work, failures)
     check_localized_owner_outline(binary, repo, work, failures)
     check_compact_owner_overloads(binary, repo, work, failures)
     check_generic_overload_routes(binary, repo, work, failures)

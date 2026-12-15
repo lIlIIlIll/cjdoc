@@ -115,7 +115,15 @@ WEB_REFERENCE_PATH = re.compile(
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
     rf"""(?:/|[^:/?#{RELATIVE_DELIMITERS}\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
+# Unlike prose and form fields, a URI path has no punctuation delimiters
+# before its query or fragment. Its first segment must be relative.
+RELATIVE_URI_PATH = re.compile(r"""[^:/?#\s<>"`\\]+/[^?#\s<>"`\\]*""")
 URI_COMPONENT_TEXT = r"""[^\s<>"`]*"""
+# Code is not necessarily a link. Keep prose and assignment boundaries in
+# a command such as ./run;OUT='/root/build'. A separator immediately before
+# a slash can still end a directory name, as in ./manual;/home/guide.html.
+EXPLICIT_RELATIVE_LABEL = re.compile(
+    rf"""\.\.?/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
 WEB_REFERENCE_TAIL = re.compile(rf"[?#]{URI_COMPONENT_TEXT}")
 WEB_FIELD_CONTINUATION = re.compile(URI_COMPONENT_TEXT)
 # A balanced prose quote takes priority over internal URI characters, even
@@ -185,8 +193,10 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False,
             path = unquote(text[:end]).lstrip()
             if re.match(r"(?i:file:|[a-z]:|[/\\])", path) and _has_literal_filesystem_path(path):
                 return True
-        return (_has_literal_filesystem_path(text, stop=end, allow_relative_posix=True)
-                or separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():]))
+        if not RELATIVE_URI_PATH.fullmatch(text, 0, end) and _has_literal_filesystem_path(
+                text, stop=end, allow_relative_posix=True):
+            return True
+        return separator is not None and _has_filesystem_path_in_uri_tail(text[separator.end():])
 
     if "?" not in text and "#" not in text and "%" not in text:
         return ("/" in text or "\\" in text) and _has_literal_filesystem_path(text, uri_spans=uri_spans)
@@ -251,15 +261,20 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
             continue
         if match["file"] is not None or path["file_url"] is not None:
             return True
-        # A known URI field can itself be a relative path. Outside fields
-        # only an explicitly remote reference disambiguates a POSIX marker.
         if path["posix"] is not None and match["unc"] is None:
+            # An explicit relative path in prose ends at the same delimiters
+            # as any other field. Only a complete URI has wider path bounds.
+            if text.startswith(("./", "../"), match.start()):
+                continue
             # A surrounding file: URI or absolute path takes precedence
             # over a relative link whose label supplies just its tail.
-            if uri_spans and text[match.start()] != "/":
+            if uri_spans:
                 index = bisect_right(uri_spans, path.start(), key=itemgetter(0)) - 1
-                if index >= 0 and uri_spans[index][0] < path.start() and path.end() <= uri_spans[index][1]:
-                    continue
+                if index >= 0:
+                    begin, limit = uri_spans[index]
+                    if (begin < path.start() and path.end() <= limit
+                            and (match.start() >= begin or text[match.start()] != "/")):
+                        continue
             if not allow_relative_posix or text[match.start()] == "/":
                 return True
     return False
@@ -360,7 +375,7 @@ class _PathText:
             self.uri_spans.append((begin, offset + len(trimmed)))
             self.uri_spans.append((self.size, self.size))
             return
-        trailing = TRAILING_HTTP_LABEL.search(trimmed)
+        trailing = TRAILING_HTTP_LABEL.search(trimmed) or EXPLICIT_RELATIVE_LABEL.fullmatch(trimmed)
         if trailing and (not self.uri_spans or self.uri_spans[-1][1] <= offset + trailing.start()):
             span = (offset + trailing.start(), offset + len(trimmed))
             # A redirect may style just the host of the displayed URL.
