@@ -154,7 +154,8 @@ def _closing_prose_bracket(text: str, opening: str, start: int, end: int) -> int
     return -1
 
 
-def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match[str], int, int | None]]:
+def _web_reference_bounds(text: str, cursor: int = 0, *,
+                          uri_spans: list[tuple[int, int]] | None = None) -> Iterator[tuple[re.Match[str], int, int | None]]:
     """Yield each reference, its effective path end, and any closing prose delimiter."""
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
@@ -164,6 +165,13 @@ def _web_reference_bounds(text: str, cursor: int = 0) -> Iterator[tuple[re.Match
             tail = WEB_REFERENCE_TAIL.match(text, end)
             start = reference.start("authority") if reference["http"] is not None else reference.start("unc") + 1
             limit = tail.end() if tail else end
+            if uri_spans and reference["http"] is not None:
+                # An outside delimiter can close after a marked URL, not
+                # inside it. Keep the closing boundary even after a query.
+                begin = reference.start() + 1
+                index = bisect_right(uri_spans, begin, key=itemgetter(0)) - 1
+                if index >= 0 and uri_spans[index][0] == begin < uri_spans[index][1]:
+                    start = uri_spans[index][1]
             if opening in APOSTROPHE_BOUNDS:
                 trailing, adjacent = APOSTROPHE_BOUNDS[opening]
                 quote = trailing.search(text, start, limit) or adjacent.search(text, start, limit)
@@ -203,7 +211,7 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False,
     # Check a displayed URI's tail as URI fields, not a second time as prose.
     # Everything outside those bounds still uses the unrelaxed prose check.
     start = 0
-    for reference, end, closing_quote in _web_reference_bounds(text):
+    for reference, end, closing_quote in _web_reference_bounds(text, uri_spans=uri_spans):
         if end < start:
             continue
         file_path = reference["file"]
@@ -243,7 +251,7 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
 def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
                                  allow_relative_posix: bool = False,
                                  uri_spans: list[tuple[int, int]] | None = None) -> bool:
-    references = _web_reference_bounds(text, start)
+    references = _web_reference_bounds(text, start, uri_spans=uri_spans)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
         # Only exempt candidates fully inside the path. Backslashes, query
@@ -455,7 +463,7 @@ class _PathText:
         # A text node can begin a drive token directly after prose. Match it
         # in the joined flow so markup can neither split a local path nor turn
         # a styled segment of an ordinary web reference into a local path.
-        references = _web_reference_bounds(text)
+        references = _web_reference_bounds(text, uri_spans=self.uri_spans)
         reference = None
         start = 0
         for part in self.parts:

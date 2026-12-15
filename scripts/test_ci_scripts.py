@@ -169,18 +169,11 @@ class ChangesRoutingTest(unittest.TestCase):
         self.assertFalse(ordinary["native"])
         self.assertEqual({name for name, needed in ordinary["jobSet"].items() if needed}, set())
 
-    def test_the_heap_guide_declares_the_page_it_reads(self) -> None:
-        """The input is declared at the tool, so a new page cannot be forgotten here."""
-        self.assertIn("docs/how-to/troubleshoot.md", ci_changes.declared_tool_inputs())
-        self.assertLessEqual(ci_changes.declared_tool_inputs(), ci_changes.tool_inputs())
-        # A declaration read from the source, not a copy kept in this file.
-        source = (Path(ci_changes.__file__).resolve().parent / "check_heap_guide.py").read_text(
-            encoding="utf-8")
-        declared = next(node.value for node in ast.parse(source).body
-                        if isinstance(node, ast.Assign)
-                        and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
-                                for target in node.targets))
-        self.assertEqual(tuple(ast.literal_eval(declared)), ("docs/how-to/troubleshoot.md",))
+    def test_heap_guide_changes_run_the_smoke_stage(self) -> None:
+        for path in ("docs/how-to/troubleshoot.md", "docs/reference/states-and-limits.md"):
+            with self.subTest(path=path):
+                self.assertIn(path, ci_changes.declared_tool_inputs())
+                self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
 
     def test_a_new_gate_tool_routes_its_declared_docs_without_importing_it(self) -> None:
         guide = "docs/how-to/new-guide.md"
@@ -2510,6 +2503,105 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if early:
                         self.assertIn(f"direct unittest collection omitted Later.{method}", result.stderr)
                     self.assertNotIn("later case ran", result.stderr)
+
+    def test_standalone_runner_checks_the_suite_it_received(self) -> None:
+        before = textwrap.dedent("""\
+            import sys
+            import unittest
+            from unittest import TextTestRunner as Runner
+
+            class Early(unittest.TestCase):
+                def test_early(self): self.assertEqual(2 + 3, 5)
+            """)
+        later = "\nclass Later(unittest.TestCase):\n    def test_later(self): self.fail('late case executed')\n"
+        load = "loader.loadTestsFromModule(sys.modules[__name__])"
+        run = '\nif __name__ == "__main__": Runner().run(test=tests)\n'
+        for expression, filtered, order in (
+            (load, False, "early"), (load, False, "saved"), (load, False, "complete"),
+            ('loader.loadTestsFromNames(["__main__"])', False, "saved"),
+            (f"unittest.TestSuite([{load}])", False, "complete"),
+            (load, True, "saved"), (load, True, "complete"),
+        ):
+            with self.subTest(expression=expression, filtered=filtered, order=order):
+                collect = '\nif __name__ == "__main__":\n    loader = unittest.TestLoader()\n'
+                if filtered:
+                    collect += '    loader.testNamePatterns = ["*early"]\n'
+                collect += f"    tests = {expression}\n"
+                body = {"early": collect + run + later, "saved": collect + later + run,
+                        "complete": later + collect + run}[order]
+                omitted = order != "complete"
+                path = self.write("scripts/test_standalone.py", before + body)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_standalone"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if omitted or filtered else 2])
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
+                self.assertEqual(discovered.returncode, 1, discovered.stderr)
+                self.assertIn("late case executed", discovered.stderr)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                self.assertNotIn("late case executed", audit.stderr)
+                if omitted:
+                    self.assertIn("test_standalone.py: direct unittest collection omitted Later.test_later",
+                                  audit.stderr)
+
+    def test_standalone_runner_counts_explicit_siblings_of_a_saved_suite(self) -> None:
+        for expression, omitted in (
+            ("[saved, loader.loadTestsFromTestCase(Later)]", False),
+            ("[saved, loader.loadTestsFromTestCase(Early)]", True),
+            ("list(saved) + [Later('test_later')]", False),
+            ("list(saved)", True),
+        ):
+            with self.subTest(expression=expression):
+                path = self.write("scripts/test_siblings.py", f"""\
+                    import sys
+                    import unittest
+
+                    class Early(unittest.TestCase):
+                        def test_first(self): self.assertEqual(1 + 2, 3)
+                    if __name__ == "__main__":
+                        loader = unittest.TestLoader()
+                        saved = loader.loadTestsFromModule(sys.modules[__name__])
+                    class Later(unittest.TestCase):
+                        def test_later(self): self.fail("later case executed")
+                    if __name__ == "__main__":
+                        unittest.TextTestRunner().run(unittest.TestSuite({expression}))
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual("later case executed" in direct.stderr, not omitted)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                if omitted:
+                    self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
+
+    def test_standalone_selectors_can_run_registered_cases_in_batches(self) -> None:
+        for selection, counts in (
+            ("[loader.loadTestsFromTestCase(First)]", [1]),
+            ("[loader.loadTestsFromTestCase(case) for case in (First, Second)]", [1, 1]),
+            ("loader.loadTestsFromModule(sys.modules[__name__])", [1, 1]),
+        ):
+            with self.subTest(selection=selection):
+                path = self.write("scripts/test_batches.py", f"""\
+                    import sys
+                    import unittest
+                    class First(unittest.TestCase):
+                        def test_first(self): self.assertEqual(1 + 2, 3)
+                    class Second(unittest.TestCase):
+                        def test_second(self): self.assertEqual(3 * 4, 12)
+                    if __name__ == "__main__":
+                        loader = unittest.TestLoader()
+                        for batch in {selection}:
+                            unittest.TextTestRunner().run(batch)
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), counts)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, 0, audit.stderr)
 
     def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
         source = textwrap.dedent("""\

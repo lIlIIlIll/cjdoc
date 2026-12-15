@@ -3,14 +3,22 @@
 import unittest
 
 if __package__:
-    from .check_heap_guide import GUIDE, read_remedy
+    from .check_heap_guide import GUIDE, REFERENCE, heap_section, read_remedy
 else:
-    from check_heap_guide import GUIDE, read_remedy
+    from check_heap_guide import GUIDE, REFERENCE, heap_section, read_remedy
 
 
 class HeapGuideTest(unittest.TestCase):
     def setUp(self) -> None:
         self.guide = GUIDE.read_text(encoding="utf-8")
+
+    def test_both_pages_must_distinguish_the_heap_from_the_encoding_budget(self) -> None:
+        for page, heading in ((GUIDE, "生成时出现 Out of memory"), (REFERENCE, "运行时堆")):
+            document = page.read_text(encoding="utf-8")
+            row, = (line for line in document.splitlines() if line.startswith("| `--max-doc-ir-mib` | 编码后的"))
+            for replacement in ("", row.replace("否", "是"), row.replace("编码后的 Doc IR 大小", "运行时堆")):
+                with self.subTest(page=page.name, replacement=replacement), self.assertRaises(ValueError):
+                    heap_section(document.replace(row, replacement), heading)
 
     def test_other_guide_sections_can_contain_source_counts(self) -> None:
         read_remedy(self.guide + "\n## 示例项目\n\n示例项目有 500 个仓颉源文件。\n")

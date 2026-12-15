@@ -20,11 +20,9 @@ else:
     from real_repository_smoke import resolve_binary
 
 REPO = Path(__file__).resolve().parent.parent
-# Documentation this tool reads, declared here so `ci_changes.py` can route the page
-# to native work without holding a copy of the path. `smoke` parses this page and
-# executes the command in it, so an edit there is a change to a gate input.
-DOC_INPUTS = ("docs/how-to/troubleshoot.md",)
-GUIDE = REPO / DOC_INPUTS[0]
+# `ci_changes.py` routes both pages to the smoke stage via this declaration.
+DOC_INPUTS = ("docs/how-to/troubleshoot.md", "docs/reference/states-and-limits.md")
+GUIDE, REFERENCE = (REPO / path for path in DOC_INPUTS)
 # Look for project-size claims, not unrelated version numbers, diagnostics or
 # exit codes. The recorded observation itself is checked separately below.
 COUNT = r"(?:\d+(?:[,.]\d+)*\s*[kKmM]?|[零〇一二两三四五六七八九十百千万亿]+)"
@@ -38,9 +36,20 @@ SIZE_THRESHOLD = re.compile(
 )
 
 
+def heap_section(document: str, heading: str) -> str:
+    sections = re.split(r"^## ", document, flags=re.M)
+    matches = [part for part in sections[1:] if part.startswith(heading + "\n")]
+    if len(matches) != 1:
+        raise ValueError(f"expected one heap section: {heading}")
+    section = matches[0]
+    limits, _ = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"), source=heading)
+    if limits != [("cjHeapSize", "运行时堆", "是"), ("--max-doc-ir-mib", "编码后的 Doc IR 大小", "否")]:
+        raise ValueError(f"{heading} must distinguish the runtime heap from Doc IR size")
+    return section
+
+
 def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
-    sections = re.split(r"^## ", guide, flags=re.M)
-    section = next((part for part in sections if part.startswith("生成时出现 Out of memory\n")), "")
+    section = heap_section(guide, "生成时出现 Out of memory")
     bash_fence = re.compile(r"^```bash\n(.*?)\n```$", re.M | re.S)
     blocks = bash_fence.findall(section)
     if len(blocks) != 1:
@@ -60,9 +69,6 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     ):
         raise ValueError("Out of memory remedy must use a new output under the fixture's target/")
 
-    limits, _ = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"), source="Out of memory guide")
-    if limits != [("cjHeapSize", "运行时堆", "是"), ("--max-doc-ir-mib", "编码后的 Doc IR 大小", "否")]:
-        raise ValueError("Out of memory guide must distinguish the runtime heap from Doc IR size")
     # #229 observed these two heaps on the same repository snapshot. The modern
     # smoke test is not a remeasurement of the 256 MiB failure.
     observations, (start, end) = read_table(
@@ -82,6 +88,7 @@ def main() -> int:
     parser.add_argument("--workdir", type=Path, required=True)
     args = parser.parse_args()
     try:
+        heap_section(REFERENCE.read_text(encoding="utf-8"), "运行时堆")
         heap, command, output = read_remedy(GUIDE.read_text(encoding="utf-8"))
         binary = resolve_binary(args.binary)
         with tempfile.TemporaryDirectory(prefix="heap-guide-", dir=args.workdir) as work:

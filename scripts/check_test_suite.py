@@ -1139,17 +1139,60 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     sys.argv[:] = [str(path)]
     observed = None
 
-    def stop(program: unittest.TestProgram) -> None:
+    load_module = unittest.TestLoader.loadTestsFromModule
+    module_suites: list[tuple[unittest.TestSuite, unittest.TestSuite]] = []
+
+    def collect(loader: unittest.TestLoader, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
+        tests = load_module(loader, module, pattern=pattern)
+        if module is sys.modules["__main__"]:
+            # Keep the original suite alive for identity comparisons. When a
+            # filter is active, observe full registration at collection time.
+            complete = tests if loader.testNamePatterns is None else load_module(
+                unittest.TestLoader(), module, pattern=pattern)
+            module_suites.append((tests, complete))
+        return tests
+
+    def suite_nodes(test: unittest.TestSuite | unittest.TestCase) -> Iterator[int]:
+        yield id(test)
+        if isinstance(test, unittest.TestSuite):
+            for item in test:
+                yield from suite_nodes(item)
+
+    def record(tests: unittest.TestSuite | None = None) -> None:
         nonlocal observed
-        tests = program.test
-        if program.testNames is not None or program.testNamePatterns:
-            # A selector can deliberately narrow a complete suite. Compare
-            # what was registered at this instant, not just that selection.
-            tests = unittest.TestLoader().loadTestsFromModule(sys.modules["__main__"])
+        if tests is None:
+            # Explicit selection can legitimately run several subsets. Check
+            # the registrations available at entry, not just the first subset.
+            tests = load_module(unittest.TestLoader(), sys.modules["__main__"])
         observed = list(_case_ids(tests, "__main__"))
         raise _CollectionObserved
 
+    def stop(program: unittest.TestProgram) -> None:
+        selected = program.testNames is not None or program.testNamePatterns
+        record(None if selected else program.test)
+
+    def stop_runner(runner: unittest.TextTestRunner, test: unittest.TestSuite | unittest.TestCase) -> None:
+        nonlocal observed
+        # Wrapping, flattening or augmenting a saved module suite must not
+        # hide either an omitted test or an explicitly added sibling.
+        if not module_suites:
+            record()
+        nodes = set(suite_nodes(test))
+        supplied = [complete for suite, complete in module_suites if not nodes.isdisjoint(suite_nodes(suite))]
+        if not supplied:
+            record()
+        # As for -k, the first batch may be a deliberate subset. Compare the
+        # registrations at collection time plus any explicitly added cases.
+        actual = test if isinstance(test, unittest.TestSuite) else unittest.TestSuite([test])
+        cases = Counter(_case_ids(actual, "__main__"))
+        for complete in supplied:
+            if complete is not actual:
+                cases |= Counter(_case_ids(complete, "__main__"))
+        observed = list(cases.elements())
+        raise _CollectionObserved
+
     unittest.TestProgram.runTests = stop
+    unittest.TextTestRunner.run = stop_runner
     if mode == "discovery":
         sys.path[:0] = [str(root), str(root / "scripts")]
         showcase = root / "tests/showcase_contract"
@@ -1170,6 +1213,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         return list(_case_ids(tests, module))
 
     sys.path[:0] = [str(path.parent), str(root)]
+    unittest.TestLoader.loadTestsFromModule = collect
     try:
         run_path(str(path), run_name="__main__")
     except SystemExit as error:

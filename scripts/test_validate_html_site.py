@@ -822,6 +822,25 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     if reject:
                         self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
 
+    def test_prose_delimiters_cannot_shorten_a_displayed_link(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for opening, closing in (("(", ")"), ("[", "]"), ("‘", "’"), ("'", "'")):
+                for suffix in ("/home/manual", "/var/manual", "/C:/Users/manual"):
+                    url = f"https://docs.example.test/guide{closing}{suffix}"
+                    link = f'{opening}<a href="{url}">{url}</a>{closing}'
+                    for markup, reject in ((link, False), (link + "/root/build", True),
+                                           (link.replace(suffix, suffix + "?src=%2Ftmp%2Fbuild"), True)):
+                        with self.subTest(markup=markup):
+                            page.write_text(original.replace("</main>", f"<p>{markup}</p></main>"), encoding="utf-8")
+                            result = self.validate(root)
+                            self.assertEqual(result.returncode, int(reject), result.stderr)
+                            if reject:
+                                self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
     def test_link_labels_keep_uri_context_without_hiding_adjacent_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -913,6 +932,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ('<a href="docs/var/guide.txt">/var/guide.txt</a>', True),
                 ('<a href="docs/root/guide.txt">docs/root/guide.txt</a><code>/var/build</code>', True),
                 ('/ho<a href="me/var/guide.txt">me/var/guide.txt</a>', True),
+                ('参考（<code>https://example.test/?v=1</code>）/home/example/project', True),
+                ('(<code>https://example.test/guide)/home/manual?name=docs</code>)/var/build', True),
+                ('(<code>https://example.test/guide)/home/manual?name=docs</code>)', False),
             ):
                 with self.subTest(markup=markup):
                     page.write_text(original.replace("</main>", f"<p>{markup}</p></main>"), encoding="utf-8")
