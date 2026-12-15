@@ -1,4 +1,443 @@
 {
+  "archive_baseline": null,
+  "archive_history": {
+    "2026-12-15": {
+      "nightly": 60,
+      "other_prerelease": 11,
+      "stable": 202
+    }
+  },
+  "archive_observation": {
+    "assets": {
+      "539400996": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:41:59Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "539401014": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:42:00Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "539401077": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:42:01Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "539950944": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:32Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "539950966": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:33Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "539950982": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:34Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "624495736": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:03Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "624495754": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:03Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "624495786": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:04Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "664689894": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:29Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "664689897": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:29Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "664689930": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:30Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "677096893": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:40Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "677096911": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:41Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "677096960": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:42Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "683540309": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "683540313": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:04Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "683540364": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:06Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "691732884": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:30Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "691732924": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:31Z",
+        "downloads": 39,
+        "platform": "linux-x64"
+      },
+      "691732946": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:31Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "753366589": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:24Z",
+        "downloads": 105,
+        "platform": "linux-x64"
+      },
+      "753366616": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:25Z",
+        "downloads": 3,
+        "platform": "macos-arm64"
+      },
+      "753366622": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:25Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "760541855": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:43Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "760541904": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:44Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "760541921": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:44Z",
+        "downloads": 11,
+        "platform": "linux-x64"
+      },
+      "795524729": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:40Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "795524775": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:40Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "795524841": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:41Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "802829325": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:20Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "802829485": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:23Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "802829580": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:25Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "806748419": {
+        "channel": "nightly",
+        "created_at": "2026-11-29T02:08:50Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "806748548": {
+        "channel": "nightly",
+        "created_at": "2026-11-29T02:08:52Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "810851320": {
+        "channel": "nightly",
+        "created_at": "2026-11-30T02:57:37Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "817619083": {
+        "channel": "nightly",
+        "created_at": "2026-12-01T13:48:06Z",
+        "downloads": 4,
+        "platform": "linux-x64"
+      },
+      "817619216": {
+        "channel": "nightly",
+        "created_at": "2026-12-01T13:48:08Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "823220424": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:12Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "823220612": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:15Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "823220805": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:19Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "829164012": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:32Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "829164223": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:35Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "829164464": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:39Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "835015260": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:05:58Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "835015336": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:06:01Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "835015423": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:06:04Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "839117123": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "839117233": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:08Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "839117352": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:11Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "843526520": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:30:59Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "843526661": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:31:03Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "843526785": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:31:06Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "853902774": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:50Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "853902999": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:55Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "853903143": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:58Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "859702065": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:20Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "859702249": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:23Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "859702409": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:26Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "865019783": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "865019932": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:07Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "865020140": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:11Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "869792594": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:08Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "869792749": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:11Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "869792959": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:14Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "873921802": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:02Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "873921926": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:04Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "873922095": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:07Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "878956319": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:21Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "878956642": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:24Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "878956931": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:28Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      }
+    },
+    "observed_at": "2026-12-15T19:16:29Z"
+  },
   "clones": {
     "2026-11-30": {
       "count": 220,
@@ -57,9 +496,10 @@
       "uniques": 27
     }
   },
+  "download_intervals": {},
   "latest": {
     "count": 3016,
-    "observed_at": "2026-12-15T18:20:17Z",
+    "observed_at": "2026-12-15T19:16:29Z",
     "uniques": 508
   },
   "release_history": {
@@ -70,7 +510,56 @@
   },
   "releases": [
     {
+      "asset_details": {
+        "878956319": {
+          "created_at": "2026-12-14T09:54:21Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "878956504": {
+          "created_at": "2026-12-14T09:54:23Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "878956642": {
+          "created_at": "2026-12-14T09:54:24Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "878956799": {
+          "created_at": "2026-12-14T09:54:26Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "878956931": {
+          "created_at": "2026-12-14T09:54:28Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "878957086": {
+          "created_at": "2026-12-14T09:54:30Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261214001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 9
+      },
       "downloads": 13,
       "id": 481416353,
       "prerelease": true,
@@ -78,7 +567,56 @@
       "tag": "nightly-1.3.0-alpha.20261214001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "873921802": {
+          "created_at": "2026-12-13T09:27:02Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "873921867": {
+          "created_at": "2026-12-13T09:27:03Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "873921926": {
+          "created_at": "2026-12-13T09:27:04Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "873922001": {
+          "created_at": "2026-12-13T09:27:06Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "873922095": {
+          "created_at": "2026-12-13T09:27:07Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "873922201": {
+          "created_at": "2026-12-13T09:27:09Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261213001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 7,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 13,
       "id": 480258030,
       "prerelease": true,
@@ -86,7 +624,56 @@
       "tag": "nightly-1.3.0-alpha.20261213001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "869792594": {
+          "created_at": "2026-12-12T11:21:08Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "869792703": {
+          "created_at": "2026-12-12T11:21:10Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "869792749": {
+          "created_at": "2026-12-12T11:21:11Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "869792871": {
+          "created_at": "2026-12-12T11:21:13Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "869792959": {
+          "created_at": "2026-12-12T11:21:14Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "869793072": {
+          "created_at": "2026-12-12T11:21:16Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261212001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 10,
       "id": 479409708,
       "prerelease": true,
@@ -94,7 +681,56 @@
       "tag": "nightly-1.3.0-alpha.20261212001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "865019783": {
+          "created_at": "2026-12-11T11:10:04Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "865019868": {
+          "created_at": "2026-12-11T11:10:06Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "865019932": {
+          "created_at": "2026-12-11T11:10:07Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "865020054": {
+          "created_at": "2026-12-11T11:10:09Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "865020140": {
+          "created_at": "2026-12-11T11:10:11Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "865020303": {
+          "created_at": "2026-12-11T11:10:13Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261211001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 10,
       "id": 478055914,
       "prerelease": true,
@@ -102,7 +738,56 @@
       "tag": "nightly-1.3.0-alpha.20261211001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "859702065": {
+          "created_at": "2026-12-10T09:50:20Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "859702161": {
+          "created_at": "2026-12-10T09:50:22Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "859702249": {
+          "created_at": "2026-12-10T09:50:23Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "859702324": {
+          "created_at": "2026-12-10T09:50:25Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "859702409": {
+          "created_at": "2026-12-10T09:50:26Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "859702538": {
+          "created_at": "2026-12-10T09:50:28Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261209001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 10,
       "id": 476454810,
       "prerelease": true,
@@ -110,7 +795,56 @@
       "tag": "nightly-1.3.0-alpha.20261209001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "853902774": {
+          "created_at": "2026-12-09T05:34:50Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "853902922": {
+          "created_at": "2026-12-09T05:34:54Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "853902999": {
+          "created_at": "2026-12-09T05:34:55Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "853903087": {
+          "created_at": "2026-12-09T05:34:57Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "853903143": {
+          "created_at": "2026-12-09T05:34:58Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "853903256": {
+          "created_at": "2026-12-09T05:35:00Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261208001013.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 3,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 9,
       "id": 474729005,
       "prerelease": true,
@@ -118,7 +852,56 @@
       "tag": "nightly-1.3.0-alpha.20261208001013-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "843526520": {
+          "created_at": "2026-12-07T02:30:59Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "843526587": {
+          "created_at": "2026-12-07T02:31:01Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "843526661": {
+          "created_at": "2026-12-07T02:31:03Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "843526750": {
+          "created_at": "2026-12-07T02:31:05Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "843526785": {
+          "created_at": "2026-12-07T02:31:06Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "843526861": {
+          "created_at": "2026-12-07T02:31:08Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261207001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 5,
+        "executable": 0,
+        "other": 9
+      },
       "downloads": 14,
       "id": 471737333,
       "prerelease": true,
@@ -126,7 +909,56 @@
       "tag": "nightly-1.3.0-alpha.20261207001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "839117123": {
+          "created_at": "2026-12-06T02:14:04Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "839117162": {
+          "created_at": "2026-12-06T02:14:06Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "839117233": {
+          "created_at": "2026-12-06T02:14:08Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "839117319": {
+          "created_at": "2026-12-06T02:14:09Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "839117352": {
+          "created_at": "2026-12-06T02:14:11Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "839117434": {
+          "created_at": "2026-12-06T02:14:13Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261206001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 10,
       "id": 470825207,
       "prerelease": true,
@@ -134,7 +966,56 @@
       "tag": "nightly-1.3.0-alpha.20261206001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "835015260": {
+          "created_at": "2026-12-05T03:05:58Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "835015312": {
+          "created_at": "2026-12-05T03:06:00Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "835015336": {
+          "created_at": "2026-12-05T03:06:01Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "835015393": {
+          "created_at": "2026-12-05T03:06:03Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "835015423": {
+          "created_at": "2026-12-05T03:06:04Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "835015475": {
+          "created_at": "2026-12-05T03:06:06Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261205001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 5,
+        "executable": 0,
+        "other": 7
+      },
       "downloads": 12,
       "id": 469973775,
       "prerelease": true,
@@ -142,7 +1023,56 @@
       "tag": "nightly-1.3.0-alpha.20261205001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "829164012": {
+          "created_at": "2026-12-03T21:36:32Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "829164145": {
+          "created_at": "2026-12-03T21:36:34Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "829164223": {
+          "created_at": "2026-12-03T21:36:35Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "829164369": {
+          "created_at": "2026-12-03T21:36:37Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "829164464": {
+          "created_at": "2026-12-03T21:36:39Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "829164669": {
+          "created_at": "2026-12-03T21:36:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261203001009.g1719e29643df41c5eeac88d601e735d41b7af1c8-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 4,
+        "executable": 0,
+        "other": 6
+      },
       "downloads": 10,
       "id": 468386191,
       "prerelease": true,
@@ -150,7 +1080,56 @@
       "tag": "nightly-1.3.0-alpha.20261203001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
     },
     {
+      "asset_details": {
+        "823220424": {
+          "created_at": "2026-12-02T17:01:12Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "823220532": {
+          "created_at": "2026-12-02T17:01:14Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "823220612": {
+          "created_at": "2026-12-02T17:01:15Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "823220729": {
+          "created_at": "2026-12-02T17:01:17Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "823220805": {
+          "created_at": "2026-12-02T17:01:19Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "823220917": {
+          "created_at": "2026-12-02T17:01:21Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261202001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 5,
+        "executable": 0,
+        "other": 7
+      },
       "downloads": 12,
       "id": 466630781,
       "prerelease": true,
@@ -158,7 +1137,42 @@
       "tag": "nightly-1.3.0-alpha.20261202001009-85707fd8b98da55258cc6abc4166dc4e35f376f5"
     },
     {
+      "asset_details": {
+        "817619083": {
+          "created_at": "2026-12-01T13:48:06Z",
+          "downloads": 4,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261201001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "817619167": {
+          "created_at": "2026-12-01T13:48:07Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261201001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "817619216": {
+          "created_at": "2026-12-01T13:48:08Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261201001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "817619323": {
+          "created_at": "2026-12-01T13:48:10Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261201001009.g85707fd8b98da55258cc6abc4166dc4e35f376f5-macos-arm64.tar.gz.sha256",
+          "platform": null
+        }
+      },
       "assets": 4,
+      "download_kinds": {
+        "archive": 5,
+        "executable": 0,
+        "other": 3
+      },
       "downloads": 8,
       "id": 464843866,
       "prerelease": true,
@@ -166,7 +1180,28 @@
       "tag": "nightly-1.3.0-alpha.20261201001009-85707fd8b98da55258cc6abc4166dc4e35f376f5"
     },
     {
+      "asset_details": {
+        "810851320": {
+          "created_at": "2026-11-30T02:57:37Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261130001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "810851376": {
+          "created_at": "2026-11-30T02:57:39Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261130001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz.sha256",
+          "platform": null
+        }
+      },
       "assets": 2,
+      "download_kinds": {
+        "archive": 1,
+        "executable": 0,
+        "other": 2
+      },
       "downloads": 3,
       "id": 462862944,
       "prerelease": true,
@@ -174,7 +1209,42 @@
       "tag": "nightly-1.3.0-alpha.20261130001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
     },
     {
+      "asset_details": {
+        "806748419": {
+          "created_at": "2026-11-29T02:08:50Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261129001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "806748492": {
+          "created_at": "2026-11-29T02:08:51Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261129001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "806748548": {
+          "created_at": "2026-11-29T02:08:52Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261129001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "806748634": {
+          "created_at": "2026-11-29T02:08:54Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261129001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-macos-arm64.tar.gz.sha256",
+          "platform": null
+        }
+      },
       "assets": 4,
+      "download_kinds": {
+        "archive": 2,
+        "executable": 0,
+        "other": 4
+      },
       "downloads": 6,
       "id": 462008596,
       "prerelease": true,
@@ -182,7 +1252,56 @@
       "tag": "nightly-1.3.0-alpha.20261129001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
     },
     {
+      "asset_details": {
+        "802829325": {
+          "created_at": "2026-11-28T02:01:20Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "802829456": {
+          "created_at": "2026-11-28T02:01:22Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "802829485": {
+          "created_at": "2026-11-28T02:01:23Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "802829533": {
+          "created_at": "2026-11-28T02:01:25Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "802829580": {
+          "created_at": "2026-11-28T02:01:25Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "802829632": {
+          "created_at": "2026-11-28T02:01:27Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261128001031.geeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 6,
+      "download_kinds": {
+        "archive": 3,
+        "executable": 0,
+        "other": 9
+      },
       "downloads": 12,
       "id": 461230082,
       "prerelease": true,
@@ -190,7 +1309,98 @@
       "tag": "nightly-1.3.0-alpha.20261128001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
     },
     {
+      "asset_details": {
+        "795524729": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-review.1-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "795524730": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "795524735": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "795524739": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "795524740": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-review.1-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "795524775": {
+          "created_at": "2026-11-26T11:12:40Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-review.1-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "795524786": {
+          "created_at": "2026-11-26T11:12:41Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-review.1-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "795524787": {
+          "created_at": "2026-11-26T11:12:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-macos-arm64.sha256",
+          "platform": null
+        },
+        "795524809": {
+          "created_at": "2026-11-26T11:12:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "795524816": {
+          "created_at": "2026-11-26T11:12:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-review.1-linux-x64.sha256",
+          "platform": null
+        },
+        "795524841": {
+          "created_at": "2026-11-26T11:12:41Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-review.1-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "795524860": {
+          "created_at": "2026-11-26T11:12:42Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-review.1-linux-x64",
+          "platform": "linux-x64"
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 6,
+        "executable": 6,
+        "other": 12
+      },
       "downloads": 24,
       "id": 459231299,
       "prerelease": true,
@@ -198,7 +1408,98 @@
       "tag": "v0.7.9-review.1"
     },
     {
+      "asset_details": {
+        "760541849": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "760541850": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "760541852": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "760541853": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "760541855": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "760541874": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "760541878": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 3,
+          "kind": "executable",
+          "name": "cjdoc-0.7.9-linux-x64",
+          "platform": "linux-x64"
+        },
+        "760541891": {
+          "created_at": "2026-11-17T20:33:43Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-linux-x64.sha256",
+          "platform": null
+        },
+        "760541904": {
+          "created_at": "2026-11-17T20:33:44Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "760541915": {
+          "created_at": "2026-11-17T20:33:44Z",
+          "downloads": 9,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "760541921": {
+          "created_at": "2026-11-17T20:33:44Z",
+          "downloads": 11,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "760541933": {
+          "created_at": "2026-11-17T20:33:44Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-macos-arm64.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 15,
+        "executable": 7,
+        "other": 19
+      },
       "downloads": 41,
       "id": 449165041,
       "prerelease": false,
@@ -206,7 +1507,98 @@
       "tag": "v0.7.9"
     },
     {
+      "asset_details": {
+        "753366587": {
+          "created_at": "2026-11-16T03:57:24Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.8-linux-x64",
+          "platform": "linux-x64"
+        },
+        "753366588": {
+          "created_at": "2026-11-16T03:57:24Z",
+          "downloads": 7,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "753366589": {
+          "created_at": "2026-11-16T03:57:24Z",
+          "downloads": 105,
+          "kind": "archive",
+          "name": "cjdoc-0.7.8-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "753366590": {
+          "created_at": "2026-11-16T03:57:24Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.8-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "753366591": {
+          "created_at": "2026-11-16T03:57:24Z",
+          "downloads": 4,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "753366599": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 4,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-linux-x64.sha256",
+          "platform": null
+        },
+        "753366605": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "753366616": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.8-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "753366622": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.8-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "753366624": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-macos-arm64.sha256",
+          "platform": null
+        },
+        "753366631": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 4,
+          "kind": "other",
+          "name": "cjdoc-0.7.8-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "753366639": {
+          "created_at": "2026-11-16T03:57:25Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.8-windows-x64.exe",
+          "platform": "windows-x64"
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 111,
+        "executable": 6,
+        "other": 23
+      },
       "downloads": 140,
       "id": 446590029,
       "prerelease": false,
@@ -214,7 +1606,98 @@
       "tag": "v0.7.8"
     },
     {
+      "asset_details": {
+        "691732884": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.7-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "691732885": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-linux-x64.sha256",
+          "platform": null
+        },
+        "691732886": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-macos-arm64.sha256",
+          "platform": null
+        },
+        "691732888": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.7-linux-x64",
+          "platform": "linux-x64"
+        },
+        "691732889": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.7-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "691732910": {
+          "created_at": "2026-10-30T10:22:30Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "691732914": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 3,
+          "kind": "executable",
+          "name": "cjdoc-0.7.7-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "691732924": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 39,
+          "kind": "archive",
+          "name": "cjdoc-0.7.7-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "691732927": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "691732930": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "691732946": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.7-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "691732959": {
+          "created_at": "2026-10-30T10:22:31Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.7-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 44,
+        "executable": 7,
+        "other": 14
+      },
       "downloads": 65,
       "id": 428895046,
       "prerelease": false,
@@ -222,7 +1705,98 @@
       "tag": "v0.7.7"
     },
     {
+      "asset_details": {
+        "683540307": {
+          "created_at": "2026-10-28T02:13:04Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-linux-x64.sha256",
+          "platform": null
+        },
+        "683540309": {
+          "created_at": "2026-10-28T02:13:04Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.6-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "683540312": {
+          "created_at": "2026-10-28T02:13:04Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-macos-arm64.sha256",
+          "platform": null
+        },
+        "683540313": {
+          "created_at": "2026-10-28T02:13:04Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.6-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "683540318": {
+          "created_at": "2026-10-28T02:13:04Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.6-linux-x64",
+          "platform": "linux-x64"
+        },
+        "683540329": {
+          "created_at": "2026-10-28T02:13:05Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "683540337": {
+          "created_at": "2026-10-28T02:13:05Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "683540347": {
+          "created_at": "2026-10-28T02:13:05Z",
+          "downloads": 3,
+          "kind": "executable",
+          "name": "cjdoc-0.7.6-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "683540350": {
+          "created_at": "2026-10-28T02:13:05Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "683540353": {
+          "created_at": "2026-10-28T02:13:05Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.6-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "683540364": {
+          "created_at": "2026-10-28T02:13:06Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.6-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "683540367": {
+          "created_at": "2026-10-28T02:13:06Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.6-linux-x64.tar.gz.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 6,
+        "executable": 7,
+        "other": 13
+      },
       "downloads": 26,
       "id": 426190554,
       "prerelease": false,
@@ -230,7 +1804,98 @@
       "tag": "v0.7.6"
     },
     {
+      "asset_details": {
+        "677096887": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "677096888": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.4-linux-x64",
+          "platform": "linux-x64"
+        },
+        "677096893": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.4-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "677096894": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 4,
+          "kind": "executable",
+          "name": "cjdoc-0.7.4-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "677096895": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "677096904": {
+          "created_at": "2026-10-26T05:12:40Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.4-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "677096911": {
+          "created_at": "2026-10-26T05:12:41Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.4-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "677096946": {
+          "created_at": "2026-10-26T05:12:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-macos-arm64.sha256",
+          "platform": null
+        },
+        "677096952": {
+          "created_at": "2026-10-26T05:12:41Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-linux-x64.sha256",
+          "platform": null
+        },
+        "677096960": {
+          "created_at": "2026-10-26T05:12:42Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.4-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "677096963": {
+          "created_at": "2026-10-26T05:12:42Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "677096964": {
+          "created_at": "2026-10-26T05:12:42Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.4-linux-x64.tar.gz.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 8,
+        "executable": 8,
+        "other": 12
+      },
       "downloads": 28,
       "id": 423879354,
       "prerelease": false,
@@ -238,7 +1903,98 @@
       "tag": "v0.7.4"
     },
     {
+      "asset_details": {
+        "664689893": {
+          "created_at": "2026-10-22T04:40:29Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-windows-x64.zip.sha256",
+          "platform": null
+        },
+        "664689894": {
+          "created_at": "2026-10-22T04:40:29Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.3-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "664689895": {
+          "created_at": "2026-10-22T04:40:29Z",
+          "downloads": 3,
+          "kind": "executable",
+          "name": "cjdoc-0.7.3-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "664689897": {
+          "created_at": "2026-10-22T04:40:29Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.3-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "664689898": {
+          "created_at": "2026-10-22T04:40:29Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-linux-x64.sha256",
+          "platform": null
+        },
+        "664689916": {
+          "created_at": "2026-10-22T04:40:30Z",
+          "downloads": 4,
+          "kind": "executable",
+          "name": "cjdoc-0.7.3-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "664689921": {
+          "created_at": "2026-10-22T04:40:30Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "664689930": {
+          "created_at": "2026-10-22T04:40:30Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.3-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "664689933": {
+          "created_at": "2026-10-22T04:40:30Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "664689940": {
+          "created_at": "2026-10-22T04:40:31Z",
+          "downloads": 6,
+          "kind": "executable",
+          "name": "cjdoc-0.7.3-linux-x64",
+          "platform": "linux-x64"
+        },
+        "664689952": {
+          "created_at": "2026-10-22T04:40:31Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "664689961": {
+          "created_at": "2026-10-22T04:40:31Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.3-macos-arm64.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 8,
+        "executable": 13,
+        "other": 14
+      },
       "downloads": 35,
       "id": 420280951,
       "prerelease": false,
@@ -246,7 +2002,98 @@
       "tag": "v0.7.3"
     },
     {
+      "asset_details": {
+        "624495730": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "624495734": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 1,
+          "kind": "executable",
+          "name": "cjdoc-0.7.2-rc1-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "624495735": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.2-rc1-linux-x64",
+          "platform": "linux-x64"
+        },
+        "624495736": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.2-rc1-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "624495737": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-linux-x64.sha256",
+          "platform": null
+        },
+        "624495753": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-macos-arm64.sha256",
+          "platform": null
+        },
+        "624495754": {
+          "created_at": "2026-10-09T09:26:03Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.2-rc1-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "624495764": {
+          "created_at": "2026-10-09T09:26:04Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "624495770": {
+          "created_at": "2026-10-09T09:26:04Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.2-rc1-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "624495779": {
+          "created_at": "2026-10-09T09:26:04Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "624495786": {
+          "created_at": "2026-10-09T09:26:04Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.2-rc1-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "624495792": {
+          "created_at": "2026-10-09T09:26:05Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.2-rc1-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 5,
+        "executable": 5,
+        "other": 8
+      },
       "downloads": 18,
       "id": 407757628,
       "prerelease": true,
@@ -254,7 +2101,98 @@
       "tag": "v0.7.2-rc1"
     },
     {
+      "asset_details": {
+        "539950943": {
+          "created_at": "2026-09-01T18:18:32Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "539950944": {
+          "created_at": "2026-09-01T18:18:32Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.1-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "539950951": {
+          "created_at": "2026-09-01T18:18:32Z",
+          "downloads": 3,
+          "kind": "executable",
+          "name": "cjdoc-0.7.1-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "539950953": {
+          "created_at": "2026-09-01T18:18:32Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.1-linux-x64",
+          "platform": "linux-x64"
+        },
+        "539950954": {
+          "created_at": "2026-09-01T18:18:32Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-linux-x64.sha256",
+          "platform": null
+        },
+        "539950959": {
+          "created_at": "2026-09-01T18:18:33Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-macos-arm64.sha256",
+          "platform": null
+        },
+        "539950966": {
+          "created_at": "2026-09-01T18:18:33Z",
+          "downloads": 2,
+          "kind": "archive",
+          "name": "cjdoc-0.7.1-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "539950970": {
+          "created_at": "2026-09-01T18:18:33Z",
+          "downloads": 3,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "539950974": {
+          "created_at": "2026-09-01T18:18:33Z",
+          "downloads": 4,
+          "kind": "executable",
+          "name": "cjdoc-0.7.1-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "539950981": {
+          "created_at": "2026-09-01T18:18:34Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "539950982": {
+          "created_at": "2026-09-01T18:18:34Z",
+          "downloads": 3,
+          "kind": "archive",
+          "name": "cjdoc-0.7.1-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "539950994": {
+          "created_at": "2026-09-01T18:18:34Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.1-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 7,
+        "executable": 9,
+        "other": 14
+      },
       "downloads": 30,
       "id": 380726417,
       "prerelease": false,
@@ -262,7 +2200,98 @@
       "tag": "v0.7.1"
     },
     {
+      "asset_details": {
+        "539400996": {
+          "created_at": "2026-09-01T10:41:59Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.0-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "539400998": {
+          "created_at": "2026-09-01T10:41:59Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "539400999": {
+          "created_at": "2026-09-01T10:41:59Z",
+          "downloads": 1,
+          "kind": "executable",
+          "name": "cjdoc-0.7.0-linux-x64",
+          "platform": "linux-x64"
+        },
+        "539401000": {
+          "created_at": "2026-09-01T10:41:59Z",
+          "downloads": 1,
+          "kind": "executable",
+          "name": "cjdoc-0.7.0-macos-arm64",
+          "platform": "macos-arm64"
+        },
+        "539401001": {
+          "created_at": "2026-09-01T10:41:59Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-linux-x64.sha256",
+          "platform": null
+        },
+        "539401009": {
+          "created_at": "2026-09-01T10:42:00Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-macos-arm64.sha256",
+          "platform": null
+        },
+        "539401014": {
+          "created_at": "2026-09-01T10:42:00Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.0-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "539401029": {
+          "created_at": "2026-09-01T10:42:00Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "539401049": {
+          "created_at": "2026-09-01T10:42:00Z",
+          "downloads": 2,
+          "kind": "executable",
+          "name": "cjdoc-0.7.0-windows-x64.exe",
+          "platform": "windows-x64"
+        },
+        "539401067": {
+          "created_at": "2026-09-01T10:42:01Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-windows-x64.exe.sha256",
+          "platform": null
+        },
+        "539401077": {
+          "created_at": "2026-09-01T10:42:01Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.0-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "539401079": {
+          "created_at": "2026-09-01T10:42:01Z",
+          "downloads": 1,
+          "kind": "other",
+          "name": "cjdoc-0.7.0-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
       "assets": 12,
+      "download_kinds": {
+        "archive": 3,
+        "executable": 4,
+        "other": 7
+      },
       "downloads": 14,
       "id": 380410905,
       "prerelease": false,
@@ -271,5 +2300,5 @@
     }
   ],
   "repository": "lIlIIlIll/cjdoc",
-  "schema": 1
+  "schema": 2
 }
