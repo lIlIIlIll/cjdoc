@@ -1,0 +1,275 @@
+{
+  "clones": {
+    "2026-11-30": {
+      "count": 220,
+      "uniques": 39
+    },
+    "2026-12-01": {
+      "count": 326,
+      "uniques": 68
+    },
+    "2026-12-02": {
+      "count": 257,
+      "uniques": 52
+    },
+    "2026-12-03": {
+      "count": 318,
+      "uniques": 63
+    },
+    "2026-12-04": {
+      "count": 130,
+      "uniques": 40
+    },
+    "2026-12-05": {
+      "count": 14,
+      "uniques": 6
+    },
+    "2026-12-06": {
+      "count": 67,
+      "uniques": 14
+    },
+    "2026-12-07": {
+      "count": 146,
+      "uniques": 21
+    },
+    "2026-12-08": {
+      "count": 131,
+      "uniques": 21
+    },
+    "2026-12-09": {
+      "count": 315,
+      "uniques": 40
+    },
+    "2026-12-10": {
+      "count": 350,
+      "uniques": 53
+    },
+    "2026-12-11": {
+      "count": 320,
+      "uniques": 65
+    },
+    "2026-12-12": {
+      "count": 240,
+      "uniques": 58
+    },
+    "2026-12-13": {
+      "count": 182,
+      "uniques": 27
+    }
+  },
+  "latest": {
+    "count": 3016,
+    "observed_at": "2026-12-15T18:20:17Z",
+    "uniques": 508
+  },
+  "release_history": {
+    "2026-12-15": {
+      "prerelease": 194,
+      "stable": 379
+    }
+  },
+  "releases": [
+    {
+      "assets": 6,
+      "downloads": 13,
+      "id": 481416353,
+      "prerelease": true,
+      "published_at": "2026-12-14T09:54:32Z",
+      "tag": "nightly-1.3.0-alpha.20261214001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 13,
+      "id": 480258030,
+      "prerelease": true,
+      "published_at": "2026-12-13T09:27:10Z",
+      "tag": "nightly-1.3.0-alpha.20261213001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 10,
+      "id": 479409708,
+      "prerelease": true,
+      "published_at": "2026-12-12T11:21:17Z",
+      "tag": "nightly-1.3.0-alpha.20261212001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 10,
+      "id": 478055914,
+      "prerelease": true,
+      "published_at": "2026-12-11T11:10:15Z",
+      "tag": "nightly-1.3.0-alpha.20261211001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 10,
+      "id": 476454810,
+      "prerelease": true,
+      "published_at": "2026-12-10T09:50:29Z",
+      "tag": "nightly-1.3.0-alpha.20261209001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 9,
+      "id": 474729005,
+      "prerelease": true,
+      "published_at": "2026-12-09T05:35:02Z",
+      "tag": "nightly-1.3.0-alpha.20261208001013-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 14,
+      "id": 471737333,
+      "prerelease": true,
+      "published_at": "2026-12-07T02:31:10Z",
+      "tag": "nightly-1.3.0-alpha.20261207001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 10,
+      "id": 470825207,
+      "prerelease": true,
+      "published_at": "2026-12-06T02:14:14Z",
+      "tag": "nightly-1.3.0-alpha.20261206001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 12,
+      "id": 469973775,
+      "prerelease": true,
+      "published_at": "2026-12-05T03:06:07Z",
+      "tag": "nightly-1.3.0-alpha.20261205001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 10,
+      "id": 468386191,
+      "prerelease": true,
+      "published_at": "2026-12-03T21:36:42Z",
+      "tag": "nightly-1.3.0-alpha.20261203001009-1719e29643df41c5eeac88d601e735d41b7af1c8"
+    },
+    {
+      "assets": 6,
+      "downloads": 12,
+      "id": 466630781,
+      "prerelease": true,
+      "published_at": "2026-12-02T17:01:23Z",
+      "tag": "nightly-1.3.0-alpha.20261202001009-85707fd8b98da55258cc6abc4166dc4e35f376f5"
+    },
+    {
+      "assets": 4,
+      "downloads": 8,
+      "id": 464843866,
+      "prerelease": true,
+      "published_at": "2026-12-01T13:48:12Z",
+      "tag": "nightly-1.3.0-alpha.20261201001009-85707fd8b98da55258cc6abc4166dc4e35f376f5"
+    },
+    {
+      "assets": 2,
+      "downloads": 3,
+      "id": 462862944,
+      "prerelease": true,
+      "published_at": "2026-11-30T02:57:40Z",
+      "tag": "nightly-1.3.0-alpha.20261130001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
+    },
+    {
+      "assets": 4,
+      "downloads": 6,
+      "id": 462008596,
+      "prerelease": true,
+      "published_at": "2026-11-29T02:08:55Z",
+      "tag": "nightly-1.3.0-alpha.20261129001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
+    },
+    {
+      "assets": 6,
+      "downloads": 12,
+      "id": 461230082,
+      "prerelease": true,
+      "published_at": "2026-11-28T02:01:28Z",
+      "tag": "nightly-1.3.0-alpha.20261128001031-eeaf2ba54e9cc0fdad78a630ca9bcdfee1e75eff"
+    },
+    {
+      "assets": 12,
+      "downloads": 24,
+      "id": 459231299,
+      "prerelease": true,
+      "published_at": "2026-11-26T11:12:46Z",
+      "tag": "v0.7.9-review.1"
+    },
+    {
+      "assets": 12,
+      "downloads": 41,
+      "id": 449165041,
+      "prerelease": false,
+      "published_at": "2026-11-17T20:33:48Z",
+      "tag": "v0.7.9"
+    },
+    {
+      "assets": 12,
+      "downloads": 140,
+      "id": 446590029,
+      "prerelease": false,
+      "published_at": "2026-11-16T03:57:29Z",
+      "tag": "v0.7.8"
+    },
+    {
+      "assets": 12,
+      "downloads": 65,
+      "id": 428895046,
+      "prerelease": false,
+      "published_at": "2026-10-30T10:22:34Z",
+      "tag": "v0.7.7"
+    },
+    {
+      "assets": 12,
+      "downloads": 26,
+      "id": 426190554,
+      "prerelease": false,
+      "published_at": "2026-10-28T02:13:10Z",
+      "tag": "v0.7.6"
+    },
+    {
+      "assets": 12,
+      "downloads": 28,
+      "id": 423879354,
+      "prerelease": false,
+      "published_at": "2026-10-26T05:12:45Z",
+      "tag": "v0.7.4"
+    },
+    {
+      "assets": 12,
+      "downloads": 35,
+      "id": 420280951,
+      "prerelease": false,
+      "published_at": "2026-10-22T04:40:34Z",
+      "tag": "v0.7.3"
+    },
+    {
+      "assets": 12,
+      "downloads": 18,
+      "id": 407757628,
+      "prerelease": true,
+      "published_at": "2026-10-09T09:26:08Z",
+      "tag": "v0.7.2-rc1"
+    },
+    {
+      "assets": 12,
+      "downloads": 30,
+      "id": 380726417,
+      "prerelease": false,
+      "published_at": "2026-09-01T18:18:37Z",
+      "tag": "v0.7.1"
+    },
+    {
+      "assets": 12,
+      "downloads": 14,
+      "id": 380410905,
+      "prerelease": false,
+      "published_at": "2026-09-01T10:42:05Z",
+      "tag": "v0.7.0"
+    }
+  ],
+  "repository": "lIlIIlIll/cjdoc",
+  "schema": 1
+}
