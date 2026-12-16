@@ -213,12 +213,23 @@ class ChangesRoutingTest(unittest.TestCase):
                     (repo / path).read_text()
                 with open('docs/another.md') as stream:
                     print(stream.read())
+                GUIDE_DIR = repo / "docs" / "reference"
+                def read_extra():
+                    guide = 'docs/how-to/new-guide.md'
+                    (repo / guide).read_text()
+                    (GUIDE_DIR / 'new-input.md').read_bytes()
+                    local = GUIDE_DIR.joinpath("extra")
+                    local.joinpath("nested.md").read_text()
+                    with open(encoding='utf-8', file='docs/how-to/new-input.md') as stream:
+                        return stream.read()
                 raise RuntimeError('do not import')
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for path in ("docs/how-to/extra.md", "docs/reference/extra.json",
                              "docs/direct.md", "docs/guide-without-extension", "docs/another.md",
-                             "docs/how-to/new-reader.md", "docs/reference/more.md"):
+                             "docs/how-to/new-reader.md", "docs/reference/more.md", "docs/how-to/new-input.md",
+                             "docs/how-to/new-guide.md", "docs/reference/new-input.md",
+                             "docs/reference/extra/nested.md"):
                     with self.subTest(path=path):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
@@ -2718,6 +2729,38 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 if omitted:
                     self.assertIn("direct unittest collection omitted Second.test_second", audit.stderr)
 
+    def test_main_observes_the_suite_dispatched_by_the_selected_runner(self) -> None:
+        for target in ("saved", "test"):
+            with self.subTest(target=target):
+                path = self.write("scripts/test_custom.py", f"""\
+                    import sys
+                    import unittest
+
+                    class First(unittest.TestCase):
+                        def test_first(self): self.assertEqual(2 + 3, 5)
+                    saved = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+                    class Second(unittest.TestCase):
+                        def test_second(self): self.fail("late case executed")
+                    class SelectedRunner(unittest.TextTestRunner):
+                        def run(self, test):
+                            return super().run({target})
+                    if __name__ == "__main__":
+                        unittest.main(testRunner=SelectedRunner)
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_custom"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if target == "saved" else 2])
+                self.assertEqual(direct.returncode, int(target == "test"))
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
+                self.assertIn("late case executed", discovered.stderr)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(target == "saved"), audit.stderr)
+                self.assertNotIn("late case executed", audit.stderr)
+                if target == "saved":
+                    self.assertIn("direct unittest collection omitted Second.test_second", audit.stderr)
+
     def test_direct_suite_run_tracks_only_submitted_batches(self) -> None:
         for complete in (False, True):
             with self.subTest(complete=complete):
@@ -3117,9 +3160,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         def test_optional(self): self.fail("missing input")
                     """)
                 result = self.suite_guard("--run-registered", group)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("test_optional: module setup skipped all tests", result.stderr)
                 self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
                 self.assertIn("skipped=1", result.stderr)
+                if group == "scripts":
+                    self.write("scripts/check_cli.sh", '"${python_cmd}" scripts/test_optional.py --binary "${binary}"\n')
+                    deferred = self.suite_guard("--run-registered", group)
+                    self.assertEqual(deferred.returncode, 0, deferred.stderr)
+                    self.assertIn("scripts.test_optional: deferred to the CLI stage", deferred.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

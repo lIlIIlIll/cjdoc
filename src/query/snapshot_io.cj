@@ -285,7 +285,8 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
         let canNarrow = audience.isEmpty() || audience == currentAudience || currentAudience == "all" ||
             (currentAudience == "package" && audience == "external")
         if (!canNarrow) { continue }
-        if ((language.isEmpty() || language == input.snapshot.locale) && (audience.isEmpty() || audience == currentAudience)) {
+        let sameAudience = audience.isEmpty() || audience == currentAudience
+        if ((language.isEmpty() || language == input.snapshot.locale) && sameAudience) {
             if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
             continue
         }
@@ -296,6 +297,12 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
                 version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
         } catch (_: IllegalArgumentException) {
             if (!queryBool(request, "languageFallback")) { continue }
+            // With the original scope, reuse the verified publisher layout,
+            // representation evidence and snapshot ID, including older routes.
+            if (sameAudience) {
+                if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
+                continue
+            }
             // Language fallback must still apply audience narrowing. Returning
             // the original all-audience snapshot here would leak hidden data.
             query_render.DocumentationReadSnapshot(input.documentation, locale: Some(input.snapshot.locale),

@@ -181,7 +181,8 @@ private func bindDependencyPage(page: nav_model.DocumentationPage, moduleId: Str
 }
 
 protected func bindDependencyNavigation(documentation: nav_model.DocumentationSet, inputs: DependencyNavigationInputs,
-    origins: Array<SourceFileOrigin>, externalResolvers: Array<ExternalDocResolver>): nav_model.DocumentationSet {
+    origins: Array<SourceFileOrigin>, externalResolvers: Array<ExternalDocResolver>,
+    pendingLinks: PendingSemanticLinks): nav_model.DocumentationSet {
     let binder = DependencyNavigationBinder(documentation, inputs, origins, externalResolvers)
     let declarations = ArrayList<nav_model.SymbolDoc>()
     for (symbol in documentation.declarations) { declarations.add(bindDependencySymbol(symbol, binder)) }
@@ -202,6 +203,7 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
         pages.add(bindDependencyPage(page, moduleId, binder))
     }
     let diagnostics = ArrayList<nav_model.Diagnostic>(documentation.diagnostics.toArray())
+    pendingLinks.appendDiagnostics(diagnostics)
     diagnostics.add(all: binder.diagnostics)
     sort(diagnostics, lessThan: { left, right => comparePublicDiagnostic(left, right) < 0 }, stable: true)
     var status = documentation.status

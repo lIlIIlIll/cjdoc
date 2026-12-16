@@ -546,13 +546,12 @@ private func appendSymbolOverview(w: HtmlWriter, symbol: SymbolDoc,
     }
     // A type or extension page is a document with sections below its title, so
     // its introduction and contracts are h2 regardless of the member area.
-    appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 2, locale)
-    if (hasIntroduction) { w.close("div") }
-    match (symbol.documentation) {
-        case Some(comment) =>
-            appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol),
-                headingLevel: 2)
-        case None => ()
+    if (let Some(comment) <- symbol.documentation) {
+        let context = markdownHtmlContext(comment, symbol, 2, locale: locale)
+        appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 2, locale, context: Some(context))
+        if (hasIntroduction) { w.close("div") }
+        appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol),
+            assetLookup: assetLookup, rootPrefix: rootPrefix, markdownContext: context, headingLevel: 2)
     }
 }
 

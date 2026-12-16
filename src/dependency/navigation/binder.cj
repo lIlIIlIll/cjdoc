@@ -14,20 +14,34 @@ import std.sort.*
 protected struct DependencyNavigationInputs {
     let identity: DependencyIdentityInputs
     let policy: DependencyDocumentPolicy
-    let reportUnresolved: Bool
-    let strict: Bool
+    let unresolvedSeverity: String
+    let ambiguousSeverity: String
     let standardLibraryDocsVersion: ?String
     let standardLibraryDocsBaseUrl: ?String
 
     protected init(identity: DependencyIdentityInputs, policy: DependencyDocumentPolicy,
-        reportUnresolved: Bool, strict: Bool, standardLibraryDocsVersion: ?String,
+        unresolvedSeverity: String, ambiguousSeverity: String, standardLibraryDocsVersion: ?String,
         standardLibraryDocsBaseUrl: ?String) {
         this.identity = identity
         this.policy = policy
-        this.reportUnresolved = reportUnresolved
-        this.strict = strict
+        this.unresolvedSeverity = unresolvedSeverity
+        this.ambiguousSeverity = ambiguousSeverity
         this.standardLibraryDocsVersion = standardLibraryDocsVersion
         this.standardLibraryDocsBaseUrl = standardLibraryDocsBaseUrl
+    }
+
+    func canReportError(): Bool {
+        unresolvedSeverity == "error" || ambiguousSeverity == "error"
+    }
+
+    func severity(state: String, count: Int64): ?String {
+        if (state == "resolved" || count >= EXTERNAL_DOC_WARNING_LIMIT) { return None }
+        let level = if (state == "ambiguous") { ambiguousSeverity } else { unresolvedSeverity }
+        // An earlier warning must not crowd out a later error under mixed overrides.
+        if (level == "off" || (level != "error" && canReportError() && count == EXTERNAL_DOC_WARNING_LIMIT - 1)) {
+            return None
+        }
+        Some(level)
     }
 }
 
@@ -124,8 +138,8 @@ internal class DependencyNavigationBinder {
         }
         let seenDocumentSets = HashSet<String>()
         // Preserve one slot for an overflow notice. Inventory warnings must
-        // never consume the last slot for a strict reference error.
-        let warningLimit = if (inputs.strict && inputs.reportUnresolved) {
+        // never consume the last slot for an enabled reference error.
+        let warningLimit = if (inputs.canReportError()) {
             EXTERNAL_DOC_WARNING_LIMIT - 2
         } else { EXTERNAL_DOC_WARNING_LIMIT - 1 }
         var invalidHrefs: Int64 = 0
@@ -217,12 +231,11 @@ internal class DependencyNavigationBinder {
     }
 
     private func referenceResult(owner: link_model.SymbolDoc, decision: link_model.TypeNavigation): link_model.TypeNavigation {
-        if (decision.state != "resolved" && visible(owner) && diagnostics.size < 4096 &&
-            decision.reason != "target excluded by documentation audience" &&
-            inputs.reportUnresolved) {
-            diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                "CJDOC2311", "documentation reference: " + decision.reason,
-                source: Some(owner.source), symbolId: Some(owner.id)))
+        if (let Some(level) <- inputs.severity(decision.state, diagnostics.size)) {
+            if (decision.reason != "target excluded by documentation audience" && visible(owner)) {
+                diagnostics.add(link_model.Diagnostic(level, "CJDOC2311", "documentation reference: " + decision.reason,
+                    source: Some(owner.source), symbolId: Some(owner.id)))
+            }
         }
         decision
     }
@@ -539,11 +552,12 @@ internal class DependencyNavigationBinder {
             }
         }
         let decision = resolve(moduleId, "", names.toArray(), explicit: true, sourceHeader: header)
-        if (decision.state != "resolved" && decision.reason != "target excluded by documentation audience" &&
-            diagnostics.size < 4096 && inputs.reportUnresolved) {
-            let location = source + if (line > 0) { ":" + line.toString() } else { "" }
-            diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                "CJDOC2311", "guide " + location + " in module " + moduleId + ": " + decision.reason))
+        if (let Some(level) <- inputs.severity(decision.state, diagnostics.size)) {
+            if (decision.reason != "target excluded by documentation audience") {
+                let location = source + if (line > 0) { ":" + line.toString() } else { "" }
+                diagnostics.add(link_model.Diagnostic(level, "CJDOC2311",
+                    "guide " + location + " in module " + moduleId + ": " + decision.reason))
+            }
         }
         decision
     }
@@ -648,11 +662,12 @@ internal class DependencyNavigationBinder {
                 }
             }
             decision = Some(navigation)
-            if (navigation.state != "resolved" && diagnostics.size < 4096 && visible(owner) &&
-                inputs.reportUnresolved) {
-                diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                    "CJDOC2310", "type '" + value.head + "': " + navigation.reason,
-                    source: Some(owner.source), symbolId: Some(owner.id)))
+            if (let Some(level) <- inputs.severity(navigation.state, diagnostics.size)) {
+                if (visible(owner)) {
+                    diagnostics.add(link_model.Diagnostic(level, "CJDOC2310",
+                        "type '" + value.head + "': " + navigation.reason,
+                        source: Some(owner.source), symbolId: Some(owner.id)))
+                }
             }
         } else if (!parameter && value.kind == "primitive") {
             if (let Some(version) <- selectedStandardLibraryDocsVersion(owner.moduleId)) {

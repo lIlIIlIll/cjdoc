@@ -336,6 +336,8 @@ missing-translation = "warn"
 
 显式设置 `severity = "off"` 也关闭 `example-not-compiling`；单规则设置优先。
 
+使用 `--doc-source` 或 `--build-context` 时，类型和文档引用的导航诊断（`CJDOC2310`、`CJDOC2311`）也遵循 `unresolved-type-link` 和 `ambiguous-link`。未设置严重级别时，它们在 `standard` 下为 warning，在 `strict` 下为 error。`--lint-profile off` 仍记录解析结果，但不报告这两项诊断。索引本身损坏或地址无效的告警（`CJDOC2312`、`CJDOC2313`）不受 lint 开关影响。
+
 未知键报 `unknown [lint] setting '<键>'`，非法严重级别报 `lint severity must be off, warning, or error`，同名规则重复报 `duplicate quality configuration setting 'lint:<键>'`。三条模板规则（`trivial-*`）与其它规则同源控制：`severity = "off"` 时一并关闭，也可按规则名单独设为 `off`、`warning` 或 `error`。
 
 | 规则 | 检查内容 |

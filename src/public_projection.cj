@@ -380,7 +380,7 @@ internal class PublicDiagnosticProjection {
         assetCollector: LocalAssetCollector, markdownContext: MarkdownGenerationContext,
         hiddenContext: MarkdownGenerationContext,
         declarations: Array<public_model.SymbolDoc>, renderableIds: HashSet<String>,
-        semanticLinkDiagnostics: Array<public_model.Diagnostic>, qualityConfig: ?DocumentationQualityConfig) {
+        qualityConfig: ?DocumentationQualityConfig) {
         let diagnostics = ArrayList<public_model.Diagnostic>()
         var hasError = false
         var incompleteSource = !documentation.orphanDocComments.isEmpty() ||
@@ -412,10 +412,6 @@ internal class PublicDiagnosticProjection {
             diagnostics.add(diagnostic)
         }
         for (diagnostic in hiddenContext.diagnostics()) {
-            if (diagnostic.severity == "error") { hasError = true }
-            diagnostics.add(diagnostic)
-        }
-        for (diagnostic in semanticLinkDiagnostics) {
             if (diagnostic.severity == "error") { hasError = true }
             diagnostics.add(diagnostic)
         }
@@ -498,14 +494,13 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // Profile off still resolves links, but neither pass may emit lint findings.
     let lintConfig = if (request.lintProfile == "off") { None<DocumentationQualityConfig> }
         else { Some(qualityConfig) }
-    let semanticLinkDiagnostics = resolvePublicSemanticLinks(declarationProjection.declarations, request.audience,
-        lintConfig, inventorySnapshot,
-        deferExternal: !request.documentSources.isEmpty() || request.buildContext.isSome())
+    let hasCatalog = !request.documentSources.isEmpty() || request.buildContext.isSome()
+    let pendingLinks = resolvePublicSemanticLinks(declarationProjection.declarations, request.audience,
+        lintConfig, inventorySnapshot, deferExternal: hasCatalog)
     let sourceProjection = PublicSourceProjection(documentation, sourceMapper)
     let diagnosticProjection = PublicDiagnosticProjection(documentation, sourceMapper,
         declarationProjection.assetCollector, declarationProjection.markdownContext, declarationProjection.hiddenContext,
-        declarationProjection.declarations, declarationProjection.renderableIds,
-        semanticLinkDiagnostics, lintConfig)
+        declarationProjection.declarations, declarationProjection.renderableIds, lintConfig)
     let status = if (diagnosticProjection.hasError || diagnosticProjection.incompleteSource ||
         providerProjection.incomplete) {
         "partial"
@@ -545,10 +540,14 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // context. Include navigation decisions in the final whole-document budget.
     let linkPolicy = DependencyDocumentPolicy(request.audience, linkLanguage: request.linkLanguage,
         linkLanguageFallback: request.linkLanguageFallback, linkCompatible: request.linkCompatible)
+    let reportLinks = lintConfig.isSome() && hasCatalog
+    let linkDefault = if (request.lintProfile == "strict") { "error" } else { "warning" }
     let linkInputs = DependencyNavigationInputs(dependencyIdentityInputs(request), linkPolicy,
-        !request.documentSources.isEmpty() || request.buildContext.isSome(), request.lintProfile == "strict",
+        if (reportLinks) { qualityConfig.severity("unresolved-type-link", fallback: linkDefault) } else { "off" },
+        if (reportLinks) { qualityConfig.severity("ambiguous-link", fallback: linkDefault) } else { "off" },
         request.standardLibraryDocsVersion, request.standardLibraryDocsBaseUrl)
-    let bound = bindDependencyNavigation(result, linkInputs, documentation.sourceFileOrigins.toArray(), inventorySnapshot)
+    let bound = bindDependencyNavigation(result, linkInputs, documentation.sourceFileOrigins.toArray(),
+        inventorySnapshot, pendingLinks)
     if (!canDropHighlights) { return boundGeneratedDocumentation(bound, request) }
     if (render_codec.docIrFitsEncodedBudget(bound, request.maxDocIrBytes)) {
         return bound

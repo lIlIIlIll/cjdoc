@@ -71,18 +71,19 @@ internal class DocumentationRuleSeverity {
 }
 
 protected class DocumentationQualityConfig {
-    var defaultSeverity: String = "warning"
+    var defaultSeverity: ?String = None
     private let ruleSeverities = ArrayList<DocumentationRuleSeverity>()
     protected let coverage = DocumentationCoverageThresholds()
     protected let packageOverrides = ArrayList<DocumentationCoveragePackageOverride>()
     protected let translationThresholds = HashMap<String, Int64>()
 
-    protected func severity(rule: String): String {
+    protected func severity(rule: String, fallback!: String = "warning"): String {
         for (entry in ruleSeverities) {
             if (entry.rule == rule) { return entry.severityValue }
         }
-        if (rule == "example-not-compiling" && defaultSeverity != "off") { return "error" }
-        defaultSeverity
+        let level = defaultSeverity.getOrDefault({ => fallback })
+        if (rule == "example-not-compiling" && level != "off") { return "error" }
+        level
     }
 
     protected func packageThreshold(packageName: String, metric: String): ?Int64 {
@@ -178,7 +179,7 @@ protected func loadDocumentationQualityConfig(projectRoot: String): Documentatio
         if (section == "lint") {
             let value = qualityTomlValue(rawValue)
             if (key == "severity") {
-                config.defaultSeverity = value
+                config.defaultSeverity = Some(value)
                 if (value != "off" && value != "warning" && value != "error") {
                     throw IllegalArgumentException("lint severity must be off, warning, or error")
                 }

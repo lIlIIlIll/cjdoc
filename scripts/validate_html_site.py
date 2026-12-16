@@ -51,7 +51,7 @@ CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
 # A local profile-shaped path is suspicious unless it lies within a complete
 # remote reference. The surrounding reference, not the character before a
 # drive letter, distinguishes URL segments from Windows paths.
-WINDOWS_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/](?i:Users)[\\/]")
+WINDOWS_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/]+(?i:Users)[\\/]")
 POSIX_LOCAL_ROOTS = r"(?:home|tmp|Users|root|var)"
 INLINE_REFERENCE_TAGS = {"a", "code", "kbd", "samp", "tt", "var"}
 # The reader stores the same relative destinations in links, copy buttons

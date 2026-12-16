@@ -234,9 +234,9 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(documentation.schemaVersion, "cjdoc.doc-ir/20")
-            @Expect(documentation.providers[0].name, "chir")
-            @Expect(documentation.declarations.size > 0, true)
+            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/20")
+            @Assert(documentation.providers[0].name, "chir")
+            @Assert(documentation.declarations.size > 0, true)
             if (chirTestReportsMissingWorker(documentation)) {
                 reportNativeDegraded("explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr", "missing CJDOC_CHIR_WORKER")
                 return
@@ -266,8 +266,8 @@ class ChirPublicContracts {
             GenerationRequest(nativeFixturePath("tests/fixtures/projects/chir_semantics"), lintProfile: "off",
                 chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-        @Expect(documentation.providers[0].name, "chir")
-        @Expect(documentation.declarations.size > 0, true)
+        @Assert(documentation.providers[0].name, "chir")
+        @Assert(documentation.declarations.size > 0, true)
         if (chirTestReportsMissingWorker(documentation)) {
             reportNativeDegraded("chirSemanticFixtureUsesStructuredPackageRecords", "missing CJDOC_CHIR_WORKER")
             return
@@ -484,11 +484,11 @@ class ChirPublicContracts {
                     let documentation = DocumentationEngine().generate(GenerationRequest(root.toString(),
                         lintProfile: "off", chir: Some(chirTestOptions()),
                         astPreflightExecutable: Some(nativeTestBinary())))
-                    @Expect(publicHasDiagnostic(documentation, "CJDOC2102"), true)
-                    @Expect(publicHasDiagnostic(documentation, "CJDOC2101"), false)
-                    @Expect(documentation.declarations[0].name, "stableApi")
-                    @Expect(documentation.declarations[0].semantic.state, "unavailable")
-                    @Expect(documentation.declarations[0].returnType.getOrThrow().spelling, "Int64")
+                    @Assert(publicHasDiagnostic(documentation, "CJDOC2102"), true)
+                    @Assert(publicHasDiagnostic(documentation, "CJDOC2101"), false)
+                    @Assert(documentation.declarations[0].name, "stableApi")
+                    @Assert(documentation.declarations[0].semantic.state, "unavailable")
+                    @Assert(documentation.declarations[0].returnType.getOrThrow().spelling, "Int64")
                 }
                 File.writeTo(root.join("cjpm.toml"),
                     ("[package]\nname = \"quoted_options\"\n" + key + " = \"-O2\" # allowed\n").toArray())

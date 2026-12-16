@@ -48,20 +48,67 @@ PREFIX_ONLY_NATIVE = ("src/", "tests/", "tools/", "scripts/", "vendor/", ".githu
 FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
 
 
-def _path_literals(node: ast.expr) -> tuple[str, ...]:
+def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     """Literal suffix of a pathlib expression, independent of the repo variable."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return (node.value,)
+    if isinstance(node, ast.Name):
+        return names.get(node.id, ())
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return (*_path_literals(node.left), *_path_literals(node.right))
+        return (*_path_literals(node.left, names), *_path_literals(node.right, names))
     if isinstance(node, ast.Call):
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-        if name == "open" and node.args:
-            return _path_literals(node.args[0])
+        if name == "open":
+            if node.args:
+                return _path_literals(node.args[0], names)
+            for keyword in node.keywords:
+                if keyword.arg == "file":
+                    return _path_literals(keyword.value, names)
         if name in ("Path", "joinpath", "join"):
-            prefix = _path_literals(node.func.value) if isinstance(node.func, ast.Attribute) and name == "joinpath" else ()
-            return (*prefix, *(part for arg in node.args for part in _path_literals(arg)))
+            args = node.args
+            if isinstance(node.func, ast.Attribute) and name == "joinpath":
+                args = [node.func.value, *args]
+            return tuple(part for arg in args for part in _path_literals(arg, names))
     return ()
+
+
+class _DocumentPaths(ast.NodeVisitor):
+    """Follow directory constants and local aliases without executing a tool."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, tuple[str, ...]] = {}
+        self.paths: set[str] = set()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        outer = self.names
+        self.names = outer.copy()
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            self.names.pop(arg.arg, None)
+        self.generic_visit(node)
+        self.names = outer
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        if node.value is None:
+            return
+        parts = _path_literals(node.value, self.names)
+        for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets):
+            if isinstance(target, ast.Name):
+                self.names[target.id] = parts
+        self.generic_visit(node)
+
+    visit_AnnAssign = visit_Assign
+
+    def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
+        parts = _path_literals(node, self.names)
+        if parts and parts[0].removeprefix("./").split("/", 1)[0] == "docs":
+            path = PurePosixPath(*parts)
+            if len(path.parts) > 1:
+                self.paths.add(path.as_posix())
+        self.generic_visit(node)
+
+    visit_BinOp = visit_Call
 
 
 @lru_cache(maxsize=128)
@@ -81,27 +128,18 @@ def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozens
             raise ValueError("expected a literal sequence of paths")
         declared = tuple(entries)
 
-    paths = set()
-    # Local strings in test methods also name files in disposable fixture
-    # trees. Only module-level inventories describe maintained inputs.
+    visitor = _DocumentPaths()
+    visitor.visit(tree)
+    # A local fixture name alone is not a read. Module-level inventories
+    # also cover tools that iterate a set of documentation paths.
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
                 node.value, (ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict)):
-            # A common consumer iterates a collection of paths rather than
-            # constructing a new Path from a literal at the read site.
-            paths.update(item.value for item in ast.walk(node.value)
-                         if isinstance(item, ast.Constant) and isinstance(item.value, str)
-                         and item.value.removeprefix("./").startswith("docs/")
-                         and len(PurePosixPath(item.value).parts) > 1)
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.BinOp, ast.Call)):
-            continue
-        parts = _path_literals(node)
-        if parts and parts[0].removeprefix("./").split("/", 1)[0] == "docs":
-            path = PurePosixPath(*parts)
-            if len(path.parts) > 1:
-                paths.add(path.as_posix())
-    return declared, frozenset(paths)
+            visitor.paths.update(item.value for item in ast.walk(node.value)
+                                 if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                                 and item.value.removeprefix("./").startswith("docs/")
+                                 and len(PurePosixPath(item.value).parts) > 1)
+    return declared, frozenset(visitor.paths)
 
 
 def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:

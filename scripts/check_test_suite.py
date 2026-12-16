@@ -1159,14 +1159,8 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         result.testsRun += test.countTestCases()
         return result
 
-    def observe_program(program: unittest.TestProgram) -> None:
-        # The probe supplies no selectors. A defaultTest or filter embedded
-        # in the script is part of its bare invocation, not a user request.
-        program.result = observe_run(program.test)
-        if program.exit:
-            raise _CollectionObserved
-
-    unittest.TestProgram.runTests = observe_program
+    # Keep TestProgram and the chosen runner intact: a runner may replace
+    # program.test with an earlier suite. Observe only the dispatched tests.
     unittest.BaseTestSuite.run = observe_run
     unittest.TestSuite.run = observe_run
     unittest.TestCase.run = observe_run
@@ -1317,6 +1311,22 @@ def run_registered(root: Path, group: str) -> int:
     result = unittest.TextTestRunner().run(tests)
     if result.testsRun == 0:
         print(f"{group}: unittest ran no tests", file=sys.stderr)
+        return 1
+    # A skipped module setup produces one skip record but no test calls.
+    # Only the CLI stage can supply the native inputs for its own drivers.
+    cli = root / "scripts/check_cli.sh"
+    for skipped, reason in result.skipped:
+        setup = re.fullmatch(r"setUpModule \(([^)]+)\)", skipped.id())
+        if not setup:
+            continue
+        name = setup[1]
+        driver = name.removeprefix("scripts.")
+        if (group == "scripts" and cli.is_file() and
+                re.search(r'(?m)^\s*"\$\{python_cmd\}"\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
+                          cli.read_text(encoding="utf-8"))):
+            print(f"{name}: deferred to the CLI stage: {reason}", file=sys.stderr)
+            continue
+        print(f"{name}: module setup skipped all tests: {reason}", file=sys.stderr)
         return 1
     return 0 if result.wasSuccessful() else 1
 

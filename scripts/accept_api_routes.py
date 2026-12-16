@@ -396,23 +396,44 @@ def check_localized_owner_outline(binary: Path, repo: Path, work: Path, failures
  * ### Target details
  * #### Deep detail
  * ## Summary peer
- * @precondition Must be ready.
+ * @precondition 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
+ * @precondition[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
  */
 public class Target { public func owned(): Unit {} }
+public class Other {}
 /**
  * 扩展摘要。
  * @summary[lang=en] ## Extension summary
  * ### Extension details
+ * @postcondition 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
+ * @postcondition[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
  */
 extend Target { public func extra(): Unit {} }
 """)
     (project / "cjdoc.toml").write_text(
         '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n', encoding="utf-8")
+    pixel = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
+    (project / "src/pic.gif").write_bytes(pixel)
     html = generate(binary, repo, project, work / "summary-site", work, all_languages=True)
     for language in ("en", "zh-CN"):
         pages = page_paths(html / language)
         for path, page in pages.items():
             check_headings(f"{language}/{path}", page, failures)
+        for suffix in ("", "extensions/", "owned/", "extra/signature-no-args/"):
+            path = f"{ROUTES}/Target/{suffix}index.html"
+            sections = re.findall(r'<section class="cj-contracts".*?</section>', main_content(pages[path]), re.S)
+            targets = [urljoin(path, href) for section in sections for href in re.findall(r'href="([^"]+)"', section)]
+            count = 2 if suffix == "extra/signature-no-args/" else 1
+            require(targets == [f"{ROUTES}/Other/index.html"] * count and targets[0] in pages,
+                    f"{language}/{path}: wrong contract target: {targets}", failures)
+            require(len(sections) == count and all("unsafe" in section and 'href="javascript:' not in section
+                                                   for section in sections),
+                    f"{language}/{path}: missing or unsafe contract text", failures)
+            if os.name != "nt":
+                images = [urljoin(path, src) for section in sections for src in re.findall(r'<img\b[^>]*src="([^"]+)"', section)]
+                require(len(images) == count and all(src.startswith("assets/") and
+                        (html / language / src).read_bytes() == pixel for src in images),
+                        f"{language}/{path}: wrong contract images: {images}", failures)
         for suffix, rank in (("", 2), ("owned/", 4), ("extra/signature-no-args/", 5)):
             path = f"{ROUTES}/Target/{suffix}index.html"
             body = main_content(pages.get(path, ""))

@@ -347,6 +347,69 @@ def semantic_link_lint(runner: Runner) -> None:
             ("error", "CJDOC2030"), ("error", "CJDOC2032")}, result.stderr
 
 
+def imported_link_lint(runner: Runner) -> None:
+    project = runner.project("imported-link-lint", """package cli_diagnostics
+import cli_diagnostics.types.Token as Alias
+/** See {@link Alias}. */
+public class Use {}
+""", '[lint]\nseverity = "off"\nunresolved-type-link = "error"\n')
+    types = project / "src/types"
+    types.mkdir()
+    source = types / "token.cj"
+    source.write_text("package cli_diagnostics.types\npublic class Token {}\n", encoding="utf-8")
+    flags = ("generate", "--project", str(project), "--semantic", "source", "--no-cache", "--format", "json",
+             "--stdout", "--lint-profile", "standard")
+    payload = json.loads(runner.run(*flags).stdout)
+    assert payload["status"] == "complete" and not payload["diagnostics"], payload["diagnostics"]
+    token, = [row for row in payload["declarations"] if row["name"] == "Token"]
+    use, = [row for row in payload["declarations"] if row["name"] == "Use"]
+    nodes = [use["documentation"]["markdown"]]
+    targets = []
+    while nodes:
+        node = nodes.pop()
+        if node["kind"] == "semantic_link":
+            targets.append(node["metadata"]["targetSymbolId"])
+        nodes.extend(node["children"])
+    assert targets == [token["id"]], targets
+    source.write_text("package cli_diagnostics.types\npublic class Other {}\n", encoding="utf-8")
+    missing = json.loads(runner.run(*flags, expected=1).stdout)
+    assert [(d["code"], d["severity"]) for d in missing["diagnostics"]] == [("CJDOC2032", "error")]
+
+
+def catalog_link_lint(runner: Runner) -> None:
+    project = runner.project("catalog-link-lint", """package cli_diagnostics
+/** Link {@link Missing} and {@link many}. */
+public func use(item: Unknown): Unit {}
+public func many(i: Int64): Unit {}
+public func many(i: String): Unit {}
+""")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    flags = ("--doc-source", str(catalog))
+    for profile, settings, unresolved, ambiguous in (
+        ("standard", "", "warning", "warning"),
+        ("strict", "", "error", "error"),
+        ("strict", 'severity = "warning"', "warning", "warning"),
+        ("standard", 'severity = "error"', "error", "error"),
+        ("standard", 'severity = "off"', None, None),
+        ("strict", 'severity = "off"', None, None),
+        ("off", 'severity = "error"', None, None),
+        ("standard", 'severity = "off"\nunresolved-type-link = "warning"', "warning", None),
+        ("strict", 'severity = "off"\nambiguous-link = "error"', None, "error"),
+    ):
+        (project / "cjdoc.toml").write_text("[lint]\n" + settings + "\n", encoding="utf-8")
+        denied = ("--deny-warnings",) if not unresolved and not ambiguous else ()
+        result = runner.check(project, *flags, "--lint-profile", profile, *denied,
+                              expected=int("error" in (unresolved, ambiguous)))
+        found = [(code, level) for level, code, _ in diagnostics(result) if code in ("CJDOC2310", "CJDOC2311")]
+        expected = [(code, level) for code, level in (
+            ("CJDOC2310", unresolved), ("CJDOC2311", unresolved), ("CJDOC2311", ambiguous)) if level]
+        assert sorted(found) == sorted(expected), (profile, settings, result.stderr)
+    captured = runner.generate(project, *flags, "--deny-warnings")
+    use = next(row for row in captured["declarations"] if row["name"] == "use")
+    assert use["parameters"][0]["type"]["navigation"][0] == "unresolved", use["parameters"]
+
+
 def tag_lint_severity(runner: Runner) -> None:
     project = runner.project("tag-lint-severity", """package cli_diagnostics
 
@@ -986,6 +1049,8 @@ def main() -> None:
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
     semantic_link_lint(runner)
+    imported_link_lint(runner)
+    catalog_link_lint(runner)
     check_lint_snapshot(runner)
     example_lint_severity(runner)
     tag_lint_severity(runner)
