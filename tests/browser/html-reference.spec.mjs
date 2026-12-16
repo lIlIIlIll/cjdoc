@@ -2098,7 +2098,7 @@ test.describe('authored declaration groups', () => {
               });
               if (width === 1440 && theme === 'light') {
                 const classHeader = page.locator('header.cj-page-header');
-                const contracts = locale === 'en' ? 'Requirements' : '使用要求';
+                const contracts = locale === 'en' ? 'Behavior' : '行为说明';
                 const migration = locale === 'en' ? 'Application migration' : '应用迁移';
                 await expect(classHeader.locator('.cj-contracts')
                   .getByRole('heading', {name: contracts, level: 2, exact: true})).toBeVisible();
