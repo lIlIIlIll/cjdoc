@@ -919,7 +919,7 @@ class ReaderTransitionEvidenceTests(unittest.TestCase):
                     check_native_ir(baseline, candidate, old, new, profile, budget["docIrTransition"])
             self.assertEqual(budget, frozen)
 
-    def test_ir_registration_accepts_only_the_exact_v17_v20_defaults(self):
+    def test_ir_registration_accepts_only_the_exact_v17_v21_defaults(self):
         before, after = ir_transition_pair()
         registration = register_ir_observation(before, "a" * 64, after["generator"]["version"])
         before_copy, after_copy = deepcopy(before), deepcopy(after)

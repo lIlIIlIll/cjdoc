@@ -29,12 +29,12 @@ public func greet(name: String): String {
 }
 ~~~
 
-## 行为契约
+## 行为说明
 
 | 写法 | 显示的约定 | PocketKit 示例 |
 |---|---|---|
-| `@precondition 0 <= index < size。` | 调用前的必要条件 | `TextCatalog.at` |
-| `@postcondition size 比调用前增加一。` | 成功调用后成立的条件 | `TextCatalog.add(String)` |
+| `@requires 0 <= index < size。` | 调用前必须满足的条件 | `TextCatalog.at` |
+| `@guarantees size 比调用前增加一。` | 成功调用后成立的结果 | `TextCatalog.add(String)` |
 | `@invariant 会话一旦关闭就不会重新打开。` | 始终成立的约束 | `TextReader` |
 | `@performance 最多检查 size 个条目。` | 时间、空间或工作量边界 | `TextCatalog.contains` |
 | `@state 读到末尾时 read() 返回 None，会话仍然打开。` | 状态或状态转换 | `TextReader` |

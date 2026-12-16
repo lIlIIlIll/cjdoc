@@ -68,7 +68,7 @@ def overload_type(size: int) -> tuple[str, dict]:
         type_name = f"Choice{index:02d}"
         lines = [f"接受 {type_name}，返回作者声明的类别编号。", f"@summary[lang=en] Accept {type_name} and return its documented category.",
                  f"@param value 类别 {index} 的输入，不推断额外约束。", f"@return 固定编号 {index}。",
-                 f"@guarantees 返回值等于 {index}；不声明线程安全或复杂度。"]
+                 f"@postcondition 返回值等于 {index}；不声明线程安全或复杂度。"]
         extra = ', retryBudget!: Int64 = 3, descriptiveLabel!: String = "保留作者契约，不截断签名"' if size == 16 and index == 15 else ""
         types = [type_name, "Int64", "String"] if extra else [type_name]
         rows.extend([comment(lines, "    "), f"    public func choose(value: {type_name}{extra}): Int64 {{ {index} }}\n"])
@@ -95,7 +95,7 @@ def feature_source() -> tuple[str, int]:
              comment(["按显式命名参数选择标签。", "@param value 原始数值。", "@param retries 调用方指定的重试预算。", "@param label 原样返回的标签。", "@return 输入标签。"]),
              'public func namedOptions(value: Int64, retries!: Int64 = 3, label!: String = "批量"): String { label }\n',
              comment(["搜索契约中的显式 guard 条件。", "@summary[lang=en] Search an explicitly authored guard condition.",
-                      "@param value 输入数值。", "@requires rdr_contract_guard: value >= 0 is the documented caller domain.", "@return 原始数值。"]),
+                      "@param value 输入数值。", "@precondition rdr_contract_guard: value >= 0 is the documented caller domain.", "@return 原始数值。"]),
              "public func guardedOperation(value: Int64): Int64 { value }\n",
              comment(["返回具有明确源码拼写的类型。", "@summary[lang=en] Return the explicitly named packet type."]),
              "public func fetchPacket(value: String): Choice15 { Choice15() }\n",

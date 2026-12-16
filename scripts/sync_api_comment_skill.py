@@ -11,7 +11,7 @@ REFERENCE = Path('skills/cjdoc-api-comments/references/authoring.md')
 SOURCES = {
     'README.md': {'1. 为一个 API 写注释': 'cangjie'},
     'docs/reference/doc-comments.md': {
-        '行为契约': 'table',
+        '行为说明': 'table',
         '在同一声明里写多个提示': 'text',
         '多语言注释': 'cangjie',
     },
