@@ -1,0 +1,18 @@
+docs/reference/artifacts.md
+  h_e6f490028321ea 261
+tests/agent/evaluation-client-transport-v3.json
+  h_e6f490028321ea 6
+tests/agent/evaluation-protocol-v2.json
+  h_e6f490028321ea 6,9,11-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8f862263cac5aab9e6d38a1c6899bf5bf3223dc3",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
