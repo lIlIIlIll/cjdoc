@@ -1,0 +1,36 @@
+.github/workflows/reader-scale.yml
+  h_e6f490028321ea 175
+docs/maintainer/reader-scale.md
+  h_e6f490028321ea 149,162,184
+docs/reference/doc-comments.md
+  h_e6f490028321ea 13,46
+scripts/reader_corpus.py
+  h_e6f490028321ea 71,98
+scripts/reader_ir_transition.py
+  h_e6f490028321ea 1,18
+scripts/repository_inputs/contracts.py
+  h_e6f490028321ea 43
+scripts/sync_api_comment_skill.py
+  h_e6f490028321ea 14
+scripts/test_reader_benchmark.py
+  h_e6f490028321ea 922
+skills/cjdoc-api-comments/references/authoring.md
+  h_e6f490028321ea 32,36-37
+src/render/agent/declaration_markdown_projection_test.cj
+  h_e6f490028321ea 138-142,146-147,185
+src/render/html_overload_layout_test.cj
+  h_e6f490028321ea 179-180
+src/render/reading/text.cj
+  h_e6f490028321ea 203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53d2e4cd4f4720e6eb1a25a53db82e5e4f018b5d",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
