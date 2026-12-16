@@ -34,7 +34,7 @@ private func overloadLayoutDocumentation(replacement!: ?String = None): Document
         moduleId, "public", source, "public class Catalog", SemanticInfo("partial", "ast"))
     let intTags = ArrayList<DocTag>([
         DocTag("throws", "IllegalArgumentException", "radix must equal 10"),
-        DocTag("postcondition", "", "new entry matches value.toString()")
+        DocTag("guarantees", "", "new entry matches value.toString()")
     ])
     if (let Some(subject) <- replacement) {
         intTags.add(DocTag("deprecated", "", ""))

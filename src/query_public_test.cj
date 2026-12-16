@@ -52,8 +52,8 @@ private func addContractTags(): Array<api_model.DocTag> {
         api_model.DocTag("deprecated", "", "use append instead"),
         api_model.DocTag("since", "", "0.2.0"),
         api_model.DocTag("example", "Appending", TEST_EXAMPLE),
-        api_model.DocTag("precondition", "value", "the catalogue is open"),
-        api_model.DocTag("postcondition", "", "the length grows by one"),
+        api_model.DocTag("requires", "value", "the catalogue is open"),
+        api_model.DocTag("guarantees", "", "the length grows by one"),
         api_model.DocTag("invariant", "entries", "entries keep insertion order"),
         api_model.DocTag("performance", "", "amortized constant time"),
         api_model.DocTag("state", "", "the catalogue must stay open"),
@@ -127,7 +127,7 @@ private func queryDocumentation(projectName!: String = "query-fixture",
         ],
         documentation: Some(api_model.DocComment("", "Read a window", "",
             MarkdownNode("document"), tags: [
-                api_model.DocTag("precondition", "", "start is within 0..=size"),
+                api_model.DocTag("requires", "", "start is within 0..=size"),
                 api_model.DocTag("error", "", "negative limit or start outside the range is rejected")
             ])))
     let opaque = api_model.SymbolDoc(opaqueId(), "function", "opaque", "fixture.opaque", "fixture",
@@ -617,8 +617,8 @@ class DocumentationQueryPublicTest {
         @Expect(text.contains("public func add(value: Int64, radix!: Int64 = 10): Unit"), true)
         // Every authored call condition is present, including the auxiliary tags.
         for ((name, description) in [
-            ("precondition", "the catalogue is open"),
-            ("postcondition", "the length grows by one"),
+            ("requires", "the catalogue is open"),
+            ("guarantees", "the length grows by one"),
             ("invariant", "entries keep insertion order"),
             ("performance", "amortized constant time"),
             ("state", "the catalogue must stay open"),
@@ -686,14 +686,14 @@ class DocumentationQueryPublicTest {
         let examples = values["examples"].asArray()
         @Expect(examples[0].asObject().get("description").getOrThrow().asString(), TEST_EXAMPLE)
         let contracts = values["contracts"].asArray()
-        var postcondition = ""
+        var guarantees = ""
         for (index in 0..contracts.size()) {
             let tag = contracts[index].asObject()
-            if (tag.get("name").getOrThrow().asString() == "postcondition") {
-                postcondition = tag.get("description").getOrThrow().asString()
+            if (tag.get("name").getOrThrow().asString() == "guarantees") {
+                guarantees = tag.get("description").getOrThrow().asString()
             }
         }
-        @Expect(postcondition, "the length grows by one")
+        @Expect(guarantees, "the length grows by one")
     }
 
     @TestCase
