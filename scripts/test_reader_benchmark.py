@@ -54,7 +54,7 @@ def ir_transition_pair():
         }],
     }
     after = deepcopy(before)
-    after["schemaVersion"] = "cjdoc.doc-ir/20"
+    after["schemaVersion"] = "cjdoc.doc-ir/21"
     after["metadata"]["fields"] = []
     del after["modules"][0]["repositoryPath"]
     after["files"][0]["provenance"] = {

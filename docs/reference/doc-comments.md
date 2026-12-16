@@ -77,14 +77,16 @@
 
 在 [PocketKit 弃用示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md#弃用与版本)对照两种结果：`firstTextOrEmpty` 显示弃用原因，但没有替代链接；`requireFirstText` 另有「改用 `TextCatalog.first()`」。点击旧名称仍打开旧 API。
 
-### 行为契约
+### 行为说明
 
-一项契约时显示该项标题；多项时在「行为约束」下分项展示。可以组合不同种类；要配对译文，每种契约在每种语言中只写一项。普通单语注释可写多条；说明为空时报告 `CJDOC3043`。
+`@requires` 写调用者必须先满足的条件，`@guarantees` 写调用成功后成立的结果。其余标签写一直成立或随使用变化的状态。一项契约时用该项标题作栏目；多项时归到「行为说明」，每项带自己的标签。可以组合不同种类；要配对译文，每种契约在每种语言中只写一项。普通单语注释可写多条；说明为空时报告 `CJDOC3043`。
+
+没有内置的 `@precondition`／`@postcondition` 别名：旧写法会被当作未知标签留在作者文本里，不产生行为项。要沿用旧写法，需在 `cjdoc.toml` 显式声明 `precondition = "requires"`；把 `requires` 本身声明为字段或别名则报配置冲突。
 
 | 写法 | 显示的约定 | PocketKit 示例 |
 |---|---|---|
-| `@precondition 0 <= index < size。` | 调用前的必要条件 | `TextCatalog.at` |
-| `@postcondition size 比调用前增加一。` | 成功调用后成立的条件 | `TextCatalog.add(String)` |
+| `@requires 0 <= index < size。` | 调用前必须满足的条件 | `TextCatalog.at` |
+| `@guarantees size 比调用前增加一。` | 成功调用后成立的结果 | `TextCatalog.add(String)` |
 | `@invariant 会话一旦关闭就不会重新打开。` | 始终成立的约束 | `TextReader` |
 | `@performance 最多检查 size 个条目。` | 时间、空间或工作量边界 | `TextCatalog.contains` |
 | `@state 读到末尾时 read() 返回 None，会话仍然打开。` | 状态或状态转换 | `TextReader` |

@@ -234,7 +234,7 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/20")
+            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/21")
             @Assert(documentation.providers[0].name, "chir")
             @Assert(documentation.declarations.size > 0, true)
             if (chirTestReportsMissingWorker(documentation)) {

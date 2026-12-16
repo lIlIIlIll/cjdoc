@@ -40,8 +40,8 @@ private func projectionAddTags(): Array<DocTag> {
         DocTag("example", "Appending", PROJECTION_EXAMPLE)
     ])
     for (tag in [
-        DocTag("precondition", "value", "value is a valid integer"),
-        DocTag("postcondition", "", "the catalogue length grows by one"),
+        DocTag("requires", "value", "value is a valid integer"),
+        DocTag("guarantees", "", "the catalogue length grows by one"),
         DocTag("invariant", "entries", "entries are ordered by insertion"),
         DocTag("performance", "", "amortized constant time"),
         DocTag("state", "", "the catalogue must be open"),
@@ -130,7 +130,7 @@ class DeclarationMarkdownProjectionTest {
         let chinese = projectionProjection(documentation, "zh-CN")
         let en = english.renderSelected(add, "agent/symbols/symbol-add.md", [])
         let zh = chinese.renderSelected(add, "agent/symbols/symbol-add.md", [])
-        let contracts = ["precondition", "postcondition", "invariant", "performance", "state",
+        let contracts = ["requires", "guarantees", "invariant", "performance", "state",
             "concurrency", "platform", "compatibility", "error"]
         for (name in contracts) {
             @Expect(isBehaviorContractTag(name), true)

@@ -182,7 +182,7 @@ private func englishKindLabel(kind: String): String {
 // reader surface (HTML, site Markdown, declaration Markdown) selects them
 // through this predicate instead of keeping a private copy of the list.
 public func isBehaviorContractTag(name: String): Bool {
-    name == "precondition" || name == "postcondition" || name == "invariant" ||
+    name == "requires" || name == "guarantees" || name == "invariant" ||
         name == "performance" || name == "state" || name == "concurrency" ||
         name == "platform" || name == "compatibility" || name == "error"
 }
@@ -196,11 +196,26 @@ protected func isCallContractTag(name: String): Bool {
 protected let DECLARATION_MARKDOWN_SECTIONS: Array<String> = ["signature", "description",
     "parameters", "returns", "contracts", "examples", "relations", "source"]
 
+// Headings and list labels share one readable name per kind: the same tag must
+// not read as prose alone and as a raw lowercase identifier beside its siblings.
 protected func behaviorContractLabel(name: String, locale: String): String {
-    if (locale != "zh-CN") { return name }
+    if (locale != "zh-CN") {
+        match (name) {
+            case "requires" => "Requirements"
+            case "guarantees" => "Guarantees"
+            case "invariant" => "Invariant"
+            case "performance" => "Performance"
+            case "state" => "State"
+            case "concurrency" => "Concurrency"
+            case "platform" => "Platform"
+            case "compatibility" => "Compatibility"
+            case "error" => "Error behavior"
+            case _ => name
+        }
+    }
     match (name) {
-        case "precondition" => "前置条件"
-        case "postcondition" => "后置条件"
+        case "requires" => "使用要求"
+        case "guarantees" => "行为保证"
         case "invariant" => "不变量"
         case "performance" => "性能"
         case "state" => "状态"

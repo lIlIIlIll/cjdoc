@@ -91,7 +91,7 @@ public class DocumentationText {
             throw IllegalArgumentException("paired localized documentation requires a field identity")
         }
         if (!["summary", "description", "param", "return", "throws", "see", "deprecated", "example",
-            "precondition", "postcondition", "invariant", "performance", "state", "concurrency", "platform", "compatibility", "error",
+            "requires", "guarantees", "invariant", "performance", "state", "concurrency", "platform", "compatibility", "error",
             "note", "warning", "danger"].contains(kind)) {
             throw IllegalArgumentException("invalid localized documentation kind")
         }

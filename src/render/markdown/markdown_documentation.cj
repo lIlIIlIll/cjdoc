@@ -265,12 +265,27 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
         }
     }
     if (markdownSectionSelected(sections, "contracts")) {
-        var hasContracts = false
-        for (tag in comment.tags) {
-            if (isBehaviorContractTag(tag.name)) { hasContracts = true; break }
-        }
-        if (hasContracts) {
-            out.append("${headingPrefix} " + label(locale, "Behavior contracts", "行为契约") + "\n\n")
+        var contractCount: Int64 = 0
+        for (tag in comment.tags) { if (isBehaviorContractTag(tag.name)) { contractCount++ } }
+        if (contractCount == 1) {
+            // One contract reads as its own heading, matching the HTML page.
+            for (tagIndex in 0..comment.tags.size) {
+                let tag = comment.tags[tagIndex]
+                if (!isBehaviorContractTag(tag.name)) { continue }
+                out.append("${headingPrefix} ")
+                appendEscapedMarkdownText(out, behaviorContractLabel(tag.name, locale))
+                out.append("\n\n")
+                if (tag.description.trimAscii().isEmpty()) {
+                    out.append("**incomplete**")
+                } else {
+                    appendDocumentationTagMarkdown(out, tag, assetLookup, locale, pagePath, symbolIndex,
+                        canonicalHtml: canonicalHtml, headingBase: headingBase + 1,
+                        headingAnchorPrefix: headingAnchorPrefix, headingOrdinal: tagIndex)
+                }
+                out.append("\n\n")
+            }
+        } else if (contractCount > 1) {
+            out.append("${headingPrefix} " + label(locale, "Behavior", "行为说明") + "\n\n")
             for (tagIndex in 0..comment.tags.size) {
                 let tag = comment.tags[tagIndex]
                 if (!isBehaviorContractTag(tag.name)) { continue }

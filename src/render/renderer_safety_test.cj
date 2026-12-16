@@ -631,7 +631,7 @@ class RendererSafetyTest {
         let introduction = DocComment("raw", "", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A compact type summary.")]),
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "No internal synchronization.")])
-        ]), tags: [DocTag("precondition", "", "Callers coordinate concurrent access."),
+        ]), tags: [DocTag("requires", "", "Callers coordinate concurrent access."),
             DocTag("example", "", "Example after members.")])
         let documentation = rendererOwnerDocumentation("class", ownerDocumentation: Some(introduction))
         let artifacts = HtmlDocumentationRenderer().render(documentation)
@@ -1027,12 +1027,12 @@ class RendererSafetyTest {
 
     @TestCase
     func frozenSourceOnlyOldParseRendersItsAnnotationReason(): Unit {
-        // The published v20 fixture is a real source-only declaration: its
+        // The published v21 fixture is a real source-only declaration: its
         // source annotation carries the message and the comment has no
         // @deprecated prose.
         let root = testRepositoryRoot()
         let document = decodeDocIr(String.fromUtf8(
-            File.readFrom(root.join("tests/fixtures/golden-v20/basic.docs.json"))))
+            File.readFrom(root.join("tests/fixtures/golden-v21/basic.docs.json"))))
         var checked = false
         for (symbol in document.declarations where symbol.name == "oldParse") {
             checked = true

@@ -786,7 +786,7 @@ test.describe('generated HTML reference', () => {
     await expect(normalizeDetail).toHaveAttribute('open', '');
     await expect(normalizeDetail.locator('.cj-member__body')).toContainText('Parameters');
     await expect(normalizeDetail.locator('.cj-member__body')).toContainText('Returns');
-    await expect(normalizeDetail.locator('.cj-member__body')).toContainText('precondition');
+    await expect(normalizeDetail.locator('.cj-member__body')).toContainText('Requirements');
     expect(page.url()).toBe(typePageUrl);
     await labelDetail.locator('summary').click({position:{x:6,y:12}});
     await expect(labelDetail).toHaveAttribute('open', '');
@@ -948,9 +948,9 @@ test.describe('generated HTML reference', () => {
     await expect(page.locator('[data-cjdoc-tree-item="type"] > .cj-tree__row > .cj-tree__link--ancestor')).toContainText('ReferenceBox');
     await expect(page.locator('.cj-breadcrumbs')).toContainText('ReferenceBox');
     await expect(page.locator('main h1')).toContainText('normalize');
-    await expect(page.locator('.cj-contracts h2')).toHaveText('Behavioral constraints');
-    await expect(page.locator('.cj-contracts')).toContainText('precondition');
-    await expect(page.locator('.cj-contracts')).toContainText('performance');
+    await expect(page.locator('.cj-contracts h2')).toHaveText('Behavior');
+    await expect(page.locator('.cj-contracts')).toContainText('Requirements');
+    await expect(page.locator('.cj-contracts')).toContainText('Performance');
     const hiddenTarget = page.locator('dt').filter({ hasText: 'HiddenGuideTarget' });
     await expect(hiddenTarget).toHaveText('HiddenGuideTarget');
     await expect(hiddenTarget.locator('a')).toHaveCount(0);
