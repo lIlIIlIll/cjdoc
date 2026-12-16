@@ -1,0 +1,14 @@
+tests/browser/html-reference.spec.mjs
+  h_e6f490028321ea 2101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "64c412523d42ad42d97872df7227614544f5fbc0",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
