@@ -380,8 +380,7 @@ internal class PublicDiagnosticProjection {
         assetCollector: LocalAssetCollector, markdownContext: MarkdownGenerationContext,
         hiddenContext: MarkdownGenerationContext,
         declarations: Array<public_model.SymbolDoc>, renderableIds: HashSet<String>,
-        semanticLinkDiagnostics: Array<public_model.Diagnostic>, lintProfile: String,
-        qualityConfig!: ?DocumentationQualityConfig = None<DocumentationQualityConfig>) {
+        semanticLinkDiagnostics: Array<public_model.Diagnostic>, qualityConfig: ?DocumentationQualityConfig) {
         let diagnostics = ArrayList<public_model.Diagnostic>()
         var hasError = false
         var incompleteSource = !documentation.orphanDocComments.isEmpty() ||
@@ -420,7 +419,7 @@ internal class PublicDiagnosticProjection {
             if (diagnostic.severity == "error") { hasError = true }
             diagnostics.add(diagnostic)
         }
-        if (lintProfile != "off") {
+        if (qualityConfig.isSome()) {
             for (symbol in declarations) {
                 if (!renderableIds.contains(symbol.id)) { continue }
                 diagnostics.add(all: configuredQualityDiagnostics(symbol, documentation.projectName,
@@ -496,16 +495,17 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
                 renderabilityIndex(declarationProjection.declarations, index, request.audience))
         }
     declarationProjection.markdownContext.retainHighlightFailures(retainedHighlightFailures)
+    // Profile off still resolves links, but neither pass may emit lint findings.
+    let lintConfig = if (request.lintProfile == "off") { None<DocumentationQualityConfig> }
+        else { Some(qualityConfig) }
     let semanticLinkDiagnostics = resolvePublicSemanticLinks(declarationProjection.declarations, request.audience,
-        qualityConfig, inventorySnapshot,
+        lintConfig, inventorySnapshot,
         deferExternal: !request.documentSources.isEmpty() || request.buildContext.isSome())
     let sourceProjection = PublicSourceProjection(documentation, sourceMapper)
     let diagnosticProjection = PublicDiagnosticProjection(documentation, sourceMapper,
         declarationProjection.assetCollector, declarationProjection.markdownContext, declarationProjection.hiddenContext,
         declarationProjection.declarations, declarationProjection.renderableIds,
-        semanticLinkDiagnostics, request.lintProfile,
-        qualityConfig: if (request.lintProfile == "off") { None<DocumentationQualityConfig> }
-            else { Some(qualityConfig) })
+        semanticLinkDiagnostics, lintConfig)
     let status = if (diagnosticProjection.hasError || diagnosticProjection.incompleteSource ||
         providerProjection.incomplete) {
         "partial"

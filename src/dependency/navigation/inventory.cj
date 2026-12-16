@@ -266,9 +266,7 @@ internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): Strin
 
 private func addExternalEntry(resolver: ExternalDocResolver, object: JsonObject,
     budget: ExternalDocInventoryBudget): Unit {
-    let field = jsonObjectField(object, "href")
-    if (field.isNone()) { return }
-    let url = match (checkedExternalEntryHref(resolver, object, field, budget)) {
+    let url = match (checkedExternalEntryHref(resolver, object, jsonObjectField(object, "href"), budget)) {
         case Some(value) => value
         case None => return
     }

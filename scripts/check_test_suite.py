@@ -1139,70 +1139,6 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     sys.argv[:] = [str(path)]
     observed = None
 
-    load_module = unittest.TestLoader.loadTestsFromModule
-    load_case = unittest.TestLoader.loadTestsFromTestCase
-    collecting_module = False
-
-    def collect(loader: unittest.TestLoader, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
-        nonlocal collecting_module
-        previous = collecting_module
-        collecting_module = True
-        try:
-            tests = load_module(loader, module, pattern=pattern)
-            if module is sys.modules["__main__"]:
-                # Keep selector evidence on the returned suite, not its object
-                # identity: wrapping and deepcopy preserve the collection point.
-                tests._cjdoc_registration = ()
-                if loader.testNamePatterns is not None:
-                    complete = load_module(unittest.TestLoader(), module, pattern=pattern)
-                    tests._cjdoc_registration = tuple(_case_ids(complete, "__main__"))
-            return tests
-        finally:
-            collecting_module = previous
-
-    def select_case(loader: unittest.TestLoader, testCaseClass: type[unittest.TestCase]) -> unittest.TestSuite:
-        tests = load_case(loader, testCaseClass)
-        if not collecting_module and loader.testNamePatterns is not None and testCaseClass.__module__ == "__main__":
-            # A name filter deliberately selects a subset. By itself a class
-            # load is just one batch, not evidence that the other batches ran.
-            complete = collect(unittest.TestLoader(), sys.modules["__main__"])
-            tests._cjdoc_registration = tuple(_case_ids(complete, "__main__"))
-        return tests
-
-    def selected_cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[str]:
-        if not isinstance(test, unittest.BaseTestSuite):
-            yield test.id().removeprefix("__main__.")
-            return
-        # A selector can account for cases registered when it was collected,
-        # never for later declarations. Transparent wrappers preserve that
-        # selector. In a composite, additions contribute only their own tests.
-        suite = test
-        while not hasattr(suite, "_cjdoc_registration"):
-            children = iter(suite)
-            child = next(children, None)
-            if not isinstance(child, unittest.BaseTestSuite) or next(children, None) is not None:
-                break
-            suite = child
-        actual = _case_ids(test, "__main__")
-        registration = getattr(suite, "_cjdoc_registration", ())
-        if registration:
-            yield from (Counter(actual) | Counter(registration)).elements()
-        else:
-            yield from actual
-
-    def record(tests: unittest.TestSuite | None = None) -> None:
-        nonlocal observed
-        if tests is None:
-            # Explicit selection can legitimately run several subsets. Check
-            # the registrations available at entry, not just the first subset.
-            tests = collect(unittest.TestLoader(), sys.modules["__main__"])
-        observed = list(_case_ids(tests, "__main__"))
-        raise _CollectionObserved
-
-    def stop(program: unittest.TestProgram) -> None:
-        selected = program.testNames is not None or program.testNamePatterns
-        record(None if selected else program.test)
-
     def observe_run(test: unittest.BaseTestSuite | unittest.TestCase,
                     result: unittest.TestResult | None = None, debug: bool = False) -> unittest.TestResult:
         nonlocal observed
@@ -1213,15 +1149,24 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         # a fresh module load that would silently add missing declarations.
         if observed is None:
             observed = []
-        observed.extend(selected_cases(test))
+        if isinstance(test, unittest.BaseTestSuite):
+            observed.extend(_case_ids(test, "__main__"))
+        else:
+            observed.append(test.id().removeprefix("__main__."))
         # Follow the runner's successful control flow without executing bodies.
-        # A selector can account for more registrations than this batch runs.
         if result is None:
             result = unittest.TestResult()
         result.testsRun += test.countTestCases()
         return result
 
-    unittest.TestProgram.runTests = stop
+    def observe_program(program: unittest.TestProgram) -> None:
+        # The probe supplies no selectors. A defaultTest or filter embedded
+        # in the script is part of its bare invocation, not a user request.
+        program.result = observe_run(program.test)
+        if program.exit:
+            raise _CollectionObserved
+
+    unittest.TestProgram.runTests = observe_program
     unittest.BaseTestSuite.run = observe_run
     unittest.TestSuite.run = observe_run
     unittest.TestCase.run = observe_run
@@ -1245,8 +1190,6 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         return list(_case_ids(tests, module))
 
     sys.path[:0] = [str(path.parent), str(root)]
-    unittest.TestLoader.loadTestsFromModule = collect
-    unittest.TestLoader.loadTestsFromTestCase = select_case
     try:
         run_path(str(path), run_name="__main__")
     except SystemExit as error:
@@ -1319,7 +1262,10 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
             continue
         name = f"scripts.{path.stem}"
         loader.has_cases = False
-        tests = loader.loadTestsFromName(name)
+        try:
+            tests = loader.loadTestsFromName(name)
+        except unittest.SkipTest as error:
+            raise SystemExit(f"{name}: skipped before test collection: {error}") from error
         if loader.errors:
             raise SystemExit("\n".join(loader.errors))
         if tests.countTestCases():
@@ -1339,6 +1285,14 @@ def collectable_modules(root: Path = ROOT) -> list[str]:
 
 
 class NonEmptyTestLoader(unittest.TestLoader):
+    def _get_module_from_name(self, name: str) -> ModuleType:
+        # discover() converts import-time SkipTest to a synthetic passing
+        # suite before loadTestsFromModule can check for real cases.
+        try:
+            return super()._get_module_from_name(name)
+        except unittest.SkipTest as error:
+            raise ImportError(f"{name}: skipped before test collection: {error}") from error
+
     def loadTestsFromModule(self, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
         tests = super().loadTestsFromModule(module, pattern=pattern)
         path = getattr(module, "__file__", None)

@@ -317,6 +317,36 @@ def lint_matrix(runner: Runner) -> None:
     assert "unknown [lint] setting 'trivial-summaries'" in unknown.stderr, unknown.stderr
 
 
+def semantic_link_lint(runner: Runner) -> None:
+    source = QUALITY_SOURCE.replace("A marker with no state.",
+                                    "See {@link Marker}, {@link MissingType} and {@link overloaded}.")
+    source += "\npublic func overloaded(x: Int64): Unit {}\npublic func overloaded(x: String): Unit {}\n"
+    project = runner.project("semantic-link-lint", source,
+                             '[lint]\nseverity = "error"\n' +
+                             ''.join(f'{rule} = "error"\n' for rule in TRIVIAL_RULES) +
+                             'ambiguous-link = "error"\nunresolved-type-link = "error"\n')
+    runner.check(project, "--lint-profile", "off", "--deny-warnings")
+    captured = runner.generate(project, "--deny-warnings")
+    assert not captured["diagnostics"], captured["diagnostics"]
+    marker = next(row for row in captured["declarations"] if row["name"] == "Marker")
+
+    def links(node: dict):
+        if node["kind"] == "semantic_link":
+            meta = node["metadata"]
+            yield meta["target"], meta["state"], meta["targetSymbolId"]
+        for child in node["children"]:
+            yield from links(child)
+
+    assert list(links(marker["documentation"]["markdown"])) == [
+        ("Marker", "resolved", marker["id"]), ("MissingType", "unresolved", None),
+        ("overloaded", "ambiguous", None),
+    ]
+    for profile in ("standard", "strict"):
+        result = runner.check(project, "--lint-profile", profile, expected=1)
+        assert {(level, code) for level, code, _ in diagnostics(result)} >= {
+            ("error", "CJDOC2030"), ("error", "CJDOC2032")}, result.stderr
+
+
 def tag_lint_severity(runner: Runner) -> None:
     project = runner.project("tag-lint-severity", """package cli_diagnostics
 
@@ -645,7 +675,7 @@ def external_index_diagnostics(runner: Runner) -> None:
     project = runner.project("external-index", QUALITY_SOURCE)
     index = project / "docs" / "partner symbols.json"
     index.parent.mkdir()
-    invalid = {"BadType": 42, "BadPath": "entry.html\n#bad"}
+    invalid = {"BadType": 42, "Null": None, "BadPath": "entry.html\n#bad"}
     invalid.update({f"BadWhitespace{index}": "bad path.html" for index in range(10)})
     index.write_text(json.dumps({
         "schemaVersion": "cjdoc.symbol-index/1",
@@ -653,6 +683,8 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
             *({"qualifiedName": f"cli_diagnostics.{name}", "href": href}
               for name, href in invalid.items()),
+            {"qualifiedName": "cli_diagnostics.Missing"},
+            {"name": "Misspelled", "herf": "mistyped.html"},
             {"canonicalId": "legacy-identifier", "href": "invalid path.html"},
             {"canonicalId": "private/record.cj", "href": "invalid path.html"},
         ],
@@ -662,7 +694,7 @@ def external_index_diagnostics(runner: Runner) -> None:
     sibling_index = runner.root / index.name
     sibling_index.write_bytes(index.read_bytes())
     expected = [f"cli_diagnostics.{name}" for name in invalid]
-    expected.extend(("legacy-identifier", "(unnamed record)"))
+    expected.extend(("cli_diagnostics.Missing", "Misspelled", "legacy-identifier", "(unnamed record)"))
     labels = [
         (index.as_posix(), index.name),
         ("docs/partner symbols.json", "docs/partner symbols.json"),
@@ -953,6 +985,7 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    semantic_link_lint(runner)
     check_lint_snapshot(runner)
     example_lint_severity(runner)
     tag_lint_severity(runner)

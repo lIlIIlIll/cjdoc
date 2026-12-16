@@ -177,6 +177,7 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_a_new_gate_tool_routes_its_declared_docs_without_importing_it(self) -> None:
         guide = "docs/how-to/new-guide.md"
+        self.assertFalse(ci_changes.classify_paths([guide])["native"], "a fixture name alone is not a gate input")
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
             (scripts / "new_gate_tool.py").write_text(
@@ -193,6 +194,51 @@ class ChangesRoutingTest(unittest.TestCase):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(
                     ["docs/how-to/generate-and-publish.md"])["jobSet"]["linux-acceptance"])
+
+    def test_literal_reads_cannot_hide_behind_another_tools_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "declared.py").write_text("DOC_INPUTS = ('docs/how-to/troubleshoot.md',)\n",
+                                                 encoding="utf-8")
+            (scripts / "new_tool.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                repo = Path(__file__).resolve().parents[1]
+                (repo / 'docs/how-to/extra.md').read_text()
+                (repo / 'docs' / 'reference' / 'extra.json').read_bytes()
+                Path('docs/direct.md').read_text()
+                guide = 'docs/guide-without-extension'
+                repo.joinpath(guide).read_bytes()
+                guides = ('docs/how-to/new-reader.md', 'docs/reference/more.md')
+                for path in guides:
+                    (repo / path).read_text()
+                with open('docs/another.md') as stream:
+                    print(stream.read())
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/how-to/extra.md", "docs/reference/extra.json",
+                             "docs/direct.md", "docs/guide-without-extension", "docs/another.md",
+                             "docs/how-to/new-reader.md", "docs/reference/more.md"):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
+    def test_tool_input_aliases_route_the_git_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "tool.py").write_text(
+                "DOC_INPUTS = ('./docs/how-to/../how-to/new-guide.md', 'docs//reference/./other.md')\n",
+                encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/how-to/new-guide.md", "docs/reference/other.md"):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
+
+    def test_reader_profile_changes_run_their_python_assertions(self) -> None:
+        for path in ("docs/maintainer/reader-scale-presentation.json",
+                     "docs/maintainer/reader-scale-budgets.json"):
+            with self.subTest(path=path):
+                self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
 
     def test_a_malformed_or_missing_doc_inventory_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -2535,13 +2581,13 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 body = {"early": collect + run + later, "saved": collect + later + run,
                         "complete": later + collect + run, "copy-early": collect + later + copied,
                         "copy-complete": later + collect + copied}[order]
-                omitted = order not in ("complete", "copy-complete")
+                omitted = filtered or order not in ("complete", "copy-complete")
                 path = self.write("scripts/test_standalone.py", before + body)
                 direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
                                         capture_output=True, text=True, timeout=10)
                 discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_standalone"],
                                             cwd=self.root, capture_output=True, text=True, timeout=10)
-                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if omitted or filtered else 2])
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if omitted else 2])
                 self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
                 self.assertEqual(discovered.returncode, 1, discovered.stderr)
                 self.assertIn("late case executed", discovered.stderr)
@@ -2644,7 +2690,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     def test_standalone_selectors_can_run_registered_cases_in_batches(self) -> None:
         for selection, pattern, counts, omitted in (
             ("[loader.loadTestsFromTestCase(First)]", None, [1], True),
-            ("[loader.loadTestsFromTestCase(First)]", ["*first"], [1], False),
+            ("[loader.loadTestsFromTestCase(First)]", ["*first"], [1], True),
+            ("[loader.loadTestsFromTestCase(case) for case in (First, Second)]", ["*test_*"], [1, 1], False),
             ("[loader.loadTestsFromTestCase(case) for case in (First, Second)]", None, [1, 1], False),
             ("loader.loadTestsFromModule(sys.modules[__name__])", None, [1, 1], False),
         ):
@@ -2823,7 +2870,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             """)
         registration = "\nLater.test_second = second\n"
         path = directory / "test_selection.py"
-        for options in ('defaultTest="Early"', 'argv=[__file__, "-k", "first"]'):
+        for options, selects_all in (('defaultTest="Early"', False), ('argv=[__file__, "-k", "first"]', False),
+                                     ('defaultTest=["Early", "Later"]', True), ('argv=[__file__, "-k", "test_"]', True)):
             runner = f'\nif __name__ == "__main__": unittest.main({options})\n'
             for early in (True, False):
                 with self.subTest(options=options, early=early):
@@ -2831,15 +2879,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                                     encoding="utf-8")
                     direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
                                             capture_output=True, text=True, timeout=10)
-                    self.assertEqual(direct.returncode, 0, direct.stderr)
-                    self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1])
+                    ran_late = selects_all and not early
+                    self.assertEqual(direct.returncode, int(ran_late), direct.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(direct.stderr), [2 if ran_late else 1])
                     registered = self.suite_guard("--run-registered", "showcase")
                     self.assertEqual(registered.returncode, 1, registered.stderr)
                     self.assertEqual(suite.positive_unittest_counts(registered.stderr), [2])
                     self.assertIn("AssertionError: late registration ran", registered.stderr)
                     audit = self.suite_guard()
-                    self.assertEqual(audit.returncode, int(early), audit.stderr)
-                    if early:
+                    self.assertEqual(audit.returncode, int(not ran_late), audit.stderr)
+                    if not ran_late:
                         self.assertIn("guide/pages/test_selection.py: direct unittest collection omitted "
                                       "Later.test_second", audit.stderr)
 
@@ -3045,6 +3094,32 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
                 self.assertIn("async assertion ran", result.stderr)
+
+    def test_import_time_skip_cannot_supply_a_synthetic_case(self) -> None:
+        for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
+            with self.subTest(group=group):
+                self.write(f"{folder}/test_real.py", """\
+                    import unittest
+                    class Real(unittest.TestCase):
+                        def test_answer(self): self.assertEqual(6 * 7, 42)
+                    """)
+                self.write(f"{folder}/test_optional.py", """\
+                    import unittest
+                    raise unittest.SkipTest("no module loaded")
+                    """)
+                result = self.suite_guard("--run-registered", group)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("test_optional: skipped before test collection", result.stderr)
+                self.write(f"{folder}/test_optional.py", """\
+                    import unittest
+                    def setUpModule(): raise unittest.SkipTest("missing input")
+                    class Optional(unittest.TestCase):
+                        def test_optional(self): self.fail("missing input")
+                    """)
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                self.assertIn("skipped=1", result.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

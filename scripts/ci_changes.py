@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+from functools import lru_cache
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import subprocess
 import sys
 
@@ -44,12 +46,62 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
 )
 PREFIX_ONLY_NATIVE = ("src/", "tests/", "tools/", "scripts/", "vendor/", ".github/")
 FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
-# Documentation a gate reads rather than only a reader, whose own synchronizer does
-# not live in `scripts/sync_api_comment_skill.py` yet. `docs/release-notes.md` is
-# asserted against `DOC_IR_SCHEMA_VERSION` and `docs/reference/artifacts.md` against
-# the decoder's accepted versions, so a stale edit there fails the stage that reads
-# it -- which only runs when the change is classified as native work.
-MAINTAINED_DOC_INPUTS = ("docs/release-notes.md", "docs/reference/artifacts.md")
+
+
+def _path_literals(node: ast.expr) -> tuple[str, ...]:
+    """Literal suffix of a pathlib expression, independent of the repo variable."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return (node.value,)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return (*_path_literals(node.left), *_path_literals(node.right))
+    if isinstance(node, ast.Call):
+        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        if name == "open" and node.args:
+            return _path_literals(node.args[0])
+        if name in ("Path", "joinpath", "join"):
+            prefix = _path_literals(node.func.value) if isinstance(node.func, ast.Attribute) and name == "joinpath" else ()
+            return (*prefix, *(part for arg in node.args for part in _path_literals(arg)))
+    return ()
+
+
+@lru_cache(maxsize=128)
+def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozenset[str]]:
+    """Also catch direct reads by tools that forgot to declare their inputs."""
+    tree = ast.parse(source, filename=filename)
+    values = [node.value for node in tree.body
+              if isinstance(node, (ast.Assign, ast.AnnAssign))
+              and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
+                      for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets))]
+    declared = ()
+    if values:
+        value, = values
+        entries = ast.literal_eval(value)
+        if not isinstance(entries, (tuple, list)) or not all(
+                isinstance(entry, str) and entry for entry in entries):
+            raise ValueError("expected a literal sequence of paths")
+        declared = tuple(entries)
+
+    paths = set()
+    # Local strings in test methods also name files in disposable fixture
+    # trees. Only module-level inventories describe maintained inputs.
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
+                node.value, (ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict)):
+            # A common consumer iterates a collection of paths rather than
+            # constructing a new Path from a literal at the read site.
+            paths.update(item.value for item in ast.walk(node.value)
+                         if isinstance(item, ast.Constant) and isinstance(item.value, str)
+                         and item.value.removeprefix("./").startswith("docs/")
+                         and len(PurePosixPath(item.value).parts) > 1)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.BinOp, ast.Call)):
+            continue
+        parts = _path_literals(node)
+        if parts and parts[0].removeprefix("./").split("/", 1)[0] == "docs":
+            path = PurePosixPath(*parts)
+            if len(path.parts) > 1:
+                paths.add(path.as_posix())
+    return declared, frozenset(paths)
 
 
 def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
@@ -57,33 +109,24 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
 
     Gate tools in `scripts/` declare literal `DOC_INPUTS` collections of
     repository-relative POSIX paths. Parse declarations without importing the
-    tools; classification runs before their dependencies are available.
+    tools; classification runs before their dependencies are available. Direct
+    path literals are a backstop, not a substitute for declaring dynamic inputs.
     """
     declared: set[str] = set()
+    literals: set[str] = set()
     for path in sorted((scripts or Path(__file__).resolve().parent).rglob("*.py")):
         try:
             source = path.read_text(encoding="utf-8")
-            if "DOC_INPUTS" not in source:
+            if "DOC_INPUTS" not in source and not any(marker in source for marker in ("docs/", '"docs"', "'docs'")):
                 continue
-            tree = ast.parse(source, filename=path.name)
-            values = [node.value for node in tree.body
-                      if isinstance(node, (ast.Assign, ast.AnnAssign))
-                      and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
-                              for target in ([node.target] if isinstance(node, ast.AnnAssign)
-                                             else node.targets))]
-            if not values:
-                continue
-            value, = values
-            entries = ast.literal_eval(value)
-            if not isinstance(entries, (tuple, list)) or not all(
-                    isinstance(entry, str) and entry for entry in entries):
-                raise ValueError("expected a literal sequence of paths")
+            entries, direct = _script_inputs(source, path.name)
             declared.update(entries)
+            literals.update(direct)
         except (OSError, SyntaxError, ValueError, TypeError) as error:
             raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
     if not declared:
         raise LookupError("no gate documentation inputs declared in scripts/")
-    return frozenset(declared)
+    return frozenset(declared | literals)
 
 
 def tool_inputs() -> frozenset[str]:
@@ -104,8 +147,15 @@ def tool_inputs() -> frozenset[str]:
     except ImportError:  # Direct script execution: `scripts/` is already on sys.path.
         from showcase_inputs import source_inputs
         from sync_api_comment_skill import SOURCES as api_comment_sources
-    return frozenset((*api_comment_sources, *source_inputs(), *MAINTAINED_DOC_INPUTS,
-                      *declared_tool_inputs()))
+    # Git reports repository-relative paths without dot segments, even if
+    # the consumer opens the same input under a different spelling.
+    inputs = set()
+    for raw in (*api_comment_sources, *source_inputs(), *declared_tool_inputs()):
+        path = posixpath.normpath(raw)
+        if path in (".", "..") or path.startswith(("/", "../")) or "\\" in raw:
+            raise LookupError(f"not a repository-relative POSIX input: {raw!r}")
+        inputs.add(path)
+    return frozenset(inputs)
 
 
 def classify_paths(paths: list[str]) -> dict[str, bool]:

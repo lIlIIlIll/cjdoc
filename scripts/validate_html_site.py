@@ -82,6 +82,10 @@ CAPTION_CLOSE = ".,;:!?，。；：！？、'\"" + "".join(PROSE_BRACKETS.values
 RELATIVE_DELIMITERS = rf"""\s<>"`=,;&{PROSE_OPEN}"""
 RELATIVE_REFERENCE_PATH = rf"""[^?#{RELATIVE_DELIMITERS}\\]*"""
 RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
+# Bare paths in prose have no href to disambiguate sentence punctuation.
+# A bare switch such as -I or -L can introduce an absolute argument.
+# Require a directory-like first component, not a switch or a prose prefix.
+PROSE_DIRECTORY = re.compile(r"[A-Za-z0-9_.][\w.~+-]*(?:/[\w.~+-]+)*")
 # RFC 3986 permits apostrophes in both user-info and a registered name.
 # Prose quotes are delimited separately, rather than excluded from the URI.
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
@@ -125,7 +129,7 @@ URI_COMPONENT_TEXT = r"""[^\s<>"`]*"""
 # a command such as ./run;OUT='/root/build'. A separator immediately before
 # a slash can still end a directory name, as in ./manual;/home/guide.html.
 RELATIVE_PATH_LABEL = re.compile(
-    rf"""[^:/?#{RELATIVE_DELIMITERS}\\]+/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
+    rf"""(?![-+])[^:/?#{RELATIVE_DELIMITERS}\\]+/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
 WEB_REFERENCE_TAIL = re.compile(rf"[?#]{URI_COMPONENT_TEXT}")
 WEB_FIELD_CONTINUATION = re.compile(URI_COMPONENT_TEXT)
 # A balanced prose quote takes priority over internal URI characters, even
@@ -250,6 +254,15 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
     return False
 
 
+def _prose_directory(text: str, start: int, end: int) -> bool:
+    if start and not text[start - 1].isspace():
+        if text[start - 1] not in CAPTION_OPEN:
+            return False
+        if text[start - 1] in "\"'" and start > 1 and text[start - 2].isalnum():
+            return False
+    return PROSE_DIRECTORY.fullmatch(text, start, end) is not None
+
+
 def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
                                  allow_relative_posix: bool = False,
                                  uri_spans: list[tuple[int, int]] | None = None) -> bool:
@@ -285,6 +298,11 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
                     if (begin < path.start() and path.end() <= limit
                             and (match.start() >= begin or text[match.start()] != "/")):
                         continue
+            # Rendered prose can name a path without a link or code element.
+            # Only a relative directory prefix qualifies, never a root, an
+            # assignment separator, or text ending in a closing delimiter.
+            if uri_spans is not None and _prose_directory(text, match.start(), path.start()):
+                continue
             if not allow_relative_posix or text[match.start()] == "/":
                 return True
     return False
@@ -330,6 +348,7 @@ class _PathText:
         self.size = 0
         self.uri_spans: list[tuple[int, int]] = []
         self.token_starts: list[int] = []
+        self.inline_roots: list[int] = []
         self.pending_url: tuple[int, int] | None = None
 
     def copy(self) -> _PathText:
@@ -339,12 +358,15 @@ class _PathText:
         clone.size = self.size
         clone.uri_spans = self.uri_spans.copy()
         clone.token_starts = self.token_starts.copy()
+        clone.inline_roots = self.inline_roots.copy()
         clone.pending_url = self.pending_url
         return clone
 
-    def append(self, data: str) -> None:
+    def append(self, data: str, starts_element: bool) -> None:
         if not data:
             return
+        if starts_element and self.parts and data.startswith("/"):
+            self.inline_roots.append(len(self.parts))
         # Create a boundary only on the first text of a label. Empty or
         # hidden markup must not split a field in the visible text flow.
         index = len(self.parts)
@@ -429,7 +451,7 @@ class _PathText:
         text = self.joined_text()
         # The same markup can split a single path or separate two tokens.
         # First check the continuous text, including encoded query values.
-        if has_absolute_filesystem_path(text, uri_spans=self.uri_spans) or self.contains_inline_drive_path(text):
+        if has_absolute_filesystem_path(text, uri_spans=self.uri_spans) or self.contains_inline_local_path(text):
             return True
         if not self.uri_spans:
             return False
@@ -450,7 +472,7 @@ class _PathText:
                 if ((match["http"] or match["unc"])
                         and (sibling == len(self.token_starts) or self.token_starts[sibling] != end)):
                     continue
-            if begin > start and has_absolute_filesystem_path(text[start:begin]):
+            if begin > start and has_absolute_filesystem_path(text[start:begin], uri_spans=[]):
                 return True
             if end > begin:
                 # Assemble the complete field before decoding. The next
@@ -471,23 +493,28 @@ class _PathText:
                 if has_absolute_filesystem_path(text[begin:end], uri=True):
                     return True
             start = end
-        return start < len(text) and has_absolute_filesystem_path(text[start:])
+        return start < len(text) and has_absolute_filesystem_path(text[start:], uri_spans=[])
 
-    def contains_inline_drive_path(self, text: str) -> bool:
+    def contains_inline_local_path(self, text: str) -> bool:
         if len(self.parts) < 2:
             return False
-        # A text node can begin a drive token directly after prose. Match it
+        # A text node can begin a local path directly after prose. Match it
         # in the joined flow so markup can neither split a local path nor turn
         # a styled segment of an ordinary web reference into a local path.
         references = _web_reference_bounds(text, uri_spans=self.uri_spans)
         reference = None
         start = 0
-        for part in self.parts:
+        roots = iter(self.inline_roots)
+        root = next(roots, None)
+        for part_index, part in enumerate(self.parts):
             boundary = start
             start += len(part)
             if not boundary:
                 continue
-            path = WINDOWS_PROFILE_PATH.match(text, boundary)
+            posix = part_index == root
+            if posix:
+                root = next(roots, None)
+            path = (LOCAL_FILESYSTEM_PATH if posix else WINDOWS_PROFILE_PATH).match(text, boundary)
             if path is None:
                 continue
             while reference is None or reference[1] <= boundary:
@@ -498,6 +525,16 @@ class _PathText:
             # The match can include an opening prose quote or bracket
             # immediately before an anchor. It is not part of the URI.
             origin = match.start() + int(bool(match["quoted"] or match["unc_quoted"]))
+            if posix:
+                # Only reconsider a plain word that could be a relative
+                # directory. Already parsed URLs and fields keep their bounds.
+                if (match["http"] or match["unc"] or text.startswith(("./", "../"), origin)
+                        or not _prose_directory(text, origin, boundary)):
+                    continue
+                index = bisect_right(self.uri_spans, boundary, key=itemgetter(0)) - 1
+                if index < 0 or not (self.uri_spans[index][0] < boundary < self.uri_spans[index][1]):
+                    return True
+                continue
             if (boundary < origin or path.end() > end
                     or bisect_right(self.uri_spans, boundary, key=itemgetter(1))
                     > bisect_right(self.uri_spans, origin, key=itemgetter(1))):
@@ -510,6 +547,7 @@ class _PathText:
         self.size = 0
         self.uri_spans.clear()
         self.token_starts.clear()
+        self.inline_roots.clear()
         self.pending_url = None
 
 
@@ -541,6 +579,7 @@ class PageParser(HeadingParser):
         self.root_prefixes: list[str] = []
         self.triggers: list[tuple[str, dict[str, str]]] = []
         self.has_local_path = False
+        self.starts_element = False
         self.path_text = _PathText()
         self.visible_path_text: _PathText | None = None
         self.hidden_path_text: _PathText | None = None
@@ -562,6 +601,7 @@ class PageParser(HeadingParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
         lowered_tag = tag.lower()
+        self.starts_element = lowered_tag not in VOID_ELEMENTS
         attribute_names = [name.lower() for name, _ in attrs]
         starts_hidden = "hidden" in attribute_names
         hidden = starts_hidden or self.hidden_depth is not None
@@ -716,6 +756,7 @@ class PageParser(HeadingParser):
             if self.visible_path_text is not None and self.hidden_depth is None:
                 self.visible_path_text.close_label()
         self.stack.pop()
+        self.starts_element = False
         if self.hidden_depth is not None and len(self.stack) < self.hidden_depth:
             if self.hidden_path_text is not None and not self.has_local_path:
                 self.has_local_path = self.hidden_path_text.contains_local_path()
@@ -735,11 +776,12 @@ class PageParser(HeadingParser):
 
     def handle_data(self, data: str) -> None:
         if not self.has_local_path and not self.script_depth:
-            self.path_text.append(data)
+            self.path_text.append(data, self.starts_element)
             if self.hidden_path_text is not None:
-                self.hidden_path_text.append(data)
+                self.hidden_path_text.append(data, self.starts_element)
             if self.visible_path_text is not None and self.hidden_depth is None:
-                self.visible_path_text.append(data)
+                self.visible_path_text.append(data, self.starts_element)
+        self.starts_element = False
         if self.script_depth and data.strip():
             self.errors.append("inline script content is forbidden")
         elif self.title_depth:

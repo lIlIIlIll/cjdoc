@@ -151,8 +151,9 @@ protected func semanticLinkLocalUrl(symbolId: String): String {
     "symbols/symbol-${bounded}.html"
 }
 
-private func semanticLinkSeverity(config: DocumentationQualityConfig, rule: String): ?String {
-    let value = config.severity(rule)
+private func semanticLinkSeverity(config: ?DocumentationQualityConfig, rule: String): ?String {
+    if (config.isNone()) { return None }
+    let value = config.getOrThrow().severity(rule)
     if (value == "off") { None } else { Some(value) }
 }
 
@@ -186,7 +187,7 @@ private func resolveExternalLink(target: String, resolvers: Array<ExternalDocRes
 
 private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: public_model.SymbolDoc,
     declarations: Array<public_model.SymbolDoc>, index: HashMap<String, public_model.SymbolDoc>,
-    audience: String, resolvers: Array<ExternalDocResolver>, config: DocumentationQualityConfig,
+    audience: String, resolvers: Array<ExternalDocResolver>, config: ?DocumentationQualityConfig,
     diagnostics: ArrayList<public_model.Diagnostic>): Unit {
     if (node.kind == "semantic_link") {
         match (node.metadata) {
@@ -234,7 +235,7 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
                     metadata.semanticState = state
                     metadata.semanticTargetSymbolId = None
                     metadata.semanticExternalUrl = if (state == "resolved") { Some(url) } else { None }
-                    if (state != "resolved") {
+                    if (state != "resolved" && config.isSome()) {
                         let code = if (state == "ambiguous") { "CJDOC2030" }
                             else if (state == "unavailable") { "CJDOC2031" } else { "CJDOC2032" }
                         let message = if (state == "ambiguous") {
@@ -261,7 +262,7 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
 }
 
 protected func resolvePublicSemanticLinks(declarations: Array<public_model.SymbolDoc>, audience: String,
-    config: DocumentationQualityConfig, resolvers: Array<ExternalDocResolver>,
+    config: ?DocumentationQualityConfig, resolvers: Array<ExternalDocResolver>,
     deferExternal!: Bool = false): Array<public_model.Diagnostic> {
     let index = HashMap<String, public_model.SymbolDoc>()
     for (symbol in declarations) { index[symbol.id] = symbol }
