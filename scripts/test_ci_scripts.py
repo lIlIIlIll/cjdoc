@@ -260,10 +260,40 @@ class ChangesRoutingTest(unittest.TestCase):
                     with self.subTest(path=path):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
-                tool.write_text("def run(repo, name):\n    (repo / f'docs/reference/{name}.md').read_text()\n",
-                                encoding="utf-8")
+                dynamic = "def run(repo, name):\n    (repo / f'docs/reference/{name}.md').read_text()\n"
+                tool.write_text(dynamic, encoding="utf-8")
                 with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                     ci_changes.tool_inputs()
+
+    def test_unrelated_declaration_cannot_cover_a_dynamic_read_in_the_same_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            tool = scripts / "gate.py"
+            inventory = "DOC_INPUTS = ('docs/reference/configuration.md',)\n"
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for expression in (
+                    "(repo / f'docs/reference/{name}.md').read_text()",
+                    "repo.joinpath('docs', 'reference', name + '.md').read_bytes()",
+                    "open(f'{repo}/docs/reference/{name}.md')",
+                    "open('docs/reference/{}.md'.format(name))",
+                    "open('docs/reference/%s.md' % name)",
+                ):
+                    with self.subTest(expression=expression):
+                        tool.write_text(inventory + f"def run(repo, name):\n    return {expression}\n",
+                                        encoding="utf-8")
+                        with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                            ci_changes.tool_inputs()
+                        with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/reference/policy.md"]):
+                            plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                        self.assertTrue(plan["jobSet"]["linux-acceptance"])
+
+                tool.write_text(inventory + textwrap.dedent("""\
+                    def run(repo):
+                        for path in DOC_INPUTS:
+                            (repo / path).read_text()
+                    """), encoding="utf-8")
+                self.assertTrue(ci_changes.classify_paths(["docs/reference/configuration.md"])["native"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
     def test_tool_input_aliases_route_the_git_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

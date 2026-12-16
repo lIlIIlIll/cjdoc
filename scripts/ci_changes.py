@@ -75,8 +75,12 @@ def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[s
             return (*_path_literals(node.left, names), *(_path_literals(node.right, names) or (_DYNAMIC,)))
         if isinstance(node.op, ast.Add):
             return (_string_part(node.left, names) + _string_part(node.right, names),)
+        if isinstance(node.op, ast.Mod):
+            return (_string_part(node.left, names).partition("%")[0] + _DYNAMIC,)
     if isinstance(node, ast.Call):
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
+            return (_string_part(node.func.value, names).partition("{")[0] + _DYNAMIC,)
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
             receiver = _path_literals(node.func.value, names)
             if receiver or name != "open":
@@ -98,8 +102,7 @@ def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[s
 class _DocumentPaths(ast.NodeVisitor):
     """Follow directory constants and local aliases without executing a tool."""
 
-    def __init__(self, declared: tuple[str, ...]) -> None:
-        self.declared = declared
+    def __init__(self) -> None:
         self.names: dict[str, tuple[str, ...]] = {}
         self.paths: set[str] = set()
 
@@ -132,11 +135,14 @@ class _DocumentPaths(ast.NodeVisitor):
             if path.startswith("docs/"):
                 if _DYNAMIC not in path:
                     self.paths.add(path)
-                elif isinstance(node, ast.Call) and not self.declared:
+                elif isinstance(node, ast.Call):
+                    # Even a nonempty DOC_INPUTS in this tool says nothing
+                    # about the values substituted into an unrelated read.
                     name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
                     if name in ("open", "read_text", "read_bytes") and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
-                        raise ValueError(f"dynamic documentation read on line {node.lineno} requires DOC_INPUTS")
+                        raise ValueError(f"dynamic documentation read on line {node.lineno}: "
+                                         "read the paths from DOC_INPUTS instead")
         self.generic_visit(node)
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
@@ -165,7 +171,7 @@ def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozens
             raise ValueError("expected a literal sequence of paths")
         declared = tuple(entries)
 
-    visitor = _DocumentPaths(declared)
+    visitor = _DocumentPaths()
     visitor.visit(tree)
     # A local fixture name alone is not a read. Module-level inventories
     # also cover tools that iterate a set of documentation paths.
@@ -185,7 +191,8 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     Gate tools in `scripts/` declare literal `DOC_INPUTS` collections of
     repository-relative POSIX paths. Parse declarations without importing the
     tools; classification runs before their dependencies are available. Direct
-    path literals are a backstop, not a substitute for declaring dynamic inputs.
+    path literals are a backstop. Iterate DOC_INPUTS for variable paths; an
+    independent dynamic read cannot be proved covered by a literal inventory.
     """
     declared: set[str] = set()
     literals: set[str] = set()
