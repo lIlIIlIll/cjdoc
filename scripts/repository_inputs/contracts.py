@@ -40,7 +40,7 @@ GOLDEN_NAMES = (
     "path-dependencies",
 )
 
-CURRENT_GOLDEN_VERSION = 20
+CURRENT_GOLDEN_VERSION = 21
 
 SCHEMA_NAMES = (
     "doc-ir", "doc-ir-v21", "diagnostics", "cfg-matrix",

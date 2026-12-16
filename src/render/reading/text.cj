@@ -200,7 +200,7 @@ protected let DECLARATION_MARKDOWN_SECTIONS: Array<String> = ["signature", "desc
 // not read as prose alone and as a raw lowercase identifier beside its siblings.
 protected func behaviorContractLabel(name: String, locale: String): String {
     if (locale != "zh-CN") {
-        match (name) {
+        return match (name) {
             case "requires" => "Requirements"
             case "guarantees" => "Guarantees"
             case "invariant" => "Invariant"

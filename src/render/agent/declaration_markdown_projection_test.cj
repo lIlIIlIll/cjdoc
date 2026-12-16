@@ -134,14 +134,17 @@ class DeclarationMarkdownProjectionTest {
             "concurrency", "platform", "compatibility", "error"]
         for (name in contracts) {
             @Expect(isBehaviorContractTag(name), true)
-            @Expect(en.contains("- **${name}**"), true)
         }
-        for (label in ["前置条件", "后置条件", "不变量", "性能", "状态", "并发", "平台", "兼容性",
+        for (label in ["Requirements", "Guarantees", "Invariant", "Performance", "State",
+            "Concurrency", "Platform", "Compatibility", "Error behavior"]) {
+            @Expect(en.contains("- **${label}**"), true)
+        }
+        for (label in ["使用要求", "行为保证", "不变量", "性能", "状态", "并发", "平台", "兼容性",
             "错误行为"]) {
             @Expect(zh.contains("- **${label}**"), true)
         }
-        @Expect(en.contains("Behavior contracts"), true)
-        @Expect(zh.contains("行为契约"), true)
+        @Expect(en.contains("## Behavior\n"), true)
+        @Expect(zh.contains("## 行为说明\n"), true)
         @Expect(isBehaviorContractTag("return"), false)
         // Subjects and authored prose survive next to the labels.
         @Expect(en.contains("(`value`)"), true)
@@ -179,7 +182,7 @@ class DeclarationMarkdownProjectionTest {
         let selected = markdown.renderSelected(add, "agent/symbols/symbol-add.md",
             ["signature", "contracts", "source"])
         @Expect(selected.contains("## Signature"), true)
-        @Expect(selected.contains("## Behavior contracts"), true)
+        @Expect(selected.contains("## Behavior\n"), true)
         @Expect(selected.contains("## Source"), true)
         @Expect(selected.contains("- Location: `src/catalog.cj:40:1`"), true)
         @Expect(selected.contains("- Source evidence: `unavailable/no_registration`"), true)

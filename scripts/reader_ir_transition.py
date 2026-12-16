@@ -1,4 +1,4 @@
-"""Evidence-only comparison for the registered v17/v20 default-field transition.
+"""Evidence-only comparison for the registered v17/v21 default-field transition.
 
 This is not a product decoder or input migration. Raw observations stay unchanged.
 """
@@ -15,7 +15,7 @@ try:
 except ImportError:
     from strict_json import strict_loads
 
-TRANSITION_NAME = "v17-v20-unregistered-source-no-comment-fields"
+TRANSITION_NAME = "v17-v21-unregistered-source-no-comment-fields"
 # v20 records the directly imported name on every re-export binding. Only the
 # kinds whose selection is literally that name can be proven without the
 # original import spec, so every other kind stays a strict comparison.
