@@ -48,16 +48,39 @@ PREFIX_ONLY_NATIVE = ("src/", "tests/", "tools/", "scripts/", "vendor/", ".githu
 FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
 
 
+# A NUL cannot be part of an actual path. Keep unknown fragments distinct
+# from empty strings so a dynamic read never silently becomes another file.
+_DYNAMIC = "\0"
+
+
+def _string_part(node: ast.expr, names: dict[str, tuple[str, ...]]) -> str:
+    if isinstance(node, ast.FormattedValue):
+        if node.conversion not in (-1, ord("s")) or node.format_spec is not None:
+            return _DYNAMIC
+        node = node.value
+    parts = _path_literals(node, names)
+    return "/".join(parts) if parts else _DYNAMIC
+
+
 def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     """Literal suffix of a pathlib expression, independent of the repo variable."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return (node.value,)
     if isinstance(node, ast.Name):
         return names.get(node.id, ())
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return (*_path_literals(node.left, names), *_path_literals(node.right, names))
+    if isinstance(node, ast.JoinedStr):
+        return ("".join(_string_part(value, names) for value in node.values),)
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Div):
+            return (*_path_literals(node.left, names), *(_path_literals(node.right, names) or (_DYNAMIC,)))
+        if isinstance(node.op, ast.Add):
+            return (_string_part(node.left, names) + _string_part(node.right, names),)
     if isinstance(node, ast.Call):
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
+            receiver = _path_literals(node.func.value, names)
+            if receiver or name != "open":
+                return receiver
         if name == "open":
             if node.args:
                 return _path_literals(node.args[0], names)
@@ -68,14 +91,15 @@ def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[s
             args = node.args
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
                 args = [node.func.value, *args]
-            return tuple(part for arg in args for part in _path_literals(arg, names))
+            return tuple(part for arg in args for part in (_path_literals(arg, names) or (_DYNAMIC,)))
     return ()
 
 
 class _DocumentPaths(ast.NodeVisitor):
     """Follow directory constants and local aliases without executing a tool."""
 
-    def __init__(self) -> None:
+    def __init__(self, declared: tuple[str, ...]) -> None:
+        self.declared = declared
         self.names: dict[str, tuple[str, ...]] = {}
         self.paths: set[str] = set()
 
@@ -102,13 +126,26 @@ class _DocumentPaths(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
         parts = _path_literals(node, self.names)
-        if parts and parts[0].removeprefix("./").split("/", 1)[0] == "docs":
-            path = PurePosixPath(*parts)
-            if len(path.parts) > 1:
-                self.paths.add(path.as_posix())
+        if parts:
+            # The repository root itself need not be a constant.
+            path = posixpath.normpath("/".join(parts).removeprefix(_DYNAMIC + "/"))
+            if path.startswith("docs/"):
+                if _DYNAMIC not in path:
+                    self.paths.add(path)
+                elif isinstance(node, ast.Call) and not self.declared:
+                    name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+                    if name in ("open", "read_text", "read_bytes") and not any(
+                            path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
+                        raise ValueError(f"dynamic documentation read on line {node.lineno} requires DOC_INPUTS")
         self.generic_visit(node)
 
-    visit_BinOp = visit_Call
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        # Building a string for a fixture or message does not open it. Resolve
+        # concatenations only in a path expression or an actual read above.
+        if isinstance(node.op, ast.Div):
+            self.visit_Call(node)
+        else:
+            self.generic_visit(node)
 
 
 @lru_cache(maxsize=128)
@@ -128,7 +165,7 @@ def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozens
             raise ValueError("expected a literal sequence of paths")
         declared = tuple(entries)
 
-    visitor = _DocumentPaths()
+    visitor = _DocumentPaths(declared)
     visitor.visit(tree)
     # A local fixture name alone is not a read. Module-level inventories
     # also cover tools that iterate a set of documentation paths.

@@ -1123,12 +1123,12 @@ class _CollectionObserved(BaseException):
     """Stop the probe at collection, before unittest runs a test body."""
 
 
-def _case_ids(suite: unittest.BaseTestSuite, module: str) -> Iterator[str]:
-    for item in suite:
-        if isinstance(item, unittest.BaseTestSuite):
-            yield from _case_ids(item, module)
-        else:
-            yield item.id().removeprefix(f"{module}.")
+def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittest.TestCase]:
+    if isinstance(test, unittest.BaseTestSuite):
+        for item in test:
+            yield from _cases(item)
+    else:
+        yield test
 
 
 def _observe_collection(mode: str, filename: str) -> list[str] | None:
@@ -1149,14 +1149,25 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         # a fresh module load that would silently add missing declarations.
         if observed is None:
             observed = []
-        if isinstance(test, unittest.BaseTestSuite):
-            observed.extend(_case_ids(test, "__main__"))
-        else:
-            observed.append(test.id().removeprefix("__main__."))
-        # Follow the runner's successful control flow without executing bodies.
         if result is None:
             result = unittest.TestResult()
-        result.testsRun += test.countTestCases()
+        # A subsequent batch can depend on the runner's skip records. Honor
+        # declaration-time skips, but do not execute fixtures or test bodies.
+        for case in _cases(test):
+            if result.shouldStop:
+                break
+            observed.append(case.id().removeprefix("__main__."))
+            result.startTest(case)
+            try:
+                method = getattr(case, case._testMethodName)
+                for origin in (type(case), method):
+                    if getattr(origin, "__unittest_skip__", False):
+                        result.addSkip(case, origin.__unittest_skip_why__)
+                        break
+                else:
+                    result.addSuccess(case)
+            finally:
+                result.stopTest(case)
         return result
 
     # Keep TestProgram and the chosen runner intact: a runner may replace
@@ -1181,7 +1192,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             raise ValueError(f"{filename}: unittest starts during discovery import") from error
         if loader.errors:
             raise ValueError(f"{filename}: unittest discovery could not load {module}: {loader.errors[0]}")
-        return list(_case_ids(tests, module))
+        return [case.id().removeprefix(f"{module}.") for case in _cases(tests)]
 
     sys.path[:0] = [str(path.parent), str(root)]
     try:
@@ -1278,7 +1289,27 @@ def collectable_modules(root: Path = ROOT) -> list[str]:
     return [name for name, _ in _script_suites(root, refuse_empty=False)]
 
 
+class _ModuleSuite(unittest.TestSuite):
+    """Measure the contribution of a loaded module, including custom load_tests."""
+
+    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str]) -> None:
+        super().__init__([tests])
+        self.name = name
+        self.empty = empty
+
+    def run(self, result: unittest.TestResult, debug: bool = False) -> unittest.TestResult:
+        before = result.testsRun
+        super().run(result, debug)
+        if result.testsRun == before:
+            self.empty.add(self.name)
+        return result
+
+
 class NonEmptyTestLoader(unittest.TestLoader):
+    def __init__(self, empty: set[str]) -> None:
+        super().__init__()
+        self.empty = empty
+
     def _get_module_from_name(self, name: str) -> ModuleType:
         # discover() converts import-time SkipTest to a synthetic passing
         # suite before loadTestsFromModule can check for real cases.
@@ -1290,21 +1321,25 @@ class NonEmptyTestLoader(unittest.TestLoader):
     def loadTestsFromModule(self, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
         tests = super().loadTestsFromModule(module, pattern=pattern)
         path = getattr(module, "__file__", None)
-        if path and Path(path).match("test_*.py") and tests.countTestCases() == 0:
-            raise SystemExit(f"{module.__name__}: unittest collected no tests")
+        if path and Path(path).match("test_*.py"):
+            if tests.countTestCases() == 0:
+                raise SystemExit(f"{module.__name__}: unittest collected no tests")
+            return _ModuleSuite(module.__name__, tests, self.empty)
         return tests
 
 
 def run_registered(root: Path, group: str) -> int:
     """Load and run a suite once, refusing an empty contributing module."""
     root = root.resolve()
+    empty: set[str] = set()
     if group == "scripts":
-        tests = unittest.TestSuite(suite for _, suite in _script_suites(root, refuse_empty=True))
+        tests = unittest.TestSuite(_ModuleSuite(name, suite, empty)
+                                   for name, suite in _script_suites(root, refuse_empty=True))
         if tests.countTestCases() == 0:
             raise SystemExit("no script unittest modules found")
     else:
         sys.path[:0] = [str(root), str(root / "scripts")]
-        loader = NonEmptyTestLoader()
+        loader = NonEmptyTestLoader(empty)
         tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")
@@ -1325,8 +1360,13 @@ def run_registered(root: Path, group: str) -> int:
                 re.search(r'(?m)^\s*"\$\{python_cmd\}"\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
                           cli.read_text(encoding="utf-8"))):
             print(f"{name}: deferred to the CLI stage: {reason}", file=sys.stderr)
+            empty.discard(name)
             continue
         print(f"{name}: module setup skipped all tests: {reason}", file=sys.stderr)
+        return 1
+    if empty:
+        for name in sorted(empty):
+            print(f"{name}: unittest ran no tests", file=sys.stderr)
         return 1
     return 0 if result.wasSuccessful() else 1
 

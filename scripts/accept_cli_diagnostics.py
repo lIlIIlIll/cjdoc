@@ -376,6 +376,34 @@ public class Use {}
     assert [(d["code"], d["severity"]) for d in missing["diagnostics"]] == [("CJDOC2032", "error")]
 
 
+def deprecation_link_lint(runner: Runner) -> None:
+    project = runner.project("deprecation-link-lint", """package cli_diagnostics
+/** Old API.
+ * @deprecated Use {@link Current} instead of {@link Retired} or {@link many}.
+ * @note See {@link Related}.
+ */
+public class Legacy {}
+public class Current {}
+public func many(x: Int64): Unit {}
+public func many(x: String): Unit {}
+""")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    for override in ("off", "warning", "error"):
+        (project / "cjdoc.toml").write_text(
+            f'[lint]\nseverity = "off"\nunresolved-type-link = "{override}"\nambiguous-link = "{override}"\n',
+            encoding="utf-8")
+        for flags, codes in (((), ["CJDOC2030", "CJDOC2032", "CJDOC2032"]),
+                             (("--doc-source", str(catalog)), ["CJDOC2311"] * 3)):
+            result = runner.check(project, *flags, "--lint-profile", "standard", expected=int(override == "error"))
+            found = diagnostics(result)
+            expected = [] if override == "off" else [(override, code) for code in codes]
+            assert sorted((level, key) for level, key, _ in found) == expected, result.stderr
+            if not flags and expected:
+                assert all(sum(f"'{name}'" in message for _, _, message in found) == 1
+                           for name in ("Retired", "Related", "many")), result.stderr
+
+
 def catalog_link_lint(runner: Runner) -> None:
     project = runner.project("catalog-link-lint", """package cli_diagnostics
 /** Link {@link Missing} and {@link many}. */
@@ -401,7 +429,8 @@ public func many(i: String): Unit {}
         denied = ("--deny-warnings",) if not unresolved and not ambiguous else ()
         result = runner.check(project, *flags, "--lint-profile", profile, *denied,
                               expected=int("error" in (unresolved, ambiguous)))
-        found = [(code, level) for level, code, _ in diagnostics(result) if code in ("CJDOC2310", "CJDOC2311")]
+        found = [(code, level) for level, code, _ in diagnostics(result)
+                 if code in ("CJDOC2030", "CJDOC2031", "CJDOC2032", "CJDOC2310", "CJDOC2311")]
         expected = [(code, level) for code, level in (
             ("CJDOC2310", unresolved), ("CJDOC2311", unresolved), ("CJDOC2311", ambiguous)) if level]
         assert sorted(found) == sorted(expected), (profile, settings, result.stderr)
@@ -1050,6 +1079,7 @@ def main() -> None:
     lint_matrix(runner)
     semantic_link_lint(runner)
     imported_link_lint(runner)
+    deprecation_link_lint(runner)
     catalog_link_lint(runner)
     check_lint_snapshot(runner)
     example_lint_severity(runner)

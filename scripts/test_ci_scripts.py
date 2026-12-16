@@ -234,6 +234,37 @@ class ChangesRoutingTest(unittest.TestCase):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
+    def test_interpolated_reads_follow_the_gate_input_not_the_template(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "declared.py").write_text("DOC_INPUTS = ('docs/how-to/troubleshoot.md',)\n",
+                                                 encoding="utf-8")
+            tool = scripts / "new_tool.py"
+            tool.write_text(textwrap.dedent("""\
+                NAME = 'new-guide.md'
+                def run(repo):
+                    (repo / f'docs/how-to/{NAME}').read_text()
+                    name = 'new-policy'
+                    path = f'docs/reference/{name}.md'
+                    (repo / path).read_bytes()
+                    name = 'other'
+                    open(f'{repo}/docs/reference/{name!s}.md')
+                    repo.joinpath('docs', 'how-to', name + '.md').read_text()
+                    label = 'docs/how-to/' + 'generate-and-publish.md'
+                    print(label)
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/how-to/new-guide.md", "docs/reference/new-policy.md",
+                             "docs/reference/other.md", "docs/how-to/other.md"):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+                tool.write_text("def run(repo, name):\n    (repo / f'docs/reference/{name}.md').read_text()\n",
+                                encoding="utf-8")
+                with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                    ci_changes.tool_inputs()
+
     def test_tool_input_aliases_route_the_git_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -2823,6 +2854,38 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 if omitted:
                     self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
 
+    def test_decorated_skips_control_later_batches(self) -> None:
+        for where in ("class", "method", "neither"):
+            with self.subTest(where=where):
+                skip = '@unittest.skip("not applicable")'
+                path = self.write("scripts/test_skip_batch.py", f"""\
+                    import unittest
+                    {skip if where == "class" else ""}
+                    class First(unittest.TestCase):
+                        {skip if where == "method" else ""}
+                        def test_first(self): self.assertEqual(2 + 3, 5)
+                    if __name__ == "__main__":
+                        runner = unittest.TextTestRunner()
+                        if runner.run(unittest.TestSuite([First("test_first")])).skipped:
+                            raise SystemExit(0)
+                    class Later(unittest.TestCase):
+                        def test_later(self): self.assertEqual(4 + 3, 7)
+                    if __name__ == "__main__":
+                        runner.run(unittest.TestSuite([Later("test_later")]))
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_skip_batch"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                omitted = where != "neither"
+                self.assertEqual((direct.returncode, discovered.returncode), (0, 0))
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1] if omitted else [1, 1])
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                if omitted:
+                    self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
+
     def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
         source = textwrap.dedent("""\
             import argparse
@@ -3169,6 +3232,31 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     deferred = self.suite_guard("--run-registered", group)
                     self.assertEqual(deferred.returncode, 0, deferred.stderr)
                     self.assertIn("scripts.test_optional: deferred to the CLI stage", deferred.stderr)
+
+    def test_class_setup_cannot_leave_one_registered_module_idle(self) -> None:
+        real = """\
+            import unittest
+            class Active(unittest.TestCase):
+                def test_answer(self): self.assertEqual(6 * 7, 42)
+            """
+        optional = """\
+            import unittest
+            class NeedsSdk(unittest.TestCase):
+                @classmethod
+                def setUpClass(cls): raise unittest.SkipTest("no SDK")
+                def test_binary(self): self.fail("no binary supplied")
+            """
+        for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
+            self.write(f"{folder}/test_active.py", real)
+            for mixed in (False, True):
+                with self.subTest(group=group, mixed=mixed):
+                    self.write(f"{folder}/test_setup.py", f"{optional}\n{real}" if mixed else optional)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(not mixed), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [2 if mixed else 1])
+                    self.assertIn("skipped=1", result.stderr)
+                    if not mixed:
+                        self.assertIn("test_setup: unittest ran no tests", result.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

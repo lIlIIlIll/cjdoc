@@ -155,12 +155,10 @@ protected func semanticLinkLocalUrl(symbolId: String): String {
 // match. Keep the node, not a provisional diagnostic or a partial status.
 protected class PendingSemanticLinks {
     private let config: ?DocumentationQualityConfig
-    private let deferExternal: Bool
     private let links = ArrayList<(public_model.MarkdownNodeMetadata, public_model.SymbolDoc, String)>()
 
-    init(config: ?DocumentationQualityConfig, deferExternal: Bool) {
+    init(config: ?DocumentationQualityConfig) {
         this.config = config
-        this.deferExternal = deferExternal
     }
 
     func add(metadata: public_model.MarkdownNodeMetadata, owner: public_model.SymbolDoc, language: String): Unit {
@@ -172,7 +170,7 @@ protected class PendingSemanticLinks {
     func appendDiagnostics(diagnostics: ArrayList<public_model.Diagnostic>): Unit {
         for ((metadata, owner, language) in links) {
             let state = metadata.semanticState.getOrThrow()
-            if (state == "resolved" || (deferExternal && state != "ambiguous")) { continue }
+            if (state == "resolved") { continue }
             let rule = if (state == "ambiguous") { "ambiguous-link" } else { "unresolved-type-link" }
             let severity = config.getOrThrow().severity(rule)
             if (severity == "off") { continue }
@@ -267,31 +265,37 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
     }
 }
 
+// publicComment reuses localized trees for the default body, examples and
+// admonition tags. Both passes must visit an authored link exactly once.
+internal func visitCommentMarkdown(comment: public_model.DocComment,
+    visit: (public_model.MarkdownNode, String) -> Unit): Unit {
+    let ordinary = comment.localizationScope == "admonitions" || comment.localizedTexts.isEmpty()
+    if (ordinary) { visit(comment.markdown, "") }
+    for (text in comment.localizedTexts) {
+        visit(text.markdown, text.language.getOrDefault({ => "unknown" }))
+    }
+    if (!ordinary) { return }
+    for (tag in comment.tags) {
+        if (let Some(tree) <- tag.exampleMarkdown) { visit(tree, "") }
+        if (tag.name == "deprecated") {
+            if (let Some(tree) <- tag.descriptionMarkdown) { visit(tree, "") }
+        }
+    }
+}
+
 protected func resolvePublicSemanticLinks(declarations: Array<public_model.SymbolDoc>, audience: String,
     config: ?DocumentationQualityConfig, resolvers: Array<ExternalDocResolver>,
     deferExternal!: Bool = false): PendingSemanticLinks {
     let index = HashMap<String, public_model.SymbolDoc>()
     for (symbol in declarations) { index[symbol.id] = symbol }
-    let pending = PendingSemanticLinks(config, deferExternal)
+    // With a catalog, the dependency binder reports the final outcome for
+    // every link, including ambiguities. Never enqueue a second diagnostic.
+    let pending = PendingSemanticLinks(if (deferExternal) { None } else { config })
     for (symbol in declarations) {
-        match (symbol.documentation) {
-            case Some(comment) =>
-                if (comment.localizationScope == "admonitions" || comment.localizedTexts.isEmpty()) {
-                    resolveSemanticLinkNode(comment.markdown, symbol, declarations, index,
-                        audience, resolvers, pending, "")
-                }
-                for (text in comment.localizedTexts) {
-                    resolveSemanticLinkNode(text.markdown, symbol, declarations, index,
-                        audience, resolvers, pending, text.language.getOrDefault({ => "unknown" }))
-                }
-                for (tag in comment.tags) {
-                    if (comment.localizationScope != "admonitions" && !comment.localizedTexts.isEmpty()) { break }
-                    if (let Some(tree) <- tag.exampleMarkdown) {
-                        resolveSemanticLinkNode(tree, symbol, declarations, index,
-                            audience, resolvers, pending, "")
-                    }
-                }
-            case None => ()
+        if (let Some(comment) <- symbol.documentation) {
+            visitCommentMarkdown(comment, { tree, language =>
+                resolveSemanticLinkNode(tree, symbol, declarations, index, audience, resolvers, pending, language)
+            })
         }
     }
     pending
