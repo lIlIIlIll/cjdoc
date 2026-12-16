@@ -53,37 +53,47 @@ FILES_ONLY_NATIVE = ("cjpm.toml", "cjpm.lock", "AGENTS.md")
 _DYNAMIC = "\0"
 
 
-def _string_part(node: ast.expr, names: dict[str, tuple[str, ...]]) -> str:
+_Strings = frozenset[str]
+_UNKNOWN = frozenset({_DYNAMIC})
+
+
+def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
+    # Do not enumerate an unbounded product of independent branch choices.
+    if len(left) * len(right) > 128:
+        raise ValueError("too many alternative documentation paths")
+    return frozenset(a + separator + b for a in left for b in right)
+
+
+def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
+    """Possible literal paths at this point; never execute a tool to find them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return frozenset({node.value})
+    if isinstance(node, ast.Name):
+        return names.get(node.id, _UNKNOWN)
+    if isinstance(node, ast.IfExp):
+        return _path_literals(node.body, names) | _path_literals(node.orelse, names)
     if isinstance(node, ast.FormattedValue):
         if node.conversion not in (-1, ord("s")) or node.format_spec is not None:
-            return _DYNAMIC
-        node = node.value
-    parts = _path_literals(node, names)
-    return "/".join(parts) if parts else _DYNAMIC
-
-
-def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
-    """Literal suffix of a pathlib expression, independent of the repo variable."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return (node.value,)
-    if isinstance(node, ast.Name):
-        return names.get(node.id, ())
+            return _UNKNOWN
+        return _path_literals(node.value, names)
     if isinstance(node, ast.JoinedStr):
-        return ("".join(_string_part(value, names) for value in node.values),)
+        values = frozenset({""})
+        for item in node.values:
+            values = _combine(values, _path_literals(item, names))
+        return values
     if isinstance(node, ast.BinOp):
-        if isinstance(node.op, ast.Div):
-            return (*_path_literals(node.left, names), *(_path_literals(node.right, names) or (_DYNAMIC,)))
-        if isinstance(node.op, ast.Add):
-            return (_string_part(node.left, names) + _string_part(node.right, names),)
+        if isinstance(node.op, (ast.Div, ast.Add)):
+            return _combine(_path_literals(node.left, names), _path_literals(node.right, names),
+                            "/" if isinstance(node.op, ast.Div) else "")
         if isinstance(node.op, ast.Mod):
-            return (_string_part(node.left, names).partition("%")[0] + _DYNAMIC,)
+            return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
     if isinstance(node, ast.Call):
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
         if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
-            return (_string_part(node.func.value, names).partition("{")[0] + _DYNAMIC,)
+            return frozenset(s.partition("{")[0] + _DYNAMIC for s in _path_literals(node.func.value, names))
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
             receiver = _path_literals(node.func.value, names)
-            if receiver or name != "open":
+            if receiver != _UNKNOWN or name != "open":
                 return receiver
         if name == "open":
             if node.args:
@@ -95,16 +105,33 @@ def _path_literals(node: ast.expr, names: dict[str, tuple[str, ...]]) -> tuple[s
             args = node.args
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
                 args = [node.func.value, *args]
-            return tuple(part for arg in args for part in (_path_literals(arg, names) or (_DYNAMIC,)))
-    return ()
+            if args:
+                values = _path_literals(args[0], names)
+                for arg in args[1:]:
+                    values = _combine(values, _path_literals(arg, names), "/")
+                return values
+    return _UNKNOWN
 
 
 class _DocumentPaths(ast.NodeVisitor):
     """Follow directory constants and local aliases without executing a tool."""
 
     def __init__(self) -> None:
-        self.names: dict[str, tuple[str, ...]] = {}
+        self.names: dict[str, _Strings] = {}
         self.paths: set[str] = set()
+
+    def visit_If(self, node: ast.If) -> None:
+        self.visit(node.test)
+        # Each arm starts from the same bindings. With no else, the incoming
+        # values are still possible after the conditional assignment.
+        incoming = self.names.copy()
+        for statement in node.body:
+            self.visit(statement)
+        taken, self.names = self.names, incoming
+        for statement in node.orelse:
+            self.visit(statement)
+        for key in taken.keys() | self.names.keys():
+            self.names[key] = taken.get(key, _UNKNOWN) | self.names.get(key, _UNKNOWN)
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         outer = self.names
@@ -128,10 +155,11 @@ class _DocumentPaths(ast.NodeVisitor):
     visit_AnnAssign = visit_Assign
 
     def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
-        parts = _path_literals(node, self.names)
-        if parts:
+        for value in _path_literals(node, self.names):
+            if "docs/" not in value:
+                continue
             # The repository root itself need not be a constant.
-            path = posixpath.normpath("/".join(parts).removeprefix(_DYNAMIC + "/"))
+            path = posixpath.normpath(value.removeprefix(_DYNAMIC + "/"))
             if path.startswith("docs/"):
                 if _DYNAMIC not in path:
                     self.paths.add(path)

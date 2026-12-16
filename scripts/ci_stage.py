@@ -91,6 +91,17 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _checkout_git(repo: Path, *args: str) -> bytes | None:
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in _GIT_IDENTITY_OVERRIDES}
+    try:
+        completed = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+                                   env=environment, capture_output=True)
+    except OSError:
+        return None
+    return completed.stdout if completed.returncode == 0 else None
+
+
 def git_value(repo: Path, *args: str) -> str | None:
     """The value `git` prints, or `None` when it could not answer at all.
 
@@ -99,18 +110,32 @@ def git_value(repo: Path, *args: str) -> str | None:
     non-repository `--repo` printed `ci build identity verified` without ever
     comparing the manifest to a worktree. `None` keeps the two apart.
     """
-    environment = {name: value for name, value in os.environ.items()
-                   if name not in _GIT_IDENTITY_OVERRIDES}
-    try:
-        completed = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
-                                   env=environment, capture_output=True, text=True)
-    except OSError:
-        # A missing `git` executable is the same condition, not a crash.
-        return None
-    if completed.returncode != 0:
-        return None
-    value = completed.stdout.strip()
-    return value or None
+    raw = _checkout_git(repo, *args)
+    return (os.fsdecode(raw).strip() or None) if raw is not None else None
+
+
+def _checkout_present(repo: Path, tree: str) -> bool:
+    # --is-inside-work-tree is also true for clone --no-checkout. Check
+    # paths of the pinned tree on disk, not the index: staging edits need
+    # not change HEAD and an intact index cannot prove files are present.
+    paths = _checkout_git(repo, "ls-tree", "-rz", "--full-tree", tree)
+    root = _checkout_git(repo, "rev-parse", "--show-toplevel")
+    if paths is None or not root:
+        return False
+    # Whitespace in the directory name is significant; strip only Git's LF.
+    top = Path(os.fsdecode(root.removesuffix(b"\n")))
+    for entry in paths.split(b"\0"):
+        if not entry:
+            continue
+        metadata, separator, name = entry.partition(b"\t")
+        if not separator or not name:
+            return False
+        path = top / os.fsdecode(name)
+        if metadata.startswith(b"120000 ") and path.is_symlink():
+            continue
+        if not path.is_file() or path.is_symlink():
+            return False
+    return True
 
 
 def runtime_platform() -> tuple[str, str]:
@@ -684,6 +709,8 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
                 problems.append(f"{key}: cannot read worktree identity from {repo}")
             elif actual != manifest.get(key):
                 problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
+        if not problems and not _checkout_present(repo, tree):
+            problems.append(f"checkoutTree: cannot read worktree identity from {repo}: checkout is incomplete")
     else:
         if main_binary is None and worker_binary is None:
             print("identity mismatch: --no-worktree-identity requires --main-binary or --worker-binary",

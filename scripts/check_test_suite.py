@@ -1120,7 +1120,7 @@ def is_shared_helper(name: str, root: Path = ROOT) -> bool:
 
 
 class _CollectionObserved(BaseException):
-    """Stop the probe at collection, before unittest runs a test body."""
+    """Stop before execution once the complete discovered suite was submitted."""
 
 
 def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittest.TestCase]:
@@ -1139,42 +1139,39 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     sys.argv[:] = [str(path)]
     observed = None
 
-    def observe_run(test: unittest.BaseTestSuite | unittest.TestCase,
-                    result: unittest.TestResult | None = None, debug: bool = False) -> unittest.TestResult:
-        nonlocal observed
-        if mode == "discovery":
-            raise _CollectionObserved
-        # A runner can consume a fresh, copied or manually assembled suite
-        # in several batches. Count actual submitted cases across calls, never
-        # a fresh module load that would silently add missing declarations.
-        if observed is None:
-            observed = []
-        if result is None:
-            result = unittest.TestResult()
-        # A subsequent batch can depend on the runner's skip records. Honor
-        # declaration-time skips, but do not execute fixtures or test bodies.
-        for case in _cases(test):
-            if result.shouldStop:
-                break
-            observed.append(case.id().removeprefix("__main__."))
-            result.startTest(case)
-            try:
-                method = getattr(case, case._testMethodName)
-                for origin in (type(case), method):
-                    if getattr(origin, "__unittest_skip__", False):
-                        result.addSkip(case, origin.__unittest_skip_why__)
-                        break
-                else:
-                    result.addSuccess(case)
-            finally:
-                result.stopTest(case)
-        return result
+    remaining = Counter(json.load(sys.stdin)) if mode == "direct" else Counter()
+    in_batch = False
 
-    # Keep TestProgram and the chosen runner intact: a runner may replace
-    # program.test with an earlier suite. Observe only the dispatched tests.
-    unittest.BaseTestSuite.run = observe_run
-    unittest.TestSuite.run = observe_run
-    unittest.TestCase.run = observe_run
+    def observe(run):
+        def dispatch(test, *args, **kwargs):
+            nonlocal observed, in_batch
+            if mode == "discovery":
+                raise _CollectionObserved
+            if in_batch:
+                return run(test, *args, **kwargs)
+            if observed is None:
+                observed = []
+            for case in _cases(test):
+                name = case.id().removeprefix("__main__.")
+                observed.append(name)
+                if remaining[name] == 1:
+                    del remaining[name]
+                elif remaining[name] > 1:
+                    remaining[name] -= 1
+            if not remaining:
+                raise _CollectionObserved
+            # Only a partial dispatch can affect whether more cases follow.
+            # Its real result (including fixture and body skips) controls
+            # that decision. Nested suites belong to this same dispatch.
+            in_batch = True
+            try:
+                return run(test, *args, **kwargs)
+            finally:
+                in_batch = False
+        return dispatch
+
+    for runner in (unittest.BaseTestSuite, unittest.TestSuite, unittest.TestCase):
+        runner.run = observe(runner.run)
     if mode == "discovery":
         sys.path[:0] = [str(root), str(root / "scripts")]
         showcase = root / "tests/showcase_contract"
@@ -1208,9 +1205,10 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
 
 def _probe_missing_cases(root: Path, relative: str) -> list[str]:
-    def observed(mode: str) -> list[str] | None:
+    def observed(mode: str, expected: list[str] | None = None) -> list[str] | None:
         result = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--_collection-probe", mode, relative],
+            input=json.dumps(expected) if expected is not None else None,
             cwd=root, env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True, encoding="utf-8", errors="replace", timeout=15)
         if result.returncode != 0:
@@ -1220,7 +1218,7 @@ def _probe_missing_cases(root: Path, relative: str) -> list[str]:
     discovered = observed("discovery")
     if not discovered:
         return []
-    direct = observed("direct")
+    direct = observed("direct", discovered)
     if direct is None:
         return []
     missing = Counter(discovered) - Counter(direct)

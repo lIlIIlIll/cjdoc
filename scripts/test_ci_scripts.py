@@ -295,6 +295,34 @@ class ChangesRoutingTest(unittest.TestCase):
                 self.assertTrue(ci_changes.classify_paths(["docs/reference/configuration.md"])["native"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
+    def test_each_branch_of_a_gate_read_routes_its_own_document(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "policy.py").write_text(textwrap.dedent("""\
+                DOC_INPUTS = ('docs/reference/configuration.md',)
+                def read(repo, strict, english):
+                    guide = 'docs/reference/policy.md'
+                    if strict:
+                        guide = 'docs/reference/strict-policy.md'
+                    (repo / guide).read_text()
+                    if english:
+                        directory = 'docs/how-to'
+                        name = 'english'
+                    else:
+                        directory = 'docs/tutorials'
+                        name = 'chinese'
+                    repo.joinpath(directory, f'{name}.md').read_bytes()
+                    extra = 'docs/reference/full.md' if strict else 'docs/reference/lite.md'
+                    open(extra)
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/reference/policy.md", "docs/reference/strict-policy.md",
+                             "docs/how-to/english.md", "docs/tutorials/chinese.md",
+                             "docs/reference/full.md", "docs/reference/lite.md"):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
     def test_tool_input_aliases_route_the_git_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -2915,6 +2943,44 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(audit.returncode, int(omitted), audit.stderr)
                 if omitted:
                     self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
+
+    def test_partial_dispatch_uses_actual_skip_results_for_later_registration(self) -> None:
+        for stage, setup in (
+            ("module", 'def setUpModule(): raise unittest.SkipTest("unavailable")'),
+            ("class", '    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest("unavailable")'),
+            ("case", '    def setUp(self): self.skipTest("unavailable")'),
+            ("body", '    def test_first(self): self.skipTest("unavailable")'),
+        ):
+            for omitted in (True, False):
+                with self.subTest(stage=stage, omitted=omitted):
+                    source = "import unittest\n"
+                    if stage == "module":
+                        source += setup + "\n"
+                    source += "class First(unittest.TestCase):\n"
+                    if stage != "module":
+                        source += setup + "\n"
+                    if stage != "body":
+                        source += "    def test_first(self): self.assertEqual(1+1, 2)\n"
+                    source += textwrap.dedent(f"""\
+                        if __name__ == "__main__":
+                            result = unittest.main(exit=False).result
+                            if bool(result.skipped) == {omitted}:
+                                raise SystemExit(0)
+                        First.test_later = lambda self: self.assertEqual(1+2, 3)
+                        if __name__ == "__main__":
+                            unittest.TextTestRunner().run(First("test_later"))
+                        """)
+                    path = self.write("scripts/test_skip_result.py", source)
+                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                            text=True, timeout=10)
+                    self.assertEqual(direct.returncode, 0, direct.stderr)
+                    self.assertIn("skipped=1", direct.stderr)
+                    self.assertEqual(direct.stderr.count("Ran "), 1 if omitted else 2)
+                    self.assertEqual(self.load_count(unittest.TestLoader(), "test_skip_result"), 2)
+                    audit = self.suite_guard()
+                    self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                    if omitted:
+                        self.assertIn("direct unittest collection omitted First.test_later", audit.stderr)
 
     def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
         source = textwrap.dedent("""\

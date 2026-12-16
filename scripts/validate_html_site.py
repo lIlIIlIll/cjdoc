@@ -61,7 +61,10 @@ URI_ATTRIBUTES = {
     "data-cjdoc-copy-link", "data-cjdoc-current-page", "data-cjdoc-root-prefix", "data-cjdoc-api-prefix",
 }
 LOCAL_FILESYSTEM_PATH = re.compile(
-    r"(?:(?<![A-Za-z0-9_])|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
+    # A command-line switch can be joined to a drive (/IC:\Users, -LD:\Users).
+    # Require a separate switch token, not an arbitrary word ending in a drive.
+    r"""(?:(?<![A-Za-z0-9_])|(?P<switch>(?<![^\s"'`“‘«‹「『(（\[])[/-][A-Za-z]+)"""
+    r"|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
     rf"{WINDOWS_PROFILE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
@@ -239,7 +242,9 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False,
 def _has_filesystem_path_in_uri_tail(components: str) -> bool:
     # Split before decoding so a URL in one value cannot absorb a path
     # in the next parameter or fragment.
-    for parameter in re.split("[&#]", components):
+    # Semicolons can also occur in a nested URL's path. Only a literal
+    # semicolon introducing a new assignment separates fields.
+    for parameter in re.split(r"[&#]|;(?=[^;&#=]*=)", components):
         name, _, value = parameter.partition("=")
         for field in (name, value):
             if "/" not in field and "\\" not in field and "%" not in field:
@@ -282,7 +287,8 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
         # A separate file URL, including one passed as a query value, is local.
         if match["http"] is not None:
             continue
-        if match["file"] is not None or path["file_url"] is not None:
+        # The slash in an attached /I switch is not a relative URL root.
+        if match["file"] is not None or path["file_url"] is not None or path["switch"] is not None:
             return True
         if path["posix"] is not None and match["unc"] is None:
             # An explicit relative path in prose ends at the same delimiters
@@ -486,7 +492,7 @@ class _PathText:
                         end = continuation.end()
                         while token < len(self.token_starts) and self.token_starts[token] < end:
                             offset = self.token_starts[token]
-                            if text[offset] not in "?#&":
+                            if text[offset] not in "?#&;":
                                 end = offset
                                 break
                             token += 1

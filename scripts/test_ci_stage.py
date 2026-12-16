@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -553,12 +554,54 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertIn("cannot read worktree identity", result.stderr)
         self.assertEqual(result.stdout, "")
 
-    def test_inherited_git_selectors_do_not_replace_the_supplied_worktree(self) -> None:
-        checkout = self.root / "checkout"
-        self.git("worktree", "add", "--quiet", "--detach", str(checkout), self.commit)
+    def commit_source(self) -> None:
         (self.repo / "fixture.cj").write_text("different tree\n", encoding="utf-8")
         self.git("add", "-f", "--", "fixture.cj")
         self.git("commit", "-qm", "test: second fixture tree")
+
+    def test_matching_commit_needs_checked_out_sources(self) -> None:
+        self.commit_source()
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        command = [sys.executable, ci_stage.__file__, "verify-identity", "--manifest", str(manifest),
+                   "--main-binary", str(self.binary), "--skip-version-check", "--repo"]
+        # The metadata-only checkout has a real, nonempty HEAD but no index
+        # or files. Restoring only the index still does not materialize it.
+        empty = self.root / "empty"
+        shutil.copytree(self.repo / ".git", empty / ".git", ignore=shutil.ignore_patterns("index"))
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                if indexed:
+                    shutil.copyfile(self.repo / ".git/index", empty / ".git/index")
+                self.assertEqual(ci_stage.git_value(empty, "rev-parse", "--is-inside-work-tree"), "true")
+                result = subprocess.run(command + [str(empty)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("cannot read worktree identity", result.stderr)
+                self.assertNotIn("verified", result.stdout)
+        (self.repo / "fixture.cj").write_text("staged edit\n", encoding="utf-8")
+        self.git("add", "--", "fixture.cj")
+        for args in ([str(empty), "--no-worktree-identity"], [str(self.repo)]):
+            result = subprocess.run(command + args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("ci build identity verified", result.stdout)
+
+    @unittest.skipUnless(os.name == "posix", "trailing whitespace in a directory name")
+    def test_worktree_presence_uses_the_exact_directory_name(self) -> None:
+        self.commit_source()
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        spaced = self.root / "checkout "
+        shutil.copytree(self.repo, spaced)
+        self.assertEqual(self.run_gate(manifest, spaced)[0], 0)
+        shutil.copytree(self.repo, self.root / "checkout")
+        (spaced / "fixture.cj").unlink()
+        code, output = self.run_gate(manifest, spaced)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read worktree identity", output)
+        self.assertNotIn("ci build identity verified", output)
+
+    def test_inherited_git_selectors_do_not_replace_the_supplied_worktree(self) -> None:
+        checkout = self.root / "checkout"
+        self.git("worktree", "add", "--quiet", "--detach", str(checkout), self.commit)
+        self.commit_source()
         other_commit = self.git("rev-parse", "HEAD")
         other_tree = self.git("rev-parse", "HEAD^{tree}")
         environment = dict(os.environ, GIT_DIR=str(self.repo / ".git"), GIT_WORK_TREE=str(checkout))
