@@ -1,0 +1,16 @@
+docs/reference/artifacts.md
+  h_e6f490028321ea 263
+tests/agent/evaluation-protocol-v2.json
+  h_e6f490028321ea 9,16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b4ed22c8998ac8a67d551854b9601655bc2985a6",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
