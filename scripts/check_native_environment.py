@@ -137,7 +137,7 @@ def degrade_free_environment() -> dict[str, str]:
 def qualify_fixture_checkout(repo: Path, render_suite: Path, elsewhere: Path) -> None:
     """Re-run one golden reader beside an unrelated checkout's conflicting fixture."""
     competing = elsewhere / "competing-checkout"
-    fixture = competing / "tests/fixtures/golden-v20/basic.docs.json"
+    fixture = competing / "tests/fixtures/golden-v21/basic.docs.json"
     fixture.parent.mkdir(parents=True)
     fixture.write_text("not the build checkout's Doc IR\n", encoding="utf-8")
     (competing / "src").mkdir()

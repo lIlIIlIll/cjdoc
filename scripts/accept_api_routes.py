@@ -396,8 +396,8 @@ def check_localized_owner_outline(binary: Path, repo: Path, work: Path, failures
  * ### Target details
  * #### Deep detail
  * ## Summary peer
- * @precondition 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
- * @precondition[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
+ * @requires 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
+ * @requires[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
  */
 public class Target { public func owned(): Unit {} }
 public class Other {}
@@ -405,8 +405,8 @@ public class Other {}
  * 扩展摘要。
  * @summary[lang=en] ## Extension summary
  * ### Extension details
- * @postcondition 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
- * @postcondition[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
+ * @guarantees 参考 {@link Other}。![preview](pic.gif) [unsafe](javascript:alert)
+ * @guarantees[lang=en] Consult {@link Other}. ![preview](pic.gif) [unsafe](javascript:alert)
  */
 extend Target { public func extra(): Unit {} }
 """)
@@ -437,7 +437,7 @@ extend Target { public func extra(): Unit {} }
         for suffix, rank in (("", 2), ("owned/", 4), ("extra/signature-no-args/", 5)):
             path = f"{ROUTES}/Target/{suffix}index.html"
             body = main_content(pages.get(path, ""))
-            contract = "Precondition" if language == "en" else "前置条件"
+            contract = "Requirements" if language == "en" else "使用要求"
             require(f">{contract}</h{rank}>" in body, f"{language}/{path}: misplaced contract", failures)
             if language == "en":
                 expected = [(rank, "Target summary"), (min(6, rank + 1), "Target details"),
@@ -1117,7 +1117,7 @@ def check_tuple_extension_routes(binary: Path, repo: Path, work: Path, failures:
 def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
                                   failures: list[str]) -> None:
     """A frozen owner tree can have more than one level below an extension."""
-    fixture = repo / "tests/fixtures/golden-v20/basic.docs.json"
+    fixture = repo / "tests/fixtures/golden-v21/basic.docs.json"
     document = json.loads(fixture.read_text(encoding="utf-8"))
     declarations = document["declarations"]
     extension, = (symbol for symbol in declarations if symbol["kind"] == "extend" and any(
