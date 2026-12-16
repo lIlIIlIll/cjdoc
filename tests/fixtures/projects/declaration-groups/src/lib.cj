@@ -3,10 +3,10 @@ package declaration_groups
 /**
  * 应用入口。
  * @summary[lang=en] Application entry.
- * @precondition 先配置应用。
- * @precondition[lang=en] Configure the application first.
- * @postcondition 配置保持不变。
- * @postcondition[lang=en] The configuration is preserved.
+ * @requires 先配置应用。
+ * @requires[lang=en] Configure the application first.
+ * @guarantees 配置保持不变。
+ * @guarantees[lang=en] The configuration is preserved.
  * @deprecated # 应用迁移
  *
  * 使用替代入口。

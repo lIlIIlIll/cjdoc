@@ -139,7 +139,7 @@ def degrade_free_environment() -> dict[str, str]:
 def qualify_fixture_checkout(repo: Path, suite_directory: Path, elsewhere: Path) -> None:
     """Neither the executable's checkout nor the CI workspace owns the build inputs."""
     competing = elsewhere / "competing-checkout"
-    fixture = competing / "tests/fixtures/golden-v20/basic.docs.json"
+    fixture = competing / "tests/fixtures/golden-v21/basic.docs.json"
     fixture.parent.mkdir(parents=True)
     fixture.write_text("not the build checkout's Doc IR\n", encoding="utf-8")
     (competing / "src").mkdir()
