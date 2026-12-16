@@ -57,7 +57,8 @@ private func verifySubjectReferenceProvenance(documentation: DocumentationSet, s
     let selected = projectDocumentationLanguage(documentation, "en")
     let selectedIr = encodeDocIr(selected)
     var selectedReference = false
-    for (tag in selected.declarations[0].documentation.getOrThrow().tags where tag.name == "see") {
+    let subject = renderTestDeclaration(selected, SUBJECT_REFERENCE_ID)
+    for (tag in subject.documentation.getOrThrow().tags where tag.name == "see") {
         @Expect(tag.description.isEmpty())
         @Expect(tag.translationState, state)
         @Expect(tag.referenceState, "resolved")

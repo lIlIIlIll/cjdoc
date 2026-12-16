@@ -42,9 +42,21 @@ def heap_section(document: str, heading: str) -> str:
     if len(matches) != 1:
         raise ValueError(f"expected one heap section: {heading}")
     section = matches[0]
-    limits, _ = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"), source=heading)
+    limits, (start, end) = read_table(section, ("设置", "限制对象", "能否修复运行时堆耗尽"), source=heading)
     if limits != [("cjHeapSize", "运行时堆", "是"), ("--max-doc-ir-mib", "编码后的 Doc IR 大小", "否")]:
         raise ValueError(f"{heading} must distinguish the runtime heap from Doc IR size")
+    prose = (section[:start] + section[end:]).replace("`", "")
+    if SIZE_THRESHOLD.search(prose):
+        raise ValueError(f"{heading} must not add a project-size threshold outside the #229 observation")
+    # The remedy and limits reference share one table. Keep actionable
+    # advice about the encoding budget out of both runtime-heap sections.
+    for clause in re.split(r"[，,。！？；;]|但(?:是)?|而是", prose):
+        if "--max-doc-ir-mib" not in clause:
+            continue
+        if re.search(r"不能|不会|无法|不要|不应|不可|无需|无效|无关|不起作用|仅限制|只限制", clause):
+            continue
+        if re.search(r"提高|增加|调大|增大|调高|扩大|设置|修复|解决|缓解|重试|避免|耗尽|out of memory", clause, re.I):
+            raise ValueError(f"{heading} must not recommend --max-doc-ir-mib as a heap remedy")
     return section
 
 
@@ -57,12 +69,14 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     words = shlex.split(blocks[0])
     if len(words) != 9 or words[1:3] != ["cjdoc", "generate"]:
         raise ValueError("Out of memory remedy must run cjdoc generate from the project root")
-    heap = re.fullmatch(r"cjHeapSize=([1-9][0-9]*(?:MB|GB))", words[0])
+    # The small smoke fixture can also run at the failing heap. Require the
+    # documented command to use the successful observation, not just any size.
+    heap = re.fullmatch(r"cjHeapSize=(2GB|2048MB)", words[0])
     options = dict(zip(words[3::2], words[4::2]))
     if not heap or options.keys() != {"--project", "--format", "--output"} or (
         options["--project"] != "." or options["--format"] != "html"
     ):
-        raise ValueError("Out of memory remedy must set cjHeapSize, not the Doc IR budget")
+        raise ValueError("Out of memory remedy must use the observed 2 GB cjHeapSize, not the Doc IR budget")
     output = PurePosixPath(options["--output"])
     if output.parts[:1] != ("target",) or len(output.parts) < 2 or ".." in output.parts or (
         "\\" in options["--output"] or ":" in options["--output"]
@@ -71,16 +85,12 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
 
     # #229 observed these two heaps on the same repository snapshot. The modern
     # smoke test is not a remeasurement of the 256 MiB failure.
-    observations, (start, end) = read_table(
+    observations, _ = read_table(
         section, ("记录性质", "仓颉源文件", "源码行数", "256 MiB 堆", "2 GB 堆"), source="Out of memory guide")
     if observations != [("单次观测（非项目规模阈值）", "522", "113,212",
                          "Out of memory，日志无堆栈，无法确定失败阶段",
                          "完成生成，但目标目录已存在且不属于 cjdoc，未发布")]:
         raise ValueError("Out of memory guide must report the #229 observation, not a project-size threshold")
-    prose = bash_fence.sub("", section[:start] + section[end:])
-    if SIZE_THRESHOLD.search(prose.replace("`", "")):
-        raise ValueError("Out of memory guide must not add an unverified "
-                         "project-size threshold outside the #229 observation")
     return heap[1], words[2:], output
 
 

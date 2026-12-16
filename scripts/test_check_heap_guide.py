@@ -20,6 +20,25 @@ class HeapGuideTest(unittest.TestCase):
                 with self.subTest(page=page.name, replacement=replacement), self.assertRaises(ValueError):
                     heap_section(document.replace(row, replacement), heading)
 
+    def test_heap_prose_cannot_contradict_the_settings_table(self) -> None:
+        for page, heading in ((GUIDE, "生成时出现 Out of memory"), (REFERENCE, "运行时堆")):
+            original = page.read_text(encoding="utf-8")
+            title = f"## {heading}\n"
+            for claim in ("超过 500 个仓颉源文件的项目必须提高运行时堆上限。",
+                          "发生 Out of memory 时，提高 `--max-doc-ir-mib` 就能解决问题。",
+                          "无需调整 `cjHeapSize`，提高 `--max-doc-ir-mib` 即可解决堆耗尽。"):
+                with self.subTest(page=page.name, claim=claim), self.assertRaises(ValueError):
+                    heap_section(original.replace(title, title + claim + "\n"), heading)
+            for effect in ("不能解决堆耗尽", "对堆耗尽无效"):
+                heap_section(original.replace(title, title + f"提高 `--max-doc-ir-mib` {effect}。\n"), heading)
+
+    def test_command_uses_the_observed_successful_heap(self) -> None:
+        for size in ("128MB", "256MB", "3GB"):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "2 GB cjHeapSize"):
+                read_remedy(self.guide.replace("cjHeapSize=2GB", f"cjHeapSize={size}"))
+        alternate = self.guide.replace("cjHeapSize=2GB", "cjHeapSize=2048MB")
+        self.assertEqual(read_remedy(alternate)[0], "2048MB")
+
     def test_other_guide_sections_can_contain_source_counts(self) -> None:
         read_remedy(self.guide + "\n## 示例项目\n\n示例项目有 500 个仓颉源文件。\n")
 

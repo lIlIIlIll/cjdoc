@@ -4,6 +4,7 @@ import cjdoc.binding.DocumentationSet
 import cjdoc.source.normalizeSourceNewlines
 import cjdoc.process.{closeExampleProcessJob, createExampleProcessJob, executeWithBoundedOutput}
 import std.collection.*
+import std.env.getTempDirectory
 import std.fs.*
 import std.io.{InputStream}
 import std.math.*
@@ -66,7 +67,6 @@ private func exampleExpired(started: MonoTime, timeoutMilliseconds: Int64): Bool
 // compile-only archive (`__cjdoc_example.a`) that share this temporary directory, so
 // the artifact lookup cannot mistake either of them for the executable.
 private let EXAMPLE_RUN_OUTPUT_BASE = "__cjdoc_run"
-private let EXAMPLE_RUN_SUPERVISOR_ARGUMENT = "--cjdoc-run-example-supervisor"
 
 // Cangjie entry points use a bare main(); func main() is invalid. Staging
 // renames an active source entry point to preserve its original signature, so
@@ -75,9 +75,7 @@ internal func exampleProgramSource(unit: ExampleCompilationUnit,
     target: ExampleCompilationTarget): String {
     let out = StringBuilder()
     out.append(exampleHeaderText(unit, target))
-    appendExampleSupervisorSupport(out)
     out.append("main(): Unit {\n")
-    out.append("    __cjdoc_runExampleSupervisor()\n")
     for (line in target.code.split("\n")) {
         out.append("    "); out.append(line); out.append("\n")
     }
@@ -85,15 +83,16 @@ internal func exampleProgramSource(unit: ExampleCompilationUnit,
     out.toString()
 }
 
-private func appendExampleSupervisorSupport(out: StringBuilder): Unit {
-    out.append("""
+// A program runs package initializers before main. The supervisor must never
+// link the example package: that would run its initializers twice, the first
+// time before process-group isolation or Windows job assignment.
+private func exampleSupervisorSource(): String {
+    """
         import std.env as __cjdoc_env
         import std.io as __cjdoc_io
         import std.process as __cjdoc_process
         @When[os != "Windows"]
         import std.posix as __cjdoc_posix
-
-        private let __cjdoc_example_supervisor_argument = "${EXAMPLE_RUN_SUPERVISOR_ARGUMENT}"
 
         @When[os == "Windows"]
         private func __cjdoc_waitForExampleSupervisorRelease(): Unit {
@@ -129,13 +128,10 @@ private func appendExampleSupervisorSupport(out: StringBuilder): Unit {
         @When[os == "Windows"]
         private func __cjdoc_isolateExampleProcessGroup(): Unit { () }
 
-        private func __cjdoc_runExampleSupervisor(): Unit {
-            let commandLine = __cjdoc_env.getCommandLine()
-            if (commandLine.size < 3 ||
-                commandLine[1] != __cjdoc_example_supervisor_argument) { return }
+        main(): Unit {
             __cjdoc_waitForExampleSupervisorRelease()
             __cjdoc_isolateExampleProcessGroup()
-            let example = __cjdoc_process.launch(commandLine[2], [],
+            let example = __cjdoc_process.launch(__cjdoc_env.getCommandLine()[1], [],
                 stdIn: __cjdoc_process.ProcessRedirect.Discard,
                 stdOut: __cjdoc_process.ProcessRedirect.Pipe,
                 stdErr: __cjdoc_process.ProcessRedirect.Pipe)
@@ -147,7 +143,50 @@ private func appendExampleSupervisorSupport(out: StringBuilder): Unit {
             standardError.get()
             __cjdoc_process.Process.current.exit(example.wait())
         }
-        """)
+        """
+}
+
+// Lazily compile one host-only launcher per check. Compile-only examples and
+// failed builds never need it; no project imports, artifacts or flags enter it.
+internal class ExampleSupervisor {
+    private var directory: ?Path = None
+    private var binary: ?Path = None
+    private var buildFailure: ?String = None
+
+    func executable(): Path {
+        if (let Some(path) <- binary) { return path }
+        if (let Some(reason) <- buildFailure) { throw IllegalStateException(reason) }
+        try {
+            let path = build()
+            binary = Some(path)
+            path
+        } catch (error: Exception) {
+            buildFailure = Some(error.message)
+            throw error
+        }
+    }
+
+    private func build(): Path {
+        let root = Directory.createTemp(getTempDirectory())
+        directory = Some(root)
+        let source = root.join("__cjdoc_supervisor.cj")
+        File.writeTo(source, exampleSupervisorSource().toArray())
+        let output = exampleExecutableOutputPath(root)
+        let (status, stdout, stderr) = executeWithBoundedOutput("cjc",
+            ["--diagnostic-format", "noColor", "--static", "--output-type", "exe",
+                "-o", output.toString(), source.toString()], workingDirectory: Some(root))
+        if (status != 0) {
+            let detail = exampleFailureDetail(compilerOutput(stdout, stderr, source, root), status)
+            throw IllegalStateException("could not build example supervisor: ${detail}")
+        }
+        output
+    }
+
+    func close(): Unit {
+        if (let Some(root) <- directory) {
+            try { let _ = removeIfExists(root, recursive: true) } catch (_: Exception) {}
+        }
+    }
 }
 
 // Keeps the first `limit` bytes but drains to EOF, so an example that prints more than
@@ -231,22 +270,22 @@ private func terminateExampleProcessTree(process: SubProcess,
 }
 
 @When[os == "Windows"]
-private func launchExampleSupervisor(executable: Path): SubProcess {
-    launch(executable.toString(), [EXAMPLE_RUN_SUPERVISOR_ARGUMENT, executable.toString()],
+private func launchExampleSupervisor(supervisor: Path, executable: Path): SubProcess {
+    launch(supervisor.toString(), [executable.toString()],
         stdIn: exampleSupervisorInputRedirect(), stdOut: ProcessRedirect.Pipe,
         stdErr: ProcessRedirect.Pipe)
 }
 
 @When[os != "Windows"]
-private func launchExampleSupervisor(executable: Path): SubProcess {
-    let (command, arguments) = memoryBoundedCommand(executable.toString(),
-        [EXAMPLE_RUN_SUPERVISOR_ARGUMENT, executable.toString()], MAX_EXAMPLE_RUN_MEMORY_MB)
+private func launchExampleSupervisor(supervisor: Path, executable: Path): SubProcess {
+    let (command, arguments) = memoryBoundedCommand(supervisor.toString(),
+        [executable.toString()], MAX_EXAMPLE_RUN_MEMORY_MB)
     launch(command, arguments, stdIn: exampleSupervisorInputRedirect(),
         stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
 }
 
-private func executeExampleProgram(executable: Path): ExampleProcessResult {
-    let process = launchExampleSupervisor(executable)
+private func executeExampleProgram(supervisor: Path, executable: Path): ExampleProcessResult {
+    let process = launchExampleSupervisor(supervisor, executable)
     let job = try {
         createExampleProcessJob(process, memoryBytes: MAX_EXAMPLE_RUN_MEMORY_BYTES)
     } catch (error: Exception) {
@@ -469,14 +508,14 @@ private func reportExampleRunOutcome(documentation: DocumentationSet,
 // passing compile is a precondition of `run`.
 internal func runExampleTarget(documentation: DocumentationSet, unit: ExampleCompilationUnit,
     target: ExampleCompilationTarget, generated: Path, temporary: Path,
-    packageArtifacts: Array<ExamplePackageArtifact>): Unit {
+    packageArtifacts: Array<ExamplePackageArtifact>, supervisor: ExampleSupervisor): Unit {
     let label = exampleLabel(target.symbol, target.title)
     match (buildExampleExecutable(documentation, unit, target, generated, temporary,
         packageArtifacts)) {
         case Some(executable) =>
             try {
                 reportExampleRunOutcome(documentation, target, label,
-                    executeExampleProgram(executable), generated, temporary)
+                    executeExampleProgram(supervisor.executable(), executable), generated, temporary)
             } catch (error: Exception) {
                 addExampleDiagnostic(documentation, target.symbol, "error", "CJDOC3074",
                     "@example '${label}' could not be executed (artifact extension '${executable.extensionName}'): ${error.message}")

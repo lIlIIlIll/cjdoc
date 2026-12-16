@@ -41,6 +41,7 @@ RAW_DEGRADED_CASES = {
     "chirSemanticFixtureUsesStructuredPackageRecords": "missing CJDOC_CHIR_WORKER",
     "chirDoesNotMixSameLogicalPathsAcrossModules": "missing CJDOC_CHIR_WORKER",
     "builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches": "missing CJDOC_CHIR_WORKER",
+    "failedChirCompilationPreservesSourceDeclarations": "missing CJDOC_CHIR_WORKER",
     "quotedCompilerOptionKeysPreserveManifestGuardSemantics": "missing CJDOC_CHIR_WORKER",
     "realBinaryHighlightsPinnedAdapterWhenProvisioned": "pinned Highlight.js adapter or Node is unavailable",
 }

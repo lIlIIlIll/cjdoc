@@ -579,17 +579,27 @@ class ExampleCompilerTest {
             proveExampleLinkFailure()
             return
         }
-        let (matching, marker) = createObservedExample(
+        let (matching, marker) = createObservedProject(
             """
+            package example_compile
+            import std.fs.*
+
+            private func initialize(): Int64 { println("startup"); 3 }
+            private let value = initialize()
+
+            /**
              * @example Prints {run}
              * ```cangjie
-             * let observedOutput = add(1, 2).toString()
+             * let observedOutput = number().toString()
              * recordRun(observedOutput)
              * println(observedOutput)
              * ```
              * ```output
+             * startup
              * 3
              * ```
+             */
+            public func number(): Int64 { value }
             """)
         let (differing, mismatchMarker) = createObservedExample(
             """

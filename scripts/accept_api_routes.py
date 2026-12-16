@@ -856,6 +856,73 @@ def check_cross_package_overloads(existing: dict[str, str], extended: dict[str, 
                 f"{family} did not publish one choice that opens both signatures", failures)
 
 
+def check_imported_extension_routes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    project = write_project(work / "imports", f"package {ROUTES}\npublic class Counter {{}}\n")
+    target = f"{ROUTES}/Counter"
+    for package, imports, receiver, method in (
+        ("named", f"import {ROUTES}.Counter", "Counter", "direct"),
+        ("alias", f"import {ROUTES}.Counter as Meter", "Meter", "aliased"),
+        ("grouped", f"import {ROUTES}.{{Counter as Meter}}", "Meter", "grouped"),
+        ("star", f"import {ROUTES}.*", "Counter", "wildcard"),
+        ("visible", f"import {ROUTES}.*\nimport {ROUTES}.hidden.*", "Counter", "visible"),
+        ("mixed", f"import {ROUTES}.Counter\nimport {ROUTES}.other.*", "Counter", "conflict"),
+        ("nested", f"import {ROUTES}.{{other.*}}", "Counter", "nested"),
+        ("qualified", f"import {ROUTES}.other as parent", "parent.Counter", "qualified"),
+        ("unrelated", "", "Counter", "unbound"),
+        ("both", f"import {ROUTES}.*\nimport {ROUTES}.other.*", "Counter", "ambiguous"),
+    ):
+        folder = project / "src" / package
+        folder.mkdir()
+        (folder / "api.cj").write_text(
+            f"package {ROUTES}.{package}\n{imports}\n"
+            f"extend {receiver} {{ public func {method}(): Unit {{}} }}\n", encoding="utf-8")
+    other = project / "src/other"
+    other.mkdir()
+    (other / "api.cj").write_text(f"package {ROUTES}.other\npublic class Counter {{}}\n", encoding="utf-8")
+    hidden = project / "src/hidden"
+    hidden.mkdir()
+    (hidden / "api.cj").write_text(f"package {ROUTES}.hidden\ninternal class Counter {{}}\n", encoding="utf-8")
+    (project / "src/unrelated/imports.cj").write_text(
+        f"package {ROUTES}.unrelated\nimport {ROUTES}.Counter\n", encoding="utf-8")
+    html = generate(binary, repo, project, work / "imported-site", work)
+    pages = page_paths(html)
+    owners = {target: ("direct", "aliased", "grouped", "wildcard", "visible"),
+              f"{ROUTES}/other/Counter": ("nested", "qualified")}
+    for directory, methods in owners.items():
+        owner = main_content(pages[f"{directory}/index.html"])
+        links = {urljoin(f"/{directory}/index.html", link).lstrip("/")
+                 for link in re.findall(r'<a\b[^>]*\bhref="([^"]+)"', owner)}
+        actual = re.findall(r'data-member-name="([^"]+)"', owner)
+        require(sorted(actual) == sorted(methods),
+                f"expected only unambiguous visible imports on {directory}, got {actual}", failures)
+        for method in methods:
+            paths = [path for path in links if path.startswith(f"{directory}/{method}/signature-no-args-from-")
+                     and (symbol := SYMBOL_PAGE.search(pages.get(path, "")))
+                     and symbol[1].endswith(f"::function:{method}#g0()")]
+            require(len(paths) == 1, f"no unique signature link for imported extension {method}", failures)
+        blocks = [path for path in pages if path.startswith(f"{directory}/extensions/")]
+        require(len(blocks) == len(methods), f"missing or spurious extension pages on {directory}", failures)
+
+    # internal is visible to descendants, not to siblings. Use all audiences
+    # so hiding an unresolved extension cannot make the negative control pass.
+    project = write_project(work / "internal", f"package {ROUTES}\ninternal class Parent {{}}\n")
+    for package, name, origin in (("child", "Parent", ROUTES), ("sibling", "Peer", f"{ROUTES}.child")):
+        folder = project / "src" / package
+        folder.mkdir()
+        source = (f"package {ROUTES}.{package}\nimport {origin}.{name}\n"
+                  f"extend {name} {{ public func tick(): Unit {{}} }}\n")
+        if package == "child":
+            source += "internal class Peer {}\n"
+        (folder / "api.cj").write_text(source, encoding="utf-8")
+    pages = page_paths(generate(binary, repo, project, work / "internal-site", work, audience="all"))
+    require('data-member-name="tick"' in main_content(pages[f"{ROUTES}/Parent/index.html"])
+            and f"{ROUTES}/Parent/extensions/index.html" in pages,
+            "child package lost its parent's internal extension target", failures)
+    require('data-member-name="tick"' not in main_content(pages[f"{ROUTES}/child/Peer/index.html"])
+            and f"{ROUTES}/sibling/Peer-case-0/extensions/index.html" in pages,
+            "sibling package claimed an inaccessible internal target", failures)
+
+
 def check_extension_property_routes(binary: Path, repo: Path, work: Path, failures: list[str],
                                     *, compact: bool = False) -> None:
     owner = "A" * (116 - len(f"{ROUTES}//index.html")) if compact else "Counter"
@@ -1247,6 +1314,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_extension_blocks(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
     check_compact_receiver_identity(binary, repo, work, failures)
+    check_imported_extension_routes(binary, repo, work, failures)
     check_private_extension_scopes(binary, repo, work, failures)
     check_package_and_reserved_routes(binary, repo, work, failures)
     check_localized_owner_outline(binary, repo, work, failures)
@@ -1265,9 +1333,19 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
                                   extension_family + "~"))
                 for route in opaque),
             f"opaque route segment outside a real portable collision: {opaque}", failures)
-    require(any(route.startswith(f"{ROUTES}/Sketch~") for route in opaque) and
-            any(route.startswith(f"{ROUTES}/sketch~") for route in opaque),
-            "case-only collision did not fall back to a suffixed route", failures)
+    case_paths = []
+    for name in ("Sketch", "sketch"):
+        matches = [route for route in opaque if re.fullmatch(rf"{ROUTES}/{name}~[0-9a-f]{{12,}}", route)]
+        require(len(matches) == 1, f"missing unique case-collision fallback for {name}", failures)
+        if len(matches) != 1:
+            continue
+        path = matches[0]
+        case_paths.append(path.casefold())
+        for pages in (canonical, extended):
+            ids = SYMBOL_PAGE.findall(pages.get(path, ""))
+            require(len(ids) == 1 and ids[0].endswith(f"::class:{name}#g0()"),
+                    f"case-collision route {path} does not belong to {name}", failures)
+    require(len(set(case_paths)) == 2, "case-only type URLs must be portable and distinct", failures)
 
     for path, text in base_pages.items():
         check_headings(path, text, failures)

@@ -227,6 +227,13 @@ def lint_matrix(runner: Runner) -> None:
                                           "--deny-warnings", expected=1)
                     assert ("warning", code) in [(s, c) for s, c, _ in diagnostics(denied)], (
                         profile, rule, denied.stderr)
+                    # With an inherited warning, an ignored override looks
+                    # correct. Disable the other rules and re-enable just one.
+                    (project / "cjdoc.toml").write_text(
+                        f'[lint]\nseverity = "off"\n{rule} = "warning"\n', encoding="utf-8")
+                    restored = runner.check(project, "--lint-profile", profile, "--deny-warnings", expected=1)
+                    assert [(s, c) for s, c, _ in diagnostics(restored)] == [("warning", code)], (
+                        profile, rule, restored.stderr)
 
     # Inherit the global level for all three rules, without per-rule overrides
     # or --deny-warnings. Merely emitting warnings must not pass this check.
@@ -707,6 +714,52 @@ def external_index_diagnostics(runner: Runner) -> None:
     assert reference["state"] == "unavailable" and not reference["url"], reference
 
 
+def check_invalid_href_batches(runner: Runner) -> None:
+    project = runner.project("href-batches", QUALITY_SOURCE,
+                             '[external-docs.partner]\nindex = "partner.json"\n'
+                             'base-url = "https://docs.example.test/api"\n')
+    index = project / "partner.json"
+    for count in (4095, 4096, 4097):
+        names = [f"Bad{number}" for number in range(count)]
+        index.write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+            {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
+            *({"name": name, "href": "bad path.html"} for name in names),
+        ]}), encoding="utf-8")
+        payload = runner.generate(project)
+        warnings = [d for d in payload["diagnostics"] if d["code"] == "CJDOC2313"]
+        assert 0 < len(warnings) <= 4096, len(warnings)
+        reported = []
+        for warning in warnings:
+            assert warning["severity"] == "warning" and warning["message"].startswith(
+                "external documentation index 'partner.json': invalid href for record"), warning
+            reported.extend(re.findall(r"'(Bad[0-9]+)'", warning["message"]))
+        assert sorted(reported) == sorted(names), (count, len(reported))
+        reference, = payload["externalDocumentation"]
+        assert reference["state"] == "available" and reference["url"].endswith("/echo.html"), reference
+
+
+def check_strict_navigation_limit(runner: Runner) -> None:
+    project = runner.project("strict-hrefs", "package cli_diagnostics\npublic func use(value: Missing): Unit {}\n")
+    catalog = project / "docs.json"
+    catalog.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
+        {"index": f"{number}.json", "baseUrl": f"https://{number}.example.test/api"} for number in (1, 2)
+    ]}), encoding="utf-8")
+    # Each label fills its own warning. The second inventory is unavailable.
+    (project / "1.json").write_text(json.dumps({
+        "schemaVersion": "cjdoc.symbol-index/1",
+        "symbols": [{"name": f"Bad{i:04}" + "a" * 250, "href": "bad url"} for i in range(4095)],
+    }), encoding="utf-8")
+    result = runner.run("generate", "--project", str(project), "--semantic", "source",
+                        "--doc-source", str(catalog), "--lint-profile", "strict", "--format", "json",
+                        "--stdout", "--no-cache", expected=1)
+    diagnostics = [d for d in json.loads(result.stdout)["diagnostics"] if d["code"].startswith("CJDOC23")]
+    assert len(diagnostics) <= 4096
+    assert any(d["code"] == "CJDOC2310" and d["severity"] == "error" and "Missing" in d["message"]
+               for d in diagnostics)
+    assert any(d["code"] == "CJDOC2313" and "diagnostic limit reached" in d["message"] for d in diagnostics)
+    assert any(d["code"] == "CJDOC2312" for d in diagnostics)
+
+
 def external_index_publication(runner: Runner) -> None:
     project = runner.project("external-index-publication", QUALITY_SOURCE)
     indexes = {
@@ -755,6 +808,41 @@ def external_index_original_fixture(runner: Runner, repo: Path) -> None:
     assert any(ref["symbolId"] == available_id and ref["state"] == "available"
                and ref["url"] == "https://docs.example.test/1.1.3/libs/std/core/reference-box.html#referencebox"
                for ref in references), references
+
+
+def check_lint_snapshot(runner: Runner) -> None:
+    # A run example gives us a deterministic edit between ordinary lint and
+    # projection. macOS refuses to run examples without an address-space bound.
+    if platform.system() == "Darwin":
+        return
+    for before, after in (("warning", "off"), ("off", "error")):
+        label = f"lint-snapshot-{before}"
+        path = runner.root / label / "cjdoc.toml"
+        initial = f'[lint]\nseverity = "{before}"\n'
+        updated = f'[lint]\nseverity = "{after}"\n'
+        source = f"""package cli_diagnostics
+import std.fs.*
+public struct Marker {{}}
+/**
+ * API: echo.
+ *
+ * Preserves the marker supplied by the caller.
+ * @param value parameter value.
+ * @return return Marker.
+ * @example Save policy {{run}}
+ * ```cangjie
+ * File.writeTo(Path({json.dumps(str(path), ensure_ascii=False)}), {json.dumps(updated)}.toArray())
+ * ```
+ */
+public func echo(value: Marker): Marker {{ value }}
+"""
+        project = runner.project(label, source, config=initial)
+        result = runner.check(project, "--check-examples", "--lint-profile", "standard",
+                              "--deny-warnings", expected=int(before == "warning"))
+        assert path.read_text(encoding="utf-8") == updated, result.stderr
+        found = {(level, code) for level, code, _ in diagnostics(result)}
+        expected = {("warning", code) for code in ("CJDOC3034", "CJDOC3041", *TRIVIAL_RULES.values())}
+        assert found == (expected if before == "warning" else set()), result.stderr
 
 
 def example_lint_severity(runner: Runner) -> None:
@@ -865,6 +953,7 @@ def main() -> None:
     args.workdir.mkdir(parents=True, exist_ok=False)
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
+    check_lint_snapshot(runner)
     example_lint_severity(runner)
     tag_lint_severity(runner)
     ordinal_markdown_replay(runner)
@@ -875,6 +964,8 @@ def main() -> None:
     cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
+    check_invalid_href_batches(runner)
+    check_strict_navigation_limit(runner)
     external_index_publication(runner)
     external_index_original_fixture(runner, repo)
     print(f"CLI diagnostics: {runner.calls} checks passed")

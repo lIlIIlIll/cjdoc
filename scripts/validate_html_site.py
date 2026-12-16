@@ -124,8 +124,8 @@ URI_COMPONENT_TEXT = r"""[^\s<>"`]*"""
 # Code is not necessarily a link. Keep prose and assignment boundaries in
 # a command such as ./run;OUT='/root/build'. A separator immediately before
 # a slash can still end a directory name, as in ./manual;/home/guide.html.
-EXPLICIT_RELATIVE_LABEL = re.compile(
-    rf"""\.\.?/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
+RELATIVE_PATH_LABEL = re.compile(
+    rf"""[^:/?#{RELATIVE_DELIMITERS}\\]+/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
 WEB_REFERENCE_TAIL = re.compile(rf"[?#]{URI_COMPONENT_TEXT}")
 WEB_FIELD_CONTINUATION = re.compile(URI_COMPONENT_TEXT)
 # A balanced prose quote takes priority over internal URI characters, even
@@ -387,7 +387,7 @@ class _PathText:
             self.uri_spans.append((begin, offset + end))
             self.uri_spans.append((self.size, self.size))
             return
-        trailing = TRAILING_HTTP_LABEL.search(trimmed) or EXPLICIT_RELATIVE_LABEL.fullmatch(trimmed)
+        trailing = TRAILING_HTTP_LABEL.search(trimmed) or RELATIVE_PATH_LABEL.fullmatch(trimmed)
         if trailing and (not self.uri_spans or self.uri_spans[-1][1] <= offset + trailing.start()):
             span = (offset + trailing.start(), offset + len(trimmed))
             # A redirect may style just the host of the displayed URL.
@@ -437,7 +437,19 @@ class _PathText:
         # prose. A query or fragment directly after a styled URL still
         # belongs to that URL, up to the next token or prose boundary.
         start = 0
+        references = _web_reference_bounds(text, uri_spans=self.uri_spans)
+        enclosing = next(references, None)
         for index, (begin, end) in enumerate(self.uri_spans):
+            # A relative-looking token may only style the middle of a longer
+            # remote path. Don't rescan that path's suffix as standalone prose.
+            while enclosing is not None and enclosing[1] <= begin:
+                enclosing = next(references, None)
+            if enclosing is not None and start <= enclosing[0].start() < begin < end < enclosing[1]:
+                match = enclosing[0]
+                sibling = bisect_left(self.token_starts, end)
+                if ((match["http"] or match["unc"])
+                        and (sibling == len(self.token_starts) or self.token_starts[sibling] != end)):
+                    continue
             if begin > start and has_absolute_filesystem_path(text[start:begin]):
                 return True
             if end > begin:

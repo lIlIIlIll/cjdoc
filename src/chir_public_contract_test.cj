@@ -448,20 +448,21 @@ class ChirPublicContracts {
             GenerationRequest(nativeFixturePath("tests/fixtures/projects/basic"), lintProfile: "off",
                 chir: Some(chirTestOptions(compilerExecutable: "missing-cjc-for-cjdoc-test")),
                 astPreflightExecutable: Some(nativeTestBinary())))
-        @Expect(documentation.declarations.size, 25)
-        var compilerFailureCode = ""
-        var compilerFailureMessage = ""
-        for (diagnostic in documentation.diagnostics) {
-            if (diagnostic.code.startsWith("CJDOC21")) {
-                compilerFailureCode = diagnostic.code
-                compilerFailureMessage = diagnostic.message
-            }
+        @Assert(documentation.declarations.size, 25)
+        @Assert(documentation.providers[0].name, "chir")
+        @Assert(publicHasDiagnostic(documentation, "CJDOC2101"))
+        if (chirTestReportsMissingWorker(documentation)) {
+            reportNativeDegraded("failedChirCompilationPreservesSourceDeclarations", "missing CJDOC_CHIR_WORKER")
+            return
         }
-        @Expect(compilerFailureCode, "CJDOC2101")
-        if (compilerFailureCode != "CJDOC2101") {
-            @Expect(compilerFailureMessage, "")
+        // Without a configured toolchain version the missing compiler is
+        // detected by the version probe, before the worker can be invoked.
+        for (diagnostic in documentation.diagnostics where diagnostic.code.startsWith("CJDOC21")) {
+            @Assert(diagnostic.code, "CJDOC2101")
+            @Assert(diagnostic.message == "CHIR compiler version is unavailable" ||
+                diagnostic.message.contains("is unavailable: compiler is unavailable:"))
         }
-        @Expect(documentation.providers[0].name, "chir")
+        reportNativeVerified("failedChirCompilationPreservesSourceDeclarations")
     }
 
     @TestCase

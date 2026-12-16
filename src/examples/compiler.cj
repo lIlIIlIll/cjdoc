@@ -120,7 +120,7 @@ private func exampleFailureAttribution(outputText: String, exitCode: Int64,
 private func compileExampleTarget(documentation: DocumentationSet,
     unit: ExampleCompilationUnit, target: ExampleCompilationTarget,
     preparation: ExampleDependencyPreparation,
-    failureSeverity: ?String): Unit {
+    failureSeverity: ?String, supervisor: ExampleSupervisor): Unit {
     let label = exampleLabel(target.symbol, target.title)
     let packageArtifacts = preparation.artifacts
     if (unit.sourceLimitExceeded || unit.sourceOrigins.isEmpty()) {
@@ -176,7 +176,7 @@ private func compileExampleTarget(documentation: DocumentationSet,
                     "@example '${label}' is pinned to fail but compiled successfully")
             } else if (target.execute) {
                 runExampleTarget(documentation, unit, target, generated, temporary,
-                    packageArtifacts)
+                    packageArtifacts, supervisor)
             }
         }
     } catch (error: Exception) {
@@ -198,7 +198,7 @@ private func exampleCompilerOptionsKey(options: Array<String>): String {
 }
 
 private func compileExampleUnit(documentation: DocumentationSet,
-    unit: ExampleCompilationUnit, failureSeverity: ?String): Unit {
+    unit: ExampleCompilationUnit, failureSeverity: ?String, supervisor: ExampleSupervisor): Unit {
     let (required, requirementFailure) = requiredExamplePackages(documentation, unit)
     let preparations = HashMap<String, ExampleDependencyPreparation>()
     try {
@@ -213,7 +213,7 @@ private func compileExampleUnit(documentation: DocumentationSet,
                     value
             }
             compileExampleTarget(documentation, unit, target, preparation,
-                failureSeverity)
+                failureSeverity, supervisor)
         }
     } finally {
         for ((_, preparation) in preparations) { releaseExampleDependencies(preparation) }
@@ -224,7 +224,12 @@ protected func compileDocumentationExamples(documentation: DocumentationSet,
     audience: String, qualityConfig: DocumentationQualityConfig): Unit {
     let severity = qualityConfig.severity("example-not-compiling")
     let failureSeverity: ?String = if (severity == "off") { None } else { Some(severity) }
-    for (unit in collectExampleUnits(documentation, audience)) {
-        compileExampleUnit(documentation, unit, failureSeverity)
+    let supervisor = ExampleSupervisor()
+    try {
+        for (unit in collectExampleUnits(documentation, audience)) {
+            compileExampleUnit(documentation, unit, failureSeverity, supervisor)
+        }
+    } finally {
+        supervisor.close()
     }
 }

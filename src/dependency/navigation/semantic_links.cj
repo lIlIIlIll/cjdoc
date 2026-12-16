@@ -1,6 +1,6 @@
 protected package cjdoc.dependency.navigation
 
-import cjdoc.documentation.{DocumentationQualityConfig, loadDocumentationQualityConfig}
+import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.model as public_model
 import cjdoc.model.scopedGenericReference
 import std.collection.*
@@ -261,12 +261,10 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
 }
 
 protected func resolvePublicSemanticLinks(declarations: Array<public_model.SymbolDoc>, audience: String,
-    projectRoot: String, deferExternal!: Bool = false,
-    externalResolvers!: ?Array<ExternalDocResolver> = None): Array<public_model.Diagnostic> {
+    config: DocumentationQualityConfig, resolvers: Array<ExternalDocResolver>,
+    deferExternal!: Bool = false): Array<public_model.Diagnostic> {
     let index = HashMap<String, public_model.SymbolDoc>()
     for (symbol in declarations) { index[symbol.id] = symbol }
-    let resolvers = externalResolvers.getOrDefault({ => loadExternalDocResolvers(projectRoot) })
-    let config = loadDocumentationQualityConfig(projectRoot)
     let diagnostics = ArrayList<public_model.Diagnostic>()
     for (symbol in declarations) {
         match (symbol.documentation) {

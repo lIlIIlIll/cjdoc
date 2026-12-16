@@ -777,6 +777,18 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         result = self.validate(root)
                         self.assertEqual(result.returncode, 0, result.stderr)
             for markup, reject in (
+                ("<code>docs/var/guide.html</code>", False),
+                ("<code>docs/root/guide.html</code>", False),
+                ("<code>docs/<em>home</em>/guide.html</code>", False),
+                ("https://docs.example.test/<code>api/v1</code>/home/manual", False),
+                ("https://docs.example.test/<code>api/var/v1</code>/home/manual", False),
+                ("<code>https://docs.example.test/<kbd>api/v1</kbd>/home/manual</code>", False),
+                ("https://docs.example.test/<code>api/v1</code>/home/manual?src=%2Ftmp%2Fbuild", True),
+                ("https://docs.example.test/<code>api/v1</code><code>/home/manual</code>", True),
+                ("<code>docs/var/guide.html</code><code>/root/build</code>", True),
+                ("<code>docs/root/guide.html?file=%2Fvar%2Fbuild</code>", True),
+                ("<code>run;OUT=/var/build</code>", True),
+                ("<code>file:///root/build</code>", True),
                 ("<code>./docs/var/guide.html</code>", False),
                 ("<code>../docs/root/guide.html</code>", False),
                 ("<code>./manual;/home/guide.html</code>", False),

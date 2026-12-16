@@ -8,6 +8,21 @@ import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
+private let EXTENSION_PAGE_TARGET_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::class:Entry#g1()"
+private let EXTENSION_PAGE_STRING_EXTENSION_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<String>#g0()"
+private let EXTENSION_PAGE_INT64_EXTENSION_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<Int64>#g0()"
+private let EXTENSION_PAGE_BOOL_EXTENSION_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<Bool>#g0()"
+private let EXTENSION_PAGE_BYTE_LENGTH_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<String>::function:byteLength#g0()"
+private let EXTENSION_PAGE_OTHER_ONLY_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<Int64>::function:otherOnly#g0()"
+private let EXTENSION_PAGE_HIDDEN_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<Bool>::function:hidden#g0()"
+
 private func extensionPageSource(line: Int64): SourceRange {
     SourceRange("src/entry.cj", SourcePosition(line, 1, line * 16),
         SourcePosition(line, 40, line * 16 + 39))
@@ -15,20 +30,13 @@ private func extensionPageSource(line: Int64): SourceRange {
 
 private func extensionPageFixture(): DocumentationSet {
     let moduleId = "cjdoc:module:v1:extension-page"
-    let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::class:Entry#g1()"
-    let textId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<String>#g0()"
-    let otherId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<Int64>#g0()"
-    let emptyId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::extend:Entry<Bool>#g0()"
-    let byteId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<String>::function:byteLength#g0()"
-    let otherMemberId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<Int64>::function:otherOnly#g0()"
-    let hiddenId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aextension-page::fixture::Entry<Bool>::function:hidden#g0()"
-    let target = SymbolDoc(targetId, "class", "Entry", "fixture.Entry", "fixture",
+    let target = SymbolDoc(EXTENSION_PAGE_TARGET_ID, "class", "Entry", "fixture.Entry", "fixture",
         moduleId, "public", extensionPageSource(1), "public class Entry<T>",
         SemanticInfo("partial", "ast"), symbolRelationships: [
             SymbolRelationship("extendedBy", "Entry < String >", "resolved",
-                targetSymbolId: Some(textId))
+                targetSymbolId: Some(EXTENSION_PAGE_STRING_EXTENSION_ID))
         ])
-    let text = SymbolDoc(textId, "extend", "Entry < String >",
+    let text = SymbolDoc(EXTENSION_PAGE_STRING_EXTENSION_ID, "extend", "Entry < String >",
         "fixture.Entry < String >", "fixture", moduleId, "public",
         extensionPageSource(5), "extend Entry<String>", SemanticInfo("partial", "ast"),
         typeRelationships: [
@@ -36,33 +44,33 @@ private func extensionPageFixture(): DocumentationSet {
                 "Entry < String >", SemanticType("partial")))
         ], symbolRelationships: [
             SymbolRelationship("extensionTarget", "Entry < String >", "resolved",
-                targetSymbolId: Some(targetId))
+                targetSymbolId: Some(EXTENSION_PAGE_TARGET_ID))
         ])
-    let other = SymbolDoc(otherId, "extend", "Entry < Int64 >",
+    let other = SymbolDoc(EXTENSION_PAGE_INT64_EXTENSION_ID, "extend", "Entry < Int64 >",
         "fixture.Entry < Int64 >", "fixture", moduleId, "public",
         extensionPageSource(8), "extend Entry<Int64>", SemanticInfo("partial", "ast"),
         symbolRelationships: [
             SymbolRelationship("extensionTarget", "Entry < Int64 >", "resolved",
-                targetSymbolId: Some(targetId))
+                targetSymbolId: Some(EXTENSION_PAGE_TARGET_ID))
         ])
-    let empty = SymbolDoc(emptyId, "extend", "Entry < Bool >",
+    let empty = SymbolDoc(EXTENSION_PAGE_BOOL_EXTENSION_ID, "extend", "Entry < Bool >",
         "fixture.Entry < Bool >", "fixture", moduleId, "public",
         extensionPageSource(11), "extend Entry<Bool>", SemanticInfo("partial", "ast"))
-    let byteLength = SymbolDoc(byteId, "function", "byteLength",
+    let byteLength = SymbolDoc(EXTENSION_PAGE_BYTE_LENGTH_ID, "function", "byteLength",
         "fixture.Entry < String >.byteLength", "fixture", moduleId,
         "public", extensionPageSource(6), "public func byteLength(): Int64",
-        SemanticInfo("partial", "ast"), ownerId: Some(textId),
+        SemanticInfo("partial", "ast"), ownerId: Some(EXTENSION_PAGE_STRING_EXTENSION_ID),
         returnType: Some(TypeRef("primitive", "Int64", SemanticType("unavailable"))),
         documentation: Some(DocComment("raw", "", "", MarkdownNode("document"),
             tags: [DocTag("return", "", "UTF-8 byte count")])))
-    let otherOnly = SymbolDoc(otherMemberId, "function", "otherOnly",
+    let otherOnly = SymbolDoc(EXTENSION_PAGE_OTHER_ONLY_ID, "function", "otherOnly",
         "fixture.Entry < Int64 >.otherOnly", "fixture", moduleId,
         "public", extensionPageSource(9), "public func otherOnly(): Unit",
-        SemanticInfo("partial", "ast"), ownerId: Some(otherId))
-    let hidden = SymbolDoc(hiddenId, "function", "hidden",
+        SemanticInfo("partial", "ast"), ownerId: Some(EXTENSION_PAGE_INT64_EXTENSION_ID))
+    let hidden = SymbolDoc(EXTENSION_PAGE_HIDDEN_ID, "function", "hidden",
         "fixture.Entry < Bool >.hidden", "fixture", moduleId,
         "private", extensionPageSource(12), "private func hidden(): Unit",
-        SemanticInfo("partial", "ast"), ownerId: Some(emptyId))
+        SemanticInfo("partial", "ast"), ownerId: Some(EXTENSION_PAGE_BOOL_EXTENSION_ID))
     DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
         ProjectInfo("extension-page"), ConfigurationSnapshot(audience: "external",
             lintProfile: "off"),
@@ -70,9 +78,15 @@ private func extensionPageFixture(): DocumentationSet {
             packageNames: ["fixture"])],
         packages: [PackageDoc("fixture", moduleId,
             sourceFiles: ["src/entry.cj"],
-            symbolIds: [targetId, textId, otherId, emptyId, byteId, otherMemberId, hiddenId])],
+            symbolIds: [EXTENSION_PAGE_TARGET_ID, EXTENSION_PAGE_STRING_EXTENSION_ID,
+                EXTENSION_PAGE_INT64_EXTENSION_ID, EXTENSION_PAGE_BOOL_EXTENSION_ID,
+                EXTENSION_PAGE_BYTE_LENGTH_ID, EXTENSION_PAGE_OTHER_ONLY_ID,
+                EXTENSION_PAGE_HIDDEN_ID])],
         files: [FileDoc("src/entry.cj", moduleId, "fixture")],
-        declarations: [target, text, other, empty, byteLength, otherOnly, hidden])
+        // The String and Int64 extensions are deliberately out of source order:
+        // pages are selected by ID, so a reordered fixture must still reach the
+        // same declarations.
+        declarations: [target, other, text, empty, byteLength, otherOnly, hidden])
 }
 
 private func renderedExtensionPage(documentation: DocumentationSet, symbol: SymbolDoc,
@@ -87,9 +101,9 @@ class HtmlExtensionPageTest {
     @TestCase
     func extensionPageContainsExactlyItsVisibleMembersAndCompleteContracts(): Unit {
         let documentation = extensionPageFixture()
-        let extension = documentation.declarations[1]
-        let target = documentation.declarations[0]
-        let member = documentation.declarations[4]
+        let extension = htmlTestDeclaration(documentation, EXTENSION_PAGE_STRING_EXTENSION_ID)
+        let target = htmlTestDeclaration(documentation, EXTENSION_PAGE_TARGET_ID)
+        let member = htmlTestDeclaration(documentation, EXTENSION_PAGE_BYTE_LENGTH_ID)
         @Expect(member.ownerId.getOrThrow(), extension.id)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         // Every link is relative to the real depth of the page that carries it.
@@ -123,8 +137,8 @@ class HtmlExtensionPageTest {
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         let index = indexSymbols(documentation)
         let links = HtmlTypeLinkIndex(documentation, projection)
-        let extension = documentation.declarations[1]
-        let member = documentation.declarations[4]
+        let extension = htmlTestDeclaration(documentation, EXTENSION_PAGE_STRING_EXTENSION_ID)
+        let member = htmlTestDeclaration(documentation, EXTENSION_PAGE_BYTE_LENGTH_ID)
         // A stable signature page lives under the type; its breadcrumb still links
         // back to the declaring extension rather than a type-owned member group.
         @Expect(projection.symbolFileHref(extension.id), "fixture/Entry/extensions/index.html")
@@ -150,7 +164,7 @@ class HtmlExtensionPageTest {
     @TestCase
     func emptyExtensionAndHiddenMemberDoNotLeak(): Unit {
         let documentation = extensionPageFixture()
-        let empty = documentation.declarations[3]
+        let empty = htmlTestDeclaration(documentation, EXTENSION_PAGE_BOOL_EXTENSION_ID)
         let html = renderedExtensionPage(documentation, empty, "en")
         @Expect(html.contains("data-member-name=\"hidden\""), false)
         @Expect(html.contains("No visible members"), true)
@@ -160,7 +174,7 @@ class HtmlExtensionPageTest {
     @TestCase
     func genericDisplayIsOnlyPresentationAndPreservesConstraints(): Unit {
         let documentation = extensionPageFixture()
-        let original = documentation.declarations[1]
+        let original = htmlTestDeclaration(documentation, EXTENSION_PAGE_STRING_EXTENSION_ID)
         @Expect(original.name, "Entry < String >")
         @Expect(original.headerSpelling, "extend Entry<String>")
         @Expect(genericTypeDisplaySpelling("Entry < Map < String, Array < Int64 > > >"),

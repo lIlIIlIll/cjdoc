@@ -14,7 +14,7 @@ import cjdoc.source.model.{SourceFileOrigin, TypeRef}
 import cjdoc.source.Diagnostic
 import cjdoc.dependency.navigation.{ExternalDocResolver, loadDependencyDocSources}
 import cjdoc.documentation.i18n.loadDocumentationLanguages
-import cjdoc.documentation.{DocumentationQualityConfig, loadDocumentationQualityConfig}
+import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.highlight.{HighlightExternalOptions, MAX_HIGHLIGHT_TOTAL_BYTES, highlightExternalOptions}
 import cjdoc.model as public_model
 import cjdoc.model.comparePublicDiagnostic
@@ -445,19 +445,22 @@ internal func loadRequestedDependencyDocSources(request: GenerationRequest): Arr
 }
 
 internal func publicDocumentation(documentation: DocumentationSet,
-    request: GenerationRequest, highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
+    request: GenerationRequest, qualityConfig: DocumentationQualityConfig,
+    highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
     capturePages!: Bool = false, externalResolvers!: ?Array<ExternalDocResolver> = None): public_model.DocumentationSet {
     let inventorySnapshot = externalResolvers.getOrDefault({ => loadRequestedDependencyDocSources(request) })
     let externalOptions = highlightExternalOptions(request.highlightAdapter, request.highlightNode)
     try {
-        projectPublicDocumentation(documentation, request, highlightBytes, capturePages, externalOptions, inventorySnapshot)
+        projectPublicDocumentation(documentation, request, qualityConfig, highlightBytes,
+            capturePages, externalOptions, inventorySnapshot)
     } finally {
         if (let Some(options) <- externalOptions) { options.close() }
     }
 }
 
 private func projectPublicDocumentation(documentation: DocumentationSet, request: GenerationRequest,
-    highlightBytes: Int64, capturePages: Bool, externalOptions: ?HighlightExternalOptions,
+    qualityConfig: DocumentationQualityConfig, highlightBytes: Int64, capturePages: Bool,
+    externalOptions: ?HighlightExternalOptions,
     inventorySnapshot: Array<ExternalDocResolver>,
     retainedHighlightFailures!: Array<public_model.Diagnostic> = []): public_model.DocumentationSet {
     let sourceMapper = PublicSourceMapper(origins: documentation.sourceFileOrigins.toArray())
@@ -494,15 +497,15 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
         }
     declarationProjection.markdownContext.retainHighlightFailures(retainedHighlightFailures)
     let semanticLinkDiagnostics = resolvePublicSemanticLinks(declarationProjection.declarations, request.audience,
-        request.projectRoot, deferExternal: !request.documentSources.isEmpty() || request.buildContext.isSome(),
-        externalResolvers: Some(inventorySnapshot))
+        qualityConfig, inventorySnapshot,
+        deferExternal: !request.documentSources.isEmpty() || request.buildContext.isSome())
     let sourceProjection = PublicSourceProjection(documentation, sourceMapper)
     let diagnosticProjection = PublicDiagnosticProjection(documentation, sourceMapper,
         declarationProjection.assetCollector, declarationProjection.markdownContext, declarationProjection.hiddenContext,
         declarationProjection.declarations, declarationProjection.renderableIds,
         semanticLinkDiagnostics, request.lintProfile,
         qualityConfig: if (request.lintProfile == "off") { None<DocumentationQualityConfig> }
-            else { Some(loadDocumentationQualityConfig(request.projectRoot)) })
+            else { Some(qualityConfig) })
     let status = if (diagnosticProjection.hasError || diagnosticProjection.incompleteSource ||
         providerProjection.incomplete) {
         "partial"
@@ -530,7 +533,8 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // existing fallback, if the stricter whole-document codec boundary is hit.
     if (canDropHighlights &&
         !render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
-        return projectPublicDocumentation(documentation, request, 0, capturePages, externalOptions, inventorySnapshot,
+        return projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
+            externalOptions, inventorySnapshot,
             retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics())
     }
     let result = if (capturePages) {
@@ -551,6 +555,7 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     }
     // Drop optional display metadata once before the bounded hard fallback;
     // retry with the same inventory snapshot and external highlighting lease.
-    projectPublicDocumentation(documentation, request, 0, capturePages, externalOptions, inventorySnapshot,
+    projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
+        externalOptions, inventorySnapshot,
         retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics())
 }

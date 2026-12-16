@@ -2642,12 +2642,13 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("direct unittest collection omitted Other.test_other", audit.stderr)
 
     def test_standalone_selectors_can_run_registered_cases_in_batches(self) -> None:
-        for selection, counts in (
-            ("[loader.loadTestsFromTestCase(First)]", [1]),
-            ("[loader.loadTestsFromTestCase(case) for case in (First, Second)]", [1, 1]),
-            ("loader.loadTestsFromModule(sys.modules[__name__])", [1, 1]),
+        for selection, pattern, counts, omitted in (
+            ("[loader.loadTestsFromTestCase(First)]", None, [1], True),
+            ("[loader.loadTestsFromTestCase(First)]", ["*first"], [1], False),
+            ("[loader.loadTestsFromTestCase(case) for case in (First, Second)]", None, [1, 1], False),
+            ("loader.loadTestsFromModule(sys.modules[__name__])", None, [1, 1], False),
         ):
-            with self.subTest(selection=selection):
+            with self.subTest(selection=selection, pattern=pattern):
                 path = self.write("scripts/test_batches.py", f"""\
                     import sys
                     import unittest
@@ -2657,6 +2658,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         def test_second(self): self.assertEqual(3 * 4, 12)
                     if __name__ == "__main__":
                         loader = unittest.TestLoader()
+                        loader.testNamePatterns = {pattern!r}
                         for batch in {selection}:
                             unittest.TextTestRunner().run(batch)
                     """)
@@ -2665,7 +2667,71 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(direct.returncode, 0, direct.stderr)
                 self.assertEqual(suite.positive_unittest_counts(direct.stderr), counts)
                 audit = self.suite_guard()
-                self.assertEqual(audit.returncode, 0, audit.stderr)
+                self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                if omitted:
+                    self.assertIn("direct unittest collection omitted Second.test_second", audit.stderr)
+
+    def test_direct_suite_run_tracks_only_submitted_batches(self) -> None:
+        for complete in (False, True):
+            with self.subTest(complete=complete):
+                path = self.write("scripts/test_direct_suite.py", f"""\
+                    import unittest
+                    class First(unittest.TestCase):
+                        def test_first(self): self.assertEqual(2 + 3, 5)
+                    if __name__ == "__main__":
+                        result = unittest.TestResult()
+                        unittest.TestSuite([First("test_first")]).run(result)
+                    class Later(unittest.TestCase):
+                        def test_later(self): self.assertEqual(3 * 4, 12)
+                    if __name__ == "__main__":
+                        if {complete} and result.testsRun == 1:
+                            Later("test_later").run(result)
+                        print(result.testsRun)
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(direct.stdout.strip(), "2" if complete else "1")
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_direct_suite"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [2])
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(not complete), audit.stderr)
+                if not complete:
+                    self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
+
+    def test_runner_result_count_controls_later_registration(self) -> None:
+        for stop_after, omitted in ((1, True), (0, False), (2, False)):
+            with self.subTest(stop_after=stop_after):
+                path = self.write("scripts/test_count.py", f"""\
+                    import unittest
+                    class First(unittest.TestCase):
+                        def test_first(self): self.assertEqual(2 + 3, 5)
+                    class Second(unittest.TestCase):
+                        def test_second(self): self.assertEqual(3 + 4, 7)
+                    if __name__ == "__main__":
+                        runner = unittest.TextTestRunner()
+                        batch = unittest.TestLoader().loadTestsFromTestCase(First)
+                        if runner.run(batch).testsRun == {stop_after}:
+                            raise SystemExit(0)
+                    class Later(unittest.TestCase):
+                        def test_later(self): self.fail("later case executed")
+                    if __name__ == "__main__":
+                        runner.run(unittest.TestSuite([Second("test_second"), Later("test_later")]))
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_count"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1] if omitted else [1, 2])
+                self.assertEqual(suite.positive_unittest_counts(discovered.stderr), [3])
+                self.assertIn("later case executed", discovered.stderr)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(omitted), audit.stderr)
+                self.assertNotIn("later case executed", audit.stderr)
+                if omitted:
+                    self.assertIn("direct unittest collection omitted Later.test_later", audit.stderr)
 
     def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
         source = textwrap.dedent("""\

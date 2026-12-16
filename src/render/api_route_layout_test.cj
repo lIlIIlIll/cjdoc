@@ -144,33 +144,28 @@ class ApiRouteLayoutTest {
     func typePageStaysCanonicalAndExtensionsOwnPredictableDirectories(): Unit {
         let documentation = routeTestDocumentation(routeTestCounter(true, true, false))
         let paths = routePaths(documentation)
-        let counter = documentation.declarations[0]
-        @Expect(paths[counter.id], "fixture/Counter/index.html")
-        let extension = documentation.declarations[3]
-        let second = documentation.declarations[5]
-        @Expect(paths[extension.id], "fixture/Counter/extensions/index.html")
-        @Expect(paths[second.id], "fixture/Counter/extensions/2/index.html")
+        @Expect(paths["route:class:Counter:0"], "fixture/Counter/index.html")
+        @Expect(paths["route:extend:Counter:4"], "fixture/Counter/extensions/index.html")
+        @Expect(paths["route:extend:Counter:6"], "fixture/Counter/extensions/2/index.html")
         for ((_, path) in paths) {
             @Expect(path.contains("~"), false)
         }
         // Members of an extension belong to the target type, so renumbering an
         // extension block never moves a member page.
-        let increment = documentation.declarations[4]
-        @Expect(paths[increment.id], "fixture/Counter/increment/signature-no-args/index.html")
+        @Expect(paths["route:function:increment:5"], "fixture/Counter/increment/signature-no-args/index.html")
     }
 
     @TestCase
     func typePageStillListsExtensionMembersAndLinksTheirPages(): Unit {
         let documentation = routeTestDocumentation(routeTestCounter(true, false, false))
         let projection = RenderProjection(documentation, buildApiRoutes: true)
-        let counter = documentation.declarations[0]
-        let extensionMember = documentation.declarations[4]
+        let counter = renderTestDeclaration(documentation, "route:class:Counter:0")
         let html = renderSymbolPage(documentation, projection, indexSymbols(documentation),
             counter, HashMap<String, String>(), HtmlTypeLinkIndex(documentation, projection))
         @Expect(html.contains("data-member-name=\"increment\""), true)
         @Expect(html.contains("data-member-origin=\"extension\""), true)
         let expected = pageRootPrefix(projection.symbolFileHref(counter.id)) +
-            projection.symbolFileHref(extensionMember.id)
+            projection.symbolFileHref("route:function:increment:5")
         @Expect(html.contains("href=\"" + expected + "\""), true)
     }
 
@@ -180,12 +175,10 @@ class ApiRouteLayoutTest {
         let single = routeTestDocumentation(routeTestCounter(false, false, false))
         let overloaded = routeTestDocumentation(routeTestCounter(false, false, true))
         // A lone declaration keeps its bare member route.
-        @Expect(routePaths(single)[single.declarations[2].id], "fixture/set/index.html")
+        @Expect(routePaths(single)["route:function:set:2"], "fixture/set/index.html")
         let overloadedPaths = routePaths(overloaded)
-        let setInt = overloaded.declarations[2]
-        let setOverload = overloaded.declarations[3]
-        @Expect(overloadedPaths[setInt.id], "fixture/set/signature-Int64/index.html")
-        @Expect(overloadedPaths[setOverload.id], "fixture/set/signature-2-Int64-Int64/index.html")
+        @Expect(overloadedPaths["route:function:set:2"], "fixture/set/signature-Int64/index.html")
+        @Expect(overloadedPaths["route:function:set:3"], "fixture/set/signature-2-Int64-Int64/index.html")
         // Reversed input order and an added extension both leave them in place.
         let symbols = routeTestCounter(false, false, true)
         let reversed = routePaths(routeTestDocumentation(
@@ -330,7 +323,8 @@ class SymbolPageHeadingTiersTest {
         let links = HtmlTypeLinkIndex(documentation, projection)
         let classPage = renderSymbolPage(documentation, projection, index, owner, assets, links)
         let memberPage: ?String = if (withMember) {
-            Some(renderSymbolPage(documentation, projection, index, declarations[1], assets, links))
+            Some(renderSymbolPage(documentation, projection, index,
+                renderTestDeclaration(documentation, "heading:class:Box:run"), assets, links))
         } else { None }
         (classPage, memberPage)
     }

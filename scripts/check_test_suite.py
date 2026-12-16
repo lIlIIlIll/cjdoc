@@ -1123,9 +1123,9 @@ class _CollectionObserved(BaseException):
     """Stop the probe at collection, before unittest runs a test body."""
 
 
-def _case_ids(suite: unittest.TestSuite, module: str) -> Iterator[str]:
+def _case_ids(suite: unittest.BaseTestSuite, module: str) -> Iterator[str]:
     for item in suite:
-        if isinstance(item, unittest.TestSuite):
+        if isinstance(item, unittest.BaseTestSuite):
             yield from _case_ids(item, module)
         else:
             yield item.id().removeprefix(f"{module}.")
@@ -1162,14 +1162,15 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
     def select_case(loader: unittest.TestLoader, testCaseClass: type[unittest.TestCase]) -> unittest.TestSuite:
         tests = load_case(loader, testCaseClass)
-        if not collecting_module and testCaseClass.__module__ == "__main__":
-            # Naming a class explicitly is a selector, like unittest.main -k.
+        if not collecting_module and loader.testNamePatterns is not None and testCaseClass.__module__ == "__main__":
+            # A name filter deliberately selects a subset. By itself a class
+            # load is just one batch, not evidence that the other batches ran.
             complete = collect(unittest.TestLoader(), sys.modules["__main__"])
             tests._cjdoc_registration = tuple(_case_ids(complete, "__main__"))
         return tests
 
-    def selected_cases(test: unittest.TestSuite | unittest.TestCase) -> Iterator[str]:
-        if not isinstance(test, unittest.TestSuite):
+    def selected_cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[str]:
+        if not isinstance(test, unittest.BaseTestSuite):
             yield test.id().removeprefix("__main__.")
             return
         # A selector can account for cases registered when it was collected,
@@ -1179,7 +1180,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         while not hasattr(suite, "_cjdoc_registration"):
             children = iter(suite)
             child = next(children, None)
-            if not isinstance(child, unittest.TestSuite) or next(children, None) is not None:
+            if not isinstance(child, unittest.BaseTestSuite) or next(children, None) is not None:
                 break
             suite = child
         actual = _case_ids(test, "__main__")
@@ -1202,7 +1203,8 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         selected = program.testNames is not None or program.testNamePatterns
         record(None if selected else program.test)
 
-    def observe_runner(runner: unittest.TextTestRunner, test: unittest.TestSuite | unittest.TestCase) -> unittest.TestResult:
+    def observe_run(test: unittest.BaseTestSuite | unittest.TestCase,
+                    result: unittest.TestResult | None = None, debug: bool = False) -> unittest.TestResult:
         nonlocal observed
         if mode == "discovery":
             raise _CollectionObserved
@@ -1212,11 +1214,17 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         if observed is None:
             observed = []
         observed.extend(selected_cases(test))
-        # Collection only: no test body is run or credited as passed.
-        return unittest.TestResult()
+        # Follow the runner's successful control flow without executing bodies.
+        # A selector can account for more registrations than this batch runs.
+        if result is None:
+            result = unittest.TestResult()
+        result.testsRun += test.countTestCases()
+        return result
 
     unittest.TestProgram.runTests = stop
-    unittest.TextTestRunner.run = observe_runner
+    unittest.BaseTestSuite.run = observe_run
+    unittest.TestSuite.run = observe_run
+    unittest.TestCase.run = observe_run
     if mode == "discovery":
         sys.path[:0] = [str(root), str(root / "scripts")]
         showcase = root / "tests/showcase_contract"

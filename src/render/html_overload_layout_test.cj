@@ -12,12 +12,18 @@ import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
+private let OVERLOAD_LAYOUT_PREFIX = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::"
+private let CATALOG_ID = OVERLOAD_LAYOUT_PREFIX + "class:Catalog#g0()"
+private let ADD_INT_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:add#g0(Int64,Int64)"
+private let ADD_STRING_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:add#g0(String)"
+private let ADD_ARRAY_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:addAll#g0(Array)"
+
 private func overloadLayoutDocumentation(replacement!: ?String = None): DocumentationSet {
     let moduleId = "cjdoc:module:v1:overload-layout"
-    let ownerId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::class:Catalog#g0()"
-    let intId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:add#g0(Int64,Int64)"
-    let stringId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:add#g0(String)"
-    let arrayId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:addAll#g0(Array)"
+    let ownerId = CATALOG_ID
+    let intId = ADD_INT_ID
+    let stringId = ADD_STRING_ID
+    let arrayId = ADD_ARRAY_ID
     let source = SourceRange("src/catalog.cj", SourcePosition(1, 1, 0),
         SourcePosition(1, 42, 41))
     let intType = TypeRef("primitive", "Int64", SemanticType("unavailable"))
@@ -111,8 +117,8 @@ class HtmlOverloadContractLayoutTest {
             let documentation = decodeDocIr(encodeDocIr(overloadLayoutDocumentation(
                 replacement: Some(subject))))
             let projection = RenderProjection(documentation, buildApiRoutes: true)
-            let owner = documentation.declarations[0]
-            let expected = documentation.declarations[2]
+            let owner = renderTestDeclaration(documentation, CATALOG_ID)
+            let expected = renderTestDeclaration(documentation, ADD_STRING_ID)
             let ownerPath = projection.symbolFileHref(owner.id)
             let targetPath = pageRootPrefix(ownerPath) + projection.symbolFileHref(expected.id)
             let rendered = overloadLayoutContent(HtmlDocumentationRenderer().render(documentation), "html/" + ownerPath)
@@ -127,8 +133,8 @@ class HtmlOverloadContractLayoutTest {
     @TestCase
     func overloadBoundaryDoesNotAbsorbOtherMemberNames(): Unit {
         let documentation = overloadLayoutDocumentation()
-        let owner = documentation.declarations[0]
-        let addAll = documentation.declarations[3]
+        let owner = renderTestDeclaration(documentation, CATALOG_ID)
+        let addAll = renderTestDeclaration(documentation, ADD_ARRAY_ID)
         let artifacts = HtmlDocumentationRenderer().render(documentation)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         let ownerPath = projection.symbolFileHref(owner.id)
@@ -193,8 +199,8 @@ class HtmlOverloadContractLayoutTest {
     @TestCase
     func memberRowsKeepStableAnchorsAndActionChains(): Unit {
         let documentation = overloadLayoutDocumentation()
-        let owner = documentation.declarations[0]
-        let intAdd = documentation.declarations[1]
+        let owner = renderTestDeclaration(documentation, CATALOG_ID)
+        let intAdd = renderTestDeclaration(documentation, ADD_INT_ID)
         let artifacts = HtmlDocumentationRenderer().render(documentation)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         let ownerPath = projection.symbolFileHref(owner.id)

@@ -22,7 +22,7 @@ protected class ExternalDocInventoryBudget {
     private var inventories: Int64 = 0
     private var documentSets: Int64 = 0
     private var dependencyEdges: Int64 = 0
-    private var retainedInvalidHrefs: Int64 = 0
+    private var invalidHrefBatches: Int64 = 0
 
     protected func reserveInventories(count: Int64): Unit {
         if (count < 0 || count > 256 - inventories || count > 256 - documentSets) {
@@ -46,10 +46,10 @@ protected class ExternalDocInventoryBudget {
         dependencyEdges += count
     }
 
-    func retainInvalidHref(): Bool {
-        // One warning slot is reserved for an explicit truncation diagnostic.
-        if (retainedInvalidHrefs >= EXTERNAL_DOC_WARNING_LIMIT - 1) { return false }
-        retainedInvalidHrefs++
+    func reserveHrefBatch(): Bool {
+        // Preserve the global warning budget and one explicit overflow slot.
+        if (invalidHrefBatches >= EXTERNAL_DOC_WARNING_LIMIT - 1) { return false }
+        invalidHrefBatches++
         true
     }
 
@@ -74,6 +74,21 @@ internal class ExternalDocInventory {
     }
 }
 
+// A warning can carry several short record names within the same 512-byte
+// label budget. Keep names separate until we know whether batching is needed.
+internal class InvalidHrefBatch {
+    let names = ArrayList<String>()
+    private var bytes: Int64 = 0
+
+    func append(name: String): Bool {
+        let cost = name.size + if (names.isEmpty()) { 0 } else { 4 }
+        if (bytes + cost > 512) { return false }
+        bytes += cost
+        names.add(name)
+        true
+    }
+}
+
 protected class ExternalDocResolver {
     protected let name: String
     protected let baseUrl: String
@@ -94,7 +109,7 @@ protected class ExternalDocResolver {
     let entryKeys = HashSet<String>()
     protected var priority: Int64 = 0
     protected let compatibilityMappings = HashMap<String, String>()
-    let invalidHrefRecords = ArrayList<String>()
+    let invalidHrefRecords = ArrayList<InvalidHrefBatch>()
     var invalidHrefCount: Int64 = 0
 
     protected init(name: String, baseUrl: String, state!: String = "available", reason!: String = "",
@@ -208,8 +223,13 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     }
     if (url.isNone()) {
         resolver.invalidHrefCount++
-        if (budget.retainInvalidHref()) {
-            resolver.invalidHrefRecords.add(externalRecordLabel(object))
+        let batches = resolver.invalidHrefRecords
+        let label = externalRecordLabel(object)
+        if (!batches.isEmpty() && batches[batches.size - 1].append(label)) { return None }
+        if (budget.reserveHrefBatch()) {
+            let batch = InvalidHrefBatch()
+            let _ = batch.append(label)
+            batches.add(batch)
         }
     }
     url

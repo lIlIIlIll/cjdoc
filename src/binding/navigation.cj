@@ -1,8 +1,10 @@
 protected package cjdoc.binding
 
+import cjdoc.dependency.graph.DependencyNavigationWork
+import cjdoc.dependency.navigation.DependencyImportIndex
 import cjdoc.semantic.SymbolRelationship
 import cjdoc.source.moduleId
-import cjdoc.source.model.{SourceDeclaration, SourceSnapshot, TypeRef}
+import cjdoc.source.model.{SourceDeclaration, SourceFileOrigin, SourceSnapshot, TypeRef}
 import std.collection.*
 
 protected class NavigationTarget {
@@ -70,12 +72,22 @@ private func typeTargetCandidate(candidate: SourceDeclaration): Bool {
         candidate.kind == "interface" || candidate.kind == "enum"
 }
 
+private func receiverVisibleFrom(candidate: SourceDeclaration, packageName: String): Bool {
+    if (candidate.packageName == packageName) { return true }
+    match (candidate.visibility) {
+        case "public" | "protected" => true
+        case "internal" => packageName.startsWith(candidate.packageName + ".")
+        case _ => false
+    }
+}
+
 private func matchesNavigationTarget(spelling: String, owner: SourceDeclaration,
     candidate: SourceDeclaration): Bool {
     if (candidate.sourceKey == owner.sourceKey || candidate.moduleId != owner.moduleId ||
         !typeTargetCandidate(candidate)) { return false }
     let head = navigationHead(spelling)
     if (!head.contains(".") && candidate.packageName != owner.packageName) { return false }
+    if (owner.kind == "extend" && !receiverVisibleFrom(candidate, owner.packageName)) { return false }
     head == candidate.name || head == "${candidate.packageName}.${candidate.name}"
 }
 
@@ -117,6 +129,53 @@ private func findNavigationTarget(spelling: String, owner: SourceDeclaration,
     if (best.size > 1) { return unavailableNavigationTarget(ambiguous: true) }
     match (idsBySourceKey.get(source.declarations[best[0]].sourceKey)) {
         case Some(id) => NavigationTarget(Some(id))
+        case None => unavailableNavigationTarget()
+    }
+}
+
+// Use the same bounded AST selector as type navigation, including grouped
+// wildcards and aliases. A sibling file's imports are not binding evidence.
+private class ExtensionImports {
+    private let indexes = HashMap<String, DependencyImportIndex>()
+    private let work = DependencyNavigationWork()
+
+    func names(source: SourceSnapshot, owner: SourceDeclaration, head: String): HashSet<String> {
+        let key = "${owner.moduleId}\n${owner.source.path}"
+        if (let Some(index) <- indexes.get(key)) {
+            return HashSet<String>(index.candidates(head, work))
+        }
+        var origin: ?SourceFileOrigin = None
+        for (file in source.sourceFileOrigins where file.moduleId == owner.moduleId &&
+            file.packageName == owner.packageName && file.logicalPath == owner.source.path) {
+            if (origin.isSome()) { return HashSet<String>() }
+            origin = Some(file)
+        }
+        if (let Some(file) <- origin) {
+            let index = DependencyImportIndex(file, work)
+            indexes[key] = index
+            return HashSet<String>(index.candidates(head, work))
+        }
+        HashSet<String>()
+    }
+}
+
+private func importedExtensionTarget(spelling: String, owner: SourceDeclaration,
+    source: SourceSnapshot, idsBySourceKey: HashMap<String, String>, imports: ExtensionImports): NavigationTarget {
+    let head = navigationTypeKey(navigationHead(spelling))
+    let names = imports.names(source, owner, head)
+    if (names.isEmpty()) { return unavailableNavigationTarget() }
+    var selected: ?SourceDeclaration = None
+    for (candidate in source.declarations where candidate.moduleId == owner.moduleId &&
+        candidate.ownerIndex < 0) {
+        if (candidate.kind == "typeAlias" && candidate.packageName == owner.packageName &&
+            candidate.name == head) { return unavailableNavigationTarget() }
+        if (!typeTargetCandidate(candidate) || !receiverVisibleFrom(candidate, owner.packageName) ||
+            !names.contains("${candidate.packageName}.${candidate.name}")) { continue }
+        if (selected.isSome()) { return unavailableNavigationTarget(ambiguous: true) }
+        selected = Some(candidate)
+    }
+    match (selected) {
+        case Some(candidate) => NavigationTarget(idsBySourceKey.get(candidate.sourceKey))
         case None => unavailableNavigationTarget()
     }
 }
@@ -233,6 +292,7 @@ private func addResolvedReverseRelationships(documentation: DocumentationSet, sy
 
 private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: DocumentationSet,
     idsBySourceKey: HashMap<String, String>, omittedIndices: HashSet<Int64>): Unit {
+    let imports = ExtensionImports()
     var index: Int64 = 0
     while (index < source.declarations.size && index < documentation.symbols.size) {
         if (omittedIndices.contains(index)) {
@@ -243,8 +303,12 @@ private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: D
         let symbol = documentation.symbols[index]
         if (supportsNavigation(documentation, symbol.moduleId)) {
             for (relationship in sourceDeclaration.relationships) {
-                let target = findNavigationTarget(relationship.targetSpelling, sourceDeclaration, source,
+                var target = findNavigationTarget(relationship.targetSpelling, sourceDeclaration, source,
                     idsBySourceKey)
+                if (relationship.kind == "extensionTarget" && target.symbolId.isNone() && !target.ambiguous) {
+                    target = importedExtensionTarget(relationship.targetSpelling, sourceDeclaration, source,
+                        idsBySourceKey, imports)
+                }
                 setNavigationRelationship(symbol, relationship.kind, relationship.targetSpelling, target)
                 match (reverseKind(relationship.kind)) {
                     case Some(reverse) => addResolvedReverseRelationships(documentation, symbol,

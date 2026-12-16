@@ -55,8 +55,10 @@ private func finishGeneratedDocumentation(documentation: DocumentationSet,
         compileDocumentationExamples(documentation, request.audience, qualityConfig)
     }
     sortDocumentationDeterministically(documentation)
-    let captured = publicDocumentation(documentation, request, capturePages: true)
-    let translated = withTranslationDiagnostics(captured, request.projectRoot, request.requiredLanguages)
+    // Example execution and highlight retries can outlive an edit of cjdoc.toml.
+    // Every diagnostic in this generation uses the same quality policy.
+    let captured = publicDocumentation(documentation, request, qualityConfig, capturePages: true)
+    let translated = withTranslationDiagnostics(captured, qualityConfig, request.requiredLanguages)
     let result = boundGeneratedDocumentation(translated, request)
     let validated = public_render.decodeDocIr(public_render.encodeDocIr(result))
     if (validated.schemaVersion != public_model.DOC_IR_SCHEMA_VERSION) {

@@ -73,9 +73,9 @@ private func verifyPageBindingTarget(values: Array<RenderArtifact>, root: String
     @Expect(guide.contains("](" + prefix + destination + "#" + anchor + ")"))
 }
 
-private func pageBindingTarget(document: DocumentationSet, id: String): SymbolDoc {
+internal func renderTestDeclaration(document: DocumentationSet, id: String): SymbolDoc {
     for (declaration in document.declarations where declaration.id == id) { return declaration }
-    throw IllegalArgumentException("missing page binding target ${id}")
+    throw IllegalArgumentException("missing renderer fixture declaration ${id}")
 }
 
 @Test
@@ -88,7 +88,7 @@ class DocumentationPageBindingsTest {
         let guide = pageBindingContent(values, "markdown/concepts/guides/deep/start.md")
         for (state in ["Linked", "Target not found", "Ambiguous target", "Not available in this audience", "Conflicting markers"]) { @Expect(guide.contains(state)) }
         for (id in [PAGE_BINDING_RUN, PAGE_BINDING_BOX, PAGE_BINDING_MEMBER]) {
-            verifyPageBindingTarget(values, "markdown/", guide, "../../../", pageBindingTarget(documentation, id))
+            verifyPageBindingTarget(values, "markdown/", guide, "../../../", renderTestDeclaration(documentation, id))
         }
         @Expect(!guide.contains("HiddenBindingSecret"))
         @Expect(!guide.contains("HiddenSelectorSecret"))
@@ -106,7 +106,7 @@ class DocumentationPageBindingsTest {
             let guide = pageBindingContent(values, root + route)
             @Expect(guide.contains(state))
             for (id in [PAGE_BINDING_RUN, PAGE_BINDING_BOX, PAGE_BINDING_MEMBER]) {
-                verifyPageBindingTarget(values, root, guide, prefix, pageBindingTarget(documentation, id))
+                verifyPageBindingTarget(values, root, guide, prefix, renderTestDeclaration(documentation, id))
             }
         }
         let fallback = pageBindingDocumentation(fallbackOnly: true)
@@ -114,7 +114,7 @@ class DocumentationPageBindingsTest {
         let guide = pageBindingContent(selected, "markdown/concepts/zh.md")
         @Expect(guide.contains("Linked"))
         @Expect(guide.contains("Content language: zh-CN"))
-        verifyPageBindingTarget(selected, "markdown/", guide, "../", pageBindingTarget(fallback, PAGE_BINDING_RUN))
+        verifyPageBindingTarget(selected, "markdown/", guide, "../", renderTestDeclaration(fallback, PAGE_BINDING_RUN))
     }
 
     @TestCase
