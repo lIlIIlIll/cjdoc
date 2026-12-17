@@ -721,16 +721,81 @@ def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failur
 def check_private_extension_scopes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
     # Identical blocks have distinct private scopes, even before a second
     # declaration forces the public extension ID to become disambiguated.
-    def publish(active: str, extra: str = "", prefix: str = "") -> dict[str, str]:
-        label = active + ("-extra" if extra else "-prefix" if prefix else "")
+    def publish(active: str, extra: str = "", prefix: str = "", *, singleton: bool = False,
+                label: str = "") -> dict[str, str]:
+        label = active + label + ("-extra" if extra else "-prefix" if prefix else "")
         project = write_project(work / f"private-{label}", f"package {ROUTES}\npublic class Box {{}}\n")
         for tag in active:
-            source = (f"package {ROUTES}\n{prefix}extend Box {{\n"
-                      f"/** Private {tag}. */\nprivate func probe(): Unit {{}}\n"
+            first = "" if singleton else f"/** Private {tag}. */\nprivate func probe(): Unit {{}}\n"
+            source = (f"package {ROUTES}\n{prefix}extend Box {{\n{first}"
                       "private func probe(n: Int64): Unit {}\n"
                       "private prop size: Int64 { get() { 1 } }\n" + extra + "}\n")
             (project / f"src/{tag}.cj").write_text(source, encoding="utf-8")
         return page_paths(generate(binary, repo, project, work / f"private-site-{label}", work, audience="all"))
+
+    for singleton in (True, False):
+        label = "-one" if singleton else "-overloads"
+        before = publish("a", singleton=singleton, label=label)
+        old = {path: page for path, page in before.items() if "/probe/" in path}
+        require(len(old) == (1 if singleton else 3), f"missing private probe routes: {label}", failures)
+        for overloaded in (False, True):
+            other = "private func probe(s: String): Unit {}"
+            if overloaded:
+                other += "\nprivate func probe(b: Bool): Unit {}"
+            after = publish("a", prefix=f"extend Box {{ {other} }}\n", singleton=singleton,
+                            label=label + ("-pair" if overloaded else "-single"))
+            check_preserved_paths(old, after, f"prepending same-file private probe: {label}", failures,
+                                  preserve_declarations=True)
+            choices = {path: page for path, page in after.items() if 'data-cjdoc-route="api-choice"' in page}
+            expected = []
+            for existing in (True, False):
+                members = {p for p, content in after.items() if "/probe/signature-" in p
+                           and (p in old) == existing and SYMBOL_PAGE.search(content)}
+                count = (1 if singleton else 2) if existing else (2 if overloaded else 1)
+                require(len(members) == count, f"missing private signatures: {label}", failures)
+                if count > 1:
+                    expected.append(members)
+            require(len(choices) == int(bool(expected)), f"wrong private selector count: {label}", failures)
+            for path, page in choices.items():
+                body = main_content(page)
+                groups = [API_LINK.findall(group) for group in re.findall(r"<ul>(.*?)</ul>", body, re.S)]
+                actual = [{urljoin(f"/{path}", link).lstrip("/") for link in links} for links in groups]
+                require(actual == expected[::-1] and all(len(group) == 2 for group in groups),
+                        f"same-file private selector mixed extension blocks: {path}", failures)
+                if len(expected) > 1:
+                    owners = re.findall(r'<h3><a href="([^"]+)"', body)
+                    require([urljoin(f"/{path}", link).lstrip("/") for link in owners] == [
+                        f"{ROUTES}/Box/extensions/index.html", f"{ROUTES}/Box/extensions/2/index.html"],
+                        f"private overload groups must link to the declaring extensions: {path}", failures)
+
+    owner = "X" * 90
+    types = ("Int64", "String", "Int32", "Int16", "Int8", "UInt64", "UInt32", "UInt16",
+             "UInt8", "Bool", "Float64", "Rune")
+    compact = {}
+    for size in (2, len(types)):
+        methods = "".join(f"/** Handles {kind}. */\nprivate func probe(value: {kind}): Unit {{}}\n"
+                          for kind in types[:size][::-1])
+        project = write_project(work / f"private-long-{size}",
+                                f"package {ROUTES}\npublic class {owner} {{}}\nextend {owner} {{\n{methods}}}\n")
+        pages = page_paths(generate(binary, repo, project, work / f"private-long-site-{size}", work, audience="all"))
+        routes = {p: page for p, page in pages.items() if "/probe/" in p}
+        require(len(routes) == size + 1 and all("/probe~" not in p for p in pages),
+                f"compact private signatures must share one directory: {size}", failures)
+        selectors = [path for path, page in routes.items() if 'data-cjdoc-route="api-choice"' in page]
+        require(len(selectors) == 1, f"missing or duplicate compact private selector: {size}", failures)
+        for path in selectors:
+            links = API_LINK.findall(main_content(routes[path]))
+            targets = [urljoin(f"/{path}", link).lstrip("/") for link in links]
+            require(len(targets) == size and set(targets) == set(routes) - {path},
+                    f"compact private selector links do not match its signatures: {path}", failures)
+        for kind in types[:size]:
+            # The interior uppercase I is escaped for case-insensitive volumes.
+            stem = kind.replace("UInt", "U.49nt")
+            matches = [page for path, page in routes.items() if path.endswith(f"/signature-{stem}/index.html")]
+            require(len(matches) == 1 and f"Handles {kind}." in main_content(matches[0]),
+                    f"wrong private signature at compact route: {kind}", failures)
+        check_preserved_paths(compact, routes, "prepending private overloads", failures)
+        compact = routes
 
     combined = publish("az")
     grown = publish("az", "private func probe(s: String): Unit {}\n")

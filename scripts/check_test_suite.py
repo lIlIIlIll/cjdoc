@@ -27,6 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import dataclass
+from hashlib import sha256
 from importlib import import_module
 from inspect import Parameter, Signature
 import json
@@ -1132,6 +1133,22 @@ def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittes
         yield test
 
 
+def _fixture_key(callback) -> str:
+    # Factory-created methods share a code object. Compare their captured
+    # data, not process-specific object addresses or the execution module.
+    values = list(getattr(callback, "__defaults__", None) or ())
+    values.append(getattr(callback, "__kwdefaults__", None))
+    for cell in getattr(callback, "__closure__", None) or ():
+        try:
+            values.append(cell.cell_contents)
+        except ValueError:  # Unbound closure cell.
+            values.append(None)
+    if values == [None]:
+        return ""
+    encoded = json.dumps(values, default=lambda obj: str(obj) if isinstance(obj, Path) else type(obj).__qualname__)
+    return sha256(encoded.encode()).hexdigest()
+
+
 def _case_key(case: unittest.TestCase, module: str) -> str:
     # Direct runners can select the file by its importable name or as __main__.
     name = case.id().removeprefix("__main__.").removeprefix(f"{module}.")
@@ -1144,6 +1161,7 @@ def _case_key(case: unittest.TestCase, module: str) -> str:
         name += "\0"
         if code is not None:
             name += f"{os.path.realpath(code.co_filename)}:{code.co_firstlineno}:{code.co_qualname}"
+            name += ":" + _fixture_key(callback)
     return name
 
 
@@ -1345,10 +1363,15 @@ class _RegisteredResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.contributors: Counter[str] = Counter()
+        self.function_cases = 0
 
     def _credit(self, test: unittest.TestCase) -> None:
-        owner = test._testFunc if isinstance(test, unittest.FunctionTestCase) else type(test)
-        self.contributors[owner.__module__] += 1
+        if isinstance(test, unittest.FunctionTestCase):
+            # unittest never auto-discovers a function case: load_tests
+            # explicitly registered it, possibly from a support module.
+            self.function_cases += 1
+        else:
+            self.contributors[type(test).__module__] += 1
 
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
@@ -1385,8 +1408,10 @@ class _ModuleSuite(unittest.TestSuite):
     def run(self, result: _RegisteredResult, debug: bool = False) -> _RegisteredResult:
         # Imported cases can pass while every case owned by this module skips.
         before = result.contributors[self.name]
+        functions = result.function_cases
         started = result.testsRun
         super().run(result, debug)
+        result.contributors[self.name] += result.function_cases - functions
         if result.contributors[self.name] == before and result.wasSuccessful():
             stage = _deferred_stage(self.name) if result.testsRun > started else None
             if stage:
@@ -1409,14 +1434,25 @@ class NonEmptyTestLoader(unittest.TestLoader):
         except unittest.SkipTest as error:
             raise ImportError(f"{name}: skipped before test collection: {error}") from error
 
-    def loadTestsFromModule(self, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
-        tests = super().loadTestsFromModule(module, pattern=pattern)
-        path = getattr(module, "__file__", None)
-        if path and Path(path).match("test_*.py"):
-            if tests.countTestCases() == 0:
-                raise SystemExit(f"{module.__name__}: unittest collected no tests")
-            return _ModuleSuite(module.__name__, tests, self.empty)
-        return tests
+    def load_showcase(self, directory: Path) -> unittest.TestSuite:
+        # Package hooks may load children with a different TestLoader. Bind
+        # registrations at the module boundary on every loader during discovery.
+        original = unittest.TestLoader.loadTestsFromModule
+
+        def load(loader, module, *args, **kwargs):
+            tests = original(loader, module, *args, **kwargs)
+            path = getattr(module, "__file__", None)
+            if path and Path(path).match("test_*.py"):
+                if tests.countTestCases() == 0:
+                    raise SystemExit(f"{module.__name__}: unittest collected no tests")
+                return _ModuleSuite(module.__name__, tests, self.empty)
+            return tests
+
+        unittest.TestLoader.loadTestsFromModule = load
+        try:
+            return self.discover(str(directory), pattern="test_*.py")
+        finally:
+            unittest.TestLoader.loadTestsFromModule = original
 
 
 def run_registered(root: Path, group: str) -> int:
@@ -1431,7 +1467,7 @@ def run_registered(root: Path, group: str) -> int:
     else:
         sys.path[:0] = [str(root), str(root / "scripts")]
         loader = NonEmptyTestLoader(empty)
-        tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
+        tests = loader.load_showcase(root / "tests/showcase_contract")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")
     result = unittest.TextTestRunner(resultclass=_RegisteredResult).run(tests)

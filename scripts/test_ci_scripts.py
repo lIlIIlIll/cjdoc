@@ -410,6 +410,37 @@ class ChangesRoutingTest(unittest.TestCase):
                         with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                             ci_changes.tool_inputs()
 
+    def test_loop_carried_reads_and_import_aliases_route_every_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            tool = scripts / "gate.py"
+            tool.write_text(textwrap.dedent("""\
+                from pathlib import Path as P
+                from builtins import open as read
+                from io import open as stream
+                DOC_INPUTS = ("docs/declared.md",)
+                def run():
+                    path = "docs/first.md"
+                    upcoming = "docs/second.md"
+                    for i in range(3):
+                        P(path).read_text()
+                        path = upcoming
+                        upcoming = "docs/later.md"
+                    path = "docs/third.md"
+                    i = 0
+                    while i < 2:
+                        read(path)
+                        path = "docs/fourth.md"
+                        i += 1
+                    stream("docs/fifth.md")
+                    P("docs/sixth.md").read_bytes()
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for name in ("first", "second", "third", "fourth", "fifth", "sixth", "later"):
+                    with self.subTest(name=name):
+                        self.assertTrue(ci_changes.classify_paths([f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
     def test_directory_reads_cannot_hide_new_or_deleted_document_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -420,6 +451,9 @@ class ChangesRoutingTest(unittest.TestCase):
                     "for path in (repo / 'docs/how-to').glob('*.md'):\n    path.read_text()",
                     "pages = (repo / 'docs').rglob('*.md')\nfor path in sorted(pages):\n    path.read_bytes()",
                     "[p.read_text() for p in repo.glob('docs/how-to/*.md')]",
+                    "[p.read_text() for p in Path('.').rglob('docs/how-to/*.md')]",
+                    "[p.read_text() for p in Path('.').glob('**/docs/how-to/*.md')]",
+                    "for page in repo.rglob(pattern='docs/how-to/*.md'):\n    page.read_bytes()",
                     "{p.name: p.read_bytes() for p in (repo / 'docs/how-to').iterdir()}",
                 ):
                     with self.subTest(read=read):
@@ -3276,6 +3310,32 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn("direct unittest collection omitted " + ("check" if prefix else "<lambda>"),
                                       audit.stderr)
 
+    def test_factory_case_keeps_the_fixture_used_at_collection(self) -> None:
+        for default in ("", ", value=value", ", *, value=value"):
+            for changed in (False, True):
+                with self.subTest(default=default, changed=changed):
+                    path = self.write("scripts/test_factory.py", f"""\
+                        import unittest
+                        def make_check(value):
+                            def check(self{default}): self.assertEqual(value, 1, 'second fixture')
+                            return check
+                        class Suite(unittest.TestCase): pass
+                        Suite.test_check = make_check(1)
+                        if __name__ == "__main__": unittest.main()
+                        Suite.test_check = make_check({2 if changed else 1})
+                        """)
+                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                            text=True, timeout=10)
+                    found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_factory"],
+                                           cwd=self.root, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(direct.returncode, 0, direct.stderr)
+                    self.assertEqual(found.returncode, int(changed), found.stderr)
+                    self.assertEqual("second fixture" in found.stderr, changed)
+                    audit = self.suite_guard()
+                    self.assertEqual(audit.returncode, int(changed), audit.stderr)
+                    if changed:
+                        self.assertIn("direct unittest collection omitted Suite.test_check", audit.stderr)
+
     def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
         before = textwrap.dedent("""\
             import unittest
@@ -3673,6 +3733,50 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("skipped=1", result.stderr)
                     if not mixed:
                         self.assertIn("test_setup: unittest ran no tests", result.stderr)
+
+    def test_explicit_registration_credits_imported_function_cases(self) -> None:
+        for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):
+            self.write(f"{folder}/support.py", """\
+                import unittest
+                def check(): unittest.TestCase().assertEqual(2 + 3, 5)
+                def unavailable(): raise unittest.SkipTest("no SDK")
+                """)
+            for callback in ("check", "unavailable"):
+                with self.subTest(group=group, callback=callback):
+                    self.write(f"{folder}/test_registered.py", f"""\
+                        import unittest
+                        from {prefix}support import {callback}
+                        def load_tests(loader, tests, pattern):
+                            return unittest.TestSuite([unittest.FunctionTestCase({callback})])
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(callback == "unavailable"), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                    if callback == "unavailable":
+                        self.assertIn("test_registered: unittest ran no tests", result.stderr)
+
+    def test_package_hook_keeps_child_function_registration(self) -> None:
+        package = self.root / "tests/showcase_contract/guide"
+        package.mkdir()
+        self.write("tests/showcase_contract/guide/support.py", """\
+            import unittest
+            def check(): unittest.TestCase().assertEqual(6 * 7, 42)
+            """)
+        for loader in ("loader", "unittest.defaultTestLoader", "unittest.TestLoader()"):
+            self.write("tests/showcase_contract/guide/__init__.py",
+                       "import unittest\ndef load_tests(loader, tests, pattern):\n"
+                       f"    return {loader}.loadTestsFromName('guide.test_visible')\n")
+            for callback in ("from .support import check", "def check(): unittest.TestCase().assertTrue(1)"):
+                with self.subTest(loader=loader, callback=callback):
+                    self.write("tests/showcase_contract/guide/test_visible.py", f"""\
+                        import unittest
+                        {callback}
+                        def load_tests(loader, tests, pattern):
+                            return unittest.TestSuite([unittest.FunctionTestCase(check)])
+                        """)
+                    result = self.suite_guard("--run-registered", "showcase")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
 
     def test_imported_case_cannot_mask_an_idle_module(self) -> None:
         for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):

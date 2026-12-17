@@ -116,7 +116,7 @@ private func validateInventoryNavigations(entry: JsonObject): Unit {
 }
 
 internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: JsonObject,
-    budget: ExternalDocInventoryBudget): Unit {
+    index: Int64, budget: ExternalDocInventoryBudget): Unit {
     let setId = externalString(object, "documentSetId")
     let identity = externalString(object, "identity")
     var selected: ?DocumentSetIdentity = None
@@ -152,7 +152,7 @@ internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: 
     }
     // Structured inventory admission stays atomic: logging the invalid href
     // must not make an otherwise rejected index eligible for exact evidence.
-    let url = checkedExternalEntryHref(resolver, object, object.get("href"), budget).getOrThrow()
+    let url = checkedExternalEntryHref(resolver, object, index, budget).getOrThrow()
     let name = externalString(object, "qualifiedName")
     let fullName = if (name.startsWith(packageName + ".")) { name }
         else { packageName + "." + name }

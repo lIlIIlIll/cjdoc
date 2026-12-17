@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import ntpath
 import re
 import sys
 from bisect import bisect_left, bisect_right
@@ -299,9 +298,22 @@ def _prose_directory(text: str, start: int, end: int) -> bool:
 
 
 def _windows_profile(path: str) -> bool:
-    # Interpret drive roots the same way on POSIX and Windows, including
-    # mixed separators and parent references clamped at the drive root.
-    return ntpath.normpath(path)[3:].partition("\\")[0].lower() == "users"
+    # Parent components can reach a profile, but cannot unpublish a user
+    # name already shown. Users/../assets alone names no account.
+    depth = 0
+    profile = False
+    for part in re.split(r"[\\/]+", path[2:]):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            depth = max(0, depth - 1)
+            continue
+        if depth == 0:
+            profile = part.lower() == "users"
+        elif profile:
+            return True
+        depth += 1
+    return depth > 0 and profile
 
 
 def _path_exceeds_reference(path: re.Match[str], end: int) -> bool:

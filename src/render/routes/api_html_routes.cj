@@ -582,6 +582,7 @@ private class ApiRouteAllocator {
     private let packages = HashMap<String, String>()
     private let extensionsById = HashMap<String, ApiExtensionScope>()
     private let privateScopes = HashMap<String, ApiExtensionScope>()
+    private let privateChoices = HashMap<String, ArrayList<SymbolDoc>>()
     private let fallbackRoot: String
     private let stableSignatures: Bool
     private let digestSignatures: Bool
@@ -780,32 +781,43 @@ private class ApiRouteAllocator {
 
     private func registerPrivateScopes(block: SymbolDoc, children: ArrayList<SymbolDoc>,
         ordinals: HashMap<String, Int64>): Unit {
-        // A block ID changes with its member list. Count only blocks in this
-        // file that actually declare the same private family, once per block.
+        // A private block ID changes with its member list. Within a file,
+        // only another occurrence of the same signature needs a new slot.
         var prefix = ""
-        let families = HashMap<String, ApiExtensionScope>()
+        let base = extensionsById[block.id]
+        let overloads = HashMap<String, ArrayList<SymbolDoc>>()
         for (child in children where child.visibility == "private") {
             let name = routeIdentityPart(child.kind) + routeIdentityPart(child.name)
-            if (let Some(scope) <- families.get(name)) {
-                privateScopes[child.id] = scope
-                continue
-            }
-            let base = extensionsById[block.id]
             if (prefix.isEmpty()) {
                 prefix = routeIdentityPart(block.moduleId) + routeIdentityPart(block.packageName) +
                     routeIdentityPart(block.source.path) + routeIdentityPart(base.targetKey) +
                     routeIdentityPart(base.receiver)
             }
             let key = prefix + name
-            let ordinal = ordinals.get(key).getOrDefault({ => 0 }) + 1
-            ordinals[key] = ordinal
+            var slot = key
+            if (canOverloadApiRoute(child)) {
+                slot += routeIdentityPart(overloadSignatureStem(child, None, true))
+                match (overloads.get(key)) {
+                    case Some(group) => group.add(child)
+                    case None => overloads[key] = ArrayList<SymbolDoc>([child])
+                }
+            }
+            let ordinal = ordinals.get(slot).getOrDefault({ => 0 }) + 1
+            ordinals[slot] = ordinal
             let identity = "private:" + key + ordinal.toString()
             let parent = if (base.memberParent.isEmpty()) { "" } else {
                 base.memberParent + "private-" + contractFingerprint(identity)[..API_HTML_DIGEST_START] + "/"
             }
-            let scope = ApiExtensionScope(parent, base.target, identity, base.receiver, base.origin)
-            families[name] = scope
-            privateScopes[child.id] = scope
+            privateScopes[child.id] = ApiExtensionScope(parent, base.target, identity, base.receiver, base.origin)
+        }
+        // The file and receiver own one stable selector address. Only
+        // overloads from the same block form a group on that page.
+        for ((key, group) in overloads where group.size > 1) {
+            let first = "private:" + key + "1"
+            match (privateChoices.get(first)) {
+                case Some(choicesForFile) => choicesForFile.add(all: group)
+                case None => privateChoices[first] = group
+            }
         }
     }
 
@@ -918,7 +930,16 @@ private class ApiRouteAllocator {
         if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
         let compact = if (stableSignatures) { reserveSignatureDirectories(directory, family) }
             else { reserveLegacyFamily(directory, family) }
-        if (family.overloaded) {
+        var options = family.symbols
+        if (let Some(scope) <- privateScopes.get(family.symbols[0].id)) {
+            match (privateChoices.get(scope.targetKey)) {
+                case Some(group) => options = group
+                case None =>
+                    family.directory = directory
+                    return true
+            }
+        }
+        if (options.size > 1) {
             // A real choice can conflict with an existing index page without
             // occupying any of the signature files in its subdirectories.
             let identity = "overloads:" + family.key
@@ -930,8 +951,8 @@ private class ApiRouteAllocator {
             if (choice.isEmpty()) {
                 throw IllegalArgumentException("cannot allocate distinct overload choice for '${family.symbols[0].id}'")
             }
-            if (stableSignatures) { sort(family.symbols, lessThan: { a, b => declaredBefore(a, b) }) }
-            choices.add(ApiHtmlChoice(identity, choice, family.symbols.toArray(), true))
+            if (stableSignatures) { sort(options, lessThan: { a, b => declaredBefore(a, b) }) }
+            choices.add(ApiHtmlChoice(identity, choice, options.toArray(), true))
         }
         family.directory = directory
         true

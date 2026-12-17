@@ -779,6 +779,11 @@ def external_index_diagnostics(runner: Runner) -> None:
             {"name": "Misspelled", "herf": "mistyped.html"},
             {"canonicalId": "legacy-identifier", "href": "invalid path.html"},
             {"canonicalId": "private/record.cj", "href": "invalid path.html"},
+            {"qualifiedName": "Q" * 512, "href": None},
+            {"qualifiedName": "Q" * 513, "href": None},
+            {"qualifiedName": "Q" * 512 + "Z", "href": None},
+            {"qualifiedName": "A" + "名" * 171, "href": None},
+            {"qualifiedName": "Q" * 513, "name": "Short", "href": None},
         ],
     }), encoding="utf-8")
     unsafe_label = "partner\u2028symbols.json"
@@ -786,7 +791,11 @@ def external_index_diagnostics(runner: Runner) -> None:
     sibling_index = runner.root / index.name
     sibling_index.write_bytes(index.read_bytes())
     expected = [f"cli_diagnostics.{name}" for name in invalid]
-    expected.extend(("cli_diagnostics.Missing", "Misspelled", "legacy-identifier", "(unnamed record)"))
+    expected.extend(("cli_diagnostics.Missing", "Misspelled", "legacy-identifier"))
+    position = len(expected) + 2  # One valid entry precedes the rejected records.
+    expected.extend((f"(record #{position})", "Q" * 512, "Q" * 480 + f"... (record #{position + 2})",
+                     "Q" * 480 + f"... (record #{position + 3})",
+                     "A" + "名" * 159 + f"... (record #{position + 4})", "Short"))
     labels = [
         (index.as_posix(), index.name),
         ("docs/partner symbols.json", "docs/partner symbols.json"),

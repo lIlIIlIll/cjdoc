@@ -192,14 +192,22 @@ private func jsonStringField(object: JsonObject, key: String): ?String {
 }
 
 // Never publish the rejected URL or let a record name split a diagnostic line.
-private func externalRecordLabel(object: JsonObject): String {
+private func externalRecordLabel(object: JsonObject, index: Int64): String {
+    var prefix = ""
     for (field in ["qualifiedName", "name", "id", "canonicalId"]) {
         if (let Some(value) <- jsonStringField(object, field)) {
-            if (!value.isEmpty() && value.size <= 512 && !value.contains("/") &&
-                !value.contains("\\") && !hasExternalDiagnosticControl(value)) { return value }
+            if (value.isEmpty() || value.contains("/") || value.contains("\\") ||
+                hasExternalDiagnosticControl(value)) { continue }
+            if (value.size <= 512) { return value }
+            if (prefix.isEmpty()) {
+                // Leave room for the array position without splitting a UTF-8 rune.
+                var end = 480
+                while ((value[end] & 0xC0) == 0x80) { end-- }
+                prefix = value[..end] + "... "
+            }
         }
     }
-    "(unnamed record)"
+    "${prefix}(record #${index + 1})"
 }
 
 private func hasExternalDiagnosticControl(value: String): Bool {
@@ -212,8 +220,8 @@ private func hasExternalDiagnosticControl(value: String): Bool {
 }
 
 internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: JsonObject,
-    field: ?JsonNode, budget: ExternalDocInventoryBudget): ?String {
-    let href: ?String = match (field) {
+    index: Int64, budget: ExternalDocInventoryBudget): ?String {
+    let href: ?String = match (jsonObjectField(object, "href")) {
         case Some(node) => try { Some(node.asString()) } catch (_: Exception) { None }
         case None => None
     }
@@ -224,7 +232,7 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     if (url.isNone()) {
         resolver.invalidHrefCount++
         let batches = resolver.invalidHrefRecords
-        let label = externalRecordLabel(object)
+        let label = externalRecordLabel(object, index)
         if (!batches.isEmpty() && batches[batches.size - 1].append(label)) { return None }
         if (budget.reserveHrefBatch()) {
             let batch = InvalidHrefBatch()
@@ -265,8 +273,8 @@ internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): Strin
 
 
 private func addExternalEntry(resolver: ExternalDocResolver, object: JsonObject,
-    budget: ExternalDocInventoryBudget): Unit {
-    let url = match (checkedExternalEntryHref(resolver, object, jsonObjectField(object, "href"), budget)) {
+    index: Int64, budget: ExternalDocInventoryBudget): Unit {
+    let url = match (checkedExternalEntryHref(resolver, object, index, budget)) {
         case Some(value) => value
         case None => return
     }
@@ -316,8 +324,8 @@ private func parseExternalIndex(resolver: ExternalDocResolver, indexText: String
     if (entries.size() > 32768) { throw IllegalArgumentException("external index entry budget exceeded") }
     for (index in 0..entries.size()) {
         let entry = entries.get(index).getOrThrow().asObject()
-        if (schemaVersion == "cjdoc.symbol-index/2") { addDependencyExternalEntry(resolver, entry, budget) }
-        else { addExternalEntry(resolver, entry, budget) }
+        if (schemaVersion == "cjdoc.symbol-index/2") { addDependencyExternalEntry(resolver, entry, index, budget) }
+        else { addExternalEntry(resolver, entry, index, budget) }
     }
 }
 

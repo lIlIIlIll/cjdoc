@@ -98,6 +98,12 @@ def _changed_leaf(paths: _Strings, method: str, replacements: _Strings) -> _Stri
     return frozenset(result)
 
 
+def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
+    if isinstance(node.func, ast.Name):
+        return next(iter(names.get("import:" + node.func.id, ())), node.func.id)
+    return getattr(node.func, "attr", None)
+
+
 def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
     """Possible literal paths at this point; never execute a tool to find them."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -133,7 +139,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
         if isinstance(node.op, ast.Mod):
             return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
     if isinstance(node, ast.Call):
-        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        name = _call_name(node, names)
         if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute", "expanduser"):
             # Keep the repository-relative spelling; the file may have been deleted.
             return _path_literals(node.func.value, names)
@@ -148,9 +154,14 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             # The set includes deleted files too. Never expand a checkout glob
             # to decide which paths in a Git diff could have been consumed.
             roots = _path_literals(node.func.value, names)
-            if name == "glob" and node.args:
-                patterns = _path_literals(node.args[0], names)
-                roots = _combine(roots, frozenset(p.rpartition("/")[0] for p in patterns), "/")
+            if name != "iterdir":
+                pattern = node.args[0] if node.args else next(
+                    (kw.value for kw in node.keywords if kw.arg == "pattern"), None)
+                patterns = _path_literals(pattern, names) if pattern else _UNKNOWN
+                # rglob adds an implicit **/; both forms can match at the root.
+                directories = frozenset(posixpath.normpath(p).removeprefix("**/").rpartition("/")[0]
+                                        for p in patterns)
+                roots = _combine(roots, directories, "/")
             return _combine(roots, _UNKNOWN, "/")
         if isinstance(node.func, ast.Name) and name in ("sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
@@ -166,7 +177,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
                     return _path_literals(keyword.value, names)
         if isinstance(node.func, ast.Name) and f"{name}()" in names:
             return names[f"{name}()"]
-        if name in ("Path", "joinpath", "join"):
+        if name in ("Path", "PurePath", "PurePosixPath", "joinpath", "join"):
             args = node.args
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
                 args = [node.func.value, *args]
@@ -291,6 +302,32 @@ class _DocumentPaths(ast.NodeVisitor):
 
     visit_AnnAssign = visit_Assign
 
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if node.module in ("pathlib", "os.path", "builtins", "io"):
+            for item in node.names:
+                if item.asname:
+                    self.names["import:" + item.asname] = frozenset({item.name})
+
+    def _visit_loop(self, node: ast.For | ast.While) -> None:
+        # Join back-edge values before revisiting reads. A loop may run
+        # zero times, so its incoming bindings must also survive the loop.
+        for _ in range(16):
+            incoming = self.names.copy()
+            if isinstance(node, ast.While):
+                self.visit(node.test)
+            for statement in node.body:
+                self.visit(statement)
+            for key, values in incoming.items():
+                self.names[key] = self.names.get(key, _UNKNOWN) | values
+            if self.names == incoming:
+                break
+        else:
+            raise ValueError(f"loop bindings did not converge on line {node.lineno}")
+        for statement in node.orelse:
+            self.visit(statement)
+
+    visit_While = _visit_loop
+
     def visit_For(self, node: ast.For) -> None:
         self.visit(node.iter)
         if isinstance(node.target, ast.Name):
@@ -298,8 +335,7 @@ class _DocumentPaths(ast.NodeVisitor):
                 self.global_revision += 1
             self.names[node.target.id] = (self.names.get(node.target.id, _UNKNOWN)
                                           | _path_literals(node.iter, self.names))
-        for statement in (*node.body, *node.orelse):
-            self.visit(statement)
+        self._visit_loop(node)
 
     def visit_ListComp(self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp) -> None:
         outer = self.names
@@ -339,7 +375,7 @@ class _DocumentPaths(ast.NodeVisitor):
                 elif isinstance(node, ast.Call):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
                     # about the values substituted into an unrelated read.
-                    name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+                    name = _call_name(node, self.names)
                     if name in ("open", "read_text", "read_bytes") and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
