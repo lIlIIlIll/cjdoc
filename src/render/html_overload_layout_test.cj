@@ -396,7 +396,7 @@ class HtmlOverloadContractLayoutTest {
         }
         // Greek tonos/oxia are canonically equivalent, without combining marks
         // in either declaration name. Authored paths need not be canonical.
-        let names = ["ά", "ά", "Hậ", "가", "解析"]
+        let names = ["ά", "ά", "Hậ", "가", "解析", "नमस्ते", "हिन्दी", "A\u{030a}", "Å"]
         let symbols = names.map(declare)
         let pages = [page("accented", "Ha\u{0302}\u{0323}"), page("hangul", "가")]
         let (projection, _) = routeAllocationProjection(symbols, pages: pages)
@@ -404,8 +404,17 @@ class HtmlOverloadContractLayoutTest {
         for (name in names[..4]) {
             @Expect(routes.filePath("route:" + name).getOrThrow().startsWith("fixture/" + name + "~"), true)
         }
-        @Expect(routes.filePath("route:解析"), Some("fixture/解析/index.html"))
+        for (name in names[4..7]) {
+            @Expect(routes.filePath("route:" + name), Some("fixture/${name}/index.html"))
+        }
+        for (name in names[7..]) {
+            @Expect(routes.filePath("route:" + name).getOrThrow().startsWith("fixture/${name}~"))
+        }
         @Expect(routes.filePath("route:ά") != routes.filePath("route:ά"), true)
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            let (_, legacy) = routeAllocationProjection([declare("नमस्ते")], routeProjection: version)
+            @Expect(legacy["route:नमस्ते"], "fixture/~ddb08d77c2d511947652161b35987022711aa216387b041dd459a03eb66a8304/index.html")
+        }
     }
 
     @TestCase
@@ -413,7 +422,7 @@ class HtmlOverloadContractLayoutTest {
         let cases = [("a", "pocketkit"), ("a", "pocketkit.authoring"),
             ("a", "twin"), ("b", "twin"), ("a", "Upper.a"), ("a", "upper.b"),
             ("a", "Hậ"), ("a", "Ha\u{0302}\u{0323}"), ("a", "guide"), ("a", "blocked.child"),
-            ("a", "解析"), ("a", "con"), ("a", ""), ("a", "../unsafe"),
+            ("a", "解析"), ("a", "नमस्ते"), ("a", "con"), ("a", ""), ("a", "../unsafe"),
             ("a", "very_long_package_name_very_long_package_name_very_long_package_name_very_long_package_name_very_long_package_name")]
         let page = { id: String, route: String =>
             DocumentationPage(id, "docs/" + id + ".md", route, id, "guide", "", MarkdownNode("document"))
@@ -446,6 +455,8 @@ class HtmlOverloadContractLayoutTest {
             @Expect(historical.packageFile(moduleId, name), historicalPackagePagePath(moduleId, name))
         }
         @Expect(current.packageFile("a", "pocketkit"), "packages/pocketkit/index.html")
+        @Expect(current.packageFile("a", "नमस्ते"), "packages/नमस्ते/index.html")
+        @Expect(routes(forward, ReadablePackagesV3).packageFile("a", "नमस्ते").startsWith("packages/~"))
         @Expect(current.packageFile("a", "pocketkit.authoring"), "packages/pocketkit/authoring/index.html")
         @Expect(apiHtmlFileHref(current.packageFile("a", "解析")), "packages/%E8%A7%A3%E6%9E%90/index.html")
         @Expect(current.packageFile("a", "twin").startsWith("packages/twin~"))

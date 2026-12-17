@@ -1131,6 +1131,17 @@ def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittes
         yield test
 
 
+def _case_key(case: unittest.TestCase, module: str) -> str:
+    # A late assignment can replace a method without changing TestCase.id().
+    # Compare the defining function, not the module's execution name or id().
+    name = case.id().removeprefix(f"{module}.")
+    method = getattr(case, case._testMethodName, None)
+    code = getattr(method, "__code__", None)
+    if code is None:
+        return name
+    return f"{name}\0{os.path.realpath(code.co_filename)}:{code.co_firstlineno}:{code.co_qualname}"
+
+
 def _observe_collection(mode: str, filename: str) -> list[str] | None:
     # Keep the registered spelling: resolving only the file expands Windows
     # short names and symlinks, losing its relationship to the discovery root.
@@ -1152,7 +1163,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             if observed is None:
                 observed = []
             for case in _cases(test):
-                name = case.id().removeprefix("__main__.")
+                name = _case_key(case, "__main__")
                 observed.append(name)
                 if remaining[name] == 1:
                     del remaining[name]
@@ -1189,8 +1200,21 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             raise ValueError(f"{filename}: unittest starts during discovery import") from error
         if loader.errors:
             raise ValueError(f"{filename}: unittest discovery could not load {module}: {loader.errors[0]}")
-        return [case.id().removeprefix(f"{module}.") for case in _cases(tests)]
+        return [_case_key(case, module) for case in _cases(tests)]
 
+    # A bare run may build an empty suite before the first class and
+    # conditionally skip the runner. Distinguish that from loader setup or
+    # a discovery-only module with no collection of its own.
+    load_module = unittest.TestLoader.loadTestsFromModule
+    collected_main = False
+
+    def collect(loader, module, *args, **kwargs):
+        nonlocal collected_main
+        if module is sys.modules["__main__"]:
+            collected_main = True
+        return load_module(loader, module, *args, **kwargs)
+
+    unittest.TestLoader.loadTestsFromModule = collect
     sys.path[:0] = [str(path.parent), str(root)]
     try:
         run_path(str(path), run_name="__main__")
@@ -1201,6 +1225,9 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             return []
     except (_CollectionObserved, ImportError, unittest.SkipTest):
         pass
+    else:
+        if observed is None and collected_main:
+            return []
     return observed
 
 
@@ -1223,7 +1250,8 @@ def _probe_missing_cases(root: Path, relative: str) -> list[str]:
         return []
     missing = Counter(discovered) - Counter(direct)
     if missing:
-        return [f"{relative}: direct unittest collection omitted {', '.join(sorted(missing))}"]
+        names = sorted(key.partition("\0")[0] for key in missing)
+        return [f"{relative}: direct unittest collection omitted {', '.join(names)}"]
     return []
 
 

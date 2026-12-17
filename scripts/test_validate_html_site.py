@@ -561,6 +561,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             # An ordinary UNC share is the comparison, not a host profile path.
             for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
                               r"cl /IC:\assets\include", "https://example.test/IC:/Users/manual",
+                              "C:/assets/home/manual.png", "C:/assets/var/manual.png",
+                              "D:/assets/Users/manual.html", r"D:\assets/root/info.txt",
                               r'cl "/IC:\assets\My Library\include"', '"https://example.test/IC:/Users/manual"',
                               r"\\files.example.test\share\Users\manual",
                               r"\\home\share/Users/manual",
@@ -787,7 +789,10 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             self.write_site(root)
             page = root / "index.html"
             original = page.read_text(encoding="utf-8")
-            for punctuation in (";", ",", "=", "&", "(", "[", "'"):
+            punctuation_cases = [";", ",", "=", "&", "(", "[", "'"]
+            if sys.platform != "win32":
+                punctuation_cases.extend(["/C:", "/local:"])
+            for punctuation in punctuation_cases:
                 for component in ("root", "var"):
                     path = f"manual{punctuation}/{component}/guide.txt"
                     (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -800,6 +805,23 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
             for markup, reject in (
                 ("<p>See docs/var/guide.html for details.</p>", False),
+                ("<p>指南/var/reference.html</p>", False),
+                ("<p>See 资料/<em>root</em>/guide.txt.</p>", False),
+                ("<p>équipe/docs/var/guide</p>", False),
+                ("<pre>PATH=./bin:/home/example/work/bin</pre>", True),
+                ("<pre>PATH=./x:/home/example/work/bin</pre>", True),
+                ('<pre>export PATH="./x:/home/example/bin"</pre>', True),
+                ("<pre>PATH='../lib/y:/var/build'</pre>", True),
+                ('<pre>PATH="./x:../lib/var/tools"</pre>', False),
+                ("<p>./guide/C:/home/manual</p>", False),
+                ("<code>guide/C:/home/manual</code>", False),
+                ("<code>guide/C:/Users/manual</code>", False),
+                ("<code>./bin:/home/example/work/bin</code>", True),
+                ("<code>../bin:<em>/root</em>/tools</code>", True),
+                ("<code>PATH=../bin:<em>/var</em>/build</code>", True),
+                ("<code>PATH=./bin:../lib/var/tools</code>", False),
+                ("<p>https://docs.example.test/docs:/home/manual</p>", False),
+                ("<p>PATH=C:/assets/home/guide;D:/Users/example/work</p>", True),
                 ("<p>See docs/<em>root</em>/guide.html after <a href=\"#top\">this</a>.</p>", False),
                 ("<p>Read <a href=\"#top\">this</a> first, then api/v1/home/guide.txt.</p>", False),
                 ("<p>See docs/var/guide.html?source=%2Froot%2Fsrc</p>", True),
@@ -912,6 +934,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 (link + "<code>/home/example/project</code>", True),
                 (link + "<code>C:/Users/example/project</code>", True),
                 (link + "<span>/ro<em>ot</em>/checkout</span>", True),
+                ("<code>docs/var/guide.html?file=C:/assets/image.png</code>", False),
+                ("<code>docs/var/guide.html?file=C:/assets/image.png</code><code>/root/build</code>", True),
+                ("<code>docs/var/guide.html#file=C:/assets/image.png</code><code>/root/build</code>", True),
                 ("<samp>See <code>https://example.test/guide</code><code>C:/Users/example/project</code></samp>", True),
                 ("<code>GET https://example.test/?src=C:</code><em>&#92;Users&#92;example</em>", True),
                 ("<code>GET https://example.test/?src=C:</code><br><em>&#92;Users&#92;example</em>", False),

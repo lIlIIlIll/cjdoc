@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections.abc import Iterator
 from functools import lru_cache
 import json
 from pathlib import Path, PurePosixPath
@@ -101,6 +102,8 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             for keyword in node.keywords:
                 if keyword.arg == "file":
                     return _path_literals(keyword.value, names)
+        if isinstance(node.func, ast.Name) and f"{name}()" in names:
+            return names[f"{name}()"]
         if name in ("Path", "joinpath", "join"):
             args = node.args
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
@@ -119,6 +122,22 @@ class _DocumentPaths(ast.NodeVisitor):
     def __init__(self) -> None:
         self.names: dict[str, _Strings] = {}
         self.paths: set[str] = set()
+
+    def visit_Module(self, node: ast.Module) -> None:
+        # Functions resolve globals when called, not when defined. Index
+        # module bindings and literal-returning helpers before visiting reads.
+        for statement in node.body:
+            if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.If)):
+                self.visit(statement)
+        for statement in node.body:
+            if isinstance(statement, ast.FunctionDef):
+                values = frozenset().union(*(
+                    _path_literals(item.value, self.names)
+                    for item in statement.body if isinstance(item, ast.Return) and item.value is not None
+                ))
+                if values:
+                    self.names[f"{statement.name}()"] = values
+        self.generic_visit(node)
 
     def visit_If(self, node: ast.If) -> None:
         self.visit(node.test)
@@ -146,10 +165,16 @@ class _DocumentPaths(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
         if node.value is None:
             return
-        parts = _path_literals(node.value, self.names)
-        for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets):
+        def bindings(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, _Strings]]:
             if isinstance(target, ast.Name):
-                self.names[target.id] = parts
+                yield target.id, _path_literals(value, self.names)
+            elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+                for part, item in zip(target.elts, value.elts):
+                    yield from bindings(part, item)
+
+        targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
+        # Unpacking evaluates all right-hand sides before rebinding aliases.
+        self.names.update({key: values for target in targets for key, values in bindings(target, node.value)})
         self.generic_visit(node)
 
     visit_AnnAssign = visit_Assign

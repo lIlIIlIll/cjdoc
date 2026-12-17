@@ -49,8 +49,8 @@ protected class ApiHtmlRoutes {
         members: HashMap<String, ArrayList<SymbolDoc>>, packages: Array<PackageDoc>,
         projection: ApiRouteProjection, flatLegacyLayout!: Bool = false) {
         match (projection) {
-            case ReadablePackagesV3 | ReadablePackages =>
-                allocatePackageHtmlRoutes(documentation, packages, packageFiles)
+            case ReadablePackagesV3 => allocatePackageHtmlRoutes(documentation, packages, packageFiles, false)
+            case ReadablePackages => allocatePackageHtmlRoutes(documentation, packages, packageFiles, true)
             case _ =>
                 for (source in packages) {
                     packageFiles[routeKey(source.moduleId, source.name)] =
@@ -121,10 +121,13 @@ protected func portableFileNameKey(name: String): String {
     stem.toLower()
 }
 
-private func portableApiName(name: String): Bool {
+private func portableApiName(name: String, allowMarks!: Bool = false): Bool {
     if (name.isEmpty() || name.size > API_HTML_MAX_PATH) { return false }
+    var initial = true
     for (rune in name.runes()) {
-        if (rune != r'_' && !rune.isLetter() && !rune.isNumber()) { return false }
+        if (rune != r'_' && !rune.isLetter() && !rune.isNumber() &&
+            (initial || !allowMarks || !portableIdentifierMark(rune))) { return false }
+        initial = false
     }
     let key = portableFileNameKey(name)
     if (["con", "prn", "aux", "nul"].contains(key)) { return false }
@@ -137,14 +140,16 @@ private func portableApiName(name: String): Bool {
     true
 }
 
-private func apiEscapedName(name: String): String {
-    if (portableApiName(name)) { return name }
+// Earlier read projections escaped all combining marks. Keep their exact
+// filenames during replay; current names compete by portableFileNameKey.
+private func apiEscapedName(name: String, allowMarks!: Bool = false): String {
+    if (portableApiName(name, allowMarks: allowMarks)) { return name }
     if (name.size <= 16) { return "~" + htmlStableSlug(name) }
     "~" + contractFingerprint(name)
 }
 
 private func extensionMemberStem(name: String): String {
-    if (!portableApiName(name)) { return apiEscapedName(name) }
+    if (!portableApiName(name, allowMarks: true)) { return apiEscapedName(name) }
     if (portableFileNameKey(name) == name) { return name }
     let out = StringBuilder()
     out.append(name)
@@ -297,7 +302,7 @@ private func apiPackageDirectory(name: String, stable: Bool): String {
         if (i == 0 && API_HTML_RESERVED_ROOTS.contains(portableFileNameKey(segment))) {
             out.append("~" + htmlStableSlug(segment))
         } else {
-            out.append(apiEscapedName(segment))
+            out.append(apiEscapedName(segment, allowMarks: stable))
         }
         out.append("/")
         if (out.size > API_HTML_MAX_PATH) { return "" }
@@ -417,13 +422,13 @@ private class ApiRouteClaims {
     }
 }
 
-private func packageHtmlDirectory(name: String): String {
+private func packageHtmlDirectory(name: String, stable: Bool): String {
     if (name.isEmpty() || name.size > API_HTML_MAX_PATH) { return "" }
     let out = StringBuilder()
     out.append("packages")
     for (segment in name.split(".")) {
         out.append("/")
-        out.append(apiEscapedName(segment))
+        out.append(apiEscapedName(segment, allowMarks: stable))
         if (out.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
     }
     out.toString()
@@ -471,7 +476,7 @@ private class PackageRouteCandidates {
 }
 
 private func allocatePackageHtmlRoutes(documentation: DocumentationSet,
-    packages: Array<PackageDoc>, files: HashMap<String, String>): Unit {
+    packages: Array<PackageDoc>, files: HashMap<String, String>, stable: Bool): Unit {
     if (packages.isEmpty()) { return }
     let claims = ApiRouteClaims()
     for (page in documentation.pages) { claims.reserve(page.route) }
@@ -487,7 +492,7 @@ private func allocatePackageHtmlRoutes(documentation: DocumentationSet,
             throw IllegalArgumentException("cannot retain historical package route for '${source.moduleId}:${source.name}'")
         }
         claims.reserve(alias)
-        let candidate = packageHtmlDirectory(source.name)
+        let candidate = packageHtmlDirectory(source.name, stable)
         if (!candidate.isEmpty()) { candidates.add(source.name, candidate) }
         pending.add((routeKey(source.moduleId, source.name), source.name, candidate))
     }
@@ -562,7 +567,7 @@ private func compactExtensionPackage(scope: SymbolDoc, budget: Int64): String {
     if (name.isEmpty()) { return "" }
     if (name.size < budget) {
         let encoded = name.replace("_", "_u").replace(".", "_p")
-        if (encoded.size < budget && portableApiName(encoded)) {
+        if (encoded.size < budget && portableApiName(encoded, allowMarks: true)) {
             let stem = extensionMemberStem(encoded)
             if (stem.size < budget) { return stem + "-" }
         }
@@ -643,7 +648,7 @@ private class ApiRouteAllocator {
                 appendExtensionRouteScope(scoped, scope)
                 scoped.toString()
             }
-        } else { apiEscapedName(symbol.name) }
+        } else { apiEscapedName(symbol.name, allowMarks: stableSignatures) }
         if (stableSignatures && parent.size + stem.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
         parent + stem
     }

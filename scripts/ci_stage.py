@@ -38,11 +38,13 @@ try:
     from .compiler_failure_evidence import compiler_failure_evidence
     from .native_compiler_capture import NativeCompilerCapture
     from .ci_wallclock import classify_wallclock
+    from .safe_output_root import verify_directory_chain
 except ImportError:
     from sts_compile_override import PRODUCT_OPTIONS, PRODUCT_REASON, UNIT_OPTIONS, UNIT_REASON
     from compiler_failure_evidence import compiler_failure_evidence
     from native_compiler_capture import NativeCompilerCapture
     from ci_wallclock import classify_wallclock
+    from safe_output_root import verify_directory_chain
 STAGE_SCHEMA = "cjdoc.ci-stage/1"
 BUILD_MANIFEST_SCHEMA = "cjdoc.ci-build-manifest/1"
 STAGE_KINDS = frozenset({
@@ -124,6 +126,7 @@ def _checkout_present(repo: Path, tree: str) -> bool:
         return False
     # Whitespace in the directory name is significant; strip only Git's LF.
     top = Path(os.fsdecode(root.removesuffix(b"\n")))
+    checked: set[Path] = set()
     for entry in paths.split(b"\0"):
         if not entry:
             continue
@@ -131,6 +134,12 @@ def _checkout_present(repo: Path, tree: str) -> bool:
         if not separator or not name:
             return False
         path = top / os.fsdecode(name)
+        if path.parent not in checked:
+            try:
+                verify_directory_chain(path.parent)
+            except (OSError, ValueError):
+                return False
+            checked.add(path.parent)
         if metadata.startswith(b"120000 ") and path.is_symlink():
             continue
         if not path.is_file() or path.is_symlink():

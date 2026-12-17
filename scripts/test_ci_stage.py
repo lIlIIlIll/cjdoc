@@ -584,6 +584,28 @@ class WorktreeIdentityTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("ci build identity verified", result.stdout)
 
+    def test_another_checkout_cannot_supply_a_missing_source_directory(self) -> None:
+        source = self.repo / "src"
+        source.mkdir()
+        (source / "api.cj").write_text("package fixture\n", encoding="utf-8")
+        self.git("add", "-f", "--", "src/api.cj")
+        self.git("commit", "-qm", "test: source under a directory")
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        copy = self.root / "copy"
+        shutil.copytree(self.repo, copy, ignore=shutil.ignore_patterns("src"))
+        link = copy / "src"
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(source)],
+                           check=True, capture_output=True, timeout=10)
+        else:
+            link.symlink_to(source, target_is_directory=True)
+        self.assertEqual((link / "api.cj").read_bytes(), (source / "api.cj").read_bytes())
+        code, output = self.run_gate(manifest, copy)
+        self.assertEqual(code, 1, output)
+        self.assertIn("cannot read worktree identity", output)
+        self.assertNotIn("ci build identity verified", output)
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+
     @unittest.skipUnless(os.name == "posix", "trailing whitespace in a directory name")
     def test_worktree_presence_uses_the_exact_directory_name(self) -> None:
         self.commit_source()

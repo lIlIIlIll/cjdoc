@@ -323,6 +323,29 @@ class ChangesRoutingTest(unittest.TestCase):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
+    def test_gate_paths_resolve_late_globals_helpers_and_unpacking(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "new_tool.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                DOC_INPUTS = ('docs/how-to/troubleshoot.md',)
+                def run(repo):
+                    (DOCS / 'late.md').read_text()
+                    (repo / guide()).read_bytes()
+                    base, (folder, leaf) = 'docs', ['reference', 'tuple.md']
+                    repo.joinpath(base, folder, leaf).read_text()
+                def guide():
+                    return 'docs/reference/helper.md'
+                DOCS = Path(__file__).resolve().parents[1] / 'docs' / 'reference'
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for name in ("late", "helper", "tuple"):
+                    with self.subTest(name=name):
+                        plan = ci_changes.classify_paths([f"docs/reference/{name}.md"])
+                        self.assertTrue(plan["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
     def test_tool_input_aliases_route_the_git_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -2981,6 +3004,54 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(audit.returncode, int(omitted), audit.stderr)
                     if omitted:
                         self.assertIn("direct unittest collection omitted First.test_later", audit.stderr)
+
+    def test_empty_main_collection_cannot_fall_through_before_first_case(self) -> None:
+        before = "import sys, unittest\n"
+        collect = textwrap.dedent("""\
+            if __name__ == "__main__":
+                batch = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+                if batch.countTestCases():
+                    unittest.TextTestRunner().run(batch)
+            """)
+        case = "class Later(unittest.TestCase):\n    def test_one(self): self.assertEqual(2+3, 5)\n"
+        for early in (True, False):
+            with self.subTest(early=early):
+                path = self.write("scripts/test_empty_batch.py", before + (collect + case if early else case + collect))
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [] if early else [1])
+                self.assertEqual(self.load_count(unittest.TestLoader(), "test_empty_batch"), 1)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(early), audit.stderr)
+                if early:
+                    self.assertIn("direct unittest collection omitted Later.test_one", audit.stderr)
+
+    def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+            class Suite(unittest.TestCase):
+                def test_check(self): self.assertEqual(2+3, 5)
+                def check_complete(self): self.fail("replacement executed")
+            """)
+        entry = 'if __name__ == "__main__": unittest.main()\n'
+        register = "Suite.test_check = Suite.check_complete\n"
+        for late in (True, False):
+            with self.subTest(late=late):
+                path = self.write("scripts/test_replace.py", before + (entry + register if late else register + entry))
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                        text=True, timeout=10)
+                discovered = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_replace"],
+                                            cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, int(not late), direct.stderr)
+                self.assertEqual(discovered.returncode, 1, discovered.stderr)
+                self.assertIn("replacement executed", discovered.stderr)
+                for result in (direct, discovered):
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(late), audit.stderr)
+                if late:
+                    self.assertIn("direct unittest collection omitted Suite.test_check", audit.stderr)
 
     def test_direct_exit_before_collection_reports_discoverable_cases(self) -> None:
         source = textwrap.dedent("""\

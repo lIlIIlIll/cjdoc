@@ -88,7 +88,9 @@ RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 # Bare paths in prose have no href to disambiguate sentence punctuation.
 # A bare switch such as -I or -L can introduce an absolute argument.
 # Require a directory-like first component, not a switch or a prose prefix.
-PROSE_DIRECTORY = re.compile(r"[A-Za-z0-9_.][\w.~+-]*(?:/[\w.~+-]+)*")
+PROSE_DIRECTORY = re.compile(r"[\w.][\w.~+-]*(?:/[\w.~+-]+)*")
+PROSE_FILE = re.compile(r"(?:/[\w.~+-]+)*/[\w~-]+\.\w+")
+DRIVE_SEGMENT = re.compile(r"/[A-Za-z]:")
 # RFC 3986 permits apostrophes in both user-info and a registered name.
 # Prose quotes are delimited separately, rather than excluded from the URI.
 HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
@@ -119,6 +121,9 @@ WEB_REFERENCE_PATH = re.compile(
     # Match file URLs after HTTP and UNC so a file-like web segment or
     # remote share retains its own path boundaries.
     r"""|(?P<file>(?<![A-Za-z0-9+._-])(?i:file):[^?#\s<>"`]+)"""
+    # The POSIX root in C:/assets/home/manual is an interior component.
+    # A colon or list delimiter ends the drive path before another value.
+    rf"""|(?P<drive>(?<![A-Za-z0-9_])(?!{WINDOWS_PROFILE_PATH.pattern})[A-Za-z]:[\\/][^:?#{RELATIVE_DELIMITERS}]+)"""
     # A drive at the root is also a Windows file URL pathname. A drive-like
     # segment after a real web authority or a directory remains a URL segment.
     rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
@@ -132,7 +137,8 @@ URI_COMPONENT_TEXT = r"""[^\s<>"`]*"""
 # a command such as ./run;OUT='/root/build'. A separator immediately before
 # a slash can still end a directory name, as in ./manual;/home/guide.html.
 RELATIVE_PATH_LABEL = re.compile(
-    rf"""(?![-+])[^:/?#{RELATIVE_DELIMITERS}\\]+/(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
+    rf"""(?![-+])[^:/?#{RELATIVE_DELIMITERS}\\]+/(?![^?#]*:/)"""
+    rf"""(?:[^?#{RELATIVE_DELIMITERS}\\]|[;&](?=/))*(?:[?#]{URI_COMPONENT_TEXT})?""")
 WEB_REFERENCE_TAIL = re.compile(rf"[?#]{URI_COMPONENT_TEXT}")
 WEB_FIELD_CONTINUATION = re.compile(URI_COMPONENT_TEXT)
 # A balanced prose quote takes priority over internal URI characters, even
@@ -265,6 +271,11 @@ def _prose_directory(text: str, start: int, end: int) -> bool:
             return False
         if text[start - 1] in "\"'" and start > 1 and text[start - 2].isalnum():
             return False
+    # Without whitespace a non-ASCII word may also be prose immediately
+    # before an absolute path. A file extension or parent segment gives
+    # positive evidence of a relative reference even without markup.
+    if start < end and not text[start].isascii() and "/" not in text[start:end] and not PROSE_FILE.match(text, end):
+        return False
     return PROSE_DIRECTORY.fullmatch(text, start, end) is not None
 
 
@@ -285,16 +296,12 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
             return True
         # Once inside an HTTP path, "file:" is segment text, not a scheme.
         # A separate file URL, including one passed as a query value, is local.
-        if match["http"] is not None:
+        if match["http"] is not None or (match["drive"] is not None and path["posix"] is not None):
             continue
         # The slash in an attached /I switch is not a relative URL root.
         if match["file"] is not None or path["file_url"] is not None or path["switch"] is not None:
             return True
         if path["posix"] is not None and match["unc"] is None:
-            # An explicit relative path in prose ends at the same delimiters
-            # as any other field. Only a complete URI has wider path bounds.
-            if text.startswith(("./", "../"), match.start()):
-                continue
             # A surrounding file: URI or absolute path takes precedence
             # over a relative link whose label supplies just its tail.
             if uri_spans:
@@ -304,6 +311,18 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
                     if (begin < path.start() and path.end() <= limit
                             and (match.start() >= begin or text[match.start()] != "/")):
                         continue
+            # Outside a confirmed URL, ./bin:/home/... starts another
+            # search-path element, not a child of the relative directory.
+            if path.start() > match.start() and text[path.start() - 1] == ":":
+                # Like guide/C:/Users, guide/C:/home may display a drive
+                # segment. An assignment such as PATH=./x:/home is a list.
+                if (path.start() - match.start() > 3
+                        and DRIVE_SEGMENT.fullmatch(text, path.start() - 3, path.start())
+                        and not text.endswith(("=", "='", '="'), 0, match.start())):
+                    continue
+                return True
+            if text.startswith(("./", "../"), match.start()):
+                continue
             # Rendered prose can name a path without a link or code element.
             # Only a relative directory prefix qualifies, never a root, an
             # assignment separator, or text ending in a closing delimiter.
