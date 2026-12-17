@@ -34,6 +34,7 @@ import os
 from pathlib import Path
 import re
 from runpy import run_path
+import shutil
 import subprocess
 import sys
 from types import ModuleType
@@ -1315,6 +1316,30 @@ def collectable_modules(root: Path = ROOT) -> list[str]:
     return [name for name, _ in _script_suites(root, refuse_empty=False)]
 
 
+class _RegisteredResult(unittest.TextTestResult):
+    # testsRun also counts decorated skips, which never enter a test body.
+    successes = 0
+
+    def addSuccess(self, test: unittest.TestCase) -> None:
+        super().addSuccess(test)
+        self.successes += 1
+
+
+def _deferred_stage(name: str) -> str | None:
+    # Ordinary checkouts have no installed highlight.js; highlight_ci.py
+    # runs this same module after provisioning the pinned dependency.
+    if name == "scripts.test_highlight_adapter" and not sys.modules[name].adapter_dependencies_installed():
+        return "the provisioned highlight worker stage"
+    if name in ("scripts.test_html_navigation", "scripts.test_html_search") and not shutil.which("node"):
+        return "the Node.js browser-script gate"
+    if os.name == "nt" and name == "scripts.test_chir_compiler_options":
+        return "the POSIX compiler argv gate"
+    if name in ("scripts.test_provider_stage_cleanup", "scripts.test_sts_compile_phases"):
+        if not sys.modules[name].usable_shell():
+            return "the POSIX shell gate"
+    return None
+
+
 class _ModuleSuite(unittest.TestSuite):
     """Measure the contribution of a loaded module, including custom load_tests."""
 
@@ -1323,11 +1348,16 @@ class _ModuleSuite(unittest.TestSuite):
         self.name = name
         self.empty = empty
 
-    def run(self, result: unittest.TestResult, debug: bool = False) -> unittest.TestResult:
-        before = result.testsRun
+    def run(self, result: _RegisteredResult, debug: bool = False) -> _RegisteredResult:
+        before = result.successes + len(result.expectedFailures)
+        started = result.testsRun
         super().run(result, debug)
-        if result.testsRun == before:
-            self.empty.add(self.name)
+        if result.successes + len(result.expectedFailures) == before and result.wasSuccessful():
+            stage = _deferred_stage(self.name) if result.testsRun > started else None
+            if stage:
+                print(f"{self.name}: deferred to {stage}", file=sys.stderr)
+            else:
+                self.empty.add(self.name)
         return result
 
 
@@ -1369,7 +1399,7 @@ def run_registered(root: Path, group: str) -> int:
         tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         if tests.countTestCases() == 0:
             raise SystemExit("no showcase unittest tests found")
-    result = unittest.TextTestRunner().run(tests)
+    result = unittest.TextTestRunner(resultclass=_RegisteredResult).run(tests)
     if result.testsRun == 0:
         print(f"{group}: unittest ran no tests", file=sys.stderr)
         return 1

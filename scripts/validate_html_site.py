@@ -258,9 +258,14 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
             # A form separator is a space, but %2B is a literal plus. Keep
             # plus signs in a complete nested web URL's pathname as URL data.
             decoded = unquote(field)
-            if "+" in field and not HTTP_LINK_LABEL.fullmatch(decoded):
-                decoded = unquote_plus(field)
-            if _has_literal_filesystem_path(decoded, allow_relative_posix=True):
+            if HTTP_LINK_LABEL.fullmatch(decoded):
+                # A nested URL starts fresh relative references after ? and #.
+                # The outer field has already used its single decoding pass.
+                if any(_has_literal_filesystem_path(part, allow_relative_posix=True)
+                       for part in re.split(r"[?#]", decoded)):
+                    return True
+            elif _has_literal_filesystem_path(unquote_plus(field) if "+" in field else decoded,
+                                              allow_relative_posix=True):
                 return True
     return False
 

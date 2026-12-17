@@ -7,6 +7,7 @@ import json
 import ast
 import re
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import os
@@ -293,6 +294,29 @@ class ChangesRoutingTest(unittest.TestCase):
                             (repo / path).read_text()
                     """), encoding="utf-8")
                 self.assertTrue(ci_changes.classify_paths(["docs/reference/configuration.md"])["native"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
+    def test_directory_reads_cannot_hide_new_or_deleted_document_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            tool = scripts / "gate.py"
+            inventory = "DOC_INPUTS = ('docs/reference/configuration.md',)\n"
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for read in (
+                    "for path in (repo / 'docs/how-to').glob('*.md'):\n    path.read_text()",
+                    "pages = (repo / 'docs').rglob('*.md')\nfor path in sorted(pages):\n    path.read_bytes()",
+                    "[p.read_text() for p in repo.glob('docs/how-to/*.md')]",
+                    "{p.name: p.read_bytes() for p in (repo / 'docs/how-to').iterdir()}",
+                ):
+                    with self.subTest(read=read):
+                        tool.write_text(inventory + read, encoding="utf-8")
+                        with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                            ci_changes.tool_inputs()
+                        with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/how-to/old.md"]):
+                            plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                        self.assertTrue(plan["jobSet"]["linux-acceptance"])
+                tool.write_text(inventory + "[p.read_text() for p in (repo / 'docs/schema').glob('*.json')]",
+                                encoding="utf-8")
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
     def test_each_branch_of_a_gate_read_routes_its_own_document(self) -> None:
@@ -2047,6 +2071,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     """
 
     def setUp(self) -> None:
+        # Subtests reorder equal-size fixtures within one timestamp second.
+        self.enterContext(mock.patch.dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -3424,6 +3450,47 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("skipped=1", result.stderr)
                     if not mixed:
                         self.assertIn("test_setup: unittest ran no tests", result.stderr)
+
+    def test_skipped_cases_do_not_make_an_idle_module_pass(self) -> None:
+        real = "class Real(unittest.TestCase):\n    def test_answer(self): self.assertEqual(6 * 7, 42)\n"
+        for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
+            self.write(f"{folder}/test_active.py", "import unittest\n" + real)
+            for skip in ('@unittest.skip("not available")', 'def setUp(self): self.skipTest("not available")'):
+                for mixed in (False, True):
+                    with self.subTest(group=group, skip=skip, mixed=mixed):
+                        source = (f"import unittest\nclass Idle(unittest.TestCase):\n    {skip}\n"
+                                  "    def test_idle(self): self.fail('should be skipped')\n")
+                        self.write(f"{folder}/test_skips.py", source + (real if mixed else ""))
+                        result = self.suite_guard("--run-registered", group)
+                        self.assertEqual(result.returncode, int(not mixed), result.stderr)
+                        self.assertIn("skipped=1", result.stderr)
+                        if not mixed:
+                            self.assertIn("test_skips: unittest ran no tests", result.stderr)
+
+    def test_node_suites_are_deferred_only_when_node_is_missing(self) -> None:
+        self.write("scripts/test_active.py", """\
+            import unittest
+            class Active(unittest.TestCase):
+                def test_answer(self): self.assertEqual(6 * 7, 42)
+            """)
+        for name in ("test_html_navigation", "test_html_search"):
+            self.write(f"scripts/{name}.py", """\
+                import unittest
+                @unittest.skip("no runner")
+                class Browser(unittest.TestCase):
+                    def test_script(self): self.fail("skip was ignored")
+                """)
+        with mock.patch.dict(os.environ, PATH=str(self.root)):
+            result = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped=2", result.stderr)
+        for name in ("test_html_navigation", "test_html_search"):
+            self.assertIn(f"scripts.{name}: deferred to the Node.js", result.stderr)
+
+        if shutil.which("node"):
+            result = self.suite_guard("--run-registered", "scripts")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("scripts.test_html_search: unittest ran no tests", result.stderr)
 
     def test_a_skipped_optional_module_keeps_its_declared_tests(self) -> None:
         """An unavailable toolchain skips a suite; it does not empty it."""

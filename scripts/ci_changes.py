@@ -92,6 +92,16 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
         if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
             return frozenset(s.partition("{")[0] + _DYNAMIC for s in _path_literals(node.func.value, names))
+        if isinstance(node.func, ast.Attribute) and name in ("glob", "rglob", "iterdir"):
+            # The set includes deleted files too. Never expand a checkout glob
+            # to decide which paths in a Git diff could have been consumed.
+            roots = _path_literals(node.func.value, names)
+            if name == "glob" and node.args:
+                patterns = _path_literals(node.args[0], names)
+                roots = _combine(roots, frozenset(p.rpartition("/")[0] for p in patterns), "/")
+            return _combine(roots, _UNKNOWN, "/")
+        if isinstance(node.func, ast.Name) and name in ("sorted", "list", "tuple", "set") and node.args:
+            return _path_literals(node.args[0], names)
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
             receiver = _path_literals(node.func.value, names)
             if receiver != _UNKNOWN or name != "open":
@@ -178,6 +188,32 @@ class _DocumentPaths(ast.NodeVisitor):
         self.generic_visit(node)
 
     visit_AnnAssign = visit_Assign
+
+    def visit_For(self, node: ast.For) -> None:
+        self.visit(node.iter)
+        if isinstance(node.target, ast.Name):
+            self.names[node.target.id] = (self.names.get(node.target.id, _UNKNOWN)
+                                          | _path_literals(node.iter, self.names))
+        for statement in (*node.body, *node.orelse):
+            self.visit(statement)
+
+    def visit_ListComp(self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp) -> None:
+        outer = self.names
+        self.names = outer.copy()
+        for generator in node.generators:
+            self.visit(generator.iter)
+            if isinstance(generator.target, ast.Name):
+                self.names[generator.target.id] = _path_literals(generator.iter, self.names)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.names = outer
+
+    visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_ListComp
 
     def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
         for value in _path_literals(node, self.names):
