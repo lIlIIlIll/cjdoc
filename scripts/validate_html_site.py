@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import re
 import sys
 from bisect import bisect_left, bisect_right
@@ -51,7 +52,12 @@ CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
 # A local profile-shaped path is suspicious unless it lies within a complete
 # remote reference. The surrounding reference, not the character before a
 # drive letter, distinguishes URL segments from Windows paths.
-WINDOWS_PROFILE_PATH = re.compile(r"[A-Za-z]:[\\/]+(?i:Users)[\\/]")
+# Keep spaces between words in the same component, but not a second path
+# after whitespace. Consume the entire drive path before looking for POSIX roots.
+DRIVE_WORD = r"""[^:?#=,;&\s<>"'`]+"""
+WINDOWS_DRIVE_PATH = re.compile(
+    rf"""(?P<windows>[A-Za-z]:[\\/]+(?:{DRIVE_WORD}(?: +(?![A-Za-z]:|[-/][A-Za-z]+:)(?=[^\\/\s]){DRIVE_WORD})*)?)"""
+)
 POSIX_LOCAL_ROOTS = r"(?:home|tmp|Users|root|var)"
 INLINE_REFERENCE_TAGS = {"a", "code", "kbd", "samp", "tt", "var"}
 # The reader stores the same relative destinations in links, copy buttons
@@ -63,9 +69,12 @@ URI_ATTRIBUTES = {
 LOCAL_FILESYSTEM_PATH = re.compile(
     # A command-line switch can be joined to a drive (/IC:\Users, -LD:\Users).
     # Require a separate switch token, not an arbitrary word ending in a drive.
-    r"""(?:(?<![A-Za-z0-9_])|(?P<switch>(?<![^\s"'`“‘«‹「『(（\[])[/-][A-Za-z]+)"""
+    # A one-letter directory before ':' in ./x:/home is not a drive.
+    # A backslash cannot belong to an interior URL segment.
+    r"""(?:(?<![A-Za-z0-9_/])|(?<=/)(?=[A-Za-z]:[^:?#\s<>"'`]*\\)|(?<![A-Za-z0-9_./-])/+"""
+    r"""|(?P<switch>(?<![^\s"'`“‘«‹「『(（\[])[/-][A-Za-z]+)"""
     r"|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
-    rf"{WINDOWS_PROFILE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
+    rf"{WINDOWS_DRIVE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
 )
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
@@ -98,6 +107,7 @@ HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
 TRAILING_HTTP_LABEL = re.compile(rf"(?<![A-Za-z0-9+._-]){HTTP_LINK_LABEL.pattern}\Z")
 ATTACHED_WEB_SCHEME = re.compile(r"(?<=[A-Za-z0-9+._-])(?i:https?)://")
+ATTACHED_DRIVE = re.compile(r"(?<=[A-Za-z0-9_])[A-Za-z]:[\\/]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 # Apostrophes belong to share and directory names. As with HTTP, only a
@@ -121,12 +131,9 @@ WEB_REFERENCE_PATH = re.compile(
     # Match file URLs after HTTP and UNC so a file-like web segment or
     # remote share retains its own path boundaries.
     r"""|(?P<file>(?<![A-Za-z0-9+._-])(?i:file):[^?#\s<>"`]+)"""
-    # The POSIX root in C:/assets/home/manual is an interior component.
-    # A colon or list delimiter ends the drive path before another value.
-    rf"""|(?P<drive>(?<![A-Za-z0-9_])(?!{WINDOWS_PROFILE_PATH.pattern})[A-Za-z]:[\\/][^:?#{RELATIVE_DELIMITERS}]+)"""
     # A drive at the root is also a Windows file URL pathname. A drive-like
     # segment after a real web authority or a directory remains a URL segment.
-    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+{WINDOWS_PROFILE_PATH.pattern})"""
+    rf"""|{RELATIVE_REFERENCE_BOUNDARY}(?!/+[A-Za-z]:[\\/])"""
     rf"""(?:/|[^:/?#{RELATIVE_DELIMITERS}\\]+/){RELATIVE_REFERENCE_PATH}"""
 )
 # Unlike prose and form fields, a URI path has no punctuation delimiters
@@ -264,9 +271,15 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
                 if any(_has_literal_filesystem_path(part, allow_relative_posix=True)
                        for part in re.split(r"[?#]", decoded)):
                     return True
-            elif _has_literal_filesystem_path(unquote_plus(field) if "+" in field else decoded,
-                                              allow_relative_posix=True):
-                return True
+            else:
+                if "+" in field:
+                    decoded = unquote_plus(field)
+                # A complete relative path keeps its internal punctuation.
+                # Never extend that exemption to a query, fragment or assignment.
+                if "?" not in decoded and "#" not in decoded and RELATIVE_PATH_LABEL.fullmatch(decoded):
+                    continue
+                if _has_literal_filesystem_path(decoded, allow_relative_posix=True):
+                    return True
     return False
 
 
@@ -284,12 +297,27 @@ def _prose_directory(text: str, start: int, end: int) -> bool:
     return PROSE_DIRECTORY.fullmatch(text, start, end) is not None
 
 
+def _windows_profile(path: str) -> bool:
+    # Interpret drive roots the same way on POSIX and Windows, including
+    # mixed separators and parent references clamped at the drive root.
+    return ntpath.normpath(path)[3:].partition("\\")[0].lower() == "users"
+
+
+def _path_exceeds_reference(path: re.Match[str], end: int) -> bool:
+    # A drive token can consume closing punctuation or following prose.
+    # Check that the drive starts inside the URL and uses URL separators.
+    return path.end() > end and not (path["windows"] and path.start("windows") + 3 <= end
+                                     and "\\" not in path["windows"])
+
+
 def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
                                  allow_relative_posix: bool = False,
                                  uri_spans: list[tuple[int, int]] | None = None) -> bool:
     references = _web_reference_bounds(text, start, uri_spans=uri_spans)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
+        if path["windows"] and not _windows_profile(path["windows"]):
+            continue
         # Only exempt candidates fully inside the path. Backslashes, query
         # parameters and fragments can still carry raw local-file values.
         while reference is None or reference[1] <= path.start():
@@ -297,11 +325,11 @@ def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = N
             if reference is None:
                 return True
         match, end, _ = reference
-        if path.start() < match.start() or path.end() > end:
+        if path.start() < match.start() or _path_exceeds_reference(path, end):
             return True
         # Once inside an HTTP path, "file:" is segment text, not a scheme.
         # A separate file URL, including one passed as a query value, is local.
-        if match["http"] is not None or (match["drive"] is not None and path["posix"] is not None):
+        if match["http"] is not None:
             continue
         # The slash in an attached /I switch is not a relative URL root.
         if match["file"] is not None or path["file_url"] is not None or path["switch"] is not None:
@@ -457,14 +485,15 @@ class _PathText:
         if len(self.parts) == 1:
             return self.parts[0]
         text = "".join(self.parts)
-        if "://" not in text:
+        if ":/" not in text and ":\\" not in text:
             return text
         # Decide at text-node starts, after entity and inline assembly:
         # the scheme itself may have been split across several nodes.
         starts = []
         offset = 0
         for index, part in enumerate(self.parts):
-            if part.startswith(("h", "H")) and ATTACHED_WEB_SCHEME.match(text, offset):
+            if (part.startswith(("h", "H")) and ATTACHED_WEB_SCHEME.match(text, offset)
+                    or ATTACHED_DRIVE.match(text, offset) and (offset, offset) in self.uri_spans):
                 starts.append(offset)
                 self.parts[index - 1] += " "
             offset += len(part)
@@ -544,8 +573,8 @@ class _PathText:
             posix = part_index == root
             if posix:
                 root = next(roots, None)
-            path = (LOCAL_FILESYSTEM_PATH if posix else WINDOWS_PROFILE_PATH).match(text, boundary)
-            if path is None:
+            path = (LOCAL_FILESYSTEM_PATH if posix else WINDOWS_DRIVE_PATH).match(text, boundary)
+            if path is None or (path["windows"] and not _windows_profile(path["windows"])):
                 continue
             while reference is None or reference[1] <= boundary:
                 reference = next(references, None)
@@ -565,7 +594,7 @@ class _PathText:
                 if index < 0 or not (self.uri_spans[index][0] < boundary < self.uri_spans[index][1]):
                     return True
                 continue
-            if (boundary < origin or path.end() > end
+            if (boundary < origin or _path_exceeds_reference(path, end)
                     or bisect_right(self.uri_spans, boundary, key=itemgetter(1))
                     > bisect_right(self.uri_spans, origin, key=itemgetter(1))):
                 return True

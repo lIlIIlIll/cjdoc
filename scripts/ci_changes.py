@@ -71,6 +71,10 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
         return frozenset({node.value})
     if isinstance(node, ast.Name):
         return names.get(node.id, _UNKNOWN)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return frozenset().union(*(_path_literals(item, names) for item in node.elts))
+    if isinstance(node, ast.Dict):
+        return frozenset().union(*(_path_literals(key, names) for key in node.keys if key is not None))
     if isinstance(node, ast.IfExp):
         return _path_literals(node.body, names) | _path_literals(node.orelse, names)
     if isinstance(node, ast.FormattedValue):
@@ -132,6 +136,7 @@ class _DocumentPaths(ast.NodeVisitor):
     def __init__(self) -> None:
         self.names: dict[str, _Strings] = {}
         self.paths: set[str] = set()
+        self.module_scope = True
 
     def visit_Module(self, node: ast.Module) -> None:
         # Functions resolve globals when called, not when defined. Index
@@ -163,12 +168,13 @@ class _DocumentPaths(ast.NodeVisitor):
             self.names[key] = taken.get(key, _UNKNOWN) | self.names.get(key, _UNKNOWN)
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        outer = self.names
+        outer, module_scope = self.names, self.module_scope
         self.names = outer.copy()
+        self.module_scope = False
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             self.names.pop(arg.arg, None)
         self.generic_visit(node)
-        self.names = outer
+        self.names, self.module_scope = outer, module_scope
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -184,7 +190,12 @@ class _DocumentPaths(ast.NodeVisitor):
 
         targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
         # Unpacking evaluates all right-hand sides before rebinding aliases.
-        self.names.update({key: values for target in targets for key, values in bindings(target, node.value)})
+        updates = {key: values for target in targets for key, values in bindings(target, node.value)}
+        for key, values in updates.items():
+            # A function can be invoked on either side of a global rebinding.
+            if self.module_scope and key in self.names:
+                values |= self.names[key]
+            self.names[key] = values
         self.generic_visit(node)
 
     visit_AnnAssign = visit_Assign

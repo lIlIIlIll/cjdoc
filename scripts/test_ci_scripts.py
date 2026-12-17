@@ -353,8 +353,13 @@ class ChangesRoutingTest(unittest.TestCase):
             (scripts / "new_tool.py").write_text(textwrap.dedent("""\
                 from pathlib import Path
                 DOC_INPUTS = ('docs/how-to/troubleshoot.md',)
+                DOCS = Path('docs/old')
                 def run(repo):
                     (DOCS / 'late.md').read_text()
+                    for path in ('docs/reference/one.md', 'docs/reference/two.md'):
+                        (repo / path).read_text()
+                    guides = ['docs/reference/list.md']
+                    [open(guide) for guide in guides]
                     (repo / guide()).read_bytes()
                     base, (folder, leaf) = 'docs', ['reference', 'tuple.md']
                     repo.joinpath(base, folder, leaf).read_text()
@@ -364,7 +369,7 @@ class ChangesRoutingTest(unittest.TestCase):
                 raise RuntimeError('do not import')
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
-                for name in ("late", "helper", "tuple"):
+                for name in ("late", "helper", "tuple", "one", "two", "list"):
                     with self.subTest(name=name):
                         plan = ci_changes.classify_paths([f"docs/reference/{name}.md"])
                         self.assertTrue(plan["jobSet"]["linux-acceptance"])
@@ -3450,6 +3455,29 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("skipped=1", result.stderr)
                     if not mixed:
                         self.assertIn("test_setup: unittest ran no tests", result.stderr)
+
+    def test_package_hook_must_run_every_showcase_module(self) -> None:
+        package = self.root / "tests/showcase_contract/guide"
+        package.mkdir()
+        for child in ("visible", "other"):
+            self.write(f"tests/showcase_contract/guide/test_{child}.py", """\
+                import unittest
+                class Example(unittest.TestCase):
+                    def test_answer(self): self.assertEqual(6 * 7, 42)
+                """)
+        for both in (False, True):
+            for manual in (False, True):
+                with self.subTest(both=both, manual=manual):
+                    loader = "unittest.defaultTestLoader" if manual else "loader"
+                    names = ["guide.test_visible"] + (["guide.test_other"] if both else [])
+                    self.write("tests/showcase_contract/guide/__init__.py",
+                               "import unittest\ndef load_tests(loader, tests, pattern):\n"
+                               f"    return {loader}.loadTestsFromNames({names!r})\n")
+                    result = self.suite_guard("--run-registered", "showcase")
+                    self.assertEqual(result.returncode, int(not both), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [2 if both else 1])
+                    if not both:
+                        self.assertIn("guide.test_other: unittest ran no tests", result.stderr)
 
     def test_skipped_cases_do_not_make_an_idle_module_pass(self) -> None:
         real = "class Real(unittest.TestCase):\n    def test_answer(self): self.assertEqual(6 * 7, 42)\n"

@@ -1318,11 +1318,19 @@ def collectable_modules(root: Path = ROOT) -> list[str]:
 
 class _RegisteredResult(unittest.TextTestResult):
     # testsRun also counts decorated skips, which never enter a test body.
-    successes = 0
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.successes = 0
+        self.contributors: set[str] = set()
 
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
         self.successes += 1
+        self.contributors.add(type(test).__module__)
+
+    def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
+        super().addExpectedFailure(test, err)
+        self.contributors.add(type(test).__module__)
 
 
 def _deferred_stage(name: str) -> str | None:
@@ -1352,7 +1360,9 @@ class _ModuleSuite(unittest.TestSuite):
         before = result.successes + len(result.expectedFailures)
         started = result.testsRun
         super().run(result, debug)
-        if result.successes + len(result.expectedFailures) == before and result.wasSuccessful():
+        if result.successes + len(result.expectedFailures) > before:
+            result.contributors.add(self.name)
+        elif result.wasSuccessful():
             stage = _deferred_stage(self.name) if result.testsRun > started else None
             if stage:
                 print(f"{self.name}: deferred to {stage}", file=sys.stderr)
@@ -1403,6 +1413,15 @@ def run_registered(root: Path, group: str) -> int:
     if result.testsRun == 0:
         print(f"{group}: unittest ran no tests", file=sys.stderr)
         return 1
+    if group == "showcase" and result.wasSuccessful():
+        # Package load_tests hooks can bypass discovery of entire subtrees.
+        # Include manually assembled suites, not just loader-wrapped modules.
+        showcase = root / "tests/showcase_contract"
+        for path in test_files(root):
+            if path.is_relative_to(showcase):
+                name = ".".join(path.relative_to(showcase).with_suffix("").parts)
+                if name not in result.contributors:
+                    empty.add(name)
     # A skipped module setup produces one skip record but no test calls.
     # Only the CLI stage can supply the native inputs for its own drivers.
     cli = root / "scripts/check_cli.sh"
