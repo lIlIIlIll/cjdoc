@@ -490,6 +490,13 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
                          r"C:\Windows\..\Users\example-user\project", "D:/Box/A/../../users/example/build",
                          r"C:\assets D:\Users\example-user\project", r"C:/Program Files/assets D:\x\..\Users\example",
+                         r"C:\assets '/home/example'", r"C:\assets [/home/example]", r"C:\assets “/var/build”",
+                         r"C:\assets;OUT=/home/example",
+                         r'"C:\Work - Copy\..\Users\example"', r"'C:\Work -Data=stage\..\Users\example'",
+                         "<code>build C:/assets --out=/home/example</code>", "C:/assets OUT=/var/build",
+                         "<code>gcc C:/assets -I/home/example -L/var/lib</code>",
+                         "<code>gcc C:/assets -I'/home/example'</code>", "C:/assets -isystem‘/var/build’",
+                         r"'C:\O'Brien\..\Users\example'",
                          r"C:\assets -ID:\Users\example\include", r"https://example.test/guide/C:\data\..\Users\example",
                          r"C:\Program Files\..\Users\example-user\project", "C:/./Users/example/dir",
                          "D:/../../Us<em>ers</em>/example/build", "C:/assets /var/build",
@@ -570,6 +577,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                               "C:/assets/home/manual.png", "C:/assets/var/manual.png",
                               "C:/Program Files/var/manual.png", r"C:\Program Files\assets/home/manual.txt",
                               r"C:\assets D:\public\Users\manual", "C:/Program Files/assets D:/data/var/manual",
+                              "<code>build C:/assets --out=docs/home/manual</code>",
+                              '"C:/Work -Data/var/manual.txt"', "'C:/Work -I/var/manual.txt'",
+                              "gcc C:/assets -I'../guide/var/manual'", r"'C:\O'Brien\..\assets\project'",
                               "C:/User Data/../assets/home/file", "D:/Windows/../UsersGuide/home/ref",
                               "C:/Users/../assets/home/file", "https://example.test/C:/Windows/../Users/example",
                               "D:/assets/Users/manual.html", r"D:\assets/root/info.txt",
@@ -653,6 +663,29 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertIn(str(page.relative_to(root)), result.stderr)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_windows_profile_normalization_keeps_filename_punctuation(self) -> None:
+        from html import escape
+        from urllib.parse import quote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for name in ("R&D", "Work, Inc", "O'Brien", "a;b", "a=b", "a#b", "C#", "End,", "End;",
+                         "Work - Copy", "Work - Interim Files"):
+                for value, reject in ((f"C:/{name}/var/manual.txt", False),
+                                      (f"C:\\{name}\\..\\Users\\example\\api.cj", True)):
+                    for markup in (f"<p>{escape(value)}</p>",
+                                   f'<a href="https://example.test/?source={quote(value, safe="")}">Guide</a>',
+                                   f'<code>https://example.test/#source={quote(value, safe="")}</code>'):
+                        with self.subTest(markup=markup):
+                            page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                            result = self.validate(root)
+                            self.assertEqual(result.returncode, int(reject), result.stderr)
+                            if reject:
+                                self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
 
     def test_file_uri_paths_are_decoded_once_without_reinterpreting_web_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

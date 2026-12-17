@@ -196,6 +196,80 @@ class ChangesRoutingTest(unittest.TestCase):
                 self.assertFalse(ci_changes.classify_paths(
                     ["docs/how-to/generate-and-publish.md"])["jobSet"]["linux-acceptance"])
 
+    def test_helper_reads_route_the_actual_argument(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "new_tool.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                DOC_INPUTS = ('docs/reference/configuration.md',)
+                repo = Path('.')
+
+                def read_guide(path):
+                    print((repo / path).read_text())
+
+                def forward(path):
+                    local_path = path
+                    read_guide(path=local_path)
+
+                read_guide('docs/reference/new-policy.md')
+                read_guide(path='docs/reference/keyword-policy.md')
+                forward('docs/reference/nested-policy.md')
+
+                def check_global():
+                    print(open(path).read())
+                for path in ("docs/reference/first.md",):
+                    check_global()
+                for path in ("docs/reference/second.md",):
+                    check_global()
+
+                @register(Path("docs/reference/decorator.md").read_bytes())
+                def check(text=Path("docs/reference/default.md").read_text()):
+                    return text
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/reference/new-policy.md", "docs/reference/keyword-policy.md",
+                             "docs/reference/nested-policy.md", "docs/reference/default.md",
+                             "docs/reference/decorator.md", "docs/reference/first.md", "docs/reference/second.md"):
+                    with self.subTest(path=path):
+                        self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
+                ordinary = ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])
+                self.assertFalse(ordinary["native"])
+                self.assertEqual({name for name, needed in ordinary["jobSet"].items() if needed}, set())
+
+    def test_imported_document_roots_route_the_consuming_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "locations.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                DOC_INPUTS = ("docs/other.md",)
+                DOC_ROOT = Path("docs")
+                raise RuntimeError("do not import")
+            """), encoding="utf-8")
+            (scripts / "alternative.py").write_text(
+                'from pathlib import Path\nDOC_ROOT = Path("docs/how-to")\n', encoding="utf-8")
+            (scripts / "gate.py").write_text(textwrap.dedent("""\
+                from locations import DOC_ROOT as root
+                import scripts.locations as paths
+                from scripts import locations as absolute
+                from . import locations as relative
+                (root / "reference" / "new-policy.md").read_text()
+                paths.DOC_ROOT.joinpath("reference", "other-policy.md").read_bytes()
+                (absolute.DOC_ROOT / "absolute.md").read_text()
+                (relative.DOC_ROOT / "relative.md").read_text()
+                if strict:
+                    from .locations import DOC_ROOT
+                else:
+                    from .alternative import DOC_ROOT
+                (DOC_ROOT / "check.md").read_text()
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for name in ("reference/new-policy", "reference/other-policy", "absolute", "relative",
+                             "check", "how-to/check"):
+                    with self.subTest(name=name):
+                        self.assertTrue(ci_changes.classify_paths(
+                            [f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
     def test_literal_reads_cannot_hide_behind_another_tools_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -3057,6 +3131,30 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(audit.returncode, int(early), audit.stderr)
                 if early:
                     self.assertIn("direct unittest collection omitted Later.test_one", audit.stderr)
+
+    def test_empty_class_collection_compares_direct_and_discovered_cases(self) -> None:
+        before = "import sys, unittest\nclass Early(unittest.TestCase): pass\n"
+        late = "class Later(unittest.TestCase):\n    def test_late(self): self.fail('later assertion ran')\n"
+        for selection in ("loadTestsFromTestCase(Early)", "loadTestsFromName('Early', sys.modules[__name__])",
+                          "loadTestsFromNames(['Early'], sys.modules[__name__])"):
+            entry = (f"if __name__ == '__main__':\n    tests = unittest.defaultTestLoader.{selection}\n"
+                     "    if tests.countTestCases(): unittest.TextTestRunner().run(tests)\n")
+            for complete in (False, True):
+                with self.subTest(selection=selection, complete=complete):
+                    end = "if __name__ == '__main__': unittest.main()\n" if complete else ""
+                    path = self.write("scripts/test_empty_class.py", before + entry + late + end)
+                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root, text=True,
+                                            capture_output=True, timeout=10)
+                    found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_empty_class"],
+                                           cwd=self.root, text=True, capture_output=True, timeout=10)
+                    self.assertEqual(direct.returncode, int(complete), direct.stderr)
+                    self.assertEqual(found.returncode, 1, found.stderr)
+                    self.assertIn("later assertion ran", found.stderr)
+                    self.assertEqual("later assertion ran" in direct.stderr, complete)
+                    result = self.suite_guard()
+                    self.assertEqual(result.returncode, int(not complete), result.stderr)
+                    if not complete:
+                        self.assertIn("direct unittest collection omitted Later.test_late", result.stderr)
 
     def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
         before = textwrap.dedent("""\

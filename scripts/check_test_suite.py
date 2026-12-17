@@ -1207,6 +1207,7 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     # conditionally skip the runner. Distinguish that from loader setup or
     # a discovery-only module with no collection of its own.
     load_module = unittest.TestLoader.loadTestsFromModule
+    load_case = unittest.TestLoader.loadTestsFromTestCase
     collected_main = False
 
     def collect(loader, module, *args, **kwargs):
@@ -1215,6 +1216,15 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             collected_main = True
         return load_module(loader, module, *args, **kwargs)
 
+    def collect_case(loader, testCaseClass):
+        nonlocal collected_main
+        # Named selectors delegate to this method as well. A loader that
+        # inspects a different module is not this file's direct entry.
+        if testCaseClass.__module__ == "__main__":
+            collected_main = True
+        return load_case(loader, testCaseClass)
+
+    unittest.TestLoader.loadTestsFromTestCase = collect_case
     unittest.TestLoader.loadTestsFromModule = collect
     sys.path[:0] = [str(path.parent), str(root)]
     try:

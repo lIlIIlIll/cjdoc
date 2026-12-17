@@ -21,6 +21,7 @@ import argparse
 import ast
 from collections.abc import Iterator
 from functools import lru_cache
+from importlib.util import resolve_name
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -71,6 +72,8 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
         return frozenset({node.value})
     if isinstance(node, ast.Name):
         return names.get(node.id, _UNKNOWN)
+    if isinstance(node, ast.Attribute):
+        return names.get(ast.unparse(node), _UNKNOWN)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         return frozenset().union(*(_path_literals(item, names) for item in node.elts))
     if isinstance(node, ast.Dict):
@@ -137,15 +140,21 @@ class _DocumentPaths(ast.NodeVisitor):
         self.names: dict[str, _Strings] = {}
         self.paths: set[str] = set()
         self.module_scope = True
+        self.functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        self.calls: set[tuple[ast.AST, tuple, int]] = set()
+        self.global_revision = 0
+        self.active_functions: set[ast.AST] = set()
 
     def visit_Module(self, node: ast.Module) -> None:
         # Functions resolve globals when called, not when defined. Index
         # module bindings and literal-returning helpers before visiting reads.
+        self.functions = {statement.name: statement for statement in node.body
+                          if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for statement in node.body:
             if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.If)):
                 self.visit(statement)
         for statement in node.body:
-            if isinstance(statement, ast.FunctionDef):
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 values = frozenset().union(*(
                     _path_literals(item.value, self.names)
                     for item in statement.body if isinstance(item, ast.Return) and item.value is not None
@@ -167,14 +176,45 @@ class _DocumentPaths(ast.NodeVisitor):
         for key in taken.keys() | self.names.keys():
             self.names[key] = taken.get(key, _UNKNOWN) | self.names.get(key, _UNKNOWN)
 
-    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef,
+                        passed: dict[str, _Strings]) -> None:
+        # A zero-argument helper can still read a different global on each
+        # invocation, for example when called from a module-level loop.
+        call = (node, tuple(sorted(passed.items())), self.global_revision)
+        if node in self.active_functions or call in self.calls:
+            return
+        if len(self.calls) >= 4096:
+            raise ValueError("too many documentation call contexts")
+        self.calls.add(call)
         outer, module_scope = self.names, self.module_scope
         self.names = outer.copy()
         self.module_scope = False
-        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
-            self.names.pop(arg.arg, None)
-        self.generic_visit(node)
+        positional = (*node.args.posonlyargs, *node.args.args)
+        first_default = len(positional) - len(node.args.defaults)
+        for index, arg in enumerate(positional):
+            default = (_path_literals(node.args.defaults[index - first_default], self.names)
+                       if index >= first_default else _UNKNOWN)
+            self.names[arg.arg] = passed.get(arg.arg, default)
+        for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
+            self.names[arg.arg] = passed.get(
+                arg.arg, _UNKNOWN if default is None else _path_literals(default, self.names))
+        if node.args.vararg:
+            self.names[node.args.vararg.arg] = _UNKNOWN
+        if node.args.kwarg:
+            self.names[node.args.kwarg.arg] = _UNKNOWN
+        self.active_functions.add(node)
+        for statement in node.body:
+            self.visit(statement)
+        self.active_functions.remove(node)
         self.names, self.module_scope = outer, module_scope
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        # Defaults and decorators run in the defining scope, even when the
+        # function is never called. Call-site analysis covers the body only.
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, ast.stmt):
+                self.visit(child)
+        self._visit_function(node, {})
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -195,6 +235,8 @@ class _DocumentPaths(ast.NodeVisitor):
             # A function can be invoked on either side of a global rebinding.
             if self.module_scope and key in self.names:
                 values |= self.names[key]
+            if self.module_scope and self.names.get(key) != values:
+                self.global_revision += 1
             self.names[key] = values
         self.generic_visit(node)
 
@@ -203,6 +245,8 @@ class _DocumentPaths(ast.NodeVisitor):
     def visit_For(self, node: ast.For) -> None:
         self.visit(node.iter)
         if isinstance(node.target, ast.Name):
+            if self.module_scope:
+                self.global_revision += 1
             self.names[node.target.id] = (self.names.get(node.target.id, _UNKNOWN)
                                           | _path_literals(node.iter, self.names))
         for statement in (*node.body, *node.orelse):
@@ -243,6 +287,14 @@ class _DocumentPaths(ast.NodeVisitor):
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
                                          "read the paths from DOC_INPUTS instead")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.functions:
+            function = self.functions[node.func.id]
+            positional = (*function.args.posonlyargs, *function.args.args)
+            passed = {arg.arg: _path_literals(value, self.names)
+                      for arg, value in zip(positional, node.args)}
+            passed.update({keyword.arg: _path_literals(keyword.value, self.names)
+                           for keyword in node.keywords if keyword.arg is not None})
+            self._visit_function(function, passed)
         self.generic_visit(node)
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
@@ -254,10 +306,15 @@ class _DocumentPaths(ast.NodeVisitor):
             self.generic_visit(node)
 
 
-@lru_cache(maxsize=128)
-def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozenset[str]]:
+@lru_cache(maxsize=512)
+def _script_tree(source: str, filename: str) -> ast.Module:
+    return ast.parse(source, filename=filename)
+
+
+@lru_cache(maxsize=512)
+def _script_inputs(source: str, filename: str, imported: tuple[tuple[str, _Strings], ...] = ()):
     """Also catch direct reads by tools that forgot to declare their inputs."""
-    tree = ast.parse(source, filename=filename)
+    tree = _script_tree(source, filename)
     values = [node.value for node in tree.body
               if isinstance(node, (ast.Assign, ast.AnnAssign))
               and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
@@ -272,6 +329,7 @@ def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozens
         declared = tuple(entries)
 
     visitor = _DocumentPaths()
+    visitor.names.update(imported)
     visitor.visit(tree)
     # A local fixture name alone is not a read. Module-level inventories
     # also cover tools that iterate a set of documentation paths.
@@ -282,7 +340,33 @@ def _script_inputs(source: str, filename: str) -> tuple[tuple[str, ...], frozens
                                  if isinstance(item, ast.Constant) and isinstance(item.value, str)
                                  and item.value.removeprefix("./").startswith("docs/")
                                  and len(PurePosixPath(item.value).parts) > 1)
-    return declared, frozenset(visitor.paths)
+    exports = {name: values for name, values in visitor.names.items()
+               if name.isidentifier() and any("docs" in value.split("/") for value in values)}
+    return declared, frozenset(visitor.paths), exports
+
+
+def _imported_paths(tree: ast.Module, package: str,
+                    exports: dict[str, dict[str, _Strings]]) -> dict[str, _Strings]:
+    """Resolve static local directory constants without executing module initializers."""
+    names: dict[str, _Strings] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        prefix = ""
+        if isinstance(node, ast.ImportFrom):
+            module = resolve_name("." * node.level + (node.module or ""), package)
+            prefix = module + "."
+        for item in node.names:
+            local = item.asname or item.name
+            source = (prefix + item.name).removeprefix("scripts.")
+            # Either branch of a conditional import may supply this name.
+            owner, _, key = source.rpartition(".")
+            if values := exports.get(owner, {}).get(key):
+                names[local] = names.get(local, frozenset()) | values
+            for key, values in exports.get(source, {}).items():
+                attr = f"{local}.{key}"
+                names[attr] = names.get(attr, frozenset()) | values
+    return names
 
 
 def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
@@ -296,15 +380,32 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     """
     declared: set[str] = set()
     literals: set[str] = set()
-    for path in sorted((scripts or Path(__file__).resolve().parent).rglob("*.py")):
+    root = scripts or Path(__file__).resolve().parent
+    sources = {}
+    exports = {}
+    for path in sorted(root.rglob("*.py")):
         try:
-            source = path.read_text(encoding="utf-8")
+            source = sources[path] = path.read_text(encoding="utf-8")
             if "DOC_INPUTS" not in source and not any(marker in source for marker in ("docs/", '"docs"', "'docs'")):
                 continue
-            entries, direct = _script_inputs(source, path.name)
+            entries, direct, bindings = _script_inputs(source, path.name)
             declared.update(entries)
             literals.update(direct)
+            if bindings:
+                exports[".".join(path.relative_to(root).with_suffix("").parts)] = bindings
         except (OSError, SyntaxError, ValueError, TypeError) as error:
+            raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
+    module_names = {module.rpartition(".")[2] for module in exports}
+    for path, source in sources.items():
+        if "import" not in source or not any(name in source for name in module_names):
+            continue
+        try:
+            package = ".".join(("scripts", *path.relative_to(root).parent.parts))
+            names = _imported_paths(_script_tree(source, path.name), package, exports)
+            if names:
+                _, direct, _ = _script_inputs(source, path.name, tuple(sorted(names.items())))
+                literals.update(direct)
+        except (ImportError, SyntaxError, ValueError, TypeError) as error:
             raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
     if not declared:
         raise LookupError("no gate documentation inputs declared in scripts/")

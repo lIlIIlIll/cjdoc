@@ -49,15 +49,6 @@ IDREF_ATTRIBUTES = {
 }
 CLASSIFICATION_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CLASSIFICATION_ASCII_WHITESPACE = re.compile(r"[ \t\n\r\f\v]*")
-# A local profile-shaped path is suspicious unless it lies within a complete
-# remote reference. The surrounding reference, not the character before a
-# drive letter, distinguishes URL segments from Windows paths.
-# Keep spaces between words in the same component, but not a second path
-# after whitespace. Consume the entire drive path before looking for POSIX roots.
-DRIVE_WORD = r"""[^:?#=,;&\s<>"'`]+"""
-WINDOWS_DRIVE_PATH = re.compile(
-    rf"""(?P<windows>[A-Za-z]:[\\/]+(?:{DRIVE_WORD}(?: +(?![A-Za-z]:|[-/][A-Za-z]+:)(?=[^\\/\s]){DRIVE_WORD})*)?)"""
-)
 POSIX_LOCAL_ROOTS = r"(?:home|tmp|Users|root|var)"
 INLINE_REFERENCE_TAGS = {"a", "code", "kbd", "samp", "tt", "var"}
 # The reader stores the same relative destinations in links, copy buttons
@@ -66,16 +57,6 @@ URI_ATTRIBUTES = {
     "href", "src", "action", "formaction", "poster", "cite",
     "data-cjdoc-copy-link", "data-cjdoc-current-page", "data-cjdoc-root-prefix", "data-cjdoc-api-prefix",
 }
-LOCAL_FILESYSTEM_PATH = re.compile(
-    # A command-line switch can be joined to a drive (/IC:\Users, -LD:\Users).
-    # Require a separate switch token, not an arbitrary word ending in a drive.
-    # A one-letter directory before ':' in ./x:/home is not a drive.
-    # A backslash cannot belong to an interior URL segment.
-    r"""(?:(?<![A-Za-z0-9_/])|(?<=/)(?=[A-Za-z]:[^:?#\s<>"'`]*\\)|(?<![A-Za-z0-9_./-])/+"""
-    r"""|(?P<switch>(?<![^\s"'`“‘«‹「『(（\[])[/-][A-Za-z]+)"""
-    r"|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
-    rf"{WINDOWS_DRIVE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
-)
 # A plain relative reference has a nonempty first segment without a colon
 # before its first slash. A drive path does not qualify as such a reference.
 # Unlike an explicit HTTP URL, a relative reference cannot absorb the
@@ -89,6 +70,26 @@ PROSE_BRACKETS = {
 PROSE_BRACKET_OPEN = re.escape("".join(PROSE_BRACKETS))
 PROSE_BRACKET_TOKEN = re.compile(f"[{PROSE_BRACKET_OPEN}{re.escape(''.join(PROSE_BRACKETS.values()))}]")
 PROSE_OPEN = f"'{''.join(PROSE_QUOTE_PAIRS)}{PROSE_BRACKET_OPEN}"
+# Preserve punctuation even at the end of a Windows component. A space
+# can join words in one name, but not an independent quoted path or drive.
+DRIVE_WORD = r"""(?:(?![A-Za-z]:|[;,&#][\w.-]+=)[^:?*|\s<>"`])+"""
+# A quoted argument is one path. Outside quotes, only an attached path
+# makes a hyphenated word a switch rather than part of a directory name.
+DRIVE_ARGUMENT = rf"""[\w.-]+=|(?:-[A-Za-z]+)?[{PROSE_OPEN}]*(?:[A-Za-z]:)?[\\/]"""
+WINDOWS_DRIVE_PATH = re.compile(
+    r"""(?P<windows>(?<=")[A-Za-z]:[\\/][^:?*|<>"\r\n]*(?=")"""
+    r"""|(?<=')[A-Za-z]:[\\/][^:?*|<>"\r\n]*?(?='(?!\w))"""
+    rf"""|[A-Za-z]:[\\/]+(?:{DRIVE_WORD}(?: +(?!(?:{DRIVE_ARGUMENT}))(?=\S){DRIVE_WORD})*)?)"""
+)
+LOCAL_FILESYSTEM_PATH = re.compile(
+    # A one-letter directory before ':' in ./x:/home is not a drive.
+    # A backslash cannot belong to an interior URL segment.
+    r"""(?:(?<![A-Za-z0-9_/])|(?<=/)(?=[A-Za-z]:[^:?\s<>"`]*\\)|(?<![A-Za-z0-9_./-])/+"""
+    # A separate switch token can be joined to a drive (/IC:\Users, -LD:\Users).
+    rf"""|(?P<switch>(?<![^\s"`{PROSE_OPEN}])[/-][A-Za-z]+)"""
+    r"|(?P<file_url>(?<![A-Za-z0-9_])(?i:file):(?://(?i:localhost)/|/{1,3})))"
+    rf"{WINDOWS_DRIVE_PATH.pattern}|(?P<posix>/{POSIX_LOCAL_ROOTS}/)"
+)
 CAPTION_OPEN = "\"'" + "".join(PROSE_BRACKETS) + "".join(PROSE_QUOTE_PAIRS)
 CAPTION_CLOSE = ".,;:!?，。；：！？、'\"" + "".join(PROSE_BRACKETS.values()) + "".join(PROSE_QUOTE_PAIRS.values())
 RELATIVE_DELIMITERS = rf"""\s<>"`=,;&{PROSE_OPEN}"""
@@ -285,7 +286,7 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
 
 def _prose_directory(text: str, start: int, end: int) -> bool:
     if start and not text[start - 1].isspace():
-        if text[start - 1] not in CAPTION_OPEN:
+        if text[start - 1] != "=" and text[start - 1] not in CAPTION_OPEN:
             return False
         if text[start - 1] in "\"'" and start > 1 and text[start - 2].isalnum():
             return False
@@ -588,6 +589,7 @@ class _PathText:
                 # Only reconsider a plain word that could be a relative
                 # directory. Already parsed URLs and fields keep their bounds.
                 if (match["http"] or match["unc"] or text.startswith(("./", "../"), origin)
+                        or (origin and text[origin - 1] == "=")
                         or not _prose_directory(text, origin, boundary)):
                     continue
                 index = bisect_right(self.uri_spans, boundary, key=itemgetter(0)) - 1
