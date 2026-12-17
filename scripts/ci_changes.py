@@ -66,13 +66,50 @@ def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
     return frozenset(a + separator + b for a in left for b in right)
 
 
+def _joined_parts(parts: list[ast.expr], names: dict[str, _Strings]) -> _Strings:
+    values = _path_literals(parts[0], names)
+    for part in parts[1:]:
+        values = _combine(values, _path_literals(part, names), "/")
+    return values
+
+
+def _expanded_parts(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
+    if isinstance(node, (ast.Tuple, ast.List)) and node.elts:
+        return _joined_parts(node.elts, names)
+    if isinstance(node, ast.IfExp):
+        return _expanded_parts(node.body, names) | _expanded_parts(node.orelse, names)
+    if isinstance(node, ast.Name):
+        return names.get("*" + node.id, _UNKNOWN)
+    return _UNKNOWN
+
+
+def _changed_leaf(paths: _Strings, method: str, replacements: _Strings) -> _Strings:
+    if len(paths) * len(replacements) > 128:
+        raise ValueError("too many alternative documentation paths")
+    result = set()
+    for value in paths:
+        path = PurePosixPath(value)
+        for replacement in replacements:
+            # An unknown leaf may contain more than one directory component.
+            if _DYNAMIC in path.name or _DYNAMIC in replacement:
+                result.add(str(path.parent / _DYNAMIC))
+            else:
+                result.add(str(getattr(path, method)(replacement)))
+    return frozenset(result)
+
+
 def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
     """Possible literal paths at this point; never execute a tool to find them."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return frozenset({node.value})
     if isinstance(node, ast.Name):
         return names.get(node.id, _UNKNOWN)
+    if isinstance(node, ast.Starred):
+        return _expanded_parts(node.value, names)
     if isinstance(node, ast.Attribute):
+        if node.attr == "parent":
+            return frozenset(str(path.parent) if _DYNAMIC not in path.name else str(path)
+                             for path in map(PurePosixPath, _path_literals(node.value, names)))
         return names.get(ast.unparse(node), _UNKNOWN)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         return frozenset().union(*(_path_literals(item, names) for item in node.elts))
@@ -97,6 +134,14 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
     if isinstance(node, ast.Call):
         name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute", "expanduser"):
+            # Keep the repository-relative spelling; the file may have been deleted.
+            return _path_literals(node.func.value, names)
+        if isinstance(node.func, ast.Attribute) and name in ("with_name", "with_suffix", "with_stem"):
+            argument = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg == name.removeprefix("with_")), None)
+            paths = _path_literals(node.func.value, names)
+            return _changed_leaf(paths, name, _path_literals(argument, names) if argument else _UNKNOWN)
         if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
             return frozenset(s.partition("{")[0] + _DYNAMIC for s in _path_literals(node.func.value, names))
         if isinstance(node.func, ast.Attribute) and name in ("glob", "rglob", "iterdir"):
@@ -126,10 +171,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
                 args = [node.func.value, *args]
             if args:
-                values = _path_literals(args[0], names)
-                for arg in args[1:]:
-                    values = _combine(values, _path_literals(arg, names), "/")
-                return values
+                return _joined_parts(args, names)
     return _UNKNOWN
 
 
@@ -144,10 +186,13 @@ class _DocumentPaths(ast.NodeVisitor):
         self.calls: set[tuple[ast.AST, tuple, int]] = set()
         self.global_revision = 0
         self.active_functions: set[ast.AST] = set()
+        self.starred: set[str] = set()
 
     def visit_Module(self, node: ast.Module) -> None:
         # Functions resolve globals when called, not when defined. Index
         # module bindings and literal-returning helpers before visiting reads.
+        self.starred = {item.value.id for item in ast.walk(node)
+                        if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name)}
         self.functions = {statement.name: statement for statement in node.body
                           if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for statement in node.body:
@@ -223,7 +268,11 @@ class _DocumentPaths(ast.NodeVisitor):
             return
         def bindings(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, _Strings]]:
             if isinstance(target, ast.Name):
-                yield target.id, _path_literals(value, self.names)
+                literals = _path_literals(value, self.names)
+                yield target.id, literals
+                # Iteration sees alternatives; joinpath(*parts) needs their order.
+                if target.id in self.starred or any("docs" in part.split("/") for part in literals):
+                    yield "*" + target.id, _expanded_parts(value, self.names)
             elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
                 for part, item in zip(target.elts, value.elts):
                     yield from bindings(part, item)
@@ -271,6 +320,14 @@ class _DocumentPaths(ast.NodeVisitor):
     visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_ListComp
 
     def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("write_bytes", "write_text") and isinstance(node.func.value, ast.BinOp)):
+            # The destination of a fixture write is not an input. Still visit
+            # its operands and the content, which can themselves read files.
+            self.generic_visit(node.func.value)
+            for arg in (*node.args, *node.keywords):
+                self.visit(arg)
+            return
         for value in _path_literals(node, self.names):
             if "docs/" not in value:
                 continue

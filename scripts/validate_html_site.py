@@ -107,7 +107,7 @@ HTTP_USER_INFO = r"""(?:(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*@)?"""
 HTTP_AUTHORITY = rf"""{HTTP_USER_INFO}[^/?#\s<>"`\\@]+"""
 HTTP_LINK_LABEL = re.compile(rf"""(?i:https?)://{HTTP_AUTHORITY}[^\s<>"`\\]*""")
 TRAILING_HTTP_LABEL = re.compile(rf"(?<![A-Za-z0-9+._-]){HTTP_LINK_LABEL.pattern}\Z")
-ATTACHED_WEB_SCHEME = re.compile(r"(?<=[A-Za-z0-9+._-])(?i:https?)://")
+ATTACHED_WEB_SCHEME = re.compile(r"(?<=[A-Za-z0-9+._-])(?i:https?://|file:/)")
 ATTACHED_DRIVE = re.compile(r"(?<=[A-Za-z0-9_])[A-Za-z]:[\\/]")
 URL_IGNORED_WHITESPACE = str.maketrans("", "", "\t\r\n")
 UNC_HOST = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
@@ -126,9 +126,9 @@ WEB_REFERENCE_PATH = re.compile(
     # //home/... can name /home/... on POSIX. Only those ambiguous
     # forward-slash prefixes are excluded, not an explicit UNC spelling.
     rf"""|(?P<unc>(?:(?P<unc_quoted>[{PROSE_OPEN}])|{RELATIVE_REFERENCE_BOUNDARY})"""
-    r"""(?i:file:)?"""
-    rf"""(?!//{POSIX_LOCAL_ROOTS}/)[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
-    rf"""{UNC_COMPONENT}[\\/](?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
+    # An explicit authority disambiguates file://home/share from //home/share.
+    rf"""(?:(?i:file:)|(?!//{POSIX_LOCAL_ROOTS}/))[\\/]{{2}}(?!(?i:localhost)[\\/]){UNC_HOST}[\\/]"""
+    rf"""(?:{UNC_COMPONENT}(?:[\\/]{UNC_COMPONENT})*[\\/]?)?)"""
     # Match file URLs after HTTP and UNC so a file-like web segment or
     # remote share retains its own path boundaries.
     r"""|(?P<file>(?<![A-Za-z0-9+._-])(?i:file):[^?#\s<>"`]+)"""
@@ -436,7 +436,7 @@ class _PathText:
                 # A caption is independent of the preceding URL's last
                 # field even if it does not display its own destination.
                 self.uri_spans.append((self.size, self.size))
-            elif self.uri_spans:
+            elif index:
                 self.token_starts.append(self.size)
         self.pending_url = None
         self.parts.append(data)
@@ -493,8 +493,15 @@ class _PathText:
         starts = []
         offset = 0
         for index, part in enumerate(self.parts):
-            if (part.startswith(("h", "H")) and ATTACHED_WEB_SCHEME.match(text, offset)
-                    or ATTACHED_DRIVE.match(text, offset) and (offset, offset) in self.uri_spans):
+            scheme = part.startswith(("h", "H", "f", "F")) and ATTACHED_WEB_SCHEME.match(text, offset)
+            # Styling a file: segment inside a web address does not start a
+            # file URI. A closed link or the next code token does.
+            if (scheme and part.startswith(("f", "F")) and (offset, offset) not in self.uri_spans
+                    and offset not in self.token_starts
+                    and (TRAILING_HTTP_LABEL.search(text, 0, offset)
+                         or starts and HTTP_LINK_LABEL.fullmatch(text, starts[-1], offset))):
+                scheme = False
+            if scheme or (ATTACHED_DRIVE.match(text, offset) and (offset, offset) in self.uri_spans):
                 starts.append(offset)
                 self.parts[index - 1] += " "
             offset += len(part)
@@ -566,6 +573,8 @@ class _PathText:
         start = 0
         roots = iter(self.inline_roots)
         root = next(roots, None)
+        drives = (m for m in LOCAL_FILESYSTEM_PATH.finditer(text) if m["windows"])
+        drive = None
         for part_index, part in enumerate(self.parts):
             boundary = start
             start += len(part)
@@ -577,6 +586,16 @@ class _PathText:
             path = (LOCAL_FILESYSTEM_PATH if posix else WINDOWS_DRIVE_PATH).match(text, boundary)
             if path is None or (path["windows"] and not _windows_profile(path["windows"])):
                 continue
+            if posix and ":" in text:
+                # Styling can split a drive path before an interior /var/ etc.
+                # A separate code token or link still starts its own argument.
+                while drive is None or drive.end() <= boundary:
+                    drive = next(drives, None)
+                    if drive is None:
+                        break
+                if (drive and drive.start("windows") < boundary and path.end() <= drive.end()
+                        and boundary not in self.token_starts and (boundary, boundary) not in self.uri_spans):
+                    continue
             while reference is None or reference[1] <= boundary:
                 reference = next(references, None)
                 if reference is None:

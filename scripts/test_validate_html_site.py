@@ -706,13 +706,23 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("file:///usr/share/doc?source=%2Fhome%2Fexample-user", True),
                 ("file:///%2568ome/example-user", False),
                 ("file:///usr/share/doc?source=%252Fhome%252Fexample-user", False),
+                ("file://home/share/manual", False),
+                ("file://tmp/share", False),
+                ("FILE://Users/share/guide", False),
+                ("file://root/share/Users/manual", False),
+                ("file://var/share/%68ome/manual", False),
+                ("file://home/share/manual?source=%2Fhome%2Fexample", True),
+                ("file://localhost/home/example", True),
+                ("file:///home/example", True),
+                ("//home/example/project", True),
                 ("file://files.example.test/share/%55sers/manual", False),
                 ("file://files.example.test/share/Users/manual", False),
                 ("https://docs.example.test/%68ome/manual", False),
                 ("https://docs.example.test/docs/file:///%68ome/manual", False),
                 ("https://docs.example.test/guide/C%3A%2FUsers%2Fmanual", False),
             ):
-                for markup in (f'<blockquote cite="{url}">Guide</blockquote>', f"<p>See <code>{url}</code></p>"):
+                for markup in (f'<blockquote cite="{url}">Guide</blockquote>', f"<p>See <code>{url}</code></p>",
+                               f"<code>{url}</code>"):
                     with self.subTest(markup=markup):
                         page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
                         result = self.validate(root)
@@ -877,6 +887,19 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<code>PATH=./bin:../lib/var/tools</code>", False),
                 ("<p>https://docs.example.test/docs:/home/manual</p>", False),
                 ("<p>PATH=C:/assets/home/guide;D:/Users/example/work</p>", True),
+                ('<a href="https://example.test/guide-file:/home/manual">'
+                 'https://example.test/guide-<em>file:/home/manual</em></a>', False),
+                ("<p>https://example.test/guide-<em>file:///var/manual</em></p>", False),
+                ("<code>https://example.test/guide-<em>file:/Users/manual</em></code>", False),
+                ('<a href="https://example.test/guide-">https://example.test/guide-</a>'
+                 '<code>file:///home/example</code>', True),
+                ('<a href="https://example.test/guide-">https://example.test/guide-</a>'
+                 '<code>file://home/share/manual</code>', False),
+                ("<p>C:/assets<em>/var/manual.png</em></p>", False),
+                (r"<p>C:\assets<strong>/home/manual.png</strong></p>", False),
+                ("<p>C:/assets<em>/../Users/example</em></p>", True),
+                ("<p>C:/assets <em>/var/build</em></p>", True),
+                ("<code>C:/assets</code><code>/var/build</code>", True),
                 ("<p>See docs/<em>root</em>/guide.html after <a href=\"#top\">this</a>.</p>", False),
                 ("<p>Read <a href=\"#top\">this</a> first, then api/v1/home/guide.txt.</p>", False),
                 ("<p>See docs/var/guide.html?source=%2Froot%2Fsrc</p>", True),

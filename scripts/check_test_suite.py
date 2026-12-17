@@ -1133,14 +1133,26 @@ def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittes
 
 
 def _case_key(case: unittest.TestCase, module: str) -> str:
-    # A late assignment can replace a method without changing TestCase.id().
-    # Compare the defining function, not the module's execution name or id().
-    name = case.id().removeprefix(f"{module}.")
-    method = getattr(case, case._testMethodName, None)
-    code = getattr(method, "__code__", None)
-    if code is None:
-        return name
-    return f"{name}\0{os.path.realpath(code.co_filename)}:{code.co_firstlineno}:{code.co_qualname}"
+    # Direct runners can select the file by its importable name or as __main__.
+    name = case.id().removeprefix("__main__.").removeprefix(f"{module}.")
+    callbacks = (getattr(case, case._testMethodName, None),)
+    if isinstance(case, unittest.FunctionTestCase):
+        # runTest is shared even when a late assignment replaces the callback.
+        callbacks = (case._testFunc, case._setUpFunc, case._tearDownFunc)
+    for callback in callbacks:
+        code = getattr(callback, "__code__", None)
+        name += "\0"
+        if code is not None:
+            name += f"{os.path.realpath(code.co_filename)}:{code.co_firstlineno}:{code.co_qualname}"
+    return name
+
+
+def _custom_dispatch(test: unittest.BaseTestSuite | unittest.TestCase) -> bool:
+    if not isinstance(test, unittest.BaseTestSuite):
+        return False
+    # A custom suite may delegate to a different collection than it lists.
+    return type(test) not in (unittest.TestSuite, unittest.BaseTestSuite) or any(
+        _custom_dispatch(child) for child in test)
 
 
 def _observe_collection(mode: str, filename: str) -> list[str] | None:
@@ -1148,6 +1160,9 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     # short names and symlinks, losing its relationship to the discovery root.
     root = Path.cwd()
     path = root / filename
+    showcase = root / "tests/showcase_contract"
+    module = (".".join(path.relative_to(showcase).with_suffix("").parts)
+              if path.is_relative_to(showcase) else f"scripts.{path.stem}")
     sys.argv[:] = [str(path)]
     observed = None
 
@@ -1163,8 +1178,11 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
                 return run(test, *args, **kwargs)
             if observed is None:
                 observed = []
+            if _custom_dispatch(test):
+                # Observe the suites and cases the custom runner actually invokes.
+                return run(test, *args, **kwargs)
             for case in _cases(test):
-                name = _case_key(case, "__main__")
+                name = _case_key(case, module)
                 observed.append(name)
                 if remaining[name] == 1:
                     del remaining[name]
@@ -1186,12 +1204,8 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         runner.run = observe(runner.run)
     if mode == "discovery":
         sys.path[:0] = [str(root), str(root / "scripts")]
-        showcase = root / "tests/showcase_contract"
         if path.is_relative_to(showcase):
             sys.path.insert(0, str(showcase))
-            module = ".".join(path.relative_to(showcase).with_suffix("").parts)
-        else:
-            module = f"scripts.{path.stem}"
         loader = unittest.TestLoader()
         try:
             tests = loader.loadTestsFromName(module)
@@ -1330,17 +1344,19 @@ class _RegisteredResult(unittest.TextTestResult):
     # testsRun also counts decorated skips, which never enter a test body.
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.successes = 0
-        self.contributors: set[str] = set()
+        self.contributors: Counter[str] = Counter()
+
+    def _credit(self, test: unittest.TestCase) -> None:
+        owner = test._testFunc if isinstance(test, unittest.FunctionTestCase) else type(test)
+        self.contributors[owner.__module__] += 1
 
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
-        self.successes += 1
-        self.contributors.add(type(test).__module__)
+        self._credit(test)
 
     def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
         super().addExpectedFailure(test, err)
-        self.contributors.add(type(test).__module__)
+        self._credit(test)
 
 
 def _deferred_stage(name: str) -> str | None:
@@ -1367,12 +1383,11 @@ class _ModuleSuite(unittest.TestSuite):
         self.empty = empty
 
     def run(self, result: _RegisteredResult, debug: bool = False) -> _RegisteredResult:
-        before = result.successes + len(result.expectedFailures)
+        # Imported cases can pass while every case owned by this module skips.
+        before = result.contributors[self.name]
         started = result.testsRun
         super().run(result, debug)
-        if result.successes + len(result.expectedFailures) > before:
-            result.contributors.add(self.name)
-        elif result.wasSuccessful():
+        if result.contributors[self.name] == before and result.wasSuccessful():
             stage = _deferred_stage(self.name) if result.testsRun > started else None
             if stage:
                 print(f"{self.name}: deferred to {stage}", file=sys.stderr)

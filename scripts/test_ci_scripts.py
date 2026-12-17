@@ -370,6 +370,46 @@ class ChangesRoutingTest(unittest.TestCase):
                 self.assertTrue(ci_changes.classify_paths(["docs/reference/configuration.md"])["native"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
+    def test_path_operations_preserve_the_document_actually_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            tool = scripts / "gate.py"
+            header = "DOC_INPUTS = ('docs/other.md',)\n"
+            tool.write_text(header + textwrap.dedent("""\
+                from pathlib import Path
+                import os
+                def run(repo):
+                    docs = (repo / "docs/reference").resolve()
+                    (docs / "policy").with_suffix(".md").read_text()
+                    (docs / "old.md").with_stem("other").read_bytes()
+                    (docs / "input.txt").with_name("guide.md").open()
+                    (docs.parent / "index.md").read_text()
+                    parts = ("docs", "reference", "joined.md")
+                    repo.joinpath(*parts).read_text()
+                    choices = ("docs", "a.md") if strict else ("docs", "b.md")
+                    selected = choices
+                    repo.joinpath(*selected).read_text()
+                    (docs / r"fixture\\output").write_bytes((docs / "input.md").read_bytes())
+                    segments = ["docs", "how-to", "list.md"]
+                    open(os.path.join(repo, *segments))
+                    Path(*("docs", "tutorial.md")).read_bytes()
+                raise RuntimeError("do not import")
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for name in ("reference/policy", "reference/other", "reference/guide", "index",
+                             "reference/joined", "how-to/list", "tutorial", "a", "b", "reference/input"):
+                    with self.subTest(name=name):
+                        self.assertTrue(ci_changes.classify_paths([f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+                for expression in ("(repo / 'docs/reference').resolve() / name",
+                                   "(repo / 'docs/reference/base').with_suffix(suffix)",
+                                   "(repo / 'docs' / name).with_name('policy.md')",
+                                   "(repo / 'docs' / name).parent / 'policy.md'"):
+                    with self.subTest(expression=expression):
+                        tool.write_text(header + f"({expression}).read_text()\n", encoding="utf-8")
+                        with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                            ci_changes.tool_inputs()
+
     def test_directory_reads_cannot_hide_new_or_deleted_document_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -2978,6 +3018,36 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 if target == "saved":
                     self.assertIn("direct unittest collection omitted Second.test_second", audit.stderr)
 
+    def test_nested_suite_contributes_only_dispatched_cases(self) -> None:
+        for selected in ("early", "complete"):
+            with self.subTest(selected=selected):
+                path = self.write("scripts/test_dispatch.py", f"""\
+                    import unittest
+                    class Early(unittest.TestCase):
+                        def test_first(self): self.assertEqual(2 + 2, 4)
+                    class Late(unittest.TestCase):
+                        def test_last(self): self.fail("late assertion")
+                    if __name__ == "__main__":
+                        early = unittest.TestSuite([Early("test_first")])
+                        complete = unittest.TestSuite([Early("test_first"), Late("test_last")])
+                        class Selected(unittest.TestSuite):
+                            def run(self, result):
+                                return {selected}.run(result)
+                        unittest.TextTestRunner().run(unittest.TestSuite([Selected(complete)]))
+                    """)
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                        text=True, timeout=10)
+                found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_dispatch"],
+                                       cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1 if selected == "early" else 2])
+                self.assertEqual(suite.positive_unittest_counts(found.stderr), [2])
+                self.assertIn("late assertion", found.stderr)
+                self.assertEqual("late assertion" in direct.stderr, selected == "complete")
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(selected == "early"), audit.stderr)
+                if selected == "early":
+                    self.assertIn("direct unittest collection omitted Late.test_last", audit.stderr)
+
     def test_direct_suite_run_tracks_only_submitted_batches(self) -> None:
         for complete in (False, True):
             with self.subTest(complete=complete):
@@ -3155,6 +3225,56 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(result.returncode, int(not complete), result.stderr)
                     if not complete:
                         self.assertIn("direct unittest collection omitted Later.test_late", result.stderr)
+
+    def test_direct_runner_can_select_the_importable_module(self) -> None:
+        for folder, module in (("scripts", "scripts.test_named"), ("tests/showcase_contract", "test_named")):
+            with self.subTest(module=module):
+                path = self.write(f"{folder}/test_named.py", f"""\
+                    import sys, unittest
+                    from pathlib import Path
+                    sys.path.insert(0, str(Path.cwd()))
+                    class Named(unittest.TestCase):
+                        def test_one(self): self.assertEqual(3 + 4, 7)
+                    if __name__ == "__main__":
+                        unittest.main(module={module!r})
+                    """)
+                discovery = ([module] if folder == "scripts" else ["discover", "-s", folder])
+                for args in ([str(path)], ["-m", "unittest", *discovery]):
+                    result = subprocess.run([sys.executable, *args], cwd=self.root, text=True,
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, 0, audit.stderr)
+
+    def test_function_case_uses_registered_callbacks_not_the_shared_wrapper(self) -> None:
+        before = textwrap.dedent("""\
+            import unittest
+            def load_tests(loader, tests, pattern): return unittest.TestSuite([case])
+            def check(): unittest.TestCase().assertEqual(2 + 3, 5)
+            """)
+        entry = 'if __name__ == "__main__": unittest.main()\n'
+        for prefix in ("", "check, setUp=", "check, tearDown="):
+            original = f"case = unittest.FunctionTestCase({prefix}lambda: None)\n"
+            replacement = f"case = unittest.FunctionTestCase({prefix}lambda: unittest.TestCase().fail('changed'))\n"
+            for late in (True, False):
+                with self.subTest(callback=prefix, late=late):
+                    text = before + original + (entry + replacement if late else replacement + entry)
+                    path = self.write("scripts/test_callback.py", text)
+                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                            text=True, timeout=10)
+                    found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_callback"],
+                                           cwd=self.root, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(direct.returncode, int(not late), direct.stderr)
+                    self.assertEqual(found.returncode, 1, found.stderr)
+                    self.assertIn("changed", found.stderr)
+                    for run in (direct, found):
+                        self.assertEqual(suite.positive_unittest_counts(run.stderr), [1])
+                    audit = self.suite_guard()
+                    self.assertEqual(audit.returncode, int(late), audit.stderr)
+                    if late:
+                        self.assertIn("direct unittest collection omitted " + ("check" if prefix else "<lambda>"),
+                                      audit.stderr)
 
     def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
         before = textwrap.dedent("""\
@@ -3553,6 +3673,30 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("skipped=1", result.stderr)
                     if not mixed:
                         self.assertIn("test_setup: unittest ran no tests", result.stderr)
+
+    def test_imported_case_cannot_mask_an_idle_module(self) -> None:
+        for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):
+            self.write(f"{folder}/test_active.py", """\
+                import unittest
+                class Active(unittest.TestCase):
+                    def test_answer(self): self.assertEqual(6 * 7, 42)
+                """)
+            for idle in (True, False):
+                with self.subTest(group=group, idle=idle):
+                    self.write(f"{folder}/test_mixed.py", f"""\
+                        import unittest
+                        from {prefix}test_active import Active
+                        class Local(unittest.TestCase):
+                            @classmethod
+                            def setUpClass(cls):
+                                if {idle}: raise unittest.SkipTest("no SDK")
+                            def test_local(self): self.assertEqual(3 * 3, 9)
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(idle), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [2 if idle else 3])
+                    if idle:
+                        self.assertIn("test_mixed: unittest ran no tests", result.stderr)
 
     def test_package_hook_must_run_every_showcase_module(self) -> None:
         package = self.root / "tests/showcase_contract/guide"
