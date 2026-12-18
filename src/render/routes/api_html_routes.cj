@@ -582,7 +582,7 @@ private class ApiRouteAllocator {
     private let packages = HashMap<String, String>()
     private let extensionsById = HashMap<String, ApiExtensionScope>()
     private let compactOwners = HashMap<String, String>()
-    private let compactWidths = HashSet<Int64>()
+    private let compactTargets = HashMap<String, ArrayList<SymbolDoc>>()
     private let privateScopes = HashMap<String, ApiExtensionScope>()
     private let privateChoices = HashMap<String, ArrayList<SymbolDoc>>()
     private let fallbackRoot: String
@@ -719,6 +719,7 @@ private class ApiRouteAllocator {
      */
     func allocateExtensions(extensions: ArrayList<SymbolDoc>,
         members: HashMap<String, ArrayList<SymbolDoc>>, symbols: HashMap<String, SymbolDoc>): Unit {
+        if (stableSignatures && !extensions.isEmpty()) { indexCompactTargets(symbols) }
         // The counter is per target; the sort only needs declaration order.
         sort(extensions, lessThan: { a, b => declaredBefore(a, b) })
         let ordinals = HashMap<String, Int64>()
@@ -734,22 +735,20 @@ private class ApiRouteAllocator {
             let target = if (targetDirectory.isEmpty()) {
                 apiPackageDirectory(symbol.packageName, stableSignatures) + extensionTargetHead(symbol)
             } else { targetDirectory }
-            let identity = routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
-                routeIdentityPart(key) + ordinal.toString()
+            let identity = extensionBlockIdentity(symbol, key, ordinal)
             let owner = targetId.flatMap({ id => symbols.get(id) })
             let origin = if (stableSignatures) { extensionOrigin(symbol, owner) } else { "" }
             let receiver = if (stableSignatures) { extensionReceiver(symbol) } else { "" }
             extensionsById[symbol.id] = ApiExtensionScope(memberParent, target, key, receiver, origin)
             let directory = if (ordinal == 1) { root } else { root + "/" + ordinal.toString() }
-            let width = directory.size - targetDirectory.size
-            if (stableSignatures && compactWidths.add(width)) {
-                reserveCompactOwners(symbols, directory[targetDirectory.size..])
+            if (stableSignatures && let Some(scope) <- owner) {
+                reserveCompactOwner(scope, directory[targetDirectory.size..], ordinal)
             }
             let nested = if (targetDirectory.isEmpty()) { "" } else { claimIndexDirectory(directory, identity) }
             let claimed = if (!nested.isEmpty()) {
                 nested
             } else if (stableSignatures) {
-                claimCompactExtension(symbol, owner.getOrDefault({ => symbol }), ordinal, identity, width)
+                claimCompactExtension(symbol, owner.getOrDefault({ => symbol }), ordinal, identity)
             } else {
                 let compact = "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
                 claimIndexDirectory(compact, identity)
@@ -814,39 +813,78 @@ private class ApiRouteAllocator {
         }
     }
 
-    // Reserve abbreviations by type, not by the order extensions appear.
-    // A type that fits at /extensions may need a compact slot at /extensions/2.
-    private func reserveCompactOwners(symbols: HashMap<String, SymbolDoc>, suffix: String): Unit {
-        let width = suffix.size
+    private func extensionBlockIdentity(symbol: SymbolDoc, key: String, ordinal: Int64): String {
+        routeIdentityPart(symbol.moduleId) + routeIdentityPart(symbol.packageName) +
+            routeIdentityPart(key) + ordinal.toString()
+    }
+
+    private func compactTargetKey(owner: SymbolDoc): String {
+        let stem = compactOverloadStem(owner.name, API_HTML_COMPACT_TARGET_BYTES)
+        routeIdentityPart(owner.packageName) + portableFileNameKey(stem)
+    }
+
+    private func indexCompactTargets(symbols: HashMap<String, SymbolDoc>): Unit {
         for (owner in symbols.values() where owner.ownerId.isNone()) {
             if (owner.kind != "class" && owner.kind != "struct" && owner.kind != "enum" &&
                 owner.kind != "interface" && owner.kind != "typeAlias") { continue }
-            let file = files[owner.id]
-            let size = file.size + width
-            if (size + API_HTML_DIGEST_START + 1 <= API_HTML_MAX_PATH) { continue }
-            // A member named extensions can occupy the last fitting slot.
-            if (size <= API_HTML_MAX_PATH && claims.free(file.removeSuffix(API_HTML_INDEX) + suffix + API_HTML_INDEX)) {
-                continue
+            let key = compactTargetKey(owner)
+            match (compactTargets.get(key)) {
+                case Some(group) => group.add(owner)
+                case None => compactTargets[key] = ArrayList<SymbolDoc>([owner])
             }
-            let stem = compactOverloadStem(owner.name, API_HTML_COMPACT_TARGET_BYTES)
-            let slot = "${width}:" + routeIdentityPart(owner.packageName) + portableFileNameKey(stem)
-            if (let Some(first) <- compactOwners.get(slot) && first < owner.id) { continue }
-            compactOwners[slot] = owner.id
         }
     }
 
-    private func claimCompactExtension(symbol: SymbolDoc, scope: SymbolDoc, ordinal: Int64, identity: String,
-        width: Int64): String {
+    // Decide before any competing type claims this ordinal. Authored pages
+    // can occupy /extensions/2 and its fallback without affecting /extensions/3.
+    private func reserveCompactOwner(scope: SymbolDoc, suffix: String, ordinal: Int64): Unit {
+        let key = compactTargetKey(scope)
+        let group = match (compactTargets.get(key)) {
+            case Some(targets) => targets
+            case None => return
+        }
+        if (group.size < 2) { return }
+        let slot = "${ordinal}:" + key
+        if (compactOwners.contains(slot)) { return }
+        var first = ""
+        for (owner in group) {
+            let file = files[owner.id]
+            let size = file.size + suffix.size
+            if (size <= API_HTML_MAX_PATH) {
+                let nested = file.removeSuffix(API_HTML_INDEX) + suffix
+                if (claims.free(nested + API_HTML_INDEX)) { continue }
+                // A suffix can disambiguate the leaf, but not a conflicting ancestor.
+                if (size + API_HTML_DIGEST_START + 1 <= API_HTML_MAX_PATH &&
+                    !availableSuffixedIndex(nested, extensionBlockIdentity(owner, owner.id, ordinal)).isEmpty()) {
+                    continue
+                }
+            }
+            if (first.isEmpty() || owner.id < first) { first = owner.id }
+        }
+        compactOwners[slot] = first
+    }
+
+    private func claimCompactExtension(symbol: SymbolDoc, scope: SymbolDoc, ordinal: Int64, identity: String): String {
         // One component avoids a conflicting parent on case-insensitive volumes.
-        let head = if (scope.kind == "extend") { extensionTargetHead(symbol) } else { scope.name }
-        let stem = compactOverloadStem(head, API_HTML_COMPACT_TARGET_BYTES)
-        let parent = "${fallbackRoot}/extensions/"
+        // Unpublished receivers have no type inventory from which to reserve
+        // abbreviations. Keep their namespace separate and retain lost identity.
+        let unbound = scope.kind == "extend"
+        let stem = if (unbound) {
+            let head = extensionTargetHead(symbol)
+            let readable = if (head.size <= API_HTML_COMPACT_TARGET_BYTES) { extensionMemberStem(head) } else { "" }
+            if (!readable.isEmpty() && readable.size <= API_HTML_COMPACT_TARGET_BYTES) { readable }
+            else { hashedOverloadStem(head, API_HTML_COMPACT_TARGET_BYTES, identity) }
+        } else { compactOverloadStem(scope.name, API_HTML_COMPACT_TARGET_BYTES) }
+        let parent = if (unbound) { "${fallbackRoot}/extensions/external/" } else { "${fallbackRoot}/extensions/" }
         let leaf = "${stem}-extension-${ordinal}"
         let budget = API_HTML_MAX_PATH - parent.size - leaf.size - API_HTML_INDEX.size
         let prefix = compactExtensionPackage(scope, budget)
         let directory = parent + prefix + leaf
-        let slot = "${width}:" + routeIdentityPart(scope.packageName) + portableFileNameKey(stem)
-        if (compactOwners.get(slot).getOrDefault({ => scope.id }) == scope.id && claim(directory)) {
+        let first = if (unbound) { "" } else {
+            let slot = "${ordinal}:" + routeIdentityPart(scope.packageName) + portableFileNameKey(stem)
+            compactOwners.get(slot).getOrDefault({ => "" })
+        }
+        if ((first.isEmpty() || first == scope.id) && claim(directory)) {
             return directory
         }
         // Shortening the package makes room for the block digest; it cannot replace it.
@@ -864,11 +902,17 @@ private class ApiRouteAllocator {
     }
 
     private func claimSuffixedIndex(directory: String, identity: String): String {
+        let available = availableSuffixedIndex(directory, identity)
+        if (!available.isEmpty()) { claims.reserve(available + API_HTML_INDEX) }
+        available
+    }
+
+    private func availableSuffixedIndex(directory: String, identity: String): String {
         let digest = contractFingerprint(identity)
         for (length in API_HTML_DIGEST_START..=digest.size) {
             let fallback = directory + "~" + digest[..length]
             if (fallback.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { break }
-            if (claim(fallback)) { return fallback }
+            if (claims.free(fallback + API_HTML_INDEX)) { return fallback }
         }
         ""
     }

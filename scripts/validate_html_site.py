@@ -309,7 +309,7 @@ def _windows_profile(path: str) -> bool:
             depth = max(0, depth - 1)
             continue
         if depth == 0:
-            profile = part.lower() == "users"
+            profile = part.rstrip(" .").lower() == "users"
         elif profile:
             return True
         depth += 1

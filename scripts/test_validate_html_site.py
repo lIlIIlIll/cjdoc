@@ -489,6 +489,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "&#47;root&#47;checkout", "https://example.test/?src=%2Fvar%2Flib%2Fbuild",
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
                          r"C:\Users\RUNNER~1\cjdoc", r"D:\users\EXAMPL~1\project",
+                         r"C:\Users\runneradmin\cjdoc", r"C:\Users.\example-user\project",
+                         r"D:\work\..\USERS.\example-user\file", "C:/Users./example-user/project",
+                         "https://example.test/?source=C%3A%5CUsers.%5Cexample-user%5Cfile",
                          r"C:\Windows\..\Users\example-user\project", "D:/Box/A/../../users/example/build",
                          r"C:\Users\example-user\..\..\assets\image.png",
                          r"C:\Other\..\Users\example\..\..\assets\file",
@@ -578,6 +581,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     self.assertIn(str(page.relative_to(root)), result.stderr)
             # An ordinary UNC share is the comparison, not a host profile path.
             for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
+                              r"C:\UsersGuide.\example\file", "https://example.test/C:/Users./manual",
                               r"cl /IC:\assets\include", "https://example.test/IC:/Users/manual",
                               "C:/assets/home/manual.png", "C:/assets/var/manual.png",
                               "C:/Program Files/var/manual.png", r"C:\Program Files\assets/home/manual.txt",

@@ -248,6 +248,8 @@ class ChangesRoutingTest(unittest.TestCase):
             (scripts / "alternative.py").write_text(
                 'from pathlib import Path\nDOC_ROOT = Path("docs/how-to")\n', encoding="utf-8")
             (scripts / "gate.py").write_text(textwrap.dedent("""\
+                from bridge import ROOT
+                (ROOT / 'reexported.md').read_text()
                 from locations import DOC_ROOT as root
                 import scripts.locations as paths
                 from scripts import locations as absolute
@@ -262,9 +264,11 @@ class ChangesRoutingTest(unittest.TestCase):
                     from .alternative import DOC_ROOT
                 (DOC_ROOT / "check.md").read_text()
             """), encoding="utf-8")
+            (scripts / "shared.py").write_text("from locations import DOC_ROOT\n", encoding="utf-8")
+            (scripts / "bridge.py").write_text("from shared import DOC_ROOT as ROOT\n", encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for name in ("reference/new-policy", "reference/other-policy", "absolute", "relative",
-                             "check", "how-to/check"):
+                             "check", "how-to/check", "reexported"):
                     with self.subTest(name=name):
                         self.assertTrue(ci_changes.classify_paths(
                             [f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
@@ -378,7 +382,21 @@ class ChangesRoutingTest(unittest.TestCase):
             tool.write_text(header + textwrap.dedent("""\
                 from pathlib import Path
                 import os
+                def documentation(repo):
+                    root = repo / "docs"
+                    return root
+                def guide(root, leaf):
+                    path = root / leaf
+                    return path
                 def run(repo):
+                    (documentation(repo) / "local-root.md").read_text()
+                    guide(documentation(repo), "via-helper.md").read_text()
+                    path = Path("docs")
+                    path /= "reference/augmented.md"
+                    path.read_text()
+                    name = "docs/"
+                    name += "reference/added.md"
+                    open(name)
                     docs = (repo / "docs/reference").resolve()
                     (docs / "policy").with_suffix(".md").read_text()
                     (docs / "old.md").with_stem("other").read_bytes()
@@ -397,7 +415,8 @@ class ChangesRoutingTest(unittest.TestCase):
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for name in ("reference/policy", "reference/other", "reference/guide", "index",
-                             "reference/joined", "how-to/list", "tutorial", "a", "b", "reference/input"):
+                             "reference/joined", "how-to/list", "tutorial", "a", "b", "reference/input",
+                             "local-root", "via-helper", "reference/augmented", "reference/added"):
                     with self.subTest(name=name):
                         self.assertTrue(ci_changes.classify_paths([f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
@@ -4035,6 +4054,25 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
                     if not active:
                         self.assertIn("test_placeholder: unittest ran no tests", result.stderr)
+
+    def test_suspended_bodies_cannot_supply_a_module_contribution(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for base, method in (
+                ("TestCase", "def test_one(self): self.fail('not run'); yield"),
+                ("TestCase", "async def test_one(self): self.fail('not awaited')"),
+                ("IsolatedAsyncioTestCase", "async def test_one(self): self.fail('not run'); yield"),
+            ):
+                with self.subTest(group=group, base=base, method=method):
+                    self.write(f"{folder}/test_suspended.py", f"""\
+                        import unittest
+                        class Suspended(unittest.{base}):
+                            {method}
+                        """)
+                    if group == "scripts":
+                        self.assertEqual(self.registered_modules(), [])
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("test_suspended: unittest ran no tests", result.stderr)
 
     def test_the_gate_collects_testcases_with_an_imported_local_base(self) -> None:
         self.write("scripts/shared_cases.py", """\

@@ -563,18 +563,22 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
                 path = routes.get(block["id"], "")
                 block_paths[owner, ordinal] = path
                 nested = f"{package}/{owner}/extensions" + ("" if ordinal == 1 else f"/{ordinal}") + "/index.html"
-                if not member and len(nested.encode()) <= 116:
+                blocked = member and (ordinal == 1 or "Extensions" in member)
+                if not blocked and len(nested.encode()) <= 116:
                     require(path == nested, f"fitting extension moved: {nested} → {path}", failures)
                     continue
-                require(path.startswith("~api/extensions/") and len(path.encode()) <= 116,
-                        f"missing or over-budget compact extension: {path}", failures)
-                sibling = nested.replace(f"/{owner}/", f"/{targets[-2]}/")
-                if owner != targets[-1] or (not member and len(sibling.encode()) <= 116):
-                    require(not re.search(r"[0-9a-f]{12,}", path),
-                            f"length alone introduced a digest: {path}", failures)
-                    continue
-                # Only the last target collides. Its block key uses the resolved
-                # type, not the extension ID (which changes with its members).
+                if ordinal == 1 and member and len(nested.encode()) + 13 <= 116:
+                    require(path.startswith(f"{package}/{owner}/extensions~"),
+                            f"expected a suffixed nested first block: {path}", failures)
+                else:
+                    require(path.startswith("~api/extensions/") and len(path.encode()) <= 116,
+                            f"missing or over-budget compact extension: {path}", failures)
+                    sibling = nested.replace(f"/{owner}/", f"/{targets[-2]}/")
+                    if owner != targets[-1] or (not blocked and len(sibling.encode()) <= 116):
+                        require(not re.search(r"[0-9a-f]{12,}", path),
+                                f"length alone introduced a digest: {path}", failures)
+                        continue
+                # A collision key uses the resolved type, not the member-dependent block ID.
                 target, = (r["targetSymbolId"] for r in block["symbolRelationships"]
                            if r["kind"] == "extensionTarget" and r["state"] == "resolved")
                 key = "".join(f"{len(part.encode())}:{part}" for part in
@@ -589,9 +593,12 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
     # Only the second ordinal collides: the first type fits its first nested block exactly.
     mixed = ["A" * (limit - 11) + "R" * 11, "A" * 12 + "B" * (limit - 22) + "R" * 11]
     occupied = ["L" * 12 + tag * (limit - 23) + "R" * 11 for tag in "AB"]
+    ancestors = ["L" * 12 + tag * 43 + "R" * 11 for tag in "AB"]
     for label, package, targets, member in (
         ("compact-blocks", ROUTES, owners, ""), ("compact-prefix", "p" * 48, twins, ""),
         ("compact-mixed", ROUTES, mixed, ""), ("compact-busy", ROUTES, occupied, "public func extensions(): Unit {}"),
+        ("ancestor-case", ROUTES, ancestors, "public func Extensions(): Unit {}"),
+        ("ancestor-exact", ROUTES, ancestors, "public func extensions(): Unit {}"),
     ):
         before = publish(label, "", package, targets, targets, member)
         after = publish(label + "-extra", "public func added(): Unit {}", package, targets, targets, member)
@@ -602,6 +609,37 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
             solo = publish(f"{label}-solo-{index}", "", package, targets, [owner], member)
             require(all(before.get(key) == reverse.get(key) == path for key, path in solo.items()),
                     f"adding another extension reassigned a compact block: {owner}", failures)
+
+
+def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # The second nested block has space for exactly one 12-digit suffix.
+    first, second = ("L" * 12 + letter * 47 + "R" * 11 for letter in "AB")
+    source = (f"package concepts\npublic class {first} {{}}\n"
+              f"public class {second} {{ public func Extensions(): Unit {{}} }}\n")
+    for owner in (first, second):
+        for index in range(1, 4):
+            source += f"extend {owner} {{ public func part{index}(): Unit {{}} }}\n"
+    project = write_project(work / "ordinal-owner", source)
+    (project / "cjpm.toml").write_text(PACKAGE_MANIFEST.replace(ROUTES, "concepts"), encoding="utf-8")
+    (project / "docs").mkdir()
+    occupied = f"concepts/{first}/extensions/2/index.html"
+    config = ""
+    for count in range(3):
+        html = generate(binary, repo, project, work / f"ordinal-owner-{count}", work)
+        routes = {match[1]: path for path, body in page_paths(html).items()
+                  if (match := SYMBOL_PAGE.search(body)) and "::extend:" in match[1]}
+        require(len(routes) == 6, "missing extension block beside authored pages", failures)
+        for ordinal in (2, 3):
+            path, = (p for key, p in routes.items() if second in key and f"-extension-{ordinal}" in p)
+            require(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", path)) == (count == 2 and ordinal == 2),
+                    f"incorrect extension owner at ordinal {ordinal} with {count} authored routes: {path}", failures)
+        if count == 2:
+            break
+        if count:
+            occupied, = (p for key, p in routes.items() if first in key and "/extensions/2~" in p)
+        (project / f"docs/guide{count}.md").write_text(f"# Guide {count}\n", encoding="utf-8")
+        config += f'[[docs.pages]]\nsource = "docs/guide{count}.md"\nroute = "{occupied}"\n'
+        (project / "cjdoc.toml").write_text(config, encoding="utf-8")
 
 
 def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -687,6 +725,25 @@ def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failur
 
 
 def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # A receiver without a published type has no slot in the type inventory.
+    # Its shortening must not steal another block's address in either order.
+    heads = {tag: "L" * 12 + tag * 67 + "R" * 11 for tag in "AB"}
+    for declared in ("", "A"):
+        routes = {}
+        for active in ("A", "B", "AB", "BA"):
+            label = f"unbound-{declared}-{active}"
+            source = f"package {ROUTES}\n" + "".join(f"public class {heads[t]} {{}}\n" for t in declared)
+            source += "".join(f"extend {heads[t]} {{ public func part{t}(): Unit {{}} }}\n" for t in active)
+            project = write_project(work / label, source)
+            pages = page_paths(generate(binary, repo, project, work / f"{label}-site", work, audience="all"))
+            routes[active] = {path: body for path, body in pages.items()
+                              if path.startswith("~api/extensions/") and SYMBOL_PAGE.search(body)}
+            require(len(routes[active]) == len(active), f"missing compact blocks: {label}", failures)
+        for tag in "AB":
+            for order in ("AB", "BA"):
+                check_preserved_paths(routes[tag], routes[order], f"adding a receiver beside {tag} in {order}",
+                                      failures, preserve_declarations=True)
+
     # Both owner pages fit, but adding /extensions to either does not.
     owner = "Long" + "Q" * 86
 
@@ -1415,6 +1472,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_long_overloads(existing_pages, extend_pages, failures, (PRIOR_OVERLOAD, PRIOR_MIDDLE))
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_compact_extension_blocks(binary, repo, work, failures)
+    check_compact_ordinal_ownership(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
     check_compact_receiver_identity(binary, repo, work, failures)
     check_imported_extension_routes(binary, repo, work, failures)

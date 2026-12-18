@@ -291,8 +291,24 @@ def lint_matrix(runner: Runner) -> None:
     original = runner.project("lint-deny-warnings", QUALITY_SOURCE)
     only_trivial = runner.check(original, "--lint-profile", "standard", "--deny-warnings",
                                 expected=1, semantic="chir")
-    assert {code for _, code, _ in diagnostics(only_trivial)} == set(TRIVIAL_RULES.values()), (
-        only_trivial.stderr)
+    warnings = sorted(("warning", code) for code in TRIVIAL_RULES.values())
+    assert sorted((level, code) for level, code, _ in diagnostics(only_trivial)) == warnings, only_trivial.stderr
+    missing = runner.project("lint-missing-return", QUALITY_SOURCE + """
+/** Carries a marker.
+ *
+ * The original value is preserved.
+ *
+ * @param value The input marker.
+ */
+public func keep(value: Marker): Marker { value }
+""")
+    default = runner.check(missing)
+    baseline = [(level, code) for level, code, _ in diagnostics(default)]
+    assert baseline.count(("warning", "CJDOC3037")) == 1 and all(row in baseline for row in warnings), default.stderr
+    (missing / "cjdoc.toml").write_text('[lint]\nmissing-return = "off"\n', encoding="utf-8")
+    isolated = runner.check(missing)
+    baseline.remove(("warning", "CJDOC3037"))
+    assert [(level, code) for level, code, _ in diagnostics(isolated)] == baseline, isolated.stderr
     (original / "cjdoc.toml").write_text(config, encoding="utf-8")
     allowed = runner.check(original, "--lint-profile", "standard", "--deny-warnings", semantic="chir")
     assert not diagnostics(allowed), allowed.stderr

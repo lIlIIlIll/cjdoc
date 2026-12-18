@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from dis import get_instructions
 from hashlib import sha256
 from importlib import import_module
-from inspect import Parameter, Signature
+from inspect import Parameter, Signature, isasyncgenfunction, iscoroutinefunction, isgeneratorfunction
 import json
 import os
 from pathlib import Path
@@ -1401,6 +1401,11 @@ def _has_test_body(case: unittest.TestCase) -> bool:
     # pass, a docstring and ... all compile to just a constant return.
     # Do not require a particular assertion spelling: helpers can raise too.
     method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
+    # A green call returning a suspended body did not run that body's checks.
+    if isgeneratorfunction(method) or isasyncgenfunction(method):
+        return False
+    if iscoroutinefunction(method) and not isinstance(case, unittest.IsolatedAsyncioTestCase):
+        return False
     code = getattr(method, "__code__", None)
     if code is None:
         return True
