@@ -10,7 +10,7 @@
 |---|---|---|
 | 参数、返回值、异常 | `@param`、`@return`、`@throws` | [支持的标签](#支持的标签) |
 | 版本、作者、弃用、相关声明 | `@since`、`@version`、`@author`、`@deprecated`、`@see` | [支持的标签](#支持的标签) |
-| 调用前后条件、状态、并发责任 | 九种行为契约 | [行为契约](#行为契约) |
+| 调用前后条件、状态、并发责任 | 九种行为契约 | [行为说明](#行为说明) |
 | 可执行或可核对的代码 | `@example` 与 `cangjie`、`output` 围栏 | [示例](#示例) |
 | 注意、警告、危险提示 | `@note`、`@warning`、`@danger` | [提示标签](#提示标签) |
 | 页面分组与分类标签 | `@group`、`@tag` | [分组与标签](#分组与标签) |
@@ -43,7 +43,7 @@
 | `@author 名称` | 作者 | 可重复 |
 | `@version 版本` | 版本元数据 | 不参与多语言配对 |
 | `@example [标题] {指令}` | 示例标题、指令与随后的代码围栏 | 见[示例](#示例) |
-| 九种行为契约 | 条件、状态与调用边界 | 见[行为契约](#行为契约) |
+| 九种行为契约 | 条件、状态与调用边界 | 见[行为说明](#行为说明) |
 | `@group id 标题` | 展示分组 | 每个声明最多一个，见[分组与标签](#分组与标签) |
 | `@tag id` | 声明级分类标签 | 可重复，见[分组与标签](#分组与标签) |
 | `@note 正文` | 注意 | 可重复；默认独立显示，见[提示标签](#提示标签) |
@@ -77,14 +77,16 @@
 
 在 [PocketKit 弃用示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md#弃用与版本)对照两种结果：`firstTextOrEmpty` 显示弃用原因，但没有替代链接；`requireFirstText` 另有「改用 `TextCatalog.first()`」。点击旧名称仍打开旧 API。
 
-### 行为契约
+### 行为说明
 
-一项契约时显示该项标题；多项时在「行为约束」下分项展示。可以组合不同种类；要配对译文，每种契约在每种语言中只写一项。普通单语注释可写多条；说明为空时报告 `CJDOC3043`。
+`@requires` 写调用者必须先满足的条件，`@guarantees` 写调用成功后成立的结果。其余标签写一直成立或随使用变化的状态。一项契约时用该项标题作栏目；多项时归到「行为说明」，每项带自己的标签。可以组合不同种类；要配对译文，每种契约在每种语言中只写一项。普通单语注释可写多条；说明为空时报告 `CJDOC3043`。
+
+没有内置的 `@precondition`／`@postcondition` 别名：旧写法会被当作未知标签留在作者文本里，不产生行为项。把 `requires` 或 `guarantees` 声明为字段或别名则报配置冲突。
 
 | 写法 | 显示的约定 | PocketKit 示例 |
 |---|---|---|
-| `@precondition 0 <= index < size。` | 调用前的必要条件 | `TextCatalog.at` |
-| `@postcondition size 比调用前增加一。` | 成功调用后成立的条件 | `TextCatalog.add(String)` |
+| `@requires 0 <= index < size。` | 调用前必须满足的条件 | `TextCatalog.at` |
+| `@guarantees size 比调用前增加一。` | 成功调用后成立的结果 | `TextCatalog.add(String)` |
 | `@invariant 会话一旦关闭就不会重新打开。` | 始终成立的约束 | `TextReader` |
 | `@performance 最多检查 size 个条目。` | 时间、空间或工作量边界 | `TextCatalog.contains` |
 | `@state 读到末尾时 read() 返回 None，会话仍然打开。` | 状态或状态转换 | `TextReader` |

@@ -239,26 +239,6 @@ private func exampleFallbackCode(fence: ExampleFenceOpening, value: String): Mar
     MarkdownNode("code_block", metadata, literal: value)
 }
 
-// The single-kind heading is the reader's entry point, not an internal
-// "behavior contracts" category followed by a redundant label. Chinese reuses
-// the published label; English headings read as prose while list labels stay
-// the raw tag names the author wrote.
-private func behaviorContractHeading(name: String, locale: String): String {
-    if (locale == "zh-CN") { return behaviorContractLabel(name, locale) }
-    match (name) {
-        case "precondition" => "Precondition"
-        case "postcondition" => "Postcondition"
-        case "invariant" => "Invariant"
-        case "performance" => "Performance"
-        case "state" => "State"
-        case "concurrency" => "Concurrency"
-        case "platform" => "Platform"
-        case "compatibility" => "Compatibility"
-        case "error" => "Error behavior"
-        case _ => name
-    }
-}
-
 private func appendIncompleteBadge(w: HtmlWriter, locale: String): Unit {
     w.textElement("span", label(locale, "incomplete", "不完整"),
         attrs: [htmlClass("cj-badge"), htmlAttr("data-state", "incomplete")])
@@ -288,13 +268,13 @@ protected func appendDocumentationContractsHtml(w: HtmlWriter, comment: DocComme
     try {
         if (contractCount == 1) {
             let tag = soleContract.getOrThrow()
-            w.textElement(heading, behaviorContractHeading(tag.name, locale),
+            w.textElement(heading, behaviorContractLabel(tag.name, locale),
                 attrs: [htmlAttr("id", headingId)])
             w.open("div", attrs: [htmlClass("cj-contracts--single")])
             appendSoleContractBody(w, tag, locale, assetLookup, rootPrefix, markdownContext)
             w.close("div")
         } else {
-            w.textElement(heading, label(locale, "Behavioral constraints", "行为约束"),
+            w.textElement(heading, label(locale, "Behavior", "行为说明"),
                 attrs: [htmlAttr("id", headingId)])
             appendContractTerms(w, comment, locale, assetLookup, rootPrefix, markdownContext)
         }

@@ -66,7 +66,7 @@ private func validVersion(value: String): Bool {
 
 
 private func isBehaviorContractTagName(name: String): Bool {
-    name == "precondition" || name == "postcondition" || name == "invariant" ||
+    name == "requires" || name == "guarantees" || name == "invariant" ||
         name == "performance" || name == "state" || name == "concurrency" ||
         name == "platform" || name == "compatibility" || name == "error"
 }

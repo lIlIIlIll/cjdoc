@@ -4,7 +4,7 @@ import std.collection.*
 
 /*
  * A positional enum payload has no source identifier. The source collector
- * therefore stores a synthetic `_<index>` placeholder so Doc IR v20 keeps the
+ * therefore stores a synthetic `_<index>` placeholder so Doc IR v21 keeps the
  * existing `parameters[].name` wire shape. That placeholder is not an author
  * name, so the only published spelling of its meaning lives here: renderers
  * project `#<index>` and `@param` matching resolves the same selector.

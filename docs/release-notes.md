@@ -19,7 +19,7 @@
 - **选择条件声明：** 缺少 `os`、`arch` 或 `debug` 的值时，诊断提示如何用 `--cfg` 指定它。仍不会默认补入宿主值；用非宿主 `os` 生成文档时不能同时检查示例。
 - **记录枚举载荷：** 用 `@param #0`、`@param #1` 按位置写说明。页面、Markdown、查询和翻译覆盖率报告使用同样的序号；`@param[lang=en] #0` 计入英语覆盖率。同一语言重复说明同一位置会报错。重放已有文档时，若没有可用译文且原文冲突，页面和覆盖率报告都会标出冲突，不会选用其中一条原文。
 - **修复外部文档链接：** 外部符号索引的无效地址仍被拒绝，现在会指出哪份索引、哪条记录需要修正。
-- **升级快照与查询调用方：** 从源码重新生成 Doc IR v20 及站点；`render` 不读取 v19 及更早版本。客户端按 `query-request/4`、`query-result/5`、`search-index/12` 和 `search-contract/3` 更新，见[查询协议](reference/query-protocol.md)。独立 `declaration/3` 和 `page/2` 不变。
+- **升级快照与查询调用方：** 从源码重新生成 Doc IR v21 及站点；`render` 不读取 v20 及更早版本。客户端按 `query-request/4`、`query-result/5`、`search-index/12` 和 `search-contract/3` 更新，见[查询协议](reference/query-protocol.md)。独立 `declaration/3` 和 `page/2` 不变。
 - **排查大项目生成：** 遇到 `Out of memory`，按[故障排查](how-to/troubleshoot.md#生成时出现-out-of-memory)设置仓颉运行时堆，不需要修改 Doc IR 大小限制。
 
 ## 0.7.9
