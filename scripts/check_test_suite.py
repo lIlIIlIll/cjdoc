@@ -13,7 +13,7 @@ Two defects this refuses, both of which stayed invisible because CI collects wit
   unittest what it can actually load before allowing empty driver/helper files
   to sit outside the suite. Static inspection checks layout, not collectability.
 
-`--print-modules` lists the modules the actual unittest loader finds.
+`--print-modules` lists modules with at least one non-placeholder test.
 `--run-registered` runs those tests and the showcase discovery suite.
 `--verify-direct-collection` also proves that the three repaired modules run
 the same nonzero number of cases directly and through `-m unittest`.
@@ -27,6 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import dataclass
+from dis import get_instructions
 from hashlib import sha256
 from importlib import import_module
 from inspect import Parameter, Signature
@@ -38,7 +39,7 @@ from runpy import run_path
 import shutil
 import subprocess
 import sys
-from types import ModuleType
+from types import FunctionType, ModuleType
 import unittest
 
 sys.dont_write_bytecode = True
@@ -1133,6 +1134,40 @@ def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittes
         yield test
 
 
+def _fixture_data(value, active: set[int]):
+    """Capture fixture data without calling user serializers or hashing addresses."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (type, FunctionType)):
+        return value.__qualname__
+    if isinstance(value, ModuleType):
+        return value.__name__
+    kind = type(value).__qualname__
+    if isinstance(value, (bytes, bytearray)):
+        return kind, value.hex()
+    if isinstance(value, Path):
+        return kind, str(value)
+    if id(value) in active:
+        return kind, "cycle"
+    active.add(id(value))
+    try:
+        if isinstance(value, (list, tuple, set, frozenset)):
+            items = [_fixture_data(item, active) for item in value]
+            if isinstance(value, (set, frozenset)):
+                items.sort(key=json.dumps)
+            return kind, items
+        if isinstance(value, dict):
+            return kind, [(_fixture_data(k, active), _fixture_data(v, active)) for k, v in value.items()]
+        # Normalize only attribute and slot order. A fixture dictionary's
+        # iteration order can itself be the input to a test.
+        state = object.__getstate__(value)
+        fields = state if isinstance(state, tuple) else (state,)
+        return kind, [sorted(((_fixture_data(k, active), _fixture_data(v, active)) for k, v in group.items()),
+                             key=json.dumps) for group in fields if group]
+    finally:
+        active.remove(id(value))
+
+
 def _fixture_key(callback) -> str:
     # Factory-created methods share a code object. Compare their captured
     # data, not process-specific object addresses or the execution module.
@@ -1143,9 +1178,9 @@ def _fixture_key(callback) -> str:
             values.append(cell.cell_contents)
         except ValueError:  # Unbound closure cell.
             values.append(None)
-    if values == [None]:
+    if len(values) == 1 and values[0] is None:
         return ""
-    encoded = json.dumps(values, default=lambda obj: str(obj) if isinstance(obj, Path) else type(obj).__qualname__)
+    encoded = json.dumps(_fixture_data(values, set()))
     return sha256(encoded.encode()).hexdigest()
 
 
@@ -1353,9 +1388,25 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
                 raise SystemExit(f"{name}: unittest collected no tests")
 
 
+def _has_test_body(case: unittest.TestCase) -> bool:
+    # pass, a docstring and ... all compile to just a constant return.
+    # Do not require a particular assertion spelling: helpers can raise too.
+    method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
+    code = getattr(method, "__code__", None)
+    if code is None:
+        return True
+    for op in get_instructions(code):
+        if op.opname in {"RETURN_CONST", "RETURN_VALUE"}:
+            return False
+        if op.opname not in {"RESUME", "COPY_FREE_VARS", "NOP", "LOAD_CONST", "RETURN_GENERATOR", "POP_TOP"}:
+            return True
+    return False
+
+
 def collectable_modules(root: Path = ROOT) -> list[str]:
-    """List `scripts.test_*` modules where the unittest loader found cases."""
-    return [name for name, _ in _script_suites(root, refuse_empty=False)]
+    """List script modules with more than empty placeholder methods."""
+    return [name for name, tests in _script_suites(root, refuse_empty=False)
+            if any(_has_test_body(case) for case in _cases(tests))]
 
 
 class _RegisteredResult(unittest.TextTestResult):
@@ -1363,15 +1414,19 @@ class _RegisteredResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.contributors: Counter[str] = Counter()
-        self.function_cases = 0
+        self.registrations: list[_ModuleSuite] = []
 
     def _credit(self, test: unittest.TestCase) -> None:
-        if isinstance(test, unittest.FunctionTestCase):
-            # unittest never auto-discovers a function case: load_tests
-            # explicitly registered it, possibly from a support module.
-            self.function_cases += 1
-        else:
-            self.contributors[type(test).__module__] += 1
+        if not _has_test_body(test):
+            return
+        # A hook may delegate to another test module. Both registrations
+        # contributed the case, but an incidental import did not.
+        owner = type(test).__module__
+        if not self.registrations:
+            self.contributors[owner] += 1
+        for module in self.registrations:
+            if module.name == owner or id(test) in module.explicit:
+                self.contributors[module.name] += 1
 
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
@@ -1400,18 +1455,21 @@ def _deferred_stage(name: str) -> str | None:
 class _ModuleSuite(unittest.TestSuite):
     """Measure the contribution of a loaded module, including custom load_tests."""
 
-    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str]) -> None:
+    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str], explicit: set[int]) -> None:
         super().__init__([tests])
         self.name = name
         self.empty = empty
+        self.explicit = explicit
 
     def run(self, result: _RegisteredResult, debug: bool = False) -> _RegisteredResult:
         # Imported cases can pass while every case owned by this module skips.
         before = result.contributors[self.name]
-        functions = result.function_cases
         started = result.testsRun
-        super().run(result, debug)
-        result.contributors[self.name] += result.function_cases - functions
+        result.registrations.append(self)
+        try:
+            super().run(result, debug)
+        finally:
+            result.registrations.pop()
         if result.contributors[self.name] == before and result.wasSuccessful():
             stage = _deferred_stage(self.name) if result.testsRun > started else None
             if stage:
@@ -1434,23 +1492,44 @@ class NonEmptyTestLoader(unittest.TestLoader):
         except unittest.SkipTest as error:
             raise ImportError(f"{name}: skipped before test collection: {error}") from error
 
-    def load_showcase(self, directory: Path) -> unittest.TestSuite:
+    def load_registered(self, root: Path, group: str) -> unittest.TestSuite:
         # Package hooks may load children with a different TestLoader. Bind
         # registrations at the module boundary on every loader during discovery.
         original = unittest.TestLoader.loadTestsFromModule
 
         def load(loader, module, *args, **kwargs):
-            tests = original(loader, module, *args, **kwargs)
             path = getattr(module, "__file__", None)
-            if path and Path(path).match("test_*.py"):
-                if tests.countTestCases() == 0:
-                    raise SystemExit(f"{module.__name__}: unittest collected no tests")
-                return _ModuleSuite(module.__name__, tests, self.empty)
-            return tests
+            if not path or not Path(path).match("test_*.py"):
+                return original(loader, module, *args, **kwargs)
+            hook = getattr(module, "load_tests", None)
+            explicit: set[int] = set()
+
+            def register(loader, defaults, pattern):
+                # A pass-through hook must not turn auto-imported cases into
+                # local contributions. Take the snapshot before in-place edits.
+                implicit = {id(case) for case in _cases(defaults)}
+                selected = hook(loader, defaults, pattern)
+                explicit.update(id(case) for case in _cases(selected) if id(case) not in implicit)
+                return selected
+
+            if hook is None:
+                tests = original(loader, module, *args, **kwargs)
+            else:
+                module.load_tests = register
+                try:
+                    tests = original(loader, module, *args, **kwargs)
+                finally:
+                    module.load_tests = hook
+            if group == "showcase" and not tests.countTestCases():
+                raise SystemExit(f"{module.__name__}: unittest collected no tests")
+            return _ModuleSuite(module.__name__, tests, self.empty, explicit)
 
         unittest.TestLoader.loadTestsFromModule = load
         try:
-            return self.discover(str(directory), pattern="test_*.py")
+            if group == "scripts":
+                return unittest.TestSuite(tests for _, tests in _script_suites(root, refuse_empty=True))
+            sys.path[:0] = [str(root), str(root / "scripts")]
+            return self.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
         finally:
             unittest.TestLoader.loadTestsFromModule = original
 
@@ -1459,17 +1538,9 @@ def run_registered(root: Path, group: str) -> int:
     """Load and run a suite once, refusing an empty contributing module."""
     root = root.resolve()
     empty: set[str] = set()
-    if group == "scripts":
-        tests = unittest.TestSuite(_ModuleSuite(name, suite, empty)
-                                   for name, suite in _script_suites(root, refuse_empty=True))
-        if tests.countTestCases() == 0:
-            raise SystemExit("no script unittest modules found")
-    else:
-        sys.path[:0] = [str(root), str(root / "scripts")]
-        loader = NonEmptyTestLoader(empty)
-        tests = loader.load_showcase(root / "tests/showcase_contract")
-        if tests.countTestCases() == 0:
-            raise SystemExit("no showcase unittest tests found")
+    tests = NonEmptyTestLoader(empty).load_registered(root, group)
+    if tests.countTestCases() == 0:
+        raise SystemExit("no script unittest modules found" if group == "scripts" else "no showcase unittest tests found")
     result = unittest.TextTestRunner(resultclass=_RegisteredResult).run(tests)
     if result.testsRun == 0:
         print(f"{group}: unittest ran no tests", file=sys.stderr)

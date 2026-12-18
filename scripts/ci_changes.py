@@ -219,18 +219,48 @@ class _DocumentPaths(ast.NodeVisitor):
                     self.names[f"{statement.name}()"] = values
         self.generic_visit(node)
 
+    @staticmethod
+    def _merge(target: dict[str, _Strings], alternative: dict[str, _Strings]) -> None:
+        for key in target.keys() | alternative.keys():
+            target[key] = target.get(key, _UNKNOWN) | alternative.get(key, _UNKNOWN)
+
+    def _branches(self, arms: list[list[ast.AST]]) -> None:
+        incoming = self.names.copy()
+        for statement in arms[0]:
+            self.visit(statement)
+        merged = self.names
+        for arm in arms[1:]:
+            self.names = incoming.copy()
+            for statement in arm:
+                self.visit(statement)
+            self._merge(merged, self.names)
+        self.names = merged
+
     def visit_If(self, node: ast.If) -> None:
         self.visit(node.test)
-        # Each arm starts from the same bindings. With no else, the incoming
-        # values are still possible after the conditional assignment.
-        incoming = self.names.copy()
+        self._branches([node.body, node.orelse])
+
+    def visit_Match(self, node: ast.Match) -> None:
+        self.visit(node.subject)
+        # A non-exhaustive match can also retain the incoming bindings.
+        self._branches([[case] for case in node.cases] + [[]])
+
+    def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
+        # A handler may see any prefix of the try body, but never its else.
+        exceptional = self.names.copy()
         for statement in node.body:
             self.visit(statement)
-        taken, self.names = self.names, incoming
+            self._merge(exceptional, self.names)
         for statement in node.orelse:
             self.visit(statement)
-        for key in taken.keys() | self.names.keys():
-            self.names[key] = taken.get(key, _UNKNOWN) | self.names.get(key, _UNKNOWN)
+        if node.handlers:
+            success, self.names = self.names, exceptional
+            self._branches([[handler] for handler in node.handlers])
+            self._merge(self.names, success)
+        for statement in node.finalbody:
+            self.visit(statement)
+
+    visit_TryStar = visit_Try
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef,
                         passed: dict[str, _Strings]) -> None:

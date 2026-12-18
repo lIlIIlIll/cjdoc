@@ -471,6 +471,7 @@ class ChangesRoutingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
             (scripts / "policy.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
                 DOC_INPUTS = ('docs/reference/configuration.md',)
                 def read(repo, strict, english):
                     guide = 'docs/reference/policy.md'
@@ -486,11 +487,24 @@ class ChangesRoutingTest(unittest.TestCase):
                     repo.joinpath(directory, f'{name}.md').read_bytes()
                     extra = 'docs/reference/full.md' if strict else 'docs/reference/lite.md'
                     open(extra)
+                    try:
+                        int((repo / 'version').read_text())
+                        path = 'docs/normal.md'
+                    except OSError:
+                        path = 'docs/fallback.md'
+                    except ValueError:
+                        path = 'docs/alternative.md'
+                    Path(path).read_text()
+                    match english:
+                        case True: path = 'docs/matched.md'
+                        case False: path = 'docs/unmatched.md'
+                    open(path)
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for path in ("docs/reference/policy.md", "docs/reference/strict-policy.md",
                              "docs/how-to/english.md", "docs/tutorials/chinese.md",
-                             "docs/reference/full.md", "docs/reference/lite.md"):
+                             "docs/reference/full.md", "docs/reference/lite.md", "docs/normal.md",
+                             "docs/fallback.md", "docs/alternative.md", "docs/matched.md", "docs/unmatched.md"):
                     with self.subTest(path=path):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
@@ -3311,18 +3325,29 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                                       audit.stderr)
 
     def test_factory_case_keeps_the_fixture_used_at_collection(self) -> None:
-        for default in ("", ", value=value", ", *, value=value"):
+        for default, first, later, actual in (
+            ("", "1", "{}", "value"),
+            (", value=value", "1", "{}", "value"),
+            (", *, value=value", "1", "{}", "value"),
+            ("", "SimpleNamespace(expected=1, tag=0)", "SimpleNamespace(tag=0, expected={})", "value.expected"),
+            (", value=value", "Fixture([1])", "Fixture([{}])", "value.items[0]"),
+            ("", "dict(a=1, b=2)", "dict(b=2, a=1) if {} == 2 else dict(a=1, b=2)", "next(iter(value.values()))"),
+        ):
             for changed in (False, True):
-                with self.subTest(default=default, changed=changed):
+                with self.subTest(default=default, first=first, changed=changed):
                     path = self.write("scripts/test_factory.py", f"""\
                         import unittest
+                        from types import SimpleNamespace
+                        class Fixture:
+                            __slots__ = ("items",)
+                            def __init__(self, items): self.items = items
                         def make_check(value):
-                            def check(self{default}): self.assertEqual(value, 1, 'second fixture')
+                            def check(self{default}): self.assertEqual({actual}, 1, 'second fixture')
                             return check
                         class Suite(unittest.TestCase): pass
-                        Suite.test_check = make_check(1)
+                        Suite.test_check = make_check({first})
                         if __name__ == "__main__": unittest.main()
-                        Suite.test_check = make_check({2 if changed else 1})
+                        Suite.test_check = make_check({later.format(2 if changed else 1)})
                         """)
                     direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
                                             text=True, timeout=10)
@@ -3755,6 +3780,56 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if callback == "unavailable":
                         self.assertIn("test_registered: unittest ran no tests", result.stderr)
 
+    def test_explicit_registration_credits_only_added_passing_cases(self) -> None:
+        for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):
+            self.write(f"{folder}/support.py", """\
+                import unittest
+                class SharedCase(unittest.TestCase):
+                    def test_value(self): self.assertEqual(6 * 7, 42)
+                    def unavailable(self): self.skipTest("no SDK")
+                """)
+            for body, count, passed in (
+                ("return unittest.TestSuite([SharedCase('test_value')])", 1, True),
+                ("return loader.loadTestsFromTestCase(SharedCase)", 1, True),
+                ("tests.addTest(SharedCase('test_value')); return tests", 2, True),
+                ("tests.addTest(SharedCase('unavailable')); return tests", 2, False),
+                ("return tests", 1, False),
+            ):
+                with self.subTest(group=group, body=body):
+                    self.write(f"{folder}/test_registered.py", f"""\
+                        import unittest
+                        from {prefix}support import SharedCase
+                        def load_tests(loader, tests, pattern):
+                            {body}
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(not passed), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [count])
+                    if not passed:
+                        self.assertIn("test_registered: unittest ran no tests", result.stderr)
+
+    def test_forwarding_hook_and_nested_module_both_contribute(self) -> None:
+        for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):
+            self.write(f"{folder}/test_registry.py", f"""\
+                def load_tests(loader, tests, pattern):
+                    return loader.loadTestsFromName("{prefix}test_worker")
+                """)
+            for callback in ("unittest.TestCase().assertEqual(6 * 7, 42)", "raise unittest.SkipTest('offline')"):
+                with self.subTest(group=group, callback=callback):
+                    self.write(f"{folder}/test_worker.py", f"""\
+                        import unittest
+                        def check(): {callback}
+                        def load_tests(loader, tests, pattern):
+                            return unittest.TestSuite([unittest.FunctionTestCase(check)])
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    skipped = callback.startswith("raise")
+                    self.assertEqual(result.returncode, int(skipped), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [2])
+                    if skipped:
+                        for module in ("test_registry", "test_worker"):
+                            self.assertIn(f"{module}: unittest ran no tests", result.stderr)
+
     def test_package_hook_keeps_child_function_registration(self) -> None:
         package = self.root / "tests/showcase_contract/guide"
         package.mkdir()
@@ -3873,7 +3948,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class NeedsInput(unittest.TestCase):
                 def test_it(self):
-                    pass
+                    self.fail("missing toolchain should skip the module")
 
             def setUpModule():
                 raise unittest.SkipTest("no binary here")
@@ -3887,7 +3962,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Real(unittest.TestCase):
                 def test_it(self):
-                    pass
+                    self.assertEqual(2 + 3, 5)
             """)
         self.write("scripts/test_empty.py", "\"\"\"Nothing here.\"\"\"\n")
         self.write("scripts/test_install_cangjie_sdk.py", """\
@@ -3895,9 +3970,30 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Installer(unittest.TestCase):
                 def test_it(self):
-                    pass
+                    self.assertEqual(3 * 4, 12)
             """)
         self.assertEqual(self.registered_modules(), ["scripts.test_real"])
+
+    def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for prefix, body in (("", "pass"), ("", "..."), ("", "'not implemented'"), ("", "return None"),
+                                 ("", "check()"), ("async ", "pass"), ("async ", "check()")):
+                with self.subTest(group=group, prefix=prefix, body=body):
+                    base = "IsolatedAsyncioTestCase" if prefix else "TestCase"
+                    self.write(f"{folder}/test_placeholder.py", f"""\
+                        import unittest
+                        def check(): unittest.TestCase().assertEqual(2 + 3, 5)
+                        class Placeholder(unittest.{base}):
+                            {prefix}def test_one(self): {body}
+                        """)
+                    active = body == "check()"
+                    if group == "scripts":
+                        self.assertEqual(self.registered_modules(), ["scripts.test_placeholder"] if active else [])
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(not active), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                    if not active:
+                        self.assertIn("test_placeholder: unittest ran no tests", result.stderr)
 
     def test_the_gate_collects_testcases_with_an_imported_local_base(self) -> None:
         self.write("scripts/shared_cases.py", """\
@@ -3991,7 +4087,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
                 class Cases(unittest.TestCase):
                     def test_it(self):
-                        pass
+                        self.assertEqual(sum([1, 2]), 3)
                 """,
             "test_case_in_function": """\
                 import unittest

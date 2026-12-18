@@ -739,32 +739,19 @@ private class ApiRouteAllocator {
             let receiver = if (stableSignatures) { extensionReceiver(symbol) } else { "" }
             extensionsById[symbol.id] = ApiExtensionScope(memberParent, target, key, receiver, origin)
             let directory = if (ordinal == 1) { root } else { root + "/" + ordinal.toString() }
-            if (!targetDirectory.isEmpty() && allocateExtensionDirectory(symbol, directory, identity)) {
-                continue
-            }
-            let compact = if (stableSignatures) {
-                // Keep the short name and ordinal in the same component: a
-                // case-only clash must not leave a conflicting parent directory.
-                // Only a failed claim of this spelling needs the block identity.
-                let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
-                // The whole target directory was dropped, even when it was
-                // the block's final component that crossed the byte limit.
-                let parent = "${fallbackRoot}/extensions/"
-                let leaf = "${stem}-extension-${ordinal}"
-                let budget = API_HTML_MAX_PATH - parent.size - leaf.size - API_HTML_INDEX.size
-                let scope = owner.getOrDefault({ => symbol })
-                var prefix = compactExtensionPackage(scope, budget)
-                if (prefix.size + API_HTML_DIGEST_START + 1 > budget &&
-                    !claims.free(parent + prefix + leaf + API_HTML_INDEX)) {
-                    prefix = compactExtensionPackage(scope, budget - API_HTML_DIGEST_START - 1)
-                }
-                parent + prefix + leaf
+            let nested = if (targetDirectory.isEmpty()) { "" } else { claimIndexDirectory(directory, identity) }
+            let claimed = if (!nested.isEmpty()) {
+                nested
+            } else if (stableSignatures) {
+                claimCompactExtension(symbol, owner.getOrDefault({ => symbol }), ordinal, identity)
             } else {
-                "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
+                let compact = "${fallbackRoot}/extensions/${compactTargetStem(target)}/extension-${ordinal}"
+                claimIndexDirectory(compact, identity)
             }
-            if (!allocateExtensionDirectory(symbol, compact, identity)) {
+            if (claimed.isEmpty()) {
                 throw IllegalArgumentException("cannot allocate distinct extension route for '${symbol.id}'")
             }
+            files[symbol.id] = claimed + API_HTML_INDEX
         }
         // Distinct blocks can add overloads to the same method on the target.
         // Treat them as one family, with member URLs independent of block order.
@@ -821,16 +808,30 @@ private class ApiRouteAllocator {
         }
     }
 
-    private func allocateExtensionDirectory(symbol: SymbolDoc, directory: String, identity: String): Bool {
-        if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return false }
-        let claimed = claimIndexDirectory(directory, identity)
-        if (claimed.isEmpty()) { return false }
-        files[symbol.id] = claimed + API_HTML_INDEX
-        true
+    private func claimCompactExtension(symbol: SymbolDoc, scope: SymbolDoc, ordinal: Int64, identity: String): String {
+        // One component avoids a conflicting parent on case-insensitive volumes.
+        let stem = compactOverloadStem(extensionTargetHead(symbol), API_HTML_COMPACT_TARGET_BYTES)
+        let parent = "${fallbackRoot}/extensions/"
+        let leaf = "${stem}-extension-${ordinal}"
+        let budget = API_HTML_MAX_PATH - parent.size - leaf.size - API_HTML_INDEX.size
+        let prefix = compactExtensionPackage(scope, budget)
+        let directory = parent + prefix + leaf
+        if (claim(directory)) { return directory }
+        // Shortening the package makes room for the block digest; it cannot replace it.
+        if (prefix.size + API_HTML_DIGEST_START + 1 > budget) {
+            let short = compactOverloadStem(scope.packageName, API_HTML_COMPACT_TARGET_BYTES)
+            return claimSuffixedIndex(parent + short + "-" + leaf, identity)
+        }
+        claimSuffixedIndex(directory, identity)
     }
 
     private func claimIndexDirectory(directory: String, identity: String): String {
+        if (directory.size + API_HTML_INDEX.size > API_HTML_MAX_PATH) { return "" }
         if (claim(directory)) { return directory }
+        claimSuffixedIndex(directory, identity)
+    }
+
+    private func claimSuffixedIndex(directory: String, identity: String): String {
         let digest = contractFingerprint(identity)
         for (length in API_HTML_DIGEST_START..=digest.size) {
             let fallback = directory + "~" + digest[..length]

@@ -1139,6 +1139,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p>C:<span hidden>separator</span><br>&#92;Users&#92;example-user</p>", False),
                 ("<p>C:<span aria-hidden='true'>separator</span>&#92;Users&#92;example-user</p>", False),
                 (r"<!-- C:\Users\example-user\project -->", True),
+                ("<!-- /home/example-user/project -->", True),
+                ("<!-- https://example.test/Users/manual -->", False),
                 ("<p><strong>C:</strong><br>&#92;Users&#92;example-user</p>", False),
                 ("<p><strong>C:</strong></p><p>&#92;Users&#92;example-user</p>", False),
                 ("<p><strong>C:</strong>&amp;#92;Users&amp;#92;example-user</p>", False),
