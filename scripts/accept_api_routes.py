@@ -542,10 +542,10 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
     owners += ["长类型" + "界" * 25, "Case" + "L" * 40 + "A" + "R" * 42,
                "case" + "L" * 40 + "B" + "R" * 42]
 
-    def publish(label: str, extra: str, package: str, targets: list[str]) -> dict[tuple[str, int], str]:
-        source = f"package {package}\n"
-        for owner in targets:
-            source += f"public class {owner} {{}}\n"
+    def publish(label: str, extra: str, package: str, targets: list[str],
+                active: list[str], member: str) -> dict[tuple[str, int], str]:
+        source = f"package {package}\n" + "".join(f"public class {owner} {{ {member} }}\n" for owner in targets)
+        for owner in active:
             source += f"extend {owner} {{ public func first(): Unit {{}}\n{extra} }}\n"
             source += f"extend {owner} {{ public func second(): Unit {{}} }}\n"
         project = write_project(work / label, source)
@@ -555,7 +555,7 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
         routes = {match[1]: path for path, body in pages.items() if (match := SYMBOL_PAGE.search(body))}
         doc = json.loads((html / "agent/docs.json").read_bytes())
         block_paths = {}
-        for owner in targets:
+        for owner in active:
             blocks = sorted((d for d in doc["declarations"] if d["kind"] == "extend" and d["name"] == owner),
                             key=lambda d: d["source"]["start"]["byteOffset"])
             require(len(blocks) == 2, f"expected two blocks for {owner}", failures)
@@ -563,12 +563,13 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
                 path = routes.get(block["id"], "")
                 block_paths[owner, ordinal] = path
                 nested = f"{package}/{owner}/extensions" + ("" if ordinal == 1 else f"/{ordinal}") + "/index.html"
-                if len(nested.encode()) <= 116:
+                if not member and len(nested.encode()) <= 116:
                     require(path == nested, f"fitting extension moved: {nested} → {path}", failures)
                     continue
                 require(path.startswith("~api/extensions/") and len(path.encode()) <= 116,
                         f"missing or over-budget compact extension: {path}", failures)
-                if owner != targets[-1]:
+                sibling = nested.replace(f"/{owner}/", f"/{targets[-2]}/")
+                if owner != targets[-1] or (not member and len(sibling.encode()) <= 116):
                     require(not re.search(r"[0-9a-f]{12,}", path),
                             f"length alone introduced a digest: {path}", failures)
                     continue
@@ -585,10 +586,22 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
 
     # A readable package can fit alone but leave too little room for a collision suffix.
     twins = ["L" * 23 + tag + "R" * 26 for tag in "AB"]
-    for label, package, targets in (("compact-blocks", ROUTES, owners), ("compact-prefix", "p" * 48, twins)):
-        before = publish(label, "", package, targets)
-        after = publish(label + "-extra", "public func added(): Unit {}", package, targets)
+    # Only the second ordinal collides: the first type fits its first nested block exactly.
+    mixed = ["A" * (limit - 11) + "R" * 11, "A" * 12 + "B" * (limit - 22) + "R" * 11]
+    occupied = ["L" * 12 + tag * (limit - 23) + "R" * 11 for tag in "AB"]
+    for label, package, targets, member in (
+        ("compact-blocks", ROUTES, owners, ""), ("compact-prefix", "p" * 48, twins, ""),
+        ("compact-mixed", ROUTES, mixed, ""), ("compact-busy", ROUTES, occupied, "public func extensions(): Unit {}"),
+    ):
+        before = publish(label, "", package, targets, targets, member)
+        after = publish(label + "-extra", "public func added(): Unit {}", package, targets, targets, member)
         require(before == after, f"adding a member changed a compact extension block's address: {label}", failures)
+        pair = targets[-2:]
+        reverse = publish(label + "-reverse", "", package, targets, pair[::-1], member)
+        for index, owner in enumerate(pair):
+            solo = publish(f"{label}-solo-{index}", "", package, targets, [owner], member)
+            require(all(before.get(key) == reverse.get(key) == path for key, path in solo.items()),
+                    f"adding another extension reassigned a compact block: {owner}", failures)
 
 
 def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:

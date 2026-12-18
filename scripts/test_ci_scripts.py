@@ -454,6 +454,9 @@ class ChangesRoutingTest(unittest.TestCase):
                     "[p.read_text() for p in Path('.').rglob('docs/how-to/*.md')]",
                     "[p.read_text() for p in Path('.').glob('**/docs/how-to/*.md')]",
                     "for page in repo.rglob(pattern='docs/how-to/*.md'):\n    page.read_bytes()",
+                    "for page in Path('docs').rglob('schema/*.json'):\n    page.read_bytes()",
+                    "for page in Path('docs').glob('**/schema/*.json'):\n    page.read_bytes()",
+                    "for page in Path('.').rglob('docs/schema/*.json'):\n    page.read_bytes()",
                     "{p.name: p.read_bytes() for p in (repo / 'docs/how-to').iterdir()}",
                 ):
                     with self.subTest(read=read):
@@ -463,8 +466,29 @@ class ChangesRoutingTest(unittest.TestCase):
                         with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/how-to/old.md"]):
                             plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
                         self.assertTrue(plan["jobSet"]["linux-acceptance"])
-                tool.write_text(inventory + "[p.read_text() for p in (repo / 'docs/schema').glob('*.json')]",
-                                encoding="utf-8")
+                for pages in ("(repo / 'docs/schema').glob('*.json')", "Path('docs').glob('schema/**/*.json')",
+                              "Path('docs/schema').rglob('*.json')"):
+                    tool.write_text(inventory + f"[p.read_text() for p in {pages}]", encoding="utf-8")
+                    self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
+    def test_test_class_and_mapping_inputs_reach_linux_acceptance(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scripts = Path(temporary)
+            (scripts / "test_policy.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                import unittest
+                DOC_INPUTS = ('docs/other.md',)
+                class Policy(unittest.TestCase):
+                    def test_policy(self):
+                        paths = {'policy': 'docs/how-to/gate-input.md'}
+                        self.assertEqual(Path(self.GUIDE).read_text(), Path(paths['policy']).read_text())
+                        self.assertTrue(Path(self.FILES.get('more')).read_bytes())
+                    GUIDE = 'docs/reference/new-guide.md'
+                    FILES = {'more': 'docs/reference/more.md'}
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path in ("docs/how-to/gate-input.md", "docs/reference/new-guide.md", "docs/reference/more.md"):
+                    self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"], path)
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
     def test_each_branch_of_a_gate_read_routes_its_own_document(self) -> None:
@@ -3605,9 +3629,22 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         rejected = self.suite_guard("--run-registered", "scripts")
         self.assertEqual(rejected.returncode, 1, rejected.stderr)
         self.assertIn("scripts.test_empty: unittest collected no tests", rejected.stderr)
-        # A driver a stage names by hand is legitimate: that stage really runs it.
-        (self.root / "scripts/check_cli.sh").write_text(
-            "#!/bin/sh\npython scripts/test_empty.py\n", encoding="utf-8")
+        # Launching a file that contains only a docstring is still a no-op.
+        cli = self.root / "scripts/check_cli.sh"
+        command = '"${python_cmd}" scripts/test_empty.py --binary "${binary}"\n'
+        cli.write_text(command, encoding="utf-8")
+        empty = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(empty.returncode, 1, empty.stderr)
+        self.assertIn("scripts.test_empty: unittest collected no tests", empty.stderr)
+        self.write("scripts/test_empty.py", """\
+            import sys
+            if __name__ == "__main__":
+                assert "--binary" in sys.argv
+            """)
+        cli.write_text("# " + command, encoding="utf-8")
+        commented = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(commented.returncode, 1, commented.stderr)
+        cli.write_text(command, encoding="utf-8")
         allowed = self.suite_guard("--run-registered", "scripts")
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertEqual(suite.positive_unittest_counts(allowed.stderr), [1])
@@ -3791,8 +3828,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             for body, count, passed in (
                 ("return unittest.TestSuite([SharedCase('test_value')])", 1, True),
                 ("return loader.loadTestsFromTestCase(SharedCase)", 1, True),
+                ("return unittest.TestSuite([list(list(tests)[0])[0]])", 1, True),
                 ("tests.addTest(SharedCase('test_value')); return tests", 2, True),
                 ("tests.addTest(SharedCase('unavailable')); return tests", 2, False),
+                ("return unittest.TestSuite([tests, SharedCase('unavailable')])", 2, False),
+                ("return unittest.TestSuite([list(list(tests)[0])[0], SharedCase('unavailable')])", 2, True),
+                ("return unittest.TestSuite([tests, SharedCase('test_value')])", 2, True),
                 ("return tests", 1, False),
             ):
                 with self.subTest(group=group, body=body):

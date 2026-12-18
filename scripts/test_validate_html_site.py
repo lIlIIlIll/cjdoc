@@ -488,6 +488,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                          "file:///root/build", "file:///var/lib/build", "/va<em>r</em>/lib/build",
                          "&#47;root&#47;checkout", "https://example.test/?src=%2Fvar%2Flib%2Fbuild",
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
+                         r"C:\Users\RUNNER~1\cjdoc", r"D:\users\EXAMPL~1\project",
                          r"C:\Windows\..\Users\example-user\project", "D:/Box/A/../../users/example/build",
                          r"C:\Users\example-user\..\..\assets\image.png",
                          r"C:\Other\..\Users\example\..\..\assets\file",

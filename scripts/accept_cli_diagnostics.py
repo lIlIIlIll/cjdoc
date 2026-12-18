@@ -447,10 +447,11 @@ def tag_lint_severity(runner: Runner) -> None:
  *
  * @param missing a selector not declared as a parameter
  * @return mentions a result despite a Unit declaration
+ * @precondition
  */
 public func startOperation(): Unit {}
 """)
-    rules = {"unknown-param": "CJDOC3001", "unexpected-return": "CJDOC3023"}
+    rules = {"unknown-param": "CJDOC3001", "unexpected-return": "CJDOC3023", "incomplete-contract": "CJDOC3043"}
     default = runner.check(project, "--lint-profile", "standard", "--deny-warnings", expected=1)
     assert {code for severity, code, _ in diagnostics(default) if severity == "warning"} >= set(
         rules.values()), default.stderr

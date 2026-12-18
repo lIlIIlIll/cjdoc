@@ -349,6 +349,7 @@ missing-translation = "warn"
 | `unknown-param` | `@param` 写了声明中不存在的参数或位置（`CJDOC3001`） |
 | `unexpected-return` | 没有值返回的声明写了 `@return`（`CJDOC3023`） |
 | `missing-throws` | `@throws` 没有说明 |
+| `incomplete-contract` | `@precondition` 等行为契约标签缺少说明（`CJDOC3043`） |
 | `missing-example` | 符号缺少 `@example` |
 | `empty-description` | 有摘要但没有详细说明 |
 | `broken-link` | `@see` 引用目标不存在 |

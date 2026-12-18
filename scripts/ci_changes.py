@@ -120,7 +120,12 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         return frozenset().union(*(_path_literals(item, names) for item in node.elts))
     if isinstance(node, ast.Dict):
-        return frozenset().union(*(_path_literals(key, names) for key in node.keys if key is not None))
+        # A mapping can be iterated by key or indexed for a value. Keep
+        # both sets of possible inputs, including unpacked dictionaries.
+        return frozenset().union(*(_path_literals(item, names)
+                                   for item in (*node.keys, *node.values) if item is not None))
+    if isinstance(node, ast.Subscript):
+        return _path_literals(node.value, names)
     if isinstance(node, ast.IfExp):
         return _path_literals(node.body, names) | _path_literals(node.orelse, names)
     if isinstance(node, ast.FormattedValue):
@@ -140,6 +145,11 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
     if isinstance(node, ast.Call):
         name = _call_name(node, names)
+        if isinstance(node.func, ast.Attribute) and name in ("get", "keys", "values", "items"):
+            values = _path_literals(node.func.value, names)
+            if name == "get" and len(node.args) > 1:
+                values |= _path_literals(node.args[1], names)
+            return values
         if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute", "expanduser"):
             # Keep the repository-relative spelling; the file may have been deleted.
             return _path_literals(node.func.value, names)
@@ -158,10 +168,16 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
                 pattern = node.args[0] if node.args else next(
                     (kw.value for kw in node.keywords if kw.arg == "pattern"), None)
                 patterns = _path_literals(pattern, names) if pattern else _UNKNOWN
-                # rglob adds an implicit **/; both forms can match at the root.
+                # A recursive search anchored at docs can match a schema
+                # directory anywhere, not only the always-native docs/schema.
                 directories = frozenset(posixpath.normpath(p).removeprefix("**/").rpartition("/")[0]
                                         for p in patterns)
-                roots = _combine(roots, directories, "/")
+                paths = _combine(roots, directories, "/")
+                if name == "rglob" or any(posixpath.normpath(p).startswith("**/") for p in patterns):
+                    paths |= roots
+                    if any(p.startswith("docs/") for p in directories):
+                        paths |= _combine(roots, frozenset({"docs"}), "/")
+                roots = paths
             return _combine(roots, _UNKNOWN, "/")
         if isinstance(node.func, ast.Name) and name in ("sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
@@ -261,6 +277,24 @@ class _DocumentPaths(ast.NodeVisitor):
             self.visit(statement)
 
     visit_TryStar = visit_Try
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        # A method sees the finished class namespace, including constants
+        # declared below it. Class locals must not leak into the next test.
+        outer = self.names
+        self.names = outer.copy()
+        for statement in node.body:
+            if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.If)):
+                self.visit(statement)
+        for key, values in tuple(self.names.items()):
+            if key.isidentifier() and values != outer.get(key):
+                for prefix in ("self", "cls", node.name):
+                    self.names[f"{prefix}.{key}"] = values
+        self.generic_visit(node)
+        for key, values in self.names.items():
+            if key.startswith(node.name + "."):
+                outer[key] = values
+        self.names = outer
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef,
                         passed: dict[str, _Strings]) -> None:

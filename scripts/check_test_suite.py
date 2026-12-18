@@ -1095,8 +1095,16 @@ def gate_text(root: Path = ROOT) -> str:
 
 
 def is_invoked(name: str, text: str) -> bool:
-    """True when a gate script names this module or file, i.e. runs it itself."""
-    return f"{name}.py" in text
+    """Match a script invocation, not a comment or another filename."""
+    return re.search(r'(?m)^\s*(?:"\$\{python_cmd\}"|python(?:3(?:\.\d+)?)?)\s+scripts/' +
+                     re.escape(name) + r'\.py(?:\s|$)', text) is not None
+
+
+def _has_driver_entry(tree: ast.Module) -> bool:
+    imported = set(_module_statements(tree.body))
+    return any(isinstance(statement, (ast.Expr, ast.Raise, ast.Assert)) and statement not in imported
+               and any(isinstance(item, (ast.Call, ast.Assert)) for item in ast.walk(statement))
+               for statement in _module_statements(tree.body, direct=True))
 
 
 def is_shared_helper(name: str, root: Path = ROOT) -> bool:
@@ -1382,9 +1390,10 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
         elif refuse_empty:
             # A helper exemption applies only after unittest has looked for
             # real tests. A declared suite that loads empty is still a failure.
-            support = is_invoked(path.stem, stage_commands) or is_shared_helper(path.stem, root)
-            if loader.has_cases or not support or declared_tests(
-                    ast.parse(path.read_text(encoding="utf-8")), path, root):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            driver = is_invoked(path.stem, stage_commands)
+            support = _has_driver_entry(tree) if driver else is_shared_helper(path.stem, root)
+            if loader.has_cases or not support or declared_tests(tree, path, root):
                 raise SystemExit(f"{name}: unittest collected no tests")
 
 
@@ -1509,7 +1518,18 @@ class NonEmptyTestLoader(unittest.TestLoader):
                 # local contributions. Take the snapshot before in-place edits.
                 implicit = {id(case) for case in _cases(defaults)}
                 selected = hook(loader, defaults, pattern)
-                explicit.update(id(case) for case in _cases(selected) if id(case) not in implicit)
+
+                def record(test):
+                    if test is defaults:
+                        chosen = {id(case) for case in _cases(defaults)}
+                        explicit.update(chosen - implicit if implicit <= chosen else chosen)
+                    elif isinstance(test, unittest.BaseTestSuite):
+                        for child in test:
+                            record(child)
+                    else:
+                        explicit.add(id(test))
+
+                record(selected)
                 return selected
 
             if hook is None:
