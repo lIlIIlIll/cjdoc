@@ -12,22 +12,26 @@
 <text x="75" y="122.25" text-anchor="end" font-size="12" fill="#a9b7c6">300</text>
 <path d="M83 67.0h765" stroke="#344451" fill="none"/>
 <text x="75" y="71.0" text-anchor="end" font-size="12" fill="#a9b7c6">400</text>
-<circle cx="830.81" cy="77.76" r="2" fill="#7aa2f7"/>
-<path d="M830.81 77.76L839.40 69.56" fill="none" stroke="#7aa2f7" stroke-width="2"/>
-<circle cx="839.40" cy="69.56" r="2" fill="#7aa2f7"/>
-<path d="M839.40 69.56L848.00 68.54" fill="none" stroke="#7aa2f7" stroke-width="2"/>
-<circle cx="848.00" cy="68.54" r="2" fill="#7aa2f7"/>
+<circle cx="822.21" cy="77.76" r="2" fill="#7aa2f7"/>
+<path d="M822.21 77.76L830.81 69.56" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="830.81" cy="69.56" r="2" fill="#7aa2f7"/>
+<path d="M830.81 69.56L839.40 68.54" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="839.40" cy="68.54" r="2" fill="#7aa2f7"/>
+<path d="M839.40 68.54L848.00 67.51" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="848.00" cy="67.51" r="2" fill="#7aa2f7"/>
 <circle cx="83" cy="51" r="4" fill="#7aa2f7"/>
 <text x="95" y="55" font-size="13" fill="#c8d2dd">Stable assets</text>
-<circle cx="830.81" cy="172.57" r="2" fill="#4fd1b5"/>
-<path d="M830.81 172.57L839.40 166.94" fill="none" stroke="#4fd1b5" stroke-width="2"/>
-<circle cx="839.40" cy="166.94" r="2" fill="#4fd1b5"/>
-<path d="M839.40 166.94L848.00 161.81" fill="none" stroke="#4fd1b5" stroke-width="2"/>
-<circle cx="848.00" cy="161.81" r="2" fill="#4fd1b5"/>
+<circle cx="822.21" cy="172.57" r="2" fill="#4fd1b5"/>
+<path d="M822.21 172.57L830.81 166.94" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="830.81" cy="166.94" r="2" fill="#4fd1b5"/>
+<path d="M830.81 166.94L839.40 161.81" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="839.40" cy="161.81" r="2" fill="#4fd1b5"/>
+<path d="M839.40 161.81L848.00 156.69" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="848.00" cy="156.69" r="2" fill="#4fd1b5"/>
 <circle cx="303" cy="51" r="4" fill="#4fd1b5"/>
 <text x="315" y="55" font-size="13" fill="#c8d2dd">Prerelease assets</text>
-<text x="83.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">09-19</text>
-<text x="332.27" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">10-18</text>
-<text x="590.13" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">11-17</text>
-<text x="848.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">12-17</text>
+<text x="83.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">09-20</text>
+<text x="332.27" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">10-19</text>
+<text x="590.13" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">11-18</text>
+<text x="848.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">12-18</text>
 </svg>
