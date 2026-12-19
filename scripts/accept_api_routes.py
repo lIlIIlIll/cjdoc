@@ -573,11 +573,11 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
                 else:
                     require(path.startswith("~api/extensions/") and len(path.encode()) <= 116,
                             f"missing or over-budget compact extension: {path}", failures)
-                    sibling = nested.replace(f"/{owner}/", f"/{targets[-2]}/")
-                    if owner != targets[-1] or (not blocked and len(sibling.encode()) <= 116):
-                        require(not re.search(r"[0-9a-f]{12,}", path),
-                                f"length alone introduced a digest: {path}", failures)
-                        continue
+                    require(not re.search(r"[0-9a-f]{12,}", path),
+                            f"length or a potential sibling introduced a digest: {path}", failures)
+                    require(path.endswith(f"-extension-{ordinal}/index.html"),
+                            f"lost compact extension ordinal: {path}", failures)
+                    continue
                 # A collision key uses the resolved type, not the member-dependent block ID.
                 target, = (r["targetSymbolId"] for r in block["symbolRelationships"]
                            if r["kind"] == "extensionTarget" and r["state"] == "resolved")
@@ -601,6 +601,8 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
         ("ancestor-exact", ROUTES, ancestors, "public func extensions(): Unit {}"),
     ):
         before = publish(label, "", package, targets, targets, member)
+        require(len(set(before.values())) == len(targets) * 2,
+                f"two compact declarations share an address: {label}", failures)
         after = publish(label + "-extra", "public func added(): Unit {}", package, targets, targets, member)
         require(before == after, f"adding a member changed a compact extension block's address: {label}", failures)
         pair = targets[-2:]
@@ -612,8 +614,8 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
 
 
 def check_compact_module_prefixes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
-    # Identical package names can share a readable prefix. Once the package
-    # must be shortened, the module is already part of the compact prefix.
+    # Check both readable and shortened package prefixes. Neither requires
+    # a collision digest when the two receiver abbreviations are distinct.
     for size in (48, 53):
         project = work / f"module-prefix-{size}"
         package = "p" * size
@@ -628,8 +630,11 @@ def check_compact_module_prefixes(binary: Path, repo: Path, work: Path, failures
                   if (match := SYMBOL_PAGE.search(body)) and "::extend:" in match[1]]
         require(len(routes) == 2 and all(p.startswith("~api/extensions/") and len(p.encode()) <= 116 for p in routes),
                 f"missing compact workspace routes: {routes}", failures)
-        suffixes = sum(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", p)) for p in routes)
-        require(suffixes == (1 if size == 48 else 0), f"unexpected workspace collision suffix: {routes}", failures)
+        require(all(p.endswith("-extension-1/index.html") for p in routes),
+                f"unexpected workspace collision suffix: {routes}", failures)
+        if size == 48:
+            require(all(p.startswith(f"~api/extensions/{package}-") for p in routes),
+                    f"a readable package prefix was shortened: {routes}", failures)
 
 
 def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -646,6 +651,7 @@ def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failur
     (project / "docs").mkdir()
     occupied = f"concepts/{first}/extensions/2/index.html"
     config = ""
+    stable = {}
     for count in range(3):
         html = generate(binary, repo, project, work / f"ordinal-owner-{count}", work)
         routes = {match[1]: path for path, body in page_paths(html).items()
@@ -653,8 +659,14 @@ def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failur
         require(len(routes) == 6, "missing extension block beside authored pages", failures)
         for ordinal in (2, 3):
             path, = (p for key, p in routes.items() if second in key and f"-extension-{ordinal}" in p)
-            require(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", path)) == (count == 2 and ordinal == 2),
+            require(path.endswith(f"-extension-{ordinal}/index.html") and stable.setdefault(ordinal, path) == path,
                     f"incorrect extension owner at ordinal {ordinal} with {count} authored routes: {path}", failures)
+        first_path, = (p for key, p in routes.items() if first in key and "part2" in key)
+        if count == 0:
+            require(first_path == occupied, f"unoccupied nested route was not used: {first_path}", failures)
+        elif count == 2:
+            require(first_path.startswith("~api/extensions/") and first_path.endswith("-extension-2/index.html"),
+                    f"blocked block did not retain its own compact address: {first_path}", failures)
         if count == 2:
             break
         if count:
@@ -676,11 +688,20 @@ def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failur
                   if (match := SYMBOL_PAGE.search(body)) and "::extend:" in match[1]}
         require(len(routes) == 6, "missing cross-package extension block", failures)
         path, = (p for key, p in routes.items() if second in key and "-extension-2" in p)
-        require(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", path)) == collide,
-                f"compact reservation ignored the extension's package: {path}", failures)
-        if not collide:
-            actual, = (p for key, p in routes.items() if first in key and "/extensions/2~" in p)
-            require(actual != occupied, "sibling extension reused the occupied route", failures)
+        require(path == stable[2], f"sibling package reassigned an existing compact address: {path}", failures)
+        actual, = (p for key, p in routes.items() if first in key and "part2" in key)
+        if collide:
+            require(actual.startswith("~api/extensions/") and actual.endswith("-extension-2/index.html"),
+                    f"occupied sibling did not get a distinct compact address: {actual}", failures)
+        else:
+            doc = json.loads((html / "agent/docs.json").read_bytes())
+            block, = (d for d in doc["declarations"] if d["kind"] == "extend" and routes.get(d["id"]) == actual)
+            target, = (r["targetSymbolId"] for r in block["symbolRelationships"] if r["kind"] == "extensionTarget")
+            key = "".join(f"{len(part.encode())}:{part}" for part in
+                          (block["moduleId"], block["packageName"], target)) + "2"
+            expected = f"concepts/{first}/extensions/2~{sha256(key.encode()).hexdigest()[:12]}/index.html"
+            require(actual == expected and actual != occupied,
+                    f"nested suffix did not identify the declaring package: {actual}", failures)
             (project / "cjdoc.toml").write_text(config.replace(occupied, actual), encoding="utf-8")
 
 
@@ -710,6 +731,42 @@ def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures
         if SYMBOL_PAGE.search(page) or 'data-cjdoc-route="api-choice"' in page:
             require(len(path.encode()) <= 116 and not re.search(r"~[0-9a-f]{12,}/", path),
                     f"length-only owner compaction produced a collision route or exceeded the budget: {path}", failures)
+
+
+def check_workspace_extension_members(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # Both modules already exist. Publishing a second extension must not
+    # move a block, a singleton, an overloaded signature or its selector.
+    def publish(active: str) -> dict[str, str]:
+        project = work / f"workspace-{active}"
+        for tag, kind in (("a", "Int64"), ("b", "String")):
+            source = "package shared\n"
+            if tag in active:
+                for receiver in ("Missing", "Missing" + "X" * 100):
+                    source += (f"extend {receiver} {{\n"
+                               f"public func probe(n: {kind}): Unit {{}}\n"
+                               f"public func run(): Unit {{}}\npublic func run(n: {kind}): Unit {{}}\n"
+                               "public prop size: Int64 { get() { 1 } }\n}\n")
+            root = write_project(project / tag, source)
+            (root / "cjpm.toml").write_text(PACKAGE_MANIFEST.replace(ROUTES, "shared"), encoding="utf-8")
+        members = list("ba" if active == "ba" else "ab")
+        (project / "cjpm.toml").write_text(f"[workspace]\nmembers = {json.dumps(members)}\n", encoding="utf-8")
+        return page_paths(generate(binary, repo, project, work / f"workspace-site-{active}", work, audience="all"))
+
+    combined = [publish(active) for active in ("ab", "ba")]
+    for tag in "ab":
+        solo = publish(tag)
+        paths = {p: body for p, body in solo.items() if SYMBOL_PAGE.search(body) or 'data-cjdoc-route="api-choice"' in body}
+        choices = [p for p, body in paths.items() if 'data-cjdoc-route="api-choice"' in body]
+        require(len(paths) == 12 and len(choices) == 2, f"incomplete module {tag} routes: {list(paths)}", failures)
+        for merged in combined:
+            check_preserved_paths(paths, merged, f"extending shared package beside {tag}", failures,
+                                  preserve_declarations=True)
+            for path in choices:
+                links = API_LINK.findall(main_content(merged.get(path, "")))
+                require(len(links) == 2 and links == API_LINK.findall(main_content(paths[path])),
+                        f"workspace selector changed its two signature targets: {path}", failures)
+            require(not any(re.search(r"~[0-9a-f]{12,}/", path) for path in paths),
+                    f"unpublished receiver acquired a collision digest: {tag}", failures)
 
 
 def check_unpublished_target_scopes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -1559,6 +1616,7 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_ordinal_ownership(binary, repo, work, failures)
     check_compact_module_prefixes(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
+    check_workspace_extension_members(binary, repo, work, failures)
     check_compact_receiver_identity(binary, repo, work, failures)
     check_imported_extension_routes(binary, repo, work, failures)
     check_private_extension_scopes(binary, repo, work, failures)

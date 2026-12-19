@@ -101,10 +101,19 @@ def _changed_leaf(paths: _Strings, method: str, replacements: _Strings) -> _Stri
 def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
     if isinstance(node.func, ast.Name):
         return next(iter(names.get("import:" + node.func.id, ())), node.func.id)
+    if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+        local = node.func.value.id
+        module = next(iter(names.get("module:" + local, ())), local)
+        if module in ("os", "glob") and (qualified := module + "." + node.func.attr) in _ENUMERATIONS:
+            return qualified
     return getattr(node.func, "attr", None)
 
 
-def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
+_ENUMERATIONS = ("glob", "rglob", "iterdir", "walk", "os.walk", "os.scandir", "os.listdir",
+                 "glob.glob", "glob.iglob")
+
+
+def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: bool = False) -> _Strings:
     """Possible literal paths at this point; never execute a tool to find them."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return frozenset({node.value})
@@ -160,17 +169,26 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             return _changed_leaf(paths, name, _path_literals(argument, names) if argument else _UNKNOWN)
         if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
             return frozenset(s.partition("{")[0] + _DYNAMIC for s in _path_literals(node.func.value, names))
-        if isinstance(node.func, ast.Attribute) and name in ("glob", "rglob", "iterdir"):
-            # The set includes deleted files too. Never expand a checkout glob
-            # to decide which paths in a Git diff could have been consumed.
-            roots = _path_literals(node.func.value, names)
-            if name != "iterdir":
-                pattern = node.args[0] if node.args else next(
-                    (kw.value for kw in node.keywords if kw.arg == "pattern"), None)
+        if name in _ENUMERATIONS and (isinstance(node.func, ast.Attribute) or "." in name):
+            # Never expand a checkout glob: the diff can include deleted files.
+            keywords = {kw.arg: kw.value for kw in node.keywords}
+            if name.startswith("os."):
+                root = node.args[0] if node.args else keywords.get("top" if name == "os.walk" else "path")
+            elif name.startswith("glob."):
+                # glob searches root_dir but yields paths relative to it.
+                root = keywords.get("root_dir") if enumeration else None
+            else:
+                root = node.func.value
+            roots = _path_literals(root, names) if root else frozenset({"."})
+            if name in ("glob", "rglob", "glob.glob", "glob.iglob"):
+                pattern = node.args[0] if node.args else keywords.get(
+                    "pathname" if name.startswith("glob.") else "pattern")
                 patterns = _path_literals(pattern, names) if pattern else _UNKNOWN
                 # A recursive search anchored at docs can match a schema
                 # directory anywhere, not only the always-native docs/schema.
-                directories = frozenset(posixpath.normpath(p).removeprefix("**/").rpartition("/")[0]
+                # Keep the last component of directory-only patterns: normpath
+                # would erase the slash in schema/ before we split off the leaf.
+                directories = frozenset(posixpath.normpath(p.rpartition("/")[0]).removeprefix("**/")
                                         for p in patterns)
                 paths = _combine(roots, directories, "/")
                 if name == "rglob" or any(posixpath.normpath(p).startswith("**/") for p in patterns):
@@ -230,9 +248,10 @@ class _DocumentPaths(ast.NodeVisitor):
         for item in ast.walk(node):
             if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name):
                 self.starred.add(item.value.id)
-            if (isinstance(item, (ast.For, ast.comprehension)) and isinstance(item.iter, ast.Name)
-                    and isinstance(item.target, (ast.Tuple, ast.List))):
-                self.row_targets.setdefault(item.iter.id, []).append(item.target)
+            if isinstance(item, (ast.For, ast.comprehension)) and isinstance(item.target, (ast.Tuple, ast.List)):
+                rows = self._row_source(item.iter)
+                if isinstance(rows, ast.Name):
+                    self.row_targets.setdefault(rows.id, []).append(item.target)
         self.functions = {statement.name: statement for statement in node.body
                           if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
         package = ".".join(("scripts", *self.module.split(".")[:-1]))
@@ -241,6 +260,10 @@ class _DocumentPaths(ast.NodeVisitor):
         # A helper resolves globals in its defining module, not in the caller.
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
+            if source in ("os", "glob"):
+                self.names["module:" + local] = frozenset({source})
+            elif source in _ENUMERATIONS and "." in source:
+                self.names["import:" + local] = frozenset({source})
             if source in self.sources or source.rpartition(".")[0] in self.sources:
                 self.imports.setdefault(local, set()).add(source)
         for statement in node.body:
@@ -357,9 +380,22 @@ class _DocumentPaths(ast.NodeVisitor):
         bind(target, value)
         return updates
 
+    @staticmethod
+    def _row_source(iterable: ast.expr) -> ast.expr:
+        while (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Name)
+               and iterable.func.id in ("sorted", "list", "tuple") and iterable.args):
+            iterable = iterable.args[0]
+        return iterable
+
     def _iteration(self, target: ast.expr, iterable: ast.expr) -> list[dict[str, _Strings]]:
         if isinstance(target, ast.Name):
             return [{target.id: _path_literals(iterable, self.names)}]
+        iterable = self._row_source(iterable)
+        if (isinstance(iterable, ast.Call) and _call_name(iterable, self.names) in ("walk", "os.walk")
+                and isinstance(target, (ast.Tuple, ast.List)) and target.elts):
+            # Only the first column of walk is a rooted path. The two lists
+            # contain bare names, not paths relative to the repository.
+            return [self._bindings(target.elts[0], iterable)]
         if isinstance(iterable, ast.Name):
             prefix = f"row:{iterable.id}:{target.lineno}:{target.col_offset}:"
             rows: dict[str, dict[str, _Strings]] = {}
@@ -629,7 +665,7 @@ class _DocumentPaths(ast.NodeVisitor):
                         self.paths.update(owner.paths)
                 if returned:
                     self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
-        for value in _path_literals(node, self.names):
+        for value in _path_literals(node, self.names, enumeration=True):
             if "docs/" not in value:
                 continue
             # The repository root itself need not be a constant.
@@ -641,7 +677,8 @@ class _DocumentPaths(ast.NodeVisitor):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
                     # about the values substituted into an unrelated read.
                     name = _call_name(node, self.names)
-                    if name in ("open", "read_text", "read_bytes") and not any(
+                    if name in ("open", "read_text", "read_bytes", "os.scandir", "os.listdir",
+                                "glob.glob", "glob.iglob") and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
                                          "read the paths from DOC_INPUTS instead")

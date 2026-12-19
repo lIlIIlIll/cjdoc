@@ -27,11 +27,11 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import dataclass
-from dis import get_instructions
+from dis import get_instructions, stack_effect
 from functools import partial
 from hashlib import sha256
 from importlib import import_module
-from inspect import Parameter, Signature, isasyncgenfunction, iscoroutinefunction, isgeneratorfunction
+from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR, Parameter, Signature, getattr_static
 import json
 import os
 from pathlib import Path
@@ -40,7 +40,7 @@ from runpy import run_path
 import shutil
 import subprocess
 import sys
-from types import (BuiltinFunctionType, ClassMethodDescriptorType, FunctionType,
+from types import (BuiltinFunctionType, ClassMethodDescriptorType, CodeType, FunctionType,
                    MethodDescriptorType, MethodType, MethodWrapperType, ModuleType, WrapperDescriptorType)
 import unittest
 
@@ -1415,21 +1415,121 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
                 raise SystemExit(f"{name}: unittest collected no tests")
 
 
+_ASSERTIONS = frozenset(value for name, value in vars(unittest.TestCase).items()
+                        if name.startswith("assert") or name == "fail")
+
+
+def _helper_arguments(instructions, index, loads):
+    """Recover direct arguments without evaluating expressions in the test."""
+    call = instructions[index]
+    if not call.arg or call.opname == "CALL_FUNCTION_EX":
+        return (), {}
+    keywords = ()
+    cursor = index - 1
+    if instructions[cursor].opname == "KW_NAMES" or call.opname == "CALL_KW":
+        keywords = instructions[cursor].argval
+        cursor -= 1
+    arguments = [None] * call.arg
+    for slot in reversed(range(call.arg)):
+        if cursor < 0:
+            break
+        # Skip a computed argument as a unit, e.g. check(self, answer()).
+        top = instructions[cursor]
+        needed = 1
+        while cursor >= 0 and needed > 0:
+            op = instructions[cursor]
+            needed -= stack_effect(op.opcode, op.arg, jump=False)
+            cursor -= 1
+        if needed != 0:
+            break
+        if top.opname.startswith("LOAD_"):
+            arguments[slot] = loads.get((top.positions.lineno, top.positions.col_offset))
+    positional = len(arguments) - len(keywords)
+    return arguments[:positional], dict(zip(keywords, arguments[positional:]))
+
+
 def _has_test_body(case: unittest.TestCase) -> bool:
-    # A setup assignment alone is not a check. Allow assertions, explicit
-    # failures and calls to helpers without prescribing an assertion library.
+    """Follow calls to checks, not incidental loads, setup calls or deferred bodies."""
+    seen: set[CodeType] = set()
+
+    def checks(target, awaited: bool, namespace: dict, bindings: dict, arguments=None) -> bool:
+        while isinstance(target, partial):
+            target = target.func
+        receiver = target.__self__ if isinstance(target, MethodType) else None
+        if isinstance(target, (MethodType, staticmethod, classmethod)):
+            target = target.__func__
+        if isinstance(target, FunctionType):
+            if target in _ASSERTIONS:
+                return True
+            # Don't credit implementation details of utilities such as logging.
+            if (target.__module__ or "").partition(".")[0] in sys.stdlib_module_names:
+                return False
+            namespace = target.__globals__
+            code = target.__code__
+            bindings = {}
+            for name, cell in zip(code.co_freevars, target.__closure__ or ()):
+                try:
+                    bindings[name] = cell.cell_contents
+                except ValueError:  # Unbound closure cell.
+                    continue
+        elif isinstance(target, CodeType):
+            code = target
+            outer = bindings
+            bindings = {name: outer.get(name) for name in code.co_freevars}
+        else:
+            return False
+        if code in seen or code.co_flags & (CO_GENERATOR | CO_ASYNC_GENERATOR):
+            return False
+        if code.co_flags & CO_COROUTINE and not awaited:
+            return False
+        seen.add(code)
+        if receiver is not None and code.co_argcount:
+            bindings[code.co_varnames[0]] = receiver
+        if arguments:
+            positional, keywords = _helper_arguments(*arguments)
+            offset = int(receiver is not None)
+            bindings.update(zip(code.co_varnames[offset:code.co_argcount], positional))
+            bindings.update(keywords)
+        # A call and its callee start at the same source position; arguments
+        # (including other calls or references to assertions) start elsewhere.
+        loads = {}
+        instructions = list(get_instructions(code))
+        for index, op in enumerate(instructions):
+            if op.opname in {"LOAD_ASSERTION_ERROR", "RAISE_VARARGS"}:
+                return True
+            key = op.positions.lineno, op.positions.col_offset
+            if op.opname == "LOAD_GLOBAL":
+                loads[key] = namespace.get(op.argval)
+            elif op.opname == "LOAD_DEREF" or op.opname.startswith("LOAD_FAST"):
+                loads[key] = bindings.get(op.argval)
+            elif op.opname == "LOAD_CONST" and isinstance(op.argval, CodeType):
+                # MAKE_FUNCTION keeps this position; STORE supplies the
+                # actual local name, which can differ from co_name for a lambda.
+                loads[key] = op.argval
+            elif op.opname in {"STORE_FAST", "STORE_DEREF"}:
+                previous = instructions[index - 1].positions
+                bindings[op.argval] = loads.get((previous.lineno, previous.col_offset))
+                # A called local function can replace a captured callback.
+                if isinstance(target, CodeType) and op.argval in code.co_freevars:
+                    outer[op.argval] = bindings[op.argval]
+            elif op.opname in {"LOAD_ATTR", "LOAD_METHOD"}:
+                owner = loads.get(key)
+                member = getattr_static(owner, op.argval, None)
+                if isinstance(owner, unittest.TestCase) and isinstance(member, FunctionType):
+                    member = MethodType(member, owner)
+                loads[key] = member
+            elif op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}:
+                called = loads.pop(key, None)
+                if called is unittest.TestCase:
+                    loads[key] = unittest.TestCase
+                elif called is not None:
+                    awaited_call = instructions[index + 1].opname == "GET_AWAITABLE"
+                    if checks(called, awaited_call, namespace, bindings, (instructions, index, loads)):
+                        return True
+        return False
+
     method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
-    # A green call returning a suspended body did not run that body's checks.
-    if isgeneratorfunction(method) or isasyncgenfunction(method):
-        return False
-    if iscoroutinefunction(method) and not isinstance(case, unittest.IsolatedAsyncioTestCase):
-        return False
-    code = getattr(method, "__code__", None)
-    if code is None:
-        return True
-    # CALL_INTRINSIC_1 in an empty async method is interpreter cleanup.
-    return any(op.opname in {"LOAD_ASSERTION_ERROR", "RAISE_VARARGS", "CALL", "CALL_KW", "CALL_FUNCTION_EX"}
-               for op in get_instructions(code))
+    return checks(method, isinstance(case, unittest.IsolatedAsyncioTestCase), {}, {})
 
 
 def collectable_modules(root: Path = ROOT) -> list[str]:

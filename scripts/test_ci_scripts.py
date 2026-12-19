@@ -519,7 +519,7 @@ class ChangesRoutingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
             tool = scripts / "gate.py"
-            inventory = "DOC_INPUTS = ('docs/reference/configuration.md',)\n"
+            inventory = "from pathlib import Path\nDOC_INPUTS = ('docs/reference/configuration.md',)\n"
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for read in (
                     "for path in (repo / 'docs/how-to').glob('*.md'):\n    path.read_text()",
@@ -532,6 +532,20 @@ class ChangesRoutingTest(unittest.TestCase):
                     "for page in Path('docs').glob('**/schema/*.json'):\n    page.read_bytes()",
                     "for page in Path('.').rglob('docs/schema/*.json'):\n    page.read_bytes()",
                     "{p.name: p.read_bytes() for p in (repo / 'docs/how-to').iterdir()}",
+                    "import os\nfor folder, _, files in os.walk('docs'):\n"
+                    "    for name in files: (Path(folder) / name).read_text()",
+                    "for folder, _, files in Path('docs').walk():\n"
+                    "    for name in files: (folder / name).read_bytes()",
+                    "from os import walk as tree\nrows = tree(top='docs')\nfor folder, _, files in sorted(rows):\n"
+                    "    for name in files: open(Path(folder) / name)",
+                    "import glob\n[Path(p).read_text() for p in glob.glob('docs/*.md')]",
+                    "from glob import glob as pages\n[open(p) for p in pages(pathname='docs/*.md')]",
+                    "from glob import iglob as pages\n[open(p) for p in pages('docs/**/*.md', recursive=True)]",
+                    "import glob as g\n[open(Path('docs') / p) for p in g.glob('*.md', root_dir='docs')]",
+                    "import glob\nfor folder in glob.glob('**/schema/', root_dir='docs', recursive=True):\n"
+                    "    (Path('docs') / folder / 'policy.json').read_text()",
+                    "import os as fs\nwith fs.scandir('docs') as entries:\n    for e in entries: open(e.path)",
+                    "from os import listdir as ls\n[open('docs/' + name) for name in ls('docs')]",
                 ):
                     with self.subTest(read=read):
                         tool.write_text(inventory + read, encoding="utf-8")
@@ -539,11 +553,26 @@ class ChangesRoutingTest(unittest.TestCase):
                             ci_changes.tool_inputs()
                         with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/how-to/old.md"]):
                             plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                        self.assertEqual(plan["mode"], "full")
                         self.assertTrue(plan["jobSet"]["linux-acceptance"])
                 for pages in ("(repo / 'docs/schema').glob('*.json')", "Path('docs').glob('schema/**/*.json')",
                               "Path('docs/schema').rglob('*.json')"):
                     tool.write_text(inventory + f"[p.read_text() for p in {pages}]", encoding="utf-8")
                     self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+                tool.write_text(inventory + textwrap.dedent("""\
+                    import os, glob
+                    for folder, _, files in os.walk('docs/schema'):
+                        for name in files: (Path(folder) / name).read_text()
+                    for folder, _, files in Path('src').walk():
+                        for name in files: (folder / name).read_text()
+                    [open(p) for p in glob.glob('docs/schema/**/*.json', recursive=True)]
+                    [open(Path('docs') / p) for p in glob.iglob('schema/*.json', root_dir='docs')]
+                    glob.glob('schema/', root_dir='docs')
+                    [open(Path('docs') / p / 'entry.json') for p in glob.glob('schema/', root_dir='docs')]
+                    [open(e.path) for e in os.scandir('src')]
+                    [open(Path('src') / name) for name in os.listdir('src')]
+                """), encoding="utf-8")
+                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
 
     def test_test_class_and_mapping_inputs_reach_linux_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4143,19 +4172,46 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
     def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
-            for prefix, body in (("", "pass"), ("", "..."), ("", "'not implemented'"), ("", "return None"),
-                                 ("", "self.fixture = None"), ("", "unused = []"), ("async ", "self.fixture = 1"),
-                                 ("", "self.fixture = 1; assert self.fixture == 1"),
-                                 ("", "check()"), ("async ", "pass"), ("async ", "check()")):
+            self.write(f"{folder}/support.py", """\
+                import unittest
+                def check(value): unittest.TestCase().assertEqual(value, 42)
+                def expect(case, value): case.assertEqual(value, 42)
+                def empty(): pass
+                """)
+            for prefix, body, active in (
+                ("", "pass", False), ("", "...", False), ("", "'not implemented'", False),
+                ("", "return None", False), ("", "self.fixture = None", False), ("", "unused = []", False),
+                ("", "print('not implemented')", False), ("", "self.fixture = dict()", False),
+                ("", "logging.info('not implemented')", False), ("", "empty()", False),
+                ("", "def deferred(): check(answer())", False), ("", "print(self.assertEqual)", False),
+                ("", "def local(): check(answer())\nlocal()", True),
+                ("", "local = lambda: self.assertEqual(answer(), 42)\nlocal()", True),
+                ("", "def local(): check(answer())\nlocal = empty\nlocal()", False),
+                ("", "local = lambda: check(answer())\ndef clear(): nonlocal local; local = empty\nclear()\nlocal()", False),
+                ("", "local = lambda: check(answer())\ndef shadow(): local = empty\nshadow()\nlocal()", True),
+                ("async ", "self.fixture = 1", False), ("async ", "pass", False),
+                ("async ", "await idle()", False), ("", "assert answer() == 42", True),
+                ("", "if answer() != 42: raise AssertionError", True),
+                ("", "self.assertEqual(answer(), 42)", True), ("", "check(answer())", True),
+                ("", "expect(self, answer())", True), ("", "expect(value=answer(), case=self)", True),
+                ("", "verify = self.assertEqual; verify(answer(), 42)", True),
+                ("", "self.compare(answer())", True), ("async ", "check(answer())", True),
+                ("async ", "await compare()", True),
+            ):
                 with self.subTest(group=group, prefix=prefix, body=body):
                     base = "IsolatedAsyncioTestCase" if prefix else "TestCase"
+                    method = textwrap.indent(body, " " * 32)
                     self.write(f"{folder}/test_placeholder.py", f"""\
-                        import unittest
-                        def check(): unittest.TestCase().assertEqual(2 + 3, 5)
+                        import logging, unittest
+                        from support import check, empty, expect
+                        def answer(): return int("2a", 16)
+                        async def idle(): empty()
+                        async def compare(): check(answer())
                         class Placeholder(unittest.{base}):
-                            {prefix}def test_one(self): {body}
+                            def compare(self, value): self.assertEqual(value, 42)
+                            {prefix}def test_one(self):
+{method}
                         """)
-                    active = body in ("check()", "self.fixture = 1; assert self.fixture == 1")
                     if group == "scripts":
                         self.assertEqual(self.registered_modules(), ["scripts.test_placeholder"] if active else [])
                     result = self.suite_guard("--run-registered", group)
