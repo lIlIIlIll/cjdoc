@@ -130,495 +130,6 @@
       "753366589": {
         "channel": "stable",
         "created_at": "2026-11-16T03:57:24Z",
-        "downloads": 111,
-        "platform": "linux-x64"
-      },
-      "753366616": {
-        "channel": "stable",
-        "created_at": "2026-11-16T03:57:25Z",
-        "downloads": 3,
-        "platform": "macos-arm64"
-      },
-      "753366622": {
-        "channel": "stable",
-        "created_at": "2026-11-16T03:57:25Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "760541855": {
-        "channel": "stable",
-        "created_at": "2026-11-17T20:33:43Z",
-        "downloads": 3,
-        "platform": "macos-arm64"
-      },
-      "760541904": {
-        "channel": "stable",
-        "created_at": "2026-11-17T20:33:44Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "760541921": {
-        "channel": "stable",
-        "created_at": "2026-11-17T20:33:44Z",
-        "downloads": 12,
-        "platform": "linux-x64"
-      },
-      "795524729": {
-        "channel": "other_prerelease",
-        "created_at": "2026-11-26T11:12:40Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "795524775": {
-        "channel": "other_prerelease",
-        "created_at": "2026-11-26T11:12:40Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "795524841": {
-        "channel": "other_prerelease",
-        "created_at": "2026-11-26T11:12:41Z",
-        "downloads": 2,
-        "platform": "windows-x64"
-      },
-      "802829325": {
-        "channel": "nightly",
-        "created_at": "2026-11-28T02:01:20Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "802829485": {
-        "channel": "nightly",
-        "created_at": "2026-11-28T02:01:23Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "802829580": {
-        "channel": "nightly",
-        "created_at": "2026-11-28T02:01:25Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "806748419": {
-        "channel": "nightly",
-        "created_at": "2026-11-29T02:08:50Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "806748548": {
-        "channel": "nightly",
-        "created_at": "2026-11-29T02:08:52Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "810851320": {
-        "channel": "nightly",
-        "created_at": "2026-11-30T02:57:37Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "817619083": {
-        "channel": "nightly",
-        "created_at": "2026-12-01T13:48:06Z",
-        "downloads": 4,
-        "platform": "linux-x64"
-      },
-      "817619216": {
-        "channel": "nightly",
-        "created_at": "2026-12-01T13:48:08Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "823220424": {
-        "channel": "nightly",
-        "created_at": "2026-12-02T17:01:12Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "823220612": {
-        "channel": "nightly",
-        "created_at": "2026-12-02T17:01:15Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "823220805": {
-        "channel": "nightly",
-        "created_at": "2026-12-02T17:01:19Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "829164012": {
-        "channel": "nightly",
-        "created_at": "2026-12-03T21:36:32Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "829164223": {
-        "channel": "nightly",
-        "created_at": "2026-12-03T21:36:35Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "829164464": {
-        "channel": "nightly",
-        "created_at": "2026-12-03T21:36:39Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "835015260": {
-        "channel": "nightly",
-        "created_at": "2026-12-05T03:05:58Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "835015336": {
-        "channel": "nightly",
-        "created_at": "2026-12-05T03:06:01Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "835015423": {
-        "channel": "nightly",
-        "created_at": "2026-12-05T03:06:04Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "839117123": {
-        "channel": "nightly",
-        "created_at": "2026-12-06T02:14:04Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "839117233": {
-        "channel": "nightly",
-        "created_at": "2026-12-06T02:14:08Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "839117352": {
-        "channel": "nightly",
-        "created_at": "2026-12-06T02:14:11Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "843526520": {
-        "channel": "nightly",
-        "created_at": "2026-12-07T02:30:59Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "843526661": {
-        "channel": "nightly",
-        "created_at": "2026-12-07T02:31:03Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "843526785": {
-        "channel": "nightly",
-        "created_at": "2026-12-07T02:31:06Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "853902774": {
-        "channel": "nightly",
-        "created_at": "2026-12-09T05:34:50Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "853902999": {
-        "channel": "nightly",
-        "created_at": "2026-12-09T05:34:55Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "853903143": {
-        "channel": "nightly",
-        "created_at": "2026-12-09T05:34:58Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "859702065": {
-        "channel": "nightly",
-        "created_at": "2026-12-10T09:50:20Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "859702249": {
-        "channel": "nightly",
-        "created_at": "2026-12-10T09:50:23Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "859702409": {
-        "channel": "nightly",
-        "created_at": "2026-12-10T09:50:26Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "865019783": {
-        "channel": "nightly",
-        "created_at": "2026-12-11T11:10:04Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "865019932": {
-        "channel": "nightly",
-        "created_at": "2026-12-11T11:10:07Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "865020140": {
-        "channel": "nightly",
-        "created_at": "2026-12-11T11:10:11Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "869792594": {
-        "channel": "nightly",
-        "created_at": "2026-12-12T11:21:08Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "869792749": {
-        "channel": "nightly",
-        "created_at": "2026-12-12T11:21:11Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "869792959": {
-        "channel": "nightly",
-        "created_at": "2026-12-12T11:21:14Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "873921802": {
-        "channel": "nightly",
-        "created_at": "2026-12-13T09:27:02Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "873921926": {
-        "channel": "nightly",
-        "created_at": "2026-12-13T09:27:04Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "873922095": {
-        "channel": "nightly",
-        "created_at": "2026-12-13T09:27:07Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "878956319": {
-        "channel": "nightly",
-        "created_at": "2026-12-14T09:54:21Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "878956642": {
-        "channel": "nightly",
-        "created_at": "2026-12-14T09:54:24Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "878956931": {
-        "channel": "nightly",
-        "created_at": "2026-12-14T09:54:28Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "889847600": {
-        "channel": "nightly",
-        "created_at": "2026-12-16T10:10:16Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "889847828": {
-        "channel": "nightly",
-        "created_at": "2026-12-16T10:10:20Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "889848083": {
-        "channel": "nightly",
-        "created_at": "2026-12-16T10:10:23Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "893502895": {
-        "channel": "nightly",
-        "created_at": "2026-12-17T02:03:48Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "893503123": {
-        "channel": "nightly",
-        "created_at": "2026-12-17T02:03:52Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "893503283": {
-        "channel": "nightly",
-        "created_at": "2026-12-17T02:03:56Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      }
-    },
-    "observed_at": "2026-12-17T13:28:27Z"
-  },
-  "archive_history": {
-    "2026-12-15": {
-      "nightly": 60,
-      "other_prerelease": 11,
-      "stable": 202
-    },
-    "2026-12-16": {
-      "nightly": 65,
-      "other_prerelease": 11,
-      "stable": 209
-    },
-    "2026-12-17": {
-      "nightly": 69,
-      "other_prerelease": 11,
-      "stable": 211
-    },
-    "2026-12-18": {
-      "nightly": 73,
-      "other_prerelease": 11,
-      "stable": 213
-    }
-  },
-  "archive_observation": {
-    "assets": {
-      "539400996": {
-        "channel": "stable",
-        "created_at": "2026-09-01T10:41:59Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "539401014": {
-        "channel": "stable",
-        "created_at": "2026-09-01T10:42:00Z",
-        "downloads": 1,
-        "platform": "macos-arm64"
-      },
-      "539401077": {
-        "channel": "stable",
-        "created_at": "2026-09-01T10:42:01Z",
-        "downloads": 1,
-        "platform": "windows-x64"
-      },
-      "539950944": {
-        "channel": "stable",
-        "created_at": "2026-09-01T18:18:32Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "539950966": {
-        "channel": "stable",
-        "created_at": "2026-09-01T18:18:33Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "539950982": {
-        "channel": "stable",
-        "created_at": "2026-09-01T18:18:34Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "624495736": {
-        "channel": "other_prerelease",
-        "created_at": "2026-10-09T09:26:03Z",
-        "downloads": 1,
-        "platform": "linux-x64"
-      },
-      "624495754": {
-        "channel": "other_prerelease",
-        "created_at": "2026-10-09T09:26:03Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "624495786": {
-        "channel": "other_prerelease",
-        "created_at": "2026-10-09T09:26:04Z",
-        "downloads": 2,
-        "platform": "windows-x64"
-      },
-      "664689894": {
-        "channel": "stable",
-        "created_at": "2026-10-22T04:40:29Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "664689897": {
-        "channel": "stable",
-        "created_at": "2026-10-22T04:40:29Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "664689930": {
-        "channel": "stable",
-        "created_at": "2026-10-22T04:40:30Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "677096893": {
-        "channel": "stable",
-        "created_at": "2026-10-26T05:12:40Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "677096911": {
-        "channel": "stable",
-        "created_at": "2026-10-26T05:12:41Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "677096960": {
-        "channel": "stable",
-        "created_at": "2026-10-26T05:12:42Z",
-        "downloads": 3,
-        "platform": "linux-x64"
-      },
-      "683540309": {
-        "channel": "stable",
-        "created_at": "2026-10-28T02:13:04Z",
-        "downloads": 2,
-        "platform": "linux-x64"
-      },
-      "683540313": {
-        "channel": "stable",
-        "created_at": "2026-10-28T02:13:04Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "683540364": {
-        "channel": "stable",
-        "created_at": "2026-10-28T02:13:06Z",
-        "downloads": 2,
-        "platform": "windows-x64"
-      },
-      "691732884": {
-        "channel": "stable",
-        "created_at": "2026-10-30T10:22:30Z",
-        "downloads": 3,
-        "platform": "windows-x64"
-      },
-      "691732924": {
-        "channel": "stable",
-        "created_at": "2026-10-30T10:22:31Z",
-        "downloads": 39,
-        "platform": "linux-x64"
-      },
-      "691732946": {
-        "channel": "stable",
-        "created_at": "2026-10-30T10:22:31Z",
-        "downloads": 2,
-        "platform": "macos-arm64"
-      },
-      "753366589": {
-        "channel": "stable",
-        "created_at": "2026-11-16T03:57:24Z",
         "downloads": 113,
         "platform": "linux-x64"
       },
@@ -973,6 +484,536 @@
     },
     "observed_at": "2026-12-18T13:00:36Z"
   },
+  "archive_history": {
+    "2026-12-15": {
+      "nightly": 60,
+      "other_prerelease": 11,
+      "stable": 202
+    },
+    "2026-12-16": {
+      "nightly": 65,
+      "other_prerelease": 11,
+      "stable": 209
+    },
+    "2026-12-17": {
+      "nightly": 69,
+      "other_prerelease": 11,
+      "stable": 211
+    },
+    "2026-12-18": {
+      "nightly": 73,
+      "other_prerelease": 11,
+      "stable": 213
+    },
+    "2026-12-19": {
+      "nightly": 76,
+      "other_prerelease": 11,
+      "stable": 215
+    }
+  },
+  "archive_observation": {
+    "assets": {
+      "539400996": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:41:59Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "539401014": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:42:00Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "539401077": {
+        "channel": "stable",
+        "created_at": "2026-09-01T10:42:01Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "539950944": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:32Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "539950966": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:33Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "539950982": {
+        "channel": "stable",
+        "created_at": "2026-09-01T18:18:34Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "624495736": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:03Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "624495754": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:03Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "624495786": {
+        "channel": "other_prerelease",
+        "created_at": "2026-10-09T09:26:04Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "664689894": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:29Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "664689897": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:29Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "664689930": {
+        "channel": "stable",
+        "created_at": "2026-10-22T04:40:30Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "677096893": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:40Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "677096911": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:41Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "677096960": {
+        "channel": "stable",
+        "created_at": "2026-10-26T05:12:42Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "683540309": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "683540313": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:04Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "683540364": {
+        "channel": "stable",
+        "created_at": "2026-10-28T02:13:06Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "691732884": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:30Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "691732924": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:31Z",
+        "downloads": 39,
+        "platform": "linux-x64"
+      },
+      "691732946": {
+        "channel": "stable",
+        "created_at": "2026-10-30T10:22:31Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "753366589": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:24Z",
+        "downloads": 115,
+        "platform": "linux-x64"
+      },
+      "753366616": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:25Z",
+        "downloads": 3,
+        "platform": "macos-arm64"
+      },
+      "753366622": {
+        "channel": "stable",
+        "created_at": "2026-11-16T03:57:25Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "760541855": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:43Z",
+        "downloads": 3,
+        "platform": "macos-arm64"
+      },
+      "760541904": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:44Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "760541921": {
+        "channel": "stable",
+        "created_at": "2026-11-17T20:33:44Z",
+        "downloads": 12,
+        "platform": "linux-x64"
+      },
+      "795524729": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:40Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "795524775": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:40Z",
+        "downloads": 2,
+        "platform": "macos-arm64"
+      },
+      "795524841": {
+        "channel": "other_prerelease",
+        "created_at": "2026-11-26T11:12:41Z",
+        "downloads": 2,
+        "platform": "windows-x64"
+      },
+      "802829325": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:20Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "802829485": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:23Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "802829580": {
+        "channel": "nightly",
+        "created_at": "2026-11-28T02:01:25Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "806748419": {
+        "channel": "nightly",
+        "created_at": "2026-11-29T02:08:50Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "806748548": {
+        "channel": "nightly",
+        "created_at": "2026-11-29T02:08:52Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "810851320": {
+        "channel": "nightly",
+        "created_at": "2026-11-30T02:57:37Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "817619083": {
+        "channel": "nightly",
+        "created_at": "2026-12-01T13:48:06Z",
+        "downloads": 4,
+        "platform": "linux-x64"
+      },
+      "817619216": {
+        "channel": "nightly",
+        "created_at": "2026-12-01T13:48:08Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "823220424": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:12Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "823220612": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:15Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "823220805": {
+        "channel": "nightly",
+        "created_at": "2026-12-02T17:01:19Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "829164012": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:32Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "829164223": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:35Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "829164464": {
+        "channel": "nightly",
+        "created_at": "2026-12-03T21:36:39Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "835015260": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:05:58Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "835015336": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:06:01Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "835015423": {
+        "channel": "nightly",
+        "created_at": "2026-12-05T03:06:04Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "839117123": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "839117233": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:08Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "839117352": {
+        "channel": "nightly",
+        "created_at": "2026-12-06T02:14:11Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "843526520": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:30:59Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "843526661": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:31:03Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "843526785": {
+        "channel": "nightly",
+        "created_at": "2026-12-07T02:31:06Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "853902774": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:50Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "853902999": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:55Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "853903143": {
+        "channel": "nightly",
+        "created_at": "2026-12-09T05:34:58Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "859702065": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:20Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "859702249": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:23Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "859702409": {
+        "channel": "nightly",
+        "created_at": "2026-12-10T09:50:26Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "865019783": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:04Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "865019932": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:07Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "865020140": {
+        "channel": "nightly",
+        "created_at": "2026-12-11T11:10:11Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "869792594": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:08Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "869792749": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:11Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "869792959": {
+        "channel": "nightly",
+        "created_at": "2026-12-12T11:21:14Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "873921802": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:02Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "873921926": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:04Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "873922095": {
+        "channel": "nightly",
+        "created_at": "2026-12-13T09:27:07Z",
+        "downloads": 3,
+        "platform": "windows-x64"
+      },
+      "878956319": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:21Z",
+        "downloads": 3,
+        "platform": "linux-x64"
+      },
+      "878956642": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:24Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "878956931": {
+        "channel": "nightly",
+        "created_at": "2026-12-14T09:54:28Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "889847600": {
+        "channel": "nightly",
+        "created_at": "2026-12-16T10:10:16Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "889847828": {
+        "channel": "nightly",
+        "created_at": "2026-12-16T10:10:20Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "889848083": {
+        "channel": "nightly",
+        "created_at": "2026-12-16T10:10:23Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "893502895": {
+        "channel": "nightly",
+        "created_at": "2026-12-17T02:03:48Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "893503123": {
+        "channel": "nightly",
+        "created_at": "2026-12-17T02:03:52Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "893503283": {
+        "channel": "nightly",
+        "created_at": "2026-12-17T02:03:56Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "898502011": {
+        "channel": "nightly",
+        "created_at": "2026-12-18T00:09:58Z",
+        "downloads": 2,
+        "platform": "linux-x64"
+      },
+      "898502211": {
+        "channel": "nightly",
+        "created_at": "2026-12-18T00:10:01Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "898502497": {
+        "channel": "nightly",
+        "created_at": "2026-12-18T00:10:06Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      },
+      "903624329": {
+        "channel": "nightly",
+        "created_at": "2026-12-19T00:02:04Z",
+        "downloads": 1,
+        "platform": "linux-x64"
+      },
+      "903624533": {
+        "channel": "nightly",
+        "created_at": "2026-12-19T00:02:08Z",
+        "downloads": 1,
+        "platform": "macos-arm64"
+      },
+      "903624753": {
+        "channel": "nightly",
+        "created_at": "2026-12-19T00:02:11Z",
+        "downloads": 1,
+        "platform": "windows-x64"
+      }
+    },
+    "observed_at": "2026-12-19T12:32:03Z"
+  },
   "clones": {
     "2026-11-30": {
       "count": 220,
@@ -1045,6 +1086,10 @@
     "2026-12-17": {
       "count": 180,
       "uniques": 30
+    },
+    "2026-12-18": {
+      "count": 172,
+      "uniques": 44
     }
   },
   "download_intervals": {
@@ -1077,12 +1122,22 @@
       "stable": 2,
       "to": "2026-12-18T13:00:36Z",
       "unmatched_assets": 0
+    },
+    "2026-12-19": {
+      "from": "2026-12-18T13:00:36Z",
+      "new_assets": 3,
+      "nightly": 3,
+      "other_prerelease": 0,
+      "removed_assets": 0,
+      "stable": 2,
+      "to": "2026-12-19T12:32:03Z",
+      "unmatched_assets": 0
     }
   },
   "latest": {
-    "count": 2719,
-    "observed_at": "2026-12-18T13:00:36Z",
-    "uniques": 444
+    "count": 2761,
+    "observed_at": "2026-12-19T12:32:03Z",
+    "uniques": 451
   },
   "release_history": {
     "2026-12-15": {
@@ -1100,9 +1155,70 @@
     "2026-12-18": {
       "prerelease": 225,
       "stable": 399
+    },
+    "2026-12-19": {
+      "prerelease": 234,
+      "stable": 401
     }
   },
   "releases": [
+    {
+      "asset_details": {
+        "903624329": {
+          "created_at": "2026-12-19T00:02:04Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-linux-x64.tar.gz",
+          "platform": "linux-x64"
+        },
+        "903624453": {
+          "created_at": "2026-12-19T00:02:07Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-linux-x64.tar.gz.sha256",
+          "platform": null
+        },
+        "903624533": {
+          "created_at": "2026-12-19T00:02:08Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-macos-arm64.tar.gz",
+          "platform": "macos-arm64"
+        },
+        "903624666": {
+          "created_at": "2026-12-19T00:02:10Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-macos-arm64.tar.gz.sha256",
+          "platform": null
+        },
+        "903624753": {
+          "created_at": "2026-12-19T00:02:11Z",
+          "downloads": 1,
+          "kind": "archive",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-windows-x64.zip",
+          "platform": "windows-x64"
+        },
+        "903624962": {
+          "created_at": "2026-12-19T00:02:15Z",
+          "downloads": 2,
+          "kind": "other",
+          "name": "cjdoc-0.7.9-nightly.sdk1.3.0-alpha.20261219001009.gf8db7a2665a3567d37fec5e06833f7fb0225eb4b-windows-x64.zip.sha256",
+          "platform": null
+        }
+      },
+      "assets": 6,
+      "download_kinds": {
+        "archive": 3,
+        "executable": 0,
+        "other": 6
+      },
+      "downloads": 9,
+      "id": 488618161,
+      "prerelease": true,
+      "published_at": "2026-12-19T00:02:17Z",
+      "tag": "nightly-1.3.0-alpha.20261219001009-f8db7a2665a3567d37fec5e06833f7fb0225eb4b"
+    },
     {
       "asset_details": {
         "898502011": {
@@ -2289,7 +2405,7 @@
         },
         "753366589": {
           "created_at": "2026-11-16T03:57:24Z",
-          "downloads": 113,
+          "downloads": 115,
           "kind": "archive",
           "name": "cjdoc-0.7.8-linux-x64.tar.gz",
           "platform": "linux-x64"
@@ -2360,11 +2476,11 @@
       },
       "assets": 12,
       "download_kinds": {
-        "archive": 119,
+        "archive": 121,
         "executable": 6,
         "other": 23
       },
-      "downloads": 148,
+      "downloads": 150,
       "id": 446590029,
       "prerelease": false,
       "published_at": "2026-11-16T03:57:29Z",
