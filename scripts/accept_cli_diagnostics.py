@@ -38,9 +38,10 @@ else:
 # Consumed by ci_changes.py without importing this acceptance script.
 DOC_INPUTS = ("docs/how-to/select-inputs.md", "docs/how-to/troubleshoot.md", "docs/reference/configuration.md")
 *CFG_GUIDES, LINT_REFERENCE = DOC_INPUTS
-CFG_GUIDE_REMEDIES = (
-    "不传非宿主条件值，或在对应平台上运行",
-    "把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例",
+CFG_GUIDE_CLAIMS = (
+    ("用 `--cfg os=Windows` 可以为其它平台生成文档。", "不传非宿主条件值，或在对应平台上运行"),
+    ("`--cfg os=Windows` 只改变文档的条件选择，不会切换编译目标。",
+     "把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例"),
 )
 NON_PROSE = re.compile(
     r"^ {0,3}(?P<fence>(?P<marker>[`~])(?P=marker){2,})[^\n]*\n"
@@ -366,7 +367,9 @@ def semantic_link_lint(runner: Runner) -> None:
 def imported_link_lint(runner: Runner) -> None:
     project = runner.project("imported-link-lint", """package cli_diagnostics
 import cli_diagnostics.types.Token as Alias
-/** See {@link Alias}. */
+/** See {@link Alias}.
+ * @see Alias
+ */
 public class Use {}
 """, '[lint]\nseverity = "off"\nunresolved-type-link = "error"\n')
     types = project / "src/types"
@@ -387,9 +390,44 @@ public class Use {}
             targets.append(node["metadata"]["targetSymbolId"])
         nodes.extend(node["children"])
     assert targets == [token["id"]], targets
+    see, = [tag for tag in use["documentation"]["tags"] if tag["name"] == "see"]
+    assert see["referenceState"] == "resolved" and see["targetSymbolId"] == token["id"], see
+    assert see["navigation"]["symbolKey"] == token["id"], see
     source.write_text("package cli_diagnostics.types\npublic class Other {}\n", encoding="utf-8")
     missing = json.loads(runner.run(*flags, expected=1).stdout)
-    assert [(d["code"], d["severity"]) for d in missing["diagnostics"]] == [("CJDOC2032", "error")]
+    assert sorted((d["code"], d["severity"]) for d in missing["diagnostics"]) == [
+        ("CJDOC2032", "error"), ("CJDOC3008", "error")]
+
+    source.write_text("package cli_diagnostics.types\npublic func run(x: Int64): Unit {}\n"
+                      "public func run(x: String): Unit {}\n", encoding="utf-8")
+    (project / "src/api.cj").write_text(
+        "package cli_diagnostics\nimport cli_diagnostics.types.run as Alias\n"
+        "/** Example.\n * @see Alias\n */\npublic class Use {}\n", encoding="utf-8")
+    for rule, expected in (("ambiguous-link", 1), ("unresolved-type-link", 0)):
+        (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "off"\n{rule} = "error"\n', encoding="utf-8")
+        overloaded = json.loads(runner.run(*flags, expected=expected).stdout)
+        use, = [row for row in overloaded["declarations"] if row["name"] == "Use"]
+        see, = [tag for tag in use["documentation"]["tags"] if tag["name"] == "see"]
+        assert see["referenceState"] == "ambiguous" and see["targetSymbolId"] is None, see
+        assert [(d["code"], d["severity"]) for d in overloaded["diagnostics"]] == [("CJDOC3008", "error")] * expected
+
+    # A catalog conflict is not a local overload. Only the unresolved
+    # local @see rule is enabled; the ambiguous navigation rule is off.
+    (project / "src/api.cj").write_text(
+        "package cli_diagnostics\n/** Example.\n * @see outside.run\n */\npublic class Use {}\n", encoding="utf-8")
+    catalog = project / "catalog.json"
+    catalog.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
+        {"index": "outside.json", "baseUrl": "https://docs.example.test/api"}
+    ]}), encoding="utf-8")
+    (project / "outside.json").write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+        {"name": "outside.run", "href": href} for href in ("one.html", "two.html")
+    ]}), encoding="utf-8")
+    conflict = json.loads(runner.run(*flags, "--doc-source", str(catalog), expected=1).stdout)
+    assert conflict["status"] == "partial"
+    assert [(d["code"], d["severity"]) for d in conflict["diagnostics"]] == [("CJDOC3008", "error")]
+    use, = [row for row in conflict["declarations"] if row["name"] == "Use"]
+    see, = [tag for tag in use["documentation"]["tags"] if tag["name"] == "see"]
+    assert see["navigation"][0] == "ambiguous" and see["targetSymbolId"] is None, see
 
 
 def deprecation_link_lint(runner: Runner) -> None:
@@ -676,10 +714,10 @@ def cfg_diagnostics(payload: dict) -> list[str]:
 def check_cfg_guides(repo: Path) -> None:
     # Require the concrete mismatch and its remedy together in prose on each
     # page. Mentions elsewhere (such as the diagnostics table) do not suffice.
-    for path, remedy in zip(CFG_GUIDES, CFG_GUIDE_REMEDIES, strict=True):
+    for path, (generation, remedy) in zip(CFG_GUIDES, CFG_GUIDE_CLAIMS, strict=True):
         text = (repo / path).read_text(encoding="utf-8")
         paragraphs = re.split(r"\n[ \t]*\n", NON_PROSE.sub("\n", text))
-        required = ("`--cfg os=Windows`", "`--check-examples`", "示例需要编译", "`CJDOC3031`",
+        required = (generation, "`--check-examples`", "示例需要编译", "`CJDOC3031`",
                     "cfg 'os=Windows' does not match compiler target 'os=Linux'", remedy)
         if not any(all(fragment in paragraph for fragment in required)
                    for paragraph in (" ".join(block.split()) for block in paragraphs)):
@@ -825,6 +863,7 @@ def external_index_diagnostics(runner: Runner) -> None:
         backslash_name = r"partner\symbols.json"
         (index.parent / backslash_name).write_bytes(index.read_bytes())
         labels.append((f"docs/{backslash_name}", backslash_name))
+        labels.append(("docs/partner:v2.json", "partner:v2.json"))
         for name, label in (("partner:v2.json", "partner:v2.json"),
                             (r"D:\Users\example-user\symbols.json", "configured index")):
             unusual = index.parent / name
@@ -938,8 +977,45 @@ def check_strict_navigation_limit(runner: Runner) -> None:
     assert len(diagnostics) <= 4096
     assert any(d["code"] == "CJDOC2310" and d["severity"] == "error" and "Missing" in d["message"]
                for d in diagnostics)
-    assert any(d["code"] == "CJDOC2313" and "diagnostic limit reached" in d["message"] for d in diagnostics)
+    warnings = [d["message"] for d in diagnostics if d["code"] == "CJDOC2313"]
+    assert any("diagnostic limit reached" in message for message in warnings)
+    assert all("external documentation index '1.json': invalid href for record" in message for message in warnings)
+    assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == [
+        f"Bad{i:04}" + "a" * 250 for i in range(4095)]
     assert any(d["code"] == "CJDOC2312" for d in diagnostics)
+
+    # Exhaust the shared name budget, then reject nonconsecutive records
+    # from a second index. Its valid middle row must not enter the range.
+    (project / "2.json").write_text(json.dumps({
+        "schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+            {"name": "BadStart", "href": "bad url"},
+            {"name": "Valid", "href": "valid.html"},
+            {"name": "BadEnd", "href": None}, {"name": "Missing"},
+        ]
+    }), encoding="utf-8")
+    payload = runner.generate(project, "--doc-source", str(catalog))
+    warnings = [d["message"] for d in payload["diagnostics"] if d["code"] == "CJDOC2313"]
+    assert len(warnings) <= 4096
+    assert "external documentation index '2.json': invalid href for records 'record #1, records #3-#4' " \
+           "(diagnostic limit reached)" in warnings
+
+    # Earlier dependency warnings must leave room for both index labels
+    # and the strict unresolved-type error.
+    (project / "cjpm.toml").write_text(MANIFEST + "\n[dependencies]\n" + "".join(
+        f'dep{i} = {{path = "./absent{i}"}}\n' for i in range(4094)), encoding="utf-8")
+    for number in (1, 2):
+        (project / f"{number}.json").write_text(json.dumps({
+            "schemaVersion": "cjdoc.symbol-index/1", "symbols": [{"name": f"Bad{number}", "href": None}],
+        }), encoding="utf-8")
+    result = runner.run("generate", "--project", str(project), "--semantic", "source",
+                        "--doc-source", str(catalog), "--lint-profile", "strict", "--format", "json",
+                        "--stdout", "--no-cache", expected=1)
+    diagnostics = [d for d in json.loads(result.stdout)["diagnostics"] if d["code"].startswith("CJDOC23")]
+    assert len(diagnostics) <= 4096 and any(d["code"] == "CJDOC2302" for d in diagnostics)
+    assert any(d["code"] == "CJDOC2310" and d["severity"] == "error" and "Missing" in d["message"]
+               for d in diagnostics)
+    assert sorted(d["message"] for d in diagnostics if d["code"] == "CJDOC2313") == [
+        f"external documentation index '{i}.json': invalid href for record 'Bad{i}'" for i in (1, 2)]
 
 
 def external_index_publication(runner: Runner) -> None:

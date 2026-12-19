@@ -100,7 +100,8 @@ def _changed_leaf(paths: _Strings, method: str, replacements: _Strings) -> _Stri
 
 def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
     if isinstance(node.func, ast.Name):
-        return next(iter(names.get("import:" + node.func.id, ())), node.func.id)
+        aliases = names.get("import:" + node.func.id, ())
+        return "open" if "open" in aliases else next(iter(aliases), node.func.id)
     if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
         local = node.func.value.id
         module = next(iter(names.get("module:" + local, ())), local)
@@ -199,7 +200,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                         paths |= _combine(roots, frozenset({"docs"}), "/")
                 roots = paths
             return _combine(roots, _UNKNOWN, "/")
-        if isinstance(node.func, ast.Name) and name in ("sorted", "list", "tuple", "set") and node.args:
+        if isinstance(node.func, ast.Name) and name in ("str", "sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
             receiver = _path_literals(node.func.value, names)
@@ -286,7 +287,7 @@ class _DocumentPaths(ast.NodeVisitor):
         # A helper resolves globals in its defining module, not in the caller.
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
-            if source in ("os", "glob", "ast"):
+            if source in ("os", "glob", "ast", "io", "builtins"):
                 self.names["module:" + local] = frozenset({source})
             elif source in _ENUMERATIONS and "." in source:
                 self.names["import:" + local] = frozenset({source})
@@ -369,6 +370,12 @@ class _DocumentPaths(ast.NodeVisitor):
                 name = pattern.id if isinstance(pattern, ast.Name) else pattern.name
                 if name:
                     updates[name] = updates.get(name, frozenset()) | _path_literals(item, self.names)
+                    if (isinstance(item, ast.Name) and (
+                            item.id == "open" or "open" in self.names.get("import:" + item.id, ()))
+                            or isinstance(item, ast.Attribute) and item.attr == "open"
+                            and isinstance(item.value, ast.Name)
+                            and self.names.get("module:" + item.value.id, frozenset()) & {"io", "builtins"}):
+                        updates["import:" + name] = frozenset({"open"})
                     if name in self.starred or any("docs" in part.split("/") for part in updates[name]):
                         updates["*" + name] = updates.get("*" + name, frozenset()) | _expanded_parts(item, self.names)
                 if isinstance(pattern, ast.MatchAs) and pattern.pattern:
@@ -530,7 +537,9 @@ class _DocumentPaths(ast.NodeVisitor):
             self.names[arg.arg] = passed.get(
                 arg.arg, _UNKNOWN if default is None else _path_literals(default, self.names))
         if node.args.vararg:
-            self.names[node.args.vararg.arg] = _UNKNOWN
+            name = node.args.vararg.arg
+            self.names[name] = _UNKNOWN
+            self.names["*" + name] = passed.get("*" + name, _UNKNOWN)
         if node.args.kwarg:
             self.names[node.args.kwarg.arg] = _UNKNOWN
         self.active_functions.add(node)
@@ -719,6 +728,11 @@ class _DocumentPaths(ast.NodeVisitor):
                     positional = (*function.args.posonlyargs, *function.args.args)
                     passed = {arg.arg: _path_literals(value, self.names)
                               for arg, value in zip(positional, node.args)}
+                    if function.args.vararg and function.args.vararg.arg in owner.starred:
+                        # Path(*parts) expands only the arguments after fixed parameters.
+                        parts = node.args[len(positional):]
+                        passed["*" + function.args.vararg.arg] = (
+                            _joined_parts(parts, self.names) if parts else frozenset({"."}))
                     passed.update({keyword.arg: _path_literals(keyword.value, self.names)
                                    for keyword in node.keywords if keyword.arg is not None})
                     returned |= owner._visit_function(function, passed)

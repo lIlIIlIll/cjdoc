@@ -157,12 +157,36 @@ protected class PendingSemanticLinks {
     private let config: ?DocumentationQualityConfig
     private let links = ArrayList<(public_model.MarkdownNodeMetadata, public_model.SymbolDoc, String)>()
 
-    init(config: ?DocumentationQualityConfig) {
+    private let deferExternal: Bool
+
+    init(config: ?DocumentationQualityConfig, deferExternal: Bool) {
         this.config = config
+        this.deferExternal = deferExternal
+    }
+
+    // @see checks local declarations even with a catalog. Wait for the
+    // import-aware binding pass so a valid alias never makes the IR partial.
+    func appendSeeDiagnostics(owner: public_model.SymbolDoc, binder: DependencyNavigationBinder,
+        diagnostics: ArrayList<public_model.Diagnostic>): Unit {
+        if (config.isNone() || owner.documentation.isNone()) { return }
+        for (tag in owner.documentation.getOrThrow().tags where tag.name == "see" &&
+            !tag.subject.isEmpty() && tag.referenceState != "resolved") {
+            if (!binder.visible(owner)) { return }
+            let navigation = tag.navigation.getOrThrow()
+            if (navigation.reason == "target excluded by documentation audience") { continue }
+            // An external overload conflict does not make a local declaration ambiguous.
+            let ambiguous = tag.referenceState == "ambiguous"
+            let rule = if (ambiguous) { "ambiguous-link" } else { "unresolved-type-link" }
+            let severity = config.getOrThrow().severity(rule)
+            if (severity == "off") { continue }
+            let state = if (ambiguous) { "ambiguous" } else { "unresolved" }
+            diagnostics.add(public_model.Diagnostic(severity, "CJDOC3008",
+                "${state} semantic reference '${tag.subject}'", source: Some(owner.source), symbolId: Some(owner.id)))
+        }
     }
 
     func add(metadata: public_model.MarkdownNodeMetadata, owner: public_model.SymbolDoc, language: String): Unit {
-        if (config.isSome() && metadata.semanticState != Some("resolved")) {
+        if (!deferExternal && config.isSome() && metadata.semanticState != Some("resolved")) {
             links.add((metadata, owner, language))
         }
     }
@@ -290,7 +314,7 @@ protected func resolvePublicSemanticLinks(declarations: Array<public_model.Symbo
     for (symbol in declarations) { index[symbol.id] = symbol }
     // With a catalog, the dependency binder reports the final outcome for
     // every link, including ambiguities. Never enqueue a second diagnostic.
-    let pending = PendingSemanticLinks(if (deferExternal) { None } else { config })
+    let pending = PendingSemanticLinks(config, deferExternal)
     for (symbol in declarations) {
         if (let Some(comment) <- symbol.documentation) {
             visitCommentMarkdown(comment, { tree, language =>

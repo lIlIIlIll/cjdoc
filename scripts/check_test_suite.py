@@ -1725,7 +1725,8 @@ def _deferred_stage(name: str) -> str | None:
 class _ModuleSuite(unittest.TestSuite):
     """Measure the contribution of a loaded module, including custom load_tests."""
 
-    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str], explicit: set[int]) -> None:
+    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str],
+                 explicit: dict[int, unittest.TestCase]) -> None:
         super().__init__([tests])
         self.name = name
         self.empty = empty
@@ -1772,23 +1773,49 @@ class NonEmptyTestLoader(unittest.TestLoader):
             if not path or not Path(path).match("test_*.py"):
                 return original(loader, module, *args, **kwargs)
             hook = getattr(module, "load_tests", None)
-            explicit: set[int] = set()
+            explicit: dict[int, unittest.TestCase] = {}
 
             def register(loader, defaults, pattern):
-                # A pass-through hook must not turn auto-imported cases into
-                # local contributions. Take the snapshot before in-place edits.
-                implicit = {id(case) for case in _cases(defaults)}
-                selected = hook(loader, defaults, pattern)
+                # Keep unittest.mock and asyncio out of the collection-only subprocesses.
+                from unittest.mock import patch
+
+                # Keep cases alive: clearing defaults and constructing a new
+                # case in the hook must not recycle an implicit case's id.
+                implicit = {id(case): case for case in _cases(defaults)}
+                original_children = {id(child): child for child in defaults}
+                added = {}
+                add_test = defaults.addTest
+
+                def register_child(test):
+                    # unittest's addTests also dispatches each item through addTest.
+                    key = id(test)
+                    if key in original_children and not any(child is test for child in defaults):
+                        del original_children[key]
+                    result = add_test(test)
+                    added[key] = test
+                    return result
+
+                with patch.object(defaults, "addTest", register_child):
+                    selected = hook(loader, defaults, pattern)
 
                 def record(test):
                     if test is defaults:
-                        chosen = {id(case) for case in _cases(defaults)}
-                        explicit.update(chosen - implicit if implicit <= chosen else chosen)
+                        # Only credit additions still present at this level. A
+                        # removed case may also survive in an implicit child suite.
+                        for child in defaults:
+                            key = id(child)
+                            if key in added and key not in original_children:
+                                record(child)
+                            else:
+                                # A second occurrence of this child is an addition.
+                                original_children.pop(key, None)
+                                explicit.update((id(case), case) for case in _cases(child)
+                                                if id(case) not in implicit)
                     elif isinstance(test, unittest.BaseTestSuite):
                         for child in test:
                             record(child)
                     else:
-                        explicit.add(id(test))
+                        explicit[id(test)] = test
 
                 record(selected)
                 return selected

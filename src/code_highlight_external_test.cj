@@ -20,23 +20,29 @@ private func externalTestResponse(source: String, spans: String): String {
     "\"state\":\"complete\",\"byteLength\":${source.size},\"sourceHash\":\"${Sha256Digest.digest(source)}\",\"spans\":${spans}}\n"
 }
 
+private func externalNodeCandidate(candidate: Path, windows: Bool): ?String {
+    try {
+        if (!candidate.isAbsolute() || !exists(candidate)) { return None }
+        let resolved = canonicalize(candidate)
+        let file = FileInfo(resolved)
+        if (file.isRegular() && (windows || file.canExecute())) { return Some(resolved.toString()) }
+    } catch (_: FSException) { return None }
+    None
+}
+
 private func externalTestNode(): ?String {
+    let windows = nativeTestHost() == "Windows"
     if (let Some(path) <- getVariable("CJDOC_HIGHLIGHT_NODE")) {
-        if (path.isEmpty() || !exists(Path(path)) || !FileInfo(canonicalize(Path(path))).isRegular()) { return None }
-        return Some(path)
+        if (path.isEmpty()) { return None }
+        return externalNodeCandidate(Path(path), windows)
     }
     if (let Some(paths) <- getVariable("PATH")) {
-        let windows = nativeTestHost() == "Windows"
         let separator = if (windows) { ";" } else { ":" }
         let executable = if (windows) { "node.exe" } else { "node" }
         for (path in paths.split(separator)) {
             if (path.isEmpty()) { continue }
-            let directory = Path(path)
-            if (!directory.isAbsolute()) { continue }
-            let candidate = directory.join(executable)
-            if (exists(candidate)) {
-                let resolved = canonicalize(candidate)
-                if (FileInfo(resolved).isRegular()) { return Some(resolved.toString()) }
+            if (let Some(node) <- externalNodeCandidate(Path(path).join(executable), windows)) {
+                return Some(node)
             }
         }
     }

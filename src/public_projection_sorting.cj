@@ -18,7 +18,6 @@ internal func remapDiagnosticCode(code: String): String {
         case "CJDOC1005" => "CJDOC3005"
         case "CJDOC1006" => "CJDOC2006"
         case "CJDOC1007" => "CJDOC2007"
-        case "CJDOC1008" => "CJDOC3008"
         case "CJDOC1017" => "CJDOC2017"
         case "CJDOC1022" => "CJDOC3022"
         case "CJDOC1023" => "CJDOC3023"

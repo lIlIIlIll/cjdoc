@@ -89,6 +89,31 @@ internal class InvalidHrefBatch {
     }
 }
 
+// After the shared name budget runs out, retain exact one-based positions
+// without retaining any more user strings. Never span a valid entry.
+internal class InvalidHrefPositions {
+    private let ranges = StringBuilder()
+    private var first: Int64 = 0
+    private var last: Int64 = 0
+
+    func add(position: Int64): Unit {
+        if (first == 0 || position != last + 1) {
+            if (first != 0) {
+                ranges.append(current())
+                ranges.append(", ")
+            }
+            first = position
+        }
+        last = position
+    }
+
+    private func current(): String {
+        if (first == last) { "record #${first}" } else { "records #${first}-#${last}" }
+    }
+
+    func labels(): String { ranges.toString() + current() }
+}
+
 protected class ExternalDocResolver {
     protected let name: String
     protected let baseUrl: String
@@ -110,6 +135,7 @@ protected class ExternalDocResolver {
     protected var priority: Int64 = 0
     protected let compatibilityMappings = HashMap<String, String>()
     let invalidHrefRecords = ArrayList<InvalidHrefBatch>()
+    var invalidHrefPositions: ?InvalidHrefPositions = None
     var invalidHrefCount: Int64 = 0
 
     protected init(name: String, baseUrl: String, state!: String = "available", reason!: String = "",
@@ -231,6 +257,10 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     }
     if (url.isNone()) {
         resolver.invalidHrefCount++
+        if (let Some(positions) <- resolver.invalidHrefPositions) {
+            positions.add(index + 1)
+            return None
+        }
         let batches = resolver.invalidHrefRecords
         let label = externalRecordLabel(object, index)
         if (!batches.isEmpty() && batches[batches.size - 1].append(label)) { return None }
@@ -238,6 +268,10 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
             let batch = InvalidHrefBatch()
             let _ = batch.append(label)
             batches.add(batch)
+        } else {
+            let positions = InvalidHrefPositions()
+            positions.add(index + 1)
+            resolver.invalidHrefPositions = Some(positions)
         }
     }
     url
@@ -376,7 +410,7 @@ private func appendExternalInventory(result: ArrayList<ExternalDocInventory>, pr
         resolver.state = "unavailable"
         resolver.reason = "external documentation base URL is unsafe"
     }
-    let path = if (indexPath.startsWith("/") || indexPath.contains(":")) { Path(indexPath) }
+    let path = if (Path(indexPath).isAbsolute()) { Path(indexPath) }
         else { Path(projectRoot).join(indexPath) }
     result.add(ExternalDocInventory(resolver, path))
 }

@@ -236,6 +236,28 @@ class ChangesRoutingTest(unittest.TestCase):
                 self.assertFalse(ordinary["native"])
                 self.assertEqual({name for name, needed in ordinary["jobSet"].items() if needed}, set())
 
+                (scripts / "new_tool.py").write_text(textwrap.dedent("""\
+                    from pathlib import Path
+                    def read_input(*parts):
+                        return Path(*parts).read_text()
+                    def read_labeled(label, *parts):
+                        print(label)
+                        return Path(*parts).read_text()
+                    read_input('docs', 'reference', 'new-policy.md')
+                    read_input('docs/reference/single-policy.md')
+                    read_labeled('docs/reference/ordinary.md', 'docs', 'reference', 'labeled-policy.md')
+                """), encoding="utf-8")
+                (scripts / "declared.py").write_text("DOC_INPUTS = ('docs/reference/configuration.md',)\n",
+                                                     encoding="utf-8")
+                for name in ("new-policy", "single-policy", "labeled-policy", "ordinary"):
+                    path = f"docs/reference/{name}.md"
+                    with self.subTest(path=path), mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                        classified = ci_changes.classify_paths([path])
+                        plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
+                        self.assertEqual(plan["mode"], "classified")
+                        for result in (classified, plan):
+                            self.assertEqual(result["jobSet"]["linux-acceptance"], name != "ordinary")
+
     def test_imported_document_roots_route_the_consuming_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -520,12 +542,36 @@ class ChangesRoutingTest(unittest.TestCase):
                     for label, output in [('docs/how-to/generate-and-publish.md', 'target/result')]:
                         (repo / output).write_text(label)
             """), encoding="utf-8")
+            (scripts / "independent.py").write_text(textwrap.dedent("""\
+                import io
+                import builtins
+                from pathlib import Path
+                def read_guide():
+                    from io import open as open_document
+                    with open_document('docs/reference/new-guide.md') as stream:
+                        print(stream.read())
+                def run():
+                    open_document = io.open
+                    open_document('docs/reference/io-guide.md')
+                    read = builtins.open
+                    read(file='docs/reference/builtin-guide.md')
+                    base = str(Path('docs'))
+                    open(f'{base}/reference/policy.md')
+            """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for name in ("first", "second", "third", "fourth", "fifth", "sixth", "later", "routing", "comp",
                              "named", "neighbor", "start", "end", "policy", "first-only", "early"):
                     with self.subTest(name=name):
                         self.assertTrue(ci_changes.classify_paths([f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+                for name in ("new-guide", "io-guide", "builtin-guide", "policy", "ordinary"):
+                    path = f"docs/reference/{name}.md"
+                    with self.subTest(path=path), mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                        classified = ci_changes.classify_paths([path])
+                        plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
+                        self.assertEqual(plan["mode"], "classified")
+                        for result in (classified, plan):
+                            self.assertEqual(result["jobSet"]["linux-acceptance"], name != "ordinary")
 
     def test_directory_reads_cannot_hide_new_or_deleted_document_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4121,6 +4167,32 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if idle:
                         self.assertIn("test_mixed: unittest ran no tests", result.stderr)
 
+            for body, count, passed in (
+                ("tests._tests.pop(); return tests", 2, False),
+                ("tests._tests.reverse(); return tests", 3, False),
+                ("tests._tests.pop(); return unittest.TestSuite([tests])", 2, False),
+                ("tests._tests.clear(); tests.addTest(Active('test_answer')); return tests", 2, True),
+                ("case = list(list(tests)[0])[0]; tests._tests.clear(); tests.addTest(case); return tests", 2, True),
+                ("case = list(list(tests)[0])[0]; tests._tests.clear(); tests.addTests([case]); return tests", 2, True),
+                ("case = list(list(tests)[0])[0]; tests.addTest(case); tests._tests.pop(); return tests", 3, False),
+                ("tests.addTest(list(tests)[0]); tests._tests.pop(); return tests", 3, False),
+                ("return unittest.TestSuite([list(list(tests)[0])[0]])", 2, True),
+            ):
+                with self.subTest(group=group, body=body):
+                    self.write(f"{folder}/test_mixed.py", f"""\
+                        import unittest
+                        from {prefix}test_active import Active
+                        @unittest.skip("no SDK")
+                        class Local(unittest.TestCase):
+                            def test_local(self): self.assertEqual(3 * 3, 9)
+                        def load_tests(loader, tests, pattern):
+                            {body}
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(not passed), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [count])
+                    if not passed:
+                        self.assertIn("test_mixed: unittest ran no tests", result.stderr)
             self.write(f"{folder}/test_active.py", """\
                 import unittest
                 from concurrent.futures import ThreadPoolExecutor

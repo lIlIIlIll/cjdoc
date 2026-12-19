@@ -29,11 +29,15 @@ class CfgGuideTest(unittest.TestCase):
         for missing, original in originals.items():
             paragraph, = (block for block in original.split("\n\n")
                           if "does not match compiler target" in block and "CJDOC3031" in block)
+            contradicted = paragraph.replace("可以为其它平台生成文档", "不可以为其它平台生成文档").replace(
+                "只改变文档的条件选择，不会切换编译目标", "不能为其它平台生成文档")
+            self.assertNotEqual(contradicted, paragraph)
             for mutation, replacement in (
                 ("removed", ""),
                 ("fenced", f"~~~text\n\n{paragraph}\n\n~~~~"),
                 ("commented", f"<!--\n\n{paragraph}\n\n-->"),
                 ("missing remedy", paragraph.split("'os=Linux'", 1)[0] + "'os=Linux'）。"),
+                ("generation denied", contradicted),
             ):
                 with self.subTest(guide=missing, mutation=mutation), tempfile.TemporaryDirectory() as directory:
                     repo = Path(directory)

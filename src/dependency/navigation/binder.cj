@@ -11,6 +11,8 @@ import cjdoc.stdlib_docs.{defaultStandardLibraryDocsVersion, hasBuiltInStandardL
 import std.collection.*
 import std.sort.*
 
+internal let AMBIGUOUS_LOCAL_TARGETS = "multiple authoritative local targets"
+
 protected struct DependencyNavigationInputs {
     let identity: DependencyIdentityInputs
     let policy: DependencyDocumentPolicy
@@ -51,13 +53,16 @@ private func dependencyQualifiedName(symbol: link_model.SymbolDoc): String {
 }
 
 private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver,
-    diagnostics: ArrayList<link_model.Diagnostic>, grouped: Bool, limit: Int64): Int64 {
-    if (resolver.invalidHrefRecords.isEmpty()) { return resolver.invalidHrefCount }
+    diagnostics: ArrayList<link_model.Diagnostic>, grouped: Bool, limit: Int64): Unit {
     let index = externalDiagnosticIndexLabel(resolver)
     let prefix = "external documentation index '${index}': invalid href for record"
     var reported: Int64 = 0
+    let tail = ArrayList<String>()
     for (batch in resolver.invalidHrefRecords) {
-        if (diagnostics.size >= limit) { break }
+        if (diagnostics.size + 1 >= limit && reported + batch.names.size < resolver.invalidHrefCount) {
+            tail.add(all: batch.names)
+            continue
+        }
         if (grouped && batch.names.size > 1) {
             let labels = String.join(batch.names.toArray(), delimiter: "', '")
             diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313", "${prefix}s '${labels}'"))
@@ -68,7 +73,12 @@ private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver
         }
         reported += batch.names.size
     }
-    resolver.invalidHrefCount - reported
+    if (let Some(positions) <- resolver.invalidHrefPositions) { tail.add(positions.labels()) }
+    if (!tail.isEmpty()) {
+        let labels = String.join(tail.toArray(), delimiter: "', '")
+        diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
+            "${prefix}s '${labels}' (diagnostic limit reached)"))
+    }
 }
 
 internal class DependencyNavigationBinder {
@@ -137,28 +147,27 @@ internal class DependencyNavigationBinder {
             }
         }
         let seenDocumentSets = HashSet<String>()
-        // Preserve one slot for an overflow notice. Inventory warnings must
-        // never consume the last slot for an enabled reference error.
-        let warningLimit = if (inputs.canReportError()) {
-            EXTERNAL_DOC_WARNING_LIMIT - 2
-        } else { EXTERNAL_DOC_WARNING_LIMIT - 1 }
+        // Reserve a final warning for each affected index and, under strict
+        // policy, a separate slot for an enabled reference error.
+        let warningLimit = if (inputs.canReportError()) { EXTERNAL_DOC_WARNING_LIMIT - 1 }
+            else { EXTERNAL_DOC_WARNING_LIMIT }
         var invalidHrefs: Int64 = 0
-        for (resolver in resolvers) {
+        var remaining: Int64 = 0
+        for (resolver in resolvers where resolver.invalidHrefCount > 0) {
             invalidHrefs += resolver.invalidHrefCount
-            if (resolver.state != "available" && diagnostics.size < warningLimit) {
-                diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312",
-                    "documentation source: " + resolver.reason))
-            }
+            remaining++
+        }
+        // Dependency capture shares this budget and can already have filled it.
+        while (diagnostics.size > warningLimit - remaining) {
+            diagnostics.remove(at: diagnostics.size - 1)
+        }
+        for (resolver in resolvers where resolver.state != "available" && diagnostics.size < warningLimit - remaining) {
+            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312", "documentation source: " + resolver.reason))
         }
         let grouped = invalidHrefs + diagnostics.size > warningLimit
-        var omittedInvalidHrefs: Int64 = 0
-        for (resolver in resolvers) {
-            omittedInvalidHrefs += appendInvalidInventoryHrefDiagnostics(resolver, diagnostics, grouped, warningLimit)
-        }
-        if (omittedInvalidHrefs > 0) {
-            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
-                "external documentation indexes: ${omittedInvalidHrefs} additional invalid href records " +
-                    "were rejected (diagnostic limit reached)"))
+        for (resolver in resolvers where resolver.invalidHrefCount > 0) {
+            remaining--
+            appendInvalidInventoryHrefDiagnostics(resolver, diagnostics, grouped, warningLimit - remaining)
         }
         var count: Int64 = 0
         for (resolver in resolvers where resolver.state == "available") {
@@ -207,7 +216,7 @@ internal class DependencyNavigationBinder {
     }
 
 
-    private func visible(symbol: link_model.SymbolDoc): Bool {
+    func visible(symbol: link_model.SymbolDoc): Bool {
         var current: ?link_model.SymbolDoc = Some(symbol)
         while (let Some(value) <- current) {
             if ((documentPolicy.audience == "external" && value.visibility != "public" && value.visibility != "protected") ||
@@ -396,7 +405,7 @@ internal class DependencyNavigationBinder {
                     if (!sourceHeader.isEmpty() && candidate.headerSpelling != sourceHeader) { continue }
                     if (let Some(previous) <- localTarget) {
                         if (previous.id != candidate.id) {
-                            return link_model.TypeNavigation("ambiguous", "none", "multiple authoritative local targets")
+                            return link_model.TypeNavigation("ambiguous", "none", AMBIGUOUS_LOCAL_TARGETS)
                         }
                     }
                     localTarget = Some(candidate)

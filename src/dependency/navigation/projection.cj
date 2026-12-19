@@ -73,6 +73,20 @@ private func bindReplacementTag(tag: nav_model.DocTag, count: Int64, owner: nav_
         targetSymbolId: if (local) { Some(navigation.symbolKey) } else { None }, navigation: Some(navigation))
 }
 
+private func boundTagReference(navigation: ?nav_model.TypeNavigation, generic: Bool,
+    state: String, target: ?String): (String, ?String) {
+    if (generic) { return ("unavailable", None) }
+    if (let Some(decision) <- navigation) {
+        if (decision.state == "resolved" && decision.matchLevel == "exact" && decision.documentSetId.isEmpty()) {
+            return ("resolved", Some(decision.symbolKey))
+        }
+        if (decision.state == "ambiguous" && decision.reason == AMBIGUOUS_LOCAL_TARGETS) {
+            return ("ambiguous", None)
+        }
+    }
+    (state, target)
+}
+
 private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_model.SymbolDoc,
     binder: DependencyNavigationBinder): nav_model.DocComment {
     visitCommentMarkdown(comment, { tree, _ => bindDependencyMarkdown(tree, owner, binder) })
@@ -89,9 +103,9 @@ private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_mod
         if (tag.name == "see" || tag.name == "throws") {
             navigation = Some(binder.resolveReference(owner, tag.subject, preferredLocalId: tag.targetSymbolId))
         }
+        let (state, target) = boundTagReference(navigation, genericReference, tag.referenceState, tag.targetSymbolId)
         tags.add(nav_model.DocTag(tag.name, tag.subject, tag.description,
-            referenceState: if (genericReference) { "unavailable" } else { tag.referenceState },
-            targetSymbolId: if (genericReference) { None<String> } else { tag.targetSymbolId },
+            referenceState: state, targetSymbolId: target,
             directives: tag.directives, exampleMarkdown: tag.exampleMarkdown,
             contentLanguage: tag.contentLanguage, translationState: tag.translationState,
             fieldId: tag.fieldId, descriptionMarkdown: tag.descriptionMarkdown,
@@ -103,10 +117,10 @@ private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_mod
         let navigation: ?nav_model.TypeNavigation = if (text.kind == "see" || text.kind == "throws") {
             Some(binder.resolveReference(owner, text.subject, preferredLocalId: text.targetSymbolId))
         } else { text.navigation }
+        let (state, target) = boundTagReference(navigation, genericReference, text.referenceState, text.targetSymbolId)
         localized.add(nav_model.DocumentationText(text.fieldId, text.kind, text.subject, text.language,
             text.text, text.markdown, source: text.source, state: text.state,
-            referenceState: if (genericReference) { "unavailable" } else { text.referenceState },
-            targetSymbolId: if (genericReference) { None<String> } else { text.targetSymbolId },
+            referenceState: state, targetSymbolId: target,
             directives: text.directives, navigation: navigation, entryId: text.entryId))
     }
     nav_model.DocComment(comment.rawText, comment.summary, comment.description, comment.markdown,
@@ -184,7 +198,11 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
     let declarations = ArrayList<nav_model.SymbolDoc>()
     for (symbol in documentation.declarations) { declarations.add(bindDependencySymbol(symbol, binder)) }
     let modulesBySymbol = HashMap<String, String>()
-    for (symbol in documentation.declarations) { modulesBySymbol[symbol.id] = symbol.moduleId }
+    let diagnostics = ArrayList<nav_model.Diagnostic>(documentation.diagnostics.toArray())
+    for (symbol in declarations) {
+        modulesBySymbol[symbol.id] = symbol.moduleId
+        pendingLinks.appendSeeDiagnostics(symbol, binder, diagnostics)
+    }
     let roots = HashSet<String>()
     for (module in documentation.modules where module.role == "root") { roots.add(module.id) }
     if (roots.isEmpty() && documentation.modules.size == 1) { roots.add(documentation.modules[0].id) }
@@ -199,7 +217,6 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
         if (contexts.size == 1) { for (context in contexts) { moduleId = context } }
         pages.add(bindDependencyPage(page, moduleId, binder))
     }
-    let diagnostics = ArrayList<nav_model.Diagnostic>(documentation.diagnostics.toArray())
     pendingLinks.appendDiagnostics(diagnostics)
     diagnostics.add(all: binder.diagnostics)
     sort(diagnostics, lessThan: { left, right => comparePublicDiagnostic(left, right) < 0 }, stable: true)

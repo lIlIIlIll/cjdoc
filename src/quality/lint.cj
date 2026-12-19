@@ -154,12 +154,6 @@ private func lintQualityRules(documentation: DocumentationSet,
                     if (tag.referenceState == "broken") {
                         addQualityDiagnostic(documentation, symbol, config, "broken-link", "CJDOC1005",
                             "broken @see")
-                    } else if (tag.referenceState == "unresolved") {
-                        addQualityDiagnostic(documentation, symbol, config, "unresolved-type-link", "CJDOC1008",
-                            "unresolved semantic reference '${tag.subject}'")
-                    } else if (tag.referenceState == "ambiguous") {
-                        addQualityDiagnostic(documentation, symbol, config, "ambiguous-link", "CJDOC1008",
-                            "ambiguous semantic reference '${tag.subject}'")
                     }
                 }
         }

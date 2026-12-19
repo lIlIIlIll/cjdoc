@@ -329,7 +329,7 @@ def qualify_example_link_failure(suite: Path, elsewhere: Path) -> None:
     print("example link failure: actual linker diagnostic reported one degradation, no platform refusal")
 
 
-def qualify_highlight_directories(repo: Path, suite: Path, elsewhere: Path) -> None:
+def qualify_highlight_dependencies(repo: Path, suite: Path, elsewhere: Path) -> None:
     environment = degrade_free_environment()
     adapter = Path(environment.get("CJDOC_TEST_HIGHLIGHT_ADAPTER", repo / "tools/highlight/adapter.mjs"))
     # Keep the real sibling installation present so an existence-only check cannot pass.
@@ -338,11 +338,38 @@ def qualify_highlight_directories(repo: Path, suite: Path, elsewhere: Path) -> N
         raise ValueError("the highlight directory control requires the installed dependency")
     case = BINARY_REPLAY_CASE.split(".")[-1]
     expected = f"{DEGRADED}{case}: {RAW_DEGRADED_CASES[case]}"
-    for key in ("CJDOC_TEST_HIGHLIGHT_ADAPTER", "CJDOC_HIGHLIGHT_NODE"):
-        counts, degraded, refused, totals = run_tests(
-            suite, elsewhere, {**environment, key: str(modules)}, case=BINARY_REPLAY_CASE)
+
+    def require_degradation(label: str, env: dict[str, str]) -> None:
+        counts, degraded, refused, totals = run_tests(suite, elsewhere, env, case=BINARY_REPLAY_CASE)
         if counts[0] != 1 or degraded != [expected] or refused or totals.verified or totals.degraded != 1:
-            raise ValueError(f"{key} directory was not reported as one named degradation")
+            raise ValueError(f"{label} was not reported as one named degradation")
+
+    for key in ("CJDOC_TEST_HIGHLIGHT_ADAPTER", "CJDOC_HIGHLIGHT_NODE"):
+        require_degradation(f"{key} directory", {**environment, key: str(modules)})
+
+    if os.name != "posix":
+        return
+    node = environment.pop("CJDOC_HIGHLIGHT_NODE", None)
+    if node is None:
+        node = shutil.which("node")
+    if not node:
+        raise ValueError("the highlight PATH control requires an installed Node executable")
+    blocked = elsewhere / "blocked-node"
+    available = elsewhere / "available-node"
+    blocked.mkdir()
+    available.mkdir()
+    invalid = blocked / "node"
+    invalid.write_bytes(b"not executable\n")
+    invalid.chmod(0o600)
+    (available / "node").symlink_to(Path(node).resolve(strict=True))
+    search = os.pathsep.join((str(blocked), str(available)))
+    counts, degraded, refused, totals = run_tests(
+        suite, elsewhere, dict(environment, PATH=search), case=BINARY_REPLAY_CASE)
+    if counts[0] != 1 or degraded or refused or totals.verified != 1 or totals.degraded:
+        raise ValueError("a non-executable PATH entry prevented verification through the Node symlink")
+    require_degradation("non-executable Node alone on PATH", dict(environment, PATH=str(blocked)))
+    require_degradation("non-executable Node override",
+                        dict(environment, PATH=str(available), CJDOC_HIGHLIGHT_NODE=str(invalid)))
 
 
 def qualify_tests(repo: Path, target: Path) -> None:
@@ -357,7 +384,7 @@ def qualify_tests(repo: Path, target: Path) -> None:
         suite_directory = test_binaries(target)[0].parent
         root_suite = executable(suite_directory, "cjdoc")
         qualify_example_link_failure(root_suite, elsewhere)
-        qualify_highlight_directories(repo, root_suite, elsewhere)
+        qualify_highlight_dependencies(repo, root_suite, elsewhere)
         qualify_fixture_checkout(repo, suite_directory, elsewhere)
         qualify_direct(repo, target, elsewhere)
 
