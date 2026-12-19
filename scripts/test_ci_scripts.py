@@ -442,11 +442,23 @@ class ChangesRoutingTest(unittest.TestCase):
                     (docs / r"fixture\\output").write_bytes((docs / "input.md").read_bytes())
                     segments = ["docs", "how-to", "list.md"]
                     open(os.path.join(repo, *segments))
+                    open('/'.join(('docs', 'reference', 'new-policy.md')))
+                    open('/'.join(['docs', 'reference', 'list-policy.md']))
+                    fragments = ('docs', 'reference', 'named-policy.md')
+                    open('/'.join(fragments))
+                    open(''.join(('docs/', 'reference/', 'joined-text.md')))
+                    open('-'.join(('docs', 'how-to/generate-and-publish.md')))
                     Path(*("docs", "tutorial.md")).read_bytes()
                 raise RuntimeError("do not import")
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                (scripts / "split.py").write_text(
+                    "from pathlib import Path\nroot = Path('do' + 'cs')\n"
+                    "(root / 'reference' / 'split.md').read_text()\nraise RuntimeError('do not import')\n",
+                    encoding="utf-8")
                 for name in ("reference/policy", "reference/other", "reference/guide", "index",
+                             "reference/new-policy", "reference/list-policy", "reference/named-policy",
+                             "reference/joined-text", "reference/split",
                              "reference/joined", "how-to/list", "tutorial", "a", "b", "reference/input",
                              "local-root", "via-helper", "reference/augmented", "reference/added"):
                     with self.subTest(name=name):
@@ -522,6 +534,11 @@ class ChangesRoutingTest(unittest.TestCase):
             inventory = "from pathlib import Path\nDOC_INPUTS = ('docs/reference/configuration.md',)\n"
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for read in (
+                    "assert sorted(p.name for p in Path('docs/how-to').glob('*.md')) == expected",
+                    "assert {p.name for p in Path('docs').rglob('*.md')} == expected",
+                    "assert {p.name for p in Path('docs/how-to').iterdir()} == expected",
+                    "assert [files for _, _, files in Path('docs').walk()] == expected",
+                    "import os\nassert [files for _, _, files in os.walk('docs')] == expected",
                     "for path in (repo / 'docs/how-to').glob('*.md'):\n    path.read_text()",
                     "pages = (repo / 'docs').rglob('*.md')\nfor path in sorted(pages):\n    path.read_bytes()",
                     "[p.read_text() for p in repo.glob('docs/how-to/*.md')]",
@@ -550,7 +567,7 @@ class ChangesRoutingTest(unittest.TestCase):
                     with self.subTest(read=read):
                         tool.write_text(inventory + read, encoding="utf-8")
                         with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
-                            ci_changes.tool_inputs()
+                            ci_changes.classify_paths(["docs/how-to/old.md"])
                         with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/how-to/old.md"]):
                             plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
                         self.assertEqual(plan["mode"], "full")
@@ -560,7 +577,12 @@ class ChangesRoutingTest(unittest.TestCase):
                     tool.write_text(inventory + f"[p.read_text() for p in {pages}]", encoding="utf-8")
                     self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
                 tool.write_text(inventory + textwrap.dedent("""\
-                    import os, glob
+                    import os, glob, ast, tempfile
+                    list(ast.walk(ast.parse("pass")))
+                    with tempfile.TemporaryDirectory() as temporary:
+                        list((Path(temporary) / 'docs').glob('*.md'))
+                    assert sorted(p.name for p in Path('docs/schema').iterdir()) == expected
+                    assert sorted(p.name for p in Path('src').glob('*.md')) == expected
                     for folder, _, files in os.walk('docs/schema'):
                         for name in files: (Path(folder) / name).read_text()
                     for folder, _, files in Path('src').walk():
@@ -4176,6 +4198,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 import unittest
                 def check(value): unittest.TestCase().assertEqual(value, 42)
                 def expect(case, value): case.assertEqual(value, 42)
+                def compare_value(value): assert value == 42
                 def empty(): pass
                 """)
             for prefix, body, active in (
@@ -4192,18 +4215,27 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 ("async ", "self.fixture = 1", False), ("async ", "pass", False),
                 ("async ", "await idle()", False), ("", "assert answer() == 42", True),
                 ("", "if answer() != 42: raise AssertionError", True),
+                ("", "if answer() != 42: raise ValueError('wrong answer')", True),
                 ("", "self.assertEqual(answer(), 42)", True), ("", "check(answer())", True),
                 ("", "expect(self, answer())", True), ("", "expect(value=answer(), case=self)", True),
                 ("", "verify = self.assertEqual; verify(answer(), 42)", True),
                 ("", "self.compare(answer())", True), ("async ", "check(answer())", True),
                 ("async ", "await compare()", True),
+                ("", "try: raise NotImplementedError\nexcept NotImplementedError: pass", False),
+                ("", "self.assertRaises(ValueError)", False),
+                ("", "with self.assertRaises(ValueError): int('bad')", True),
+                ("", "self.assertRaises(ValueError, int, 'bad')", True),
+                ("", "self.addCleanup(self.assertEqual, answer(), 42)", True),
+                ("", "self.addCleanup(compare_value, answer())", True),
+                ("", "self.addCleanup(empty)", False),
+                ("async ", "self.addAsyncCleanup(compare)", True),
             ):
                 with self.subTest(group=group, prefix=prefix, body=body):
                     base = "IsolatedAsyncioTestCase" if prefix else "TestCase"
                     method = textwrap.indent(body, " " * 32)
                     self.write(f"{folder}/test_placeholder.py", f"""\
                         import logging, unittest
-                        from support import check, empty, expect
+                        from support import check, compare_value, empty, expect
                         def answer(): return int("2a", 16)
                         async def idle(): empty()
                         async def compare(): check(answer())
@@ -4219,6 +4251,36 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
                     if not active:
                         self.assertIn("test_placeholder: unittest ran no tests", result.stderr)
+
+            # Identical inventory, different executed paths. The marker also
+            # distinguishes collection from an extra execution of the case.
+            marker = self.root / "calls"
+            for body in ("self.assertEqual(answer(), 42)", "assert answer() == 42",
+                         "if answer() != 42: raise AssertionError('wrong answer')",
+                         "self.addCleanup(self.assertEqual, answer(), 42)", "check(answer())"):
+                with self.subTest(group=group, conditional=body):
+                    self.write(f"{folder}/test_placeholder.py", f"""\
+                        import os, unittest
+                        from support import check
+                        def answer(): return int("2a", 16)
+                        class Conditional(unittest.TestCase):
+                            def test_one(self):
+                                with open("calls", "a") as stream: stream.write("x")
+                                if os.environ["RUN_CHECK"] == "yes":
+                                    {body}
+                        """)
+                    marker.unlink(missing_ok=True)
+                    if group == "scripts":
+                        self.assertEqual(self.registered_modules(), ["scripts.test_placeholder"])
+                        self.assertFalse(marker.exists())
+                    for enabled, expected in (("no", 1), ("yes", 0)):
+                        with mock.patch.dict(os.environ, RUN_CHECK=enabled):
+                            result = self.suite_guard("--run-registered", group)
+                        self.assertEqual(result.returncode, expected, result.stderr)
+                        self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                        if expected:
+                            self.assertIn("test_placeholder: unittest ran no tests", result.stderr)
+                    self.assertEqual(marker.read_text(), "xx")
 
     def test_suspended_bodies_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):

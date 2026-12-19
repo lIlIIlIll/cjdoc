@@ -66,10 +66,10 @@ def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
     return frozenset(a + separator + b for a in left for b in right)
 
 
-def _joined_parts(parts: list[ast.expr], names: dict[str, _Strings]) -> _Strings:
+def _joined_parts(parts: list[ast.expr], names: dict[str, _Strings], separator: str = "/") -> _Strings:
     values = _path_literals(parts[0], names)
     for part in parts[1:]:
-        values = _combine(values, _path_literals(part, names), "/")
+        values = _combine(values, _path_literals(part, names), separator)
     return values
 
 
@@ -104,6 +104,8 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
     if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
         local = node.func.value.id
         module = next(iter(names.get("module:" + local, ())), local)
+        if module == "ast" and node.func.attr == "walk":
+            return "ast.walk"
         if module in ("os", "glob") and (qualified := module + "." + node.func.attr) in _ENUMERATIONS:
             return qualified
     return getattr(node.func, "attr", None)
@@ -211,6 +213,15 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                     return _path_literals(keyword.value, names)
         if (key := f"{name}:{node.lineno}:{node.col_offset}") in names:
             return names[key]
+        if name == "join" and isinstance(node.func, ast.Attribute) and len(node.args) == 1:
+            # str.join takes one sequence, unlike os.path.join's positional parts.
+            separators = _path_literals(node.func.value, names)
+            if separators == {"/"}:
+                return _expanded_parts(node.args[0], names)
+            parts = node.args[0]
+            if (separators != _UNKNOWN and len(separators) == 1
+                    and isinstance(parts, (ast.Tuple, ast.List)) and parts.elts):
+                return _joined_parts(parts.elts, names, next(iter(separators)))
         if name in ("Path", "PurePath", "PurePosixPath", "joinpath", "join"):
             args = node.args
             if isinstance(node.func, ast.Attribute) and name == "joinpath":
@@ -260,7 +271,7 @@ class _DocumentPaths(ast.NodeVisitor):
         # A helper resolves globals in its defining module, not in the caller.
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
-            if source in ("os", "glob"):
+            if source in ("os", "glob", "ast"):
                 self.names["module:" + local] = frozenset({source})
             elif source in _ENUMERATIONS and "." in source:
                 self.names["import:" + local] = frozenset({source})
@@ -543,6 +554,13 @@ class _DocumentPaths(ast.NodeVisitor):
         if self.module_scope:
             self.global_revision += 1
 
+    def visit_withitem(self, node: ast.withitem) -> None:
+        self.generic_visit(node)
+        # A temporary fixture tree is not the repository, even when it mirrors docs/.
+        if (isinstance(node.optional_vars, ast.Name) and isinstance(node.context_expr, ast.Call)
+                and _call_name(node.context_expr, self.names) == "TemporaryDirectory"):
+            self.names[node.optional_vars.id] = frozenset({"<temporary>"})
+
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.module in ("pathlib", "os.path", "builtins", "io"):
             for item in node.names:
@@ -677,8 +695,18 @@ class _DocumentPaths(ast.NodeVisitor):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
                     # about the values substituted into an unrelated read.
                     name = _call_name(node, self.names)
-                    if name in ("open", "read_text", "read_bytes", "os.scandir", "os.listdir",
-                                "glob.glob", "glob.iglob") and not any(
+                    # Pages publishes all manuals and rewrites the staged copies.
+                    # Those traversals are not python-tools inventory checks.
+                    if self.module == "showcase_build.integration":
+                        if (name == "os.walk" and self.functions.get("copy_tree") in self.active_functions
+                                and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id == "source"):
+                            continue
+                        if (name == "rglob" and self.functions.get("pin_documentation_links") in self.active_functions
+                                and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                                and node.func.value.id == "docs"):
+                            continue
+                    # A gate can compare a directory inventory without opening its entries.
+                    if (name in _ENUMERATIONS or name in ("open", "read_text", "read_bytes")) and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
                                          "read the paths from DOC_INPUTS instead")
@@ -780,6 +808,22 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     return _scan_inputs(snapshot)
 
 
+def _may_use_docs(tree: ast.Module) -> bool:
+    # Look at decoded literal components, including fragments such as 'do' + 'cs'.
+    # Avoid tracing unrelated loops in tools that cannot spell the root.
+    missing = set("docs")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "DOC_INPUTS":
+            return True
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for part in node.value.split("/"):
+                if part in "docs":
+                    missing.difference_update(part)
+                    if not missing:
+                        return True
+    return False
+
+
 @lru_cache(maxsize=2)
 def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> frozenset[str]:
     declared: set[str] = set()
@@ -790,7 +834,7 @@ def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> frozenset[str]:
     exports = {}
     for path, source in snapshot:
         try:
-            if "DOC_INPUTS" not in source and not any(marker in source for marker in ("docs/", '"docs"', "'docs'")):
+            if not _may_use_docs(_script_tree(source, modules[path])):
                 continue
             entries, direct, bindings = _script_inputs(source, modules[path], sources, exports)
             declared.update(entries)

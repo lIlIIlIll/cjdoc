@@ -45,6 +45,9 @@ _MUTATIONS = (
     Mutation("changed anchor hash input order", "subjectOnlyDefaultReferenceKeepsFallbackProvenanceAndResolvedLink",
              "src/render/html/html_language.cj", '"doc-field-" + contractFingerprint(fieldId)',
              '"doc-field-" + contractFingerprint(fieldId[1..] + fieldId[..1])'),
+    Mutation("extra parent in URL prefix", "subjectOnlyDefaultReferenceKeepsFallbackProvenanceAndResolvedLink",
+             "src/render/routes/pages.cj", 'for (_ in 1..route.split("/").size) { prefix += "../" }',
+             'for (_ in 0..route.split("/").size) { prefix += "../" }'),
     *(Mutation(f"admitted legacy API surface /{version}", "rejectsLegacyApiSurfaceVersions",
                "src/render/api_contract_codec.cj", 'if (version != API_SURFACE_SCHEMA_VERSION) {',
                f'if (version != API_SURFACE_SCHEMA_VERSION && version != "cjdoc.api-surface/{version}") {{')

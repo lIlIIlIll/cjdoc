@@ -28,6 +28,7 @@ from pathlib import Path
 import platform as machine
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -39,12 +40,14 @@ try:
     from .native_compiler_capture import NativeCompilerCapture
     from .ci_wallclock import classify_wallclock
     from .safe_output_root import verify_directory_chain
+    from .worktree_identity import hash_regular_blob
 except ImportError:
     from sts_compile_override import PRODUCT_OPTIONS, PRODUCT_REASON, UNIT_OPTIONS, UNIT_REASON
     from compiler_failure_evidence import compiler_failure_evidence
     from native_compiler_capture import NativeCompilerCapture
     from ci_wallclock import classify_wallclock
     from safe_output_root import verify_directory_chain
+    from worktree_identity import hash_regular_blob
 STAGE_SCHEMA = "cjdoc.ci-stage/1"
 BUILD_MANIFEST_SCHEMA = "cjdoc.ci-build-manifest/1"
 STAGE_KINDS = frozenset({
@@ -116,10 +119,43 @@ def git_value(repo: Path, *args: str) -> str | None:
     return (os.fsdecode(raw).strip() or None) if raw is not None else None
 
 
-def _checkout_present(repo: Path, tree: str) -> bool:
-    # --is-inside-work-tree is also true for clone --no-checkout. Check
-    # paths of the pinned tree on disk, not the index: staging edits need
-    # not change HEAD and an intact index cannot prove files are present.
+def _blob_id(data: bytes, algorithm: str) -> str:
+    digest = hashlib.new(algorithm, usedforsecurity=False)
+    digest.update(f"blob {len(data)}\0".encode("ascii"))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _crlf_checkout(top: Path, tree: str, name: str, expected: str, actual: str, algorithm: str) -> bool:
+    # Only allow Git's LF -> CRLF checkout conversion, never arbitrary clean filters.
+    arguments = ("-z", "text", "eol", "--", name)
+    attributes = _checkout_git(top, "check-attr", f"--source={tree}", *arguments)
+    if attributes is None:
+        # Git before 2.42 has no --source. Trust cached attributes only
+        # when every applicable attributes file matches the pinned tree.
+        if _checkout_git(top, "diff-index", "--cached", "--quiet", tree, "--",
+                         ".gitattributes", ":(glob)**/.gitattributes") != b"":
+            return False
+        attributes = _checkout_git(top, "check-attr", "--cached", *arguments)
+    if not attributes:
+        return False
+    text, eol = attributes.split(b"\0")[2::3]
+    if text == b"unset" or eol == b"lf":
+        return False
+    if eol != b"crlf":
+        auto = git_value(top, "config", "--get", "core.autocrlf")
+        if auto != "true":
+            ending = git_value(top, "config", "--get", "core.eol") or "native"
+            if auto == "input" or text == b"unspecified" or not (
+                    ending == "crlf" or (ending == "native" and os.name == "nt")):
+                return False
+    data = _checkout_git(top, "cat-file", "blob", expected)
+    return (data is not None and b"\0" not in data and b"\r" not in data
+            and _blob_id(data.replace(b"\n", b"\r\n"), algorithm) == actual)
+
+
+def _checkout_matches(repo: Path, tree: str) -> bool:
+    # The index may be missing, stale or staged differently from the files Pages reads.
     paths = _checkout_git(repo, "ls-tree", "-rz", "--full-tree", tree)
     root = _checkout_git(repo, "rev-parse", "--show-toplevel")
     if paths is None or not root:
@@ -127,22 +163,35 @@ def _checkout_present(repo: Path, tree: str) -> bool:
     # Whitespace in the directory name is significant; strip only Git's LF.
     top = Path(os.fsdecode(root.removesuffix(b"\n")))
     checked: set[Path] = set()
+    algorithm = "sha256" if len(tree) == 64 else "sha1"
     for entry in paths.split(b"\0"):
         if not entry:
             continue
         metadata, separator, name = entry.partition(b"\t")
         if not separator or not name:
             return False
-        path = top / os.fsdecode(name)
-        if path.parent not in checked:
-            try:
-                verify_directory_chain(path.parent)
-            except (OSError, ValueError):
+        relative = os.fsdecode(name)
+        path = top / relative
+        try:
+            mode, kind, expected = metadata.decode("ascii").split()
+            if kind != "blob":
                 return False
-            checked.add(path.parent)
-        if metadata.startswith(b"120000 ") and path.is_symlink():
-            continue
-        if not path.is_file() or path.is_symlink():
+            if path.parent not in checked:
+                verify_directory_chain(path.parent)
+                checked.add(path.parent)
+            info = path.lstat()
+            if mode == "120000":
+                if not stat.S_ISLNK(info.st_mode) or _blob_id(os.fsencode(os.readlink(path)), algorithm) != expected:
+                    return False
+                continue
+            if mode not in ("100644", "100755") or not stat.S_ISREG(info.st_mode):
+                return False
+            if os.name != "nt" and bool(info.st_mode & stat.S_IXUSR) != (mode == "100755"):
+                return False
+            actual, _ = hash_regular_blob(path, info, algorithm=algorithm)
+            if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
+                return False
+        except (OSError, ValueError):
             return False
     return True
 
@@ -718,8 +767,8 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
                 problems.append(f"{key}: cannot read worktree identity from {repo}")
             elif actual != manifest.get(key):
                 problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
-        if not problems and not _checkout_present(repo, tree):
-            problems.append(f"checkoutTree: cannot read worktree identity from {repo}: checkout is incomplete")
+        if not problems and not _checkout_matches(repo, tree):
+            problems.append(f"checkoutTree: cannot read worktree identity from {repo}: checkout differs from tree")
     else:
         if main_binary is None and worker_binary is None:
             print("identity mismatch: --no-worktree-identity requires --main-binary or --worker-binary",

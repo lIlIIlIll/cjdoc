@@ -13,8 +13,8 @@ Two defects this refuses, both of which stayed invisible because CI collects wit
   unittest what it can actually load before allowing empty driver/helper files
   to sit outside the suite. Static inspection checks layout, not collectability.
 
-`--print-modules` lists modules with at least one non-placeholder test.
-`--run-registered` runs those tests and the showcase discovery suite.
+`--print-modules` lists candidates with a statically visible check, without
+running test bodies. Only `--run-registered` verifies checks actually ran.
 `--verify-direct-collection` also proves that the three repaired modules run
 the same nonzero number of cases directly and through `-m unittest`.
 """
@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import dataclass
-from dis import get_instructions, stack_effect
+from dis import get_instructions, opmap, stack_effect
 from functools import partial
 from hashlib import sha256
 from importlib import import_module
@@ -40,9 +40,12 @@ from runpy import run_path
 import shutil
 import subprocess
 import sys
+from threading import get_ident
 from types import (BuiltinFunctionType, ClassMethodDescriptorType, CodeType, FunctionType,
                    MethodDescriptorType, MethodType, MethodWrapperType, ModuleType, WrapperDescriptorType)
 import unittest
+from unittest._log import _AssertLogsContext
+from unittest.case import _AssertRaisesContext, _AssertWarnsContext
 
 sys.dont_write_bytecode = True
 
@@ -1417,6 +1420,38 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
 
 _ASSERTIONS = frozenset(value for name, value in vars(unittest.TestCase).items()
                         if name.startswith("assert") or name == "fail")
+_CONTEXT_ARGS = {
+    unittest.TestCase.assertRaises: 1, unittest.TestCase.assertRaisesRegex: 2,
+    unittest.TestCase.assertWarns: 1, unittest.TestCase.assertWarnsRegex: 2,
+}
+
+
+def _check_branches(instructions) -> set[tuple[int, int]]:
+    """Success edges of assert and explicit if-mismatch raises, not arbitrary throws."""
+    jumps = []
+    edges = set()
+    for index, op in enumerate(instructions):
+        if op.opname.startswith("POP_JUMP_IF"):
+            jumps.append(index)
+        elif op.opname == "LOAD_ASSERTION_ERROR" or (
+                op.opname == "LOAD_COMMON_CONSTANT" and "AssertionError" in op.argrepr):
+            # Only conditions *inside* the assert, not an enclosing if on the same line.
+            for start in reversed(jumps):
+                jump = instructions[start]
+                if (jump.positions.lineno or 0, jump.positions.col_offset or 0) < (
+                        op.positions.lineno or 0, op.positions.col_offset or 0):
+                    break
+                if jump.argval > op.offset:
+                    edges.add((jump.offset, jump.argval))
+        elif op.opname == "RAISE_VARARGS" and op.arg and jumps:
+            jump = instructions[jumps[-1]]
+            first = instructions[jumps[-1] + 1]
+            # The failure arm must start with this raise, not some earlier operation.
+            if (jump.argval > op.offset and first.opname == "LOAD_GLOBAL"
+                    and first.positions.lineno == op.positions.lineno
+                    and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)):
+                edges.add((jump.offset, jump.argval))
+    return edges
 
 
 def _helper_arguments(instructions, index, loads):
@@ -1448,8 +1483,8 @@ def _helper_arguments(instructions, index, loads):
     return arguments[:positional], dict(zip(keywords, arguments[positional:]))
 
 
-def _has_test_body(case: unittest.TestCase) -> bool:
-    """Follow calls to checks, not incidental loads, setup calls or deferred bodies."""
+def _declares_check(case: unittest.TestCase) -> bool:
+    """Inventory only: a branch may declare a check without ever reaching it."""
     seen: set[CodeType] = set()
 
     def checks(target, awaited: bool, namespace: dict, bindings: dict, arguments=None) -> bool:
@@ -1494,9 +1529,9 @@ def _has_test_body(case: unittest.TestCase) -> bool:
         # (including other calls or references to assertions) start elsewhere.
         loads = {}
         instructions = list(get_instructions(code))
+        if _check_branches(instructions):
+            return True
         for index, op in enumerate(instructions):
-            if op.opname in {"LOAD_ASSERTION_ERROR", "RAISE_VARARGS"}:
-                return True
             key = op.positions.lineno, op.positions.col_offset
             if op.opname == "LOAD_GLOBAL":
                 loads[key] = namespace.get(op.argval)
@@ -1523,8 +1558,17 @@ def _has_test_body(case: unittest.TestCase) -> bool:
                 if called is unittest.TestCase:
                     loads[key] = unittest.TestCase
                 elif called is not None:
-                    awaited_call = instructions[index + 1].opname == "GET_AWAITABLE"
-                    if checks(called, awaited_call, namespace, bindings, (instructions, index, loads)):
+                    after = instructions[index + 1].opname
+                    function = called.__func__ if isinstance(called, MethodType) else called
+                    if function in (unittest.TestCase.addCleanup, unittest.IsolatedAsyncioTestCase.addAsyncCleanup):
+                        callbacks, _ = _helper_arguments(instructions, index, loads)
+                        if callbacks and checks(callbacks[0], function is not unittest.TestCase.addCleanup,
+                                                namespace, bindings):
+                            return True
+                    elif (isinstance(function, FunctionType) and after == "POP_TOP"
+                          and op.arg == _CONTEXT_ARGS.get(function)):
+                        continue
+                    elif checks(called, after == "GET_AWAITABLE", namespace, bindings, (instructions, index, loads)):
                         return True
         return False
 
@@ -1535,18 +1579,78 @@ def _has_test_body(case: unittest.TestCase) -> bool:
 def collectable_modules(root: Path = ROOT) -> list[str]:
     """List script modules with more than empty placeholder methods."""
     return [name for name, tests in _script_suites(root, refuse_empty=False)
-            if any(_has_test_body(case) for case in _cases(tests))]
+            if any(_declares_check(case) for case in _cases(tests))]
+
+
+class _CheckMonitor:
+    """Observe successful checks during a single unittest run, including cleanups."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = str(root) + os.sep
+        self.checked = False
+        self.thread = get_ident()
+        # Monitoring is per code object, even for equal code in separate imports.
+        self.branches: dict[int, tuple[CodeType, set[tuple[int, int]]]] = {}
+
+    def _start(self, code, offset):
+        if (code.co_filename.startswith(self.root) and opmap["RAISE_VARARGS"] in code.co_code
+                and (edges := _check_branches(list(get_instructions(code))))):
+            self.branches[id(code)] = code, edges
+            sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
+        return sys.monitoring.DISABLE
+
+    def _branch(self, code, offset, target):
+        if not self.checked and (offset, target) in self.branches[id(code)][1] and get_ident() == self.thread:
+            self.checked = True
+
+    def _returned(self, code, offset, value):
+        # A context factory returns an object; the check happens on successful exit.
+        if (value is None or value is True) and get_ident() == self.thread:
+            self.checked = True
+
+    def __enter__(self):
+        monitor = sys.monitoring
+        self.tool = next((i for i in (3, 4, 5, 2, 1, 0) if monitor.get_tool(i) is None), None)
+        if self.tool is None:
+            raise SystemExit("no free Python monitoring tool for unittest checks")
+        monitor.use_tool_id(self.tool, "unittest checks")
+        self.returns = {function.__code__ for function in _ASSERTIONS}
+        self.returns.update(cls.__exit__.__code__ for cls in (
+            _AssertRaisesContext, _AssertWarnsContext, _AssertLogsContext))
+        monitor.register_callback(self.tool, monitor.events.PY_RETURN, self._returned)
+        monitor.register_callback(self.tool, monitor.events.BRANCH, self._branch)
+        monitor.register_callback(self.tool, monitor.events.PY_START, self._start)
+        for code in self.returns:
+            monitor.set_local_events(self.tool, code, monitor.events.PY_RETURN)
+        monitor.set_events(self.tool, monitor.events.PY_START)
+        return self
+
+    def __exit__(self, *exc):
+        monitor = sys.monitoring
+        monitor.set_events(self.tool, 0)
+        for code in self.returns:
+            monitor.set_local_events(self.tool, code, 0)
+        for code, _ in self.branches.values():
+            monitor.set_local_events(self.tool, code, 0)
+        for event in (monitor.events.PY_RETURN, monitor.events.BRANCH, monitor.events.PY_START):
+            monitor.register_callback(self.tool, event, None)
+        monitor.free_tool_id(self.tool)
 
 
 class _RegisteredResult(unittest.TextTestResult):
     # testsRun also counts decorated skips, which never enter a test body.
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, monitor: _CheckMonitor, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.monitor = monitor
         self.contributors: Counter[str] = Counter()
         self.registrations: list[_ModuleSuite] = []
 
+    def startTest(self, test: unittest.TestCase) -> None:
+        super().startTest(test)
+        self.monitor.checked = False
+
     def _credit(self, test: unittest.TestCase) -> None:
-        if not _has_test_body(test):
+        if not self.monitor.checked:
             return
         # A hook may delegate to another test module. Both registrations
         # contributed the case, but an incidental import did not.
@@ -1563,6 +1667,8 @@ class _RegisteredResult(unittest.TextTestResult):
 
     def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
         super().addExpectedFailure(test, err)
+        if isinstance(err[1], test.failureException):
+            self.monitor.checked = True
         self._credit(test)
 
 
@@ -1681,7 +1787,8 @@ def run_registered(root: Path, group: str) -> int:
     tests = NonEmptyTestLoader(empty).load_registered(root, group)
     if tests.countTestCases() == 0:
         raise SystemExit("no script unittest modules found" if group == "scripts" else "no showcase unittest tests found")
-    result = unittest.TextTestRunner(resultclass=_RegisteredResult).run(tests)
+    with _CheckMonitor(root) as monitor:
+        result = unittest.TextTestRunner(resultclass=partial(_RegisteredResult, monitor=monitor)).run(tests)
     if result.testsRun == 0:
         print(f"{group}: unittest ran no tests", file=sys.stderr)
         return 1

@@ -149,9 +149,9 @@ def allowed_generated_path(relative: str) -> bool:
         (parts[0] == "probes" and relative.endswith(PROBE_GENERATED_SUFFIXES))
 
 
-def hash_regular_blob(path: Path, metadata: os.stat_result) -> tuple[str, bytes]:
-    """Return the Git SHA-1 and content SHA-256 without following a final symlink."""
-    git_digest = hashlib.sha1(usedforsecurity=False)
+def hash_regular_blob(path: Path, metadata: os.stat_result, *, algorithm: str = "sha1") -> tuple[str, bytes]:
+    """Return the Git object ID and content SHA-256 without following a final symlink."""
+    git_digest = hashlib.new(algorithm, usedforsecurity=False)
     git_digest.update(f"blob {metadata.st_size}\0".encode("ascii"))
     content_digest = hashlib.sha256()
     flags = os.O_RDONLY

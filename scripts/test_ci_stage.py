@@ -563,7 +563,7 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.commit_source()
         manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
         command = [sys.executable, ci_stage.__file__, "verify-identity", "--manifest", str(manifest),
-                   "--main-binary", str(self.binary), "--skip-version-check", "--repo"]
+                   "--main-binary", str(self.binary), "--repo"]
         # The metadata-only checkout has a real, nonempty HEAD but no index
         # or files. Restoring only the index still does not materialize it.
         empty = self.root / "empty"
@@ -573,16 +573,65 @@ class WorktreeIdentityTest(unittest.TestCase):
                 if indexed:
                     shutil.copyfile(self.repo / ".git/index", empty / ".git/index")
                 self.assertEqual(ci_stage.git_value(empty, "rev-parse", "--is-inside-work-tree"), "true")
-                result = subprocess.run(command + [str(empty)], capture_output=True, text=True, timeout=30)
+                result = subprocess.run(command + [str(empty), "--skip-version-check"],
+                                        capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("cannot read worktree identity", result.stderr)
                 self.assertNotIn("verified", result.stdout)
-        (self.repo / "fixture.cj").write_text("staged edit\n", encoding="utf-8")
-        self.git("add", "--", "fixture.cj")
-        for args in ([str(empty), "--no-worktree-identity"], [str(self.repo)]):
-            result = subprocess.run(command + args, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("ci build identity verified", result.stdout)
+        source = self.repo / "fixture.cj"
+        original = source.read_bytes()
+        (empty / ".git/index").unlink()
+        (self.repo / "generated").write_bytes(b"untracked")
+
+        def verify(matches: bool, *flags: str, repo: Path = self.repo, pages: bool = True) -> None:
+            args = command + [str(repo), *flags]
+            if pages:
+                args.append("--skip-version-check")
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0 if matches else 1, result.stderr)
+            self.assertEqual("ci build identity verified" in result.stdout, matches)
+            if not matches:
+                self.assertIn("cannot read worktree identity", result.stderr)
+
+        verify(True, "--no-worktree-identity", repo=empty)
+        (empty / source.name).write_bytes(original)
+        verify(True, repo=empty)
+        verify(True)
+        source.write_bytes(b"modified tree\n")
+        verify(False)
+        verify(False, pages=False)
+        verify(True, "--no-worktree-identity")
+        self.git("add", "--", source.name)
+        verify(False)
+        source.write_bytes(original)
+        verify(True)
+        verify(True, pages=False)
+        if os.name == "posix":
+            mode = source.stat().st_mode
+            source.chmod(mode ^ 0o100)
+            verify(False)
+            source.chmod(mode)
+            link = self.repo / "alias"
+            link.symlink_to(source.name)
+            self.git("add", "--", source.name, link.name)
+            self.git("commit", "-qm", "test: link to fixture")
+            self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+            verify(True)
+            link.unlink()
+            link.symlink_to("./fixture.cj")
+            verify(False)
+            link.unlink()
+            link.symlink_to(source.name)
+
+        (self.repo / ".gitattributes").write_bytes(b"fixture.cj text eol=crlf\n")
+        source.write_bytes(b"one\ntwo\n")
+        self.git("add", "-f", "--", ".gitattributes", source.name)
+        self.git("commit", "-qm", "test: CRLF checkout")
+        self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        source.write_bytes(b"one\r\ntwo\r\n")
+        verify(True)
+        source.write_bytes(b"one\r\ntwo\n")
+        verify(False)
 
     def test_another_checkout_cannot_supply_a_missing_source_directory(self) -> None:
         source = self.repo / "src"
