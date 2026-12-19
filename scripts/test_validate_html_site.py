@@ -11,6 +11,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .accept_api_routes import check_headings
+else:
+    from accept_api_routes import check_headings
+
 
 SCRIPT = Path(__file__).with_name("validate_html_site.py")
 RENDER_SOURCES = SCRIPT.parent.parent / "src/render"
@@ -479,18 +484,786 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             page = root / "Fixture/example/index.html"
             original = page.read_text(encoding="utf-8")
             for path in ("/home/example/cjdoc", "/tmp/cjdoc", "/Users/example/cjdoc",
+                         "/root/checkout/api.cj", "/var/lib/build/api.cj", "//root/checkout", "//var/lib/build",
+                         "file:///root/build", "file:///var/lib/build", "/va<em>r</em>/lib/build",
+                         "&#47;root&#47;checkout", "https://example.test/?src=%2Fvar%2Flib%2Fbuild",
                          r"C:\Users\example-user\project", r"source:C:\Users\example-user\project",
-                         "source:d:/users/EXAMPL~1/project"):
+                         r"C:\Users\RUNNER~1\cjdoc", r"D:\users\EXAMPL~1\project",
+                         r"C:\Users\runneradmin\cjdoc", r"C:\Users.\example-user\project",
+                         r"D:\work\..\USERS.\example-user\file", "C:/Users./example-user/project",
+                         "https://example.test/?source=C%3A%5CUsers.%5Cexample-user%5Cfile",
+                         r"C:\Windows\..\Users\example-user\project", "D:/Box/A/../../users/example/build",
+                         r"C:\Users\example-user\..\..\assets\image.png",
+                         r"C:\Other\..\Users\example\..\..\assets\file",
+                         "D:/Users/<em>example</em>/../../assets/manual",
+                         "<p>Output<code>&#47;ho</code>me/example/src.cj</p>",
+                         r"C:\assets D:\Users\example-user\project", r"C:/Program Files/assets D:\x\..\Users\example",
+                         r"C:\assets '/home/example'", r"C:\assets [/home/example]", r"C:\assets “/var/build”",
+                         r"C:\assets;OUT=/home/example",
+                         r'"C:\Work - Copy\..\Users\example"', r"'C:\Work -Data=stage\..\Users\example'",
+                         "<code>build C:/assets --out=/home/example</code>", "C:/assets OUT=/var/build",
+                         "<code>gcc C:/assets -I/home/example -L/var/lib</code>",
+                         "<code>gcc C:/assets -I'/home/example'</code>", "C:/assets -isystem‘/var/build’",
+                         r"'C:\O'Brien\..\Users\example'",
+                         r"C:\assets -ID:\Users\example\include", r"https://example.test/guide/C:\data\..\Users\example",
+                         r"C:\Program Files\..\Users\example-user\project", "C:/./Users/example/dir",
+                         "D:/../../Us<em>ers</em>/example/build", "C:/assets /var/build",
+                         r"cl /IC:\other\..\USERS\example\include",
+                         r"<code>cl /IC:\Users\example-user\include</code>",
+                         r"<code>cl /IC<em>:</em>&#92;Users&#92;example-user&#92;include</code>",
+                         r"cl /FoD:\Users\example-user\build", r"gcc -IX:\users\example-user\include",
+                         "cl /IC:/Users/example-user/include", "cl /FoD<em>:</em>/users/example-user/build",
+                         r'<code>cl "/IC:\Users\Example User\include"</code>',
+                         r"<code>gcc '-ID:\Users\Example User\include'</code>",
+                         "cl &quot;/IC<em>:</em>&#92;Users&#92;Example User&#92;include&quot;",
+                         r"<code>gcc -<em>L</em>d:&#92;Us<strong>er</strong>s&#92;example-user</code>",
+                         r"C:\\Users\example-user\project", r"d:/\uSeRs/example-user/project",
+                         r"X:\\/USERS\\example-user", "D:&#92;<em>&#92;users</em>/example-user",
+                         "https://example.test/?src=C%3A%5C%5CUsers%5Cexample-user",
+                         r"位于C:\Users\example-user\project", "位置d:/users/EXAMPL~1/project",
+                         "source:d:/users/EXAMPL~1/project", r"Path...C:\Users\example-user\project",
+                         "C:&#92;Users&#92;example-user&#92;project",
+                         "&#67;&colon;&bsol;Users&bsol;example-user&bsol;project",
+                         "file:&sol;&sol;&sol;d:&sol;users&sol;example-user&sol;project",
+                         "&#x2f;home&#x2f;example-user&#x2f;project",
+                         "Path-d:/users/example-user/project",
+                         "位置：d:/users/example-user/project",
+                         "file:///C:/users/example-user/project",
+                         "/C:/Users/example-user/project", "&#47;d:/users/example-user/project",
+                         "///C:/Users/example-user/project",
+                         "FILE://localhost/d:/users/example-user/project",
+                         "file:&#47;&#47;&#47;home&#47;example-user&#47;project",
+                         "https://example.test/guide?source=&#47;home&#47;example-user&#47;project",
+                         "https://example.test/guide#source=&#47;Users&#47;example-user&#47;project",
+                         "file:/d:/users/example-user/project",
+                         "https://example.test/guide-d:/users/reference, Path-d:/users/example-user/project",
+                         "https://example.test/guide?source=d:/users/example-user/project",
+                         "https://example.test/guide#source=d:/users/example-user/project",
+                         "https://example.test/alice's-guide?source=/home/example/project",
+                         "https://example.test/alice's-guide#source=C:/users/example/project",
+                         "'https://example.test/guide'/home/example/project",
+                         "'https://example.test/alice's-guide'/home/example/project",
+                         "'https://example.test/guide'/home/example's-guide",
+                         "'https://example.test/guide'C:/Users/example-user's-guide",
+                         "'https://example.test/guide'file:/home/example/project",
+                         "'https://example.test/guide'FILE://localhost/tmp/example/project",
+                         "'https://example.test/guide'custom:/home/example/project",
+                         "'https://example.test/guide'notes/home/example/project",
+                         "'https://example.test/alice's-guide?topic=reader's&amp;source=%2Ftmp%2Fexample%2Fproject'",
+                         r"https://example.test/guide-d:\users\example-user\project",
+                         r"https://example.test/guide/C:\Users\example-user\project",
+                         "See [https://example.test/guide]/home/example-user/project",
+                         "See [https://example.test]/tmp/example-user/project",
+                         "(https://docs.example.test/manual)/home/example-user/project",
+                         "参考（https://docs.example.test/guide）/home/example-user/project",
+                         "参考【https://docs.example.test/guide】/Users/example-user/project",
+                         r"参考（\\files.example.test\share/Users/manual）/tmp/example-user",
+                         "{https://docs.example.test/manual}/tmp/example-user/project",
+                         "[https://[2001:db8::1]:8443/Users/manual]/home/example-user/project",
+                         r"[\\files.example.test\share/Users/manual]/home/example-user/project",
+                         r"\\files.example.test\share\C:\Users\example-user\project",
+                         r"\\localhost/share\docs/Users/example-user",
+                         r"\\files.example.test\Team Share /Users/example-user/project",
+                         r"\\files.example.test\share\Team Folder /Users/example-user/project",
+                         r"\\files.example.test\share\O'Brien '/Users/example-user/project'",
+                         r"'\\files.example.test\share\O'Brien/Users/manual'/home/example-user/project",
+                         r"‘\\files.example.test\share\O'Brien/Users/manual’/tmp/example-user",
+                         r"\\files.example.test\O'Brien\docs/Users/manual?source=%2Fhome%2Fexample-user",
+                         r"\\files.example.test\share\Team Folder C:\Users\example-user",
+                         r"[\\files.example.test\Team Share/Users/manual]/home/example-user/project",
+                         "//home/share/folder",
+                         "//Users/example-user/project"):
                 with self.subTest(path=path):
                     page.write_text(original.replace("</main>", f"<p>{path}</p></main>"), encoding="utf-8")
                     result = self.validate(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("absolute filesystem path leaked", result.stderr)
                     self.assertIn(str(page.relative_to(root)), result.stderr)
-            unrelated = r"C:\assets\image.png, \\example.test\share, or https://example.test/d:/users/"
-            page.write_text(original.replace("</main>", f"<p>{unrelated}</p></main>"), encoding="utf-8")
-            result = self.validate(root)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            # An ordinary UNC share is the comparison, not a host profile path.
+            for reference in (r"C:\assets\image.png", r"\\example.test\share\docs\intro.cj",
+                              r"C:\UsersGuide.\example\file", "https://example.test/C:/Users./manual",
+                              r"cl /IC:\assets\include", "https://example.test/IC:/Users/manual",
+                              "C:/assets/home/manual.png", "C:/assets/var/manual.png",
+                              "C:/Program Files/var/manual.png", r"C:\Program Files\assets/home/manual.txt",
+                              r"C:\assets D:\public\Users\manual", "C:/Program Files/assets D:/data/var/manual",
+                              "<code>build C:/assets --out=docs/home/manual</code>",
+                              '"C:/Work -Data/var/manual.txt"', "'C:/Work -I/var/manual.txt'",
+                              "gcc C:/assets -I'../guide/var/manual'", r"'C:\O'Brien\..\assets\project'",
+                              "C:/User Data/../assets/home/file", "D:/Windows/../UsersGuide/home/ref",
+                              "C:/Users/../assets/home/file", "https://example.test/C:/Windows/../Users/example",
+                              "https://example.test/guide/C:/Users/example/../../assets/image.png",
+                              "C:/Users/./../assets/image.png",
+                              "D:/assets/Users/manual.html", r"D:\assets/root/info.txt",
+                              r'cl "/IC:\assets\My Library\include"', '"https://example.test/IC:/Users/manual"',
+                              r"\\files.example.test\share\Users\manual",
+                              r"\\home\share/Users/manual",
+                              r"//home\share/Users/manual",
+                              "//files.example.test/share/Users/manual",
+                              "//build_server/share/Users/manual",
+                              r"\\files.example.test\share/Users/manual",
+                              r"\\files.example.test\Team Share/Users/manual",
+                              r"\\files.example.test\share\O'Brien/Users/manual",
+                              r"\\files.example.test\O&apos;Brien Share/home/manual",
+                              r"Read '\\files.example.test\share\O'Brien/Users/manual' for details.",
+                              r"‘\\files.example.test\share\O'Brien/tmp/manual’",
+                              r"//files.example.test/O'Brien/Team Folder/Users/manual",
+                              r"file://files.example.test/O'Brien/Users/manual",
+                              r"<code>\\files.example.test\share\Team Folder/Users/manual</code>",
+                              r"\\files.example.test\Team Share\Nested Folder/Other Folder/Users/manual",
+                              "//files.example.test/share/Team Folder/home/manual",
+                              r"//files.example.test\Team  Share/Users/manual",
+                              r"//files.example.test/share\docs/Users/manual",
+                              "[https://example.test/guide/home/manual]",
+                              "(https://docs.example.test/guide(detail)/home/manual)",
+                              "参考（https://docs.example.test/guide（详情）/home/manual）",
+                              "参考【https://docs.example.test/guide/Users/manual】",
+                              r"参考（\\files.example.test\share/Users/manual）",
+                              "{https://docs.example.test/guide{detail}/home/manual}",
+                              "[https://[2001:db8::1]:8443/Users/manual]",
+                              "[https://example.test/guide[detail]/home/manual]",
+                              r"[\\files.example.test\share/Users/manual]",
+                              "https://example.test/guide/C:/Users/manual",
+                              "https://example.test/C:/Users/manual", "guide/C:/Users/manual",
+                              "https://example.test/d:/users/", "https://example.test/guide-d:/users/reference",
+                              "链接：https://example.test/guide-d:/users/reference",
+                              "https://example.test/guide-C:&#47;users&#47;reference",
+                              "See https://example.test&#47;home&#47;guide",
+                              "See https://example.test/Users/guide or https://example.test/tmp/guide",
+                              "https://example.test/root/docs", "https://example.test/var/reference",
+                              r"\\files.example.test\share/root/docs", "//files.example.test/share/var/reference",
+                              "https://example.test/alice's-guide/home/manual",
+                              "https://example.test/alice&apos;s-guide-C:/users/reference",
+                              "'https://example.test/guide/home/manual'",
+                              "'https://reader's-id@example.test/home/manual'",
+                              "'https://example.test/alice's-guide/home/manual'",
+                              "'https://example.test/alice&apos;s-guide&#47;home&#47;manual'",
+                              "'https://example.test/alice's-guide/home/manual?topic=reader's-guide'",
+                              "'https://example.test/alice's-guide'https://example.test/home/manual",
+                              "'https://example.test/alice&apos;s-guide/home/manual'",
+                              "'https://example.test/alice&apos;s-guide-C:/users/reference'",
+                              "'https://example.test/alice'/home/manual'",
+                              "Read 'https://example.test/alice&apos;/home/manual', then continue.",
+                              "The URL 'https://example.test/alice'/home/manual' is public.",
+                              "The URL 'https://example.test/alice'/D:/Users/manual' is public.",
+                              "<code>C:&amp;#92;Users&amp;#92;example-user</code>",
+                              "https://example.test/guide-C:/uSeRs/reference",
+                              "guide/ref-C:/users/reference", "(guide/ref-C:/users/reference)",
+                              "../guide-d:/users/example", "/guide-d:/users/reference", "../d:/users/example",
+                              "file:///usr/share/doc", r"wordC:\Users\example-user\project"):
+                with self.subTest(reference=reference):
+                    page.write_text(original.replace("</main>", f"<p>{reference}</p></main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+            for title, should_reject in (
+                ("Notes: C:&#x5c;Users&#x5c;example-user&#x5c;project", True),
+                ("C:/Program Files/var/manual.png", False),
+                (r"D:\Program Files\..\Users\example\work", True),
+                ("https://example.test/guide-C:&sol;users&sol;reference", False),
+                ("https://example.test/alice&apos;s-guide/Users/manual", False),
+                (r"\\files.example.test\share\O&apos;Brien/Users/manual", False),
+                (r"'\\files.example.test\share\O'Brien'/tmp/example-user", True),
+            ):
+                with self.subTest(title=title):
+                    page.write_text(original.replace("</main>", f'<p title="{title}">Readme</p></main>'),
+                                    encoding="utf-8")
+                    result = self.validate(root)
+                    if should_reject:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_windows_profile_normalization_keeps_filename_punctuation(self) -> None:
+        from html import escape
+        from urllib.parse import quote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for name in ("R&D", "Work, Inc", "O'Brien", "a;b", "a=b", "a#b", "C#", "End,", "End;",
+                         "Work - Copy", "Work - Interim Files"):
+                for value, reject in ((f"C:/{name}/var/manual.txt", False),
+                                      (f"C:\\{name}\\..\\Users\\example\\api.cj", True)):
+                    for markup in (f"<p>{escape(value)}</p>",
+                                   f'<a href="https://example.test/?source={quote(value, safe="")}">Guide</a>',
+                                   f'<code>https://example.test/#source={quote(value, safe="")}</code>'):
+                        with self.subTest(markup=markup):
+                            page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                            result = self.validate(root)
+                            self.assertEqual(result.returncode, int(reject), result.stderr)
+                            if reject:
+                                self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_file_uri_paths_are_decoded_once_without_reinterpreting_web_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for url, local in (
+                ("file:///%68ome/example-user/cjdoc", True),
+                ("file&#58;///%55sers/example-user/cjdoc?view=1", True),
+                ("FILE://localhost/%74mp/example-user#part", True),
+                ("file:///D:/%75sers/example-user", True),
+                ("file:///C%3A%5CUsers%5Cexample-user", True),
+                ("file:///C%3A%5C%5Cusers%5Cexample-user", True),
+                ("https://docs.example.test/D://Users/manual", False),
+                ("https://docs.example.test/C%3A%5C%5CUsers%5Cmanual", False),
+                ("file:%2Fhome%2Fexample-user", True),
+                ("file:///usr/share/doc?source=%2Fhome%2Fexample-user", True),
+                ("file:///%2568ome/example-user", False),
+                ("file:///usr/share/doc?source=%252Fhome%252Fexample-user", False),
+                ("file://home/share/manual", False),
+                ("file://tmp/share", False),
+                ("FILE://Users/share/guide", False),
+                ("file://root/share/Users/manual", False),
+                ("file://var/share/%68ome/manual", False),
+                ("file://home/share/manual?source=%2Fhome%2Fexample", True),
+                ("file://localhost/home/example", True),
+                ("file:///home/example", True),
+                ("//home/example/project", True),
+                ("file://files.example.test/share/%55sers/manual", False),
+                ("file://files.example.test/share/Users/manual", False),
+                ("https://docs.example.test/%68ome/manual", False),
+                ("https://docs.example.test/docs/file:///%68ome/manual", False),
+                ("https://docs.example.test/guide/C%3A%2FUsers%2Fmanual", False),
+            ):
+                for markup in (f'<blockquote cite="{url}">Guide</blockquote>', f"<p>See <code>{url}</code></p>",
+                               f"<code>{url}</code>"):
+                    with self.subTest(markup=markup):
+                        page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(local), result.stderr)
+                        if local:
+                            self.assertIn("absolute filesystem path leaked", result.stderr)
+                            self.assertIn(str(page.relative_to(root)), result.stderr)
+
+    def test_query_and_fragment_paths_are_checked_after_one_url_decode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for href, should_reject in (
+                ("https://example.test/guide?source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("https://example.test/?file=%2FC%3A%2FUsers%2Fexample-user", True),
+                ("https://example.test/?source=%5B%2Fhome%2Fexample-user%2Fproject%5D", True),
+                ("https://example.test/?source=%28%2Fhome%2Fexample-user%2Fproject%29", True),
+                ("https://example.test/#source=%7B%2Ftmp%2Fexample-user%7D", True),
+                ("https://example.test/#source=from%3D%5B%2FC%3A%2FUsers%2Fexample-user%5D", True),
+                ("https://example.test/?source=from%3D%5B%2Fhome%2Fexample-user%5D", True),
+                ("https://example.test/?source=prefix%2Ffile%3D%28%2FUsers%2Fexample-user%29", True),
+                ("https://example.test/?source=“%2Fhome%2Fexample-user”", True),
+                ("https://example.test/?source=%5Bhelp%2Fhome%2Fmanual%5D", False),
+                ("https://example.test/#source=%28guide%2FUsers%2Fmanual%29", False),
+                ("https://example.test/?source=%5Bhttps%3A%2F%2Fdocs.example.test%2Fhome%2Fmanual%5D", False),
+                ("https://example.test/?source=guide%5Bdetail%5D%2Fhome%2Fmanual", False),
+                ("https://example.test/?source=from+%2Fhome%2Fexample-user%2Fcheckout", True),
+                ("https://example.test/?source=from+%2FC%3A%2FUsers%2Fexample-user", True),
+                ("https://example.test/#source=from+%2Ftmp%2Fexample-user", True),
+                ("https://example.test/?source=from%2B%2Fhome%2Fmanual", False),
+                ("https://example.test/?source=from+help%2Fhome%2Fmanual", False),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fdocs+%2Fhome%2Fmanual", False),
+                ("https://example.test/view?file=.%2Fmanual%3B%2Fhome%2Fguide.html", False),
+                ("https://example.test/view#file=../manual;/var/guide.html", False),
+                ("https://example.test/view?file=manual%3Bname%3D%2Fhome%2Fexample", True),
+                ("https://example.test/view?file=C%3A%2FProgram%20Files%2Fvar%2Fmanual.png", False),
+                ("https://example.test/view?file=C%3A%2Fother%2F..%2Fusers%2Fexample", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fguide%23section%2Fhome%2Fmanual", False),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fguide%3Fsection%2Fvar%2Fmanual", False),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fguide%23%2Fhome%2Fexample", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fguide%3Ffile%3D%2Ftmp%2Fbuild", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fguide%23%252Fhome%252Fexample", False),
+                ("https://example.test/?next=https://docs.example.test/docs+/home/manual", False),
+                ("https://example.test/docs/file:/C:/users/guide", False),
+                ("https://example.test/docs/file&#58;/C:/users/guide", False),
+                ("http://example.test/docs/FILE:///d:/Users/guide", False),
+                ("https://example.test/docs/file://localhost/C:/Users/guide", False),
+                ("https://example.test/?to=https%3A%2F%2Fdocs.example.test%2Ffile%3A%2FC%3A%2Fusers%2Fguide", False),
+                ("https://example.test/docs/file:/C:/users/guide?source=file:/C:/users/example-user", True),
+                ("https://example.test/docs/file:/C:/users/guide#source=file%3A%2F%2FC%3A%2Fusers%2Fexample-user", True),
+                ("https://example.test/docs/file:/C:/users/guide?source=file&#58;/C:/Users/example-user", True),
+                ("https://example.test/#file=/d:/users/example-user", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2FC%3A%2FUsers%2Fmanual", False),
+                ("https://example.test/#file=guide%2FC%3A%2FUsers%2Fmanual", False),
+                ("https://example.test#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://example.test/guide#source=%2Fhome%2Fexample%2Fproject", True),
+                ("https://example.test/?next=https://docs.example.test/intro&amp;source=/home/example/project", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fintro"
+                 "&amp;source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("https://example.test/#next=https://docs.example.test/intro&amp;source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://reader's-id@example.test/home/manual?source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://reader&apos;s-id@example.test/#source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("./index.html?source=%2Fhome%2Fexample%2Fproject", True),
+                ("index.html?next=https://example.test/tmp/manual&amp;source=%2Fhome%2Fexample%2Fproject", True),
+                ("?source=C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://docs.example.test/view?file=help/home/index.html&amp;source=/home/example-user/project", True),
+                ("https://docs.example.test/view?file=help%2Fhome%2Findex.html#source=%2Ftmp%2Fexample%2Fproject", True),
+                ("https://docs.example.test/view?file=help/home/index.html", False),
+                ("https://example.test/?next=file%3D%2Fhome%2Fexample-user", True),
+                ("https://example.test/guide?mode=full;source=/home/example-user/project", True),
+                ("https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fintro;source=%2Fhome%2Fexample", True),
+                ("https://example.test/?next=https://docs.example.test/intro;source=C%3A%5CUsers%5Cexample", True),
+                ("https://example.test/#next=https://docs.example.test/intro;source=%2Froot%2Fbuild", True),
+                ("https://example.test/?next=https://docs.example.test/intro;source=docs/home/manual", False),
+                ("https://example.test/?next=https://docs.example.test/intro;/home/manual", False),
+                ("https://example.test/?next=https://docs.example.test/intro%3Bsource%3D%2Fhome%2Fmanual", False),
+                ("https://example.test/guide?mode=./docs;source=/home/example", True),
+                ("https://example.test/guide#mode=../docs;source=%2Froot%2Fbuild", True),
+                ("https://example.test/guide?mode=./docs;source=help/home/manual", False),
+                ("https://example.test/view?next=file%3Dhelp%2Fhome%2Fmanual", False),
+                ("https://example.test/view?mode=full;file=help/home/manual", False),
+                ("https://docs.example.test/view?file=help%2Fhome%2Findex.html", False),
+                ("https://docs.example.test/view#file=help%2FUsers%2Findex.html", False),
+                ("https://docs.example.test/view#file=help/tmp/index.html", False),
+                ("https://example.test/guide?redirect=https%3A%2F%2Fexample.test%2Fhome%2Fguide", False),
+                ("https://example.test/?next=https://docs.example.test/home/intro"
+                 "&amp;see=https%3A%2F%2Fdocs.example.test%2FUsers%2Fmanual", False),
+                ("https://reader's-id@example.test/home/manual", False),
+                ("https://reader&apos;s-id@example.test/a;C:/users/public", False),
+                ("https://reader%27s-id@example.test/Users/manual", False),
+                ("https://example.test/a&amp;source=/home/remote/manual?view=1", False),
+                ("https://example.test/encoded%2FUsers%2Fguide?name=public%20guide", False),
+                ("https://example.test/guide?search=C%253A%255CUsers%255Cexample", False),
+                ("./index.html?next=https%3A%2F%2Fexample.test%2Fhome%2Fmanual#document", False),
+                ("?search=ho%23me%26project", False),
+                ("#document", False),
+            ):
+                for markup in (f'<a href="{href}">Guide</a>', f"<code>{href}</code>"):
+                    with self.subTest(reference=href, markup=markup):
+                        link = f'<p id="document">{markup}</p>'
+                        page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                        if should_reject:
+                            self.assertIn("absolute filesystem path leaked", result.stderr)
+                            self.assertIn(str(page.relative_to(root)), result.stderr)
+            for suffix, should_reject in (
+                ("?source=&#32;%2Fhome%2Fexample%2Fproject", True),
+                ("?source=&#160;C%3A%5CUsers%5Cexample%5Cproject", True),
+                ("#source=&#32;%2Ftmp%2Fexample%2Fproject", True),
+                ("?name=public&#32;guide&amp;source=%2Fhome%2Fexample%2Fproject", True),
+                ("?source=&#32;https%3A%2F%2Fdocs.example.test%2Fhome%2Fguide", False),
+            ):
+                with self.subTest(attribute_suffix=suffix):
+                    link = f'<p><a href="https://example.test/{suffix}">Guide</a></p>'
+                    page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                    if should_reject:
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
+
+    def test_relative_uri_punctuation_does_not_start_a_filesystem_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            punctuation_cases = [";", ",", "=", "&", "(", "[", "'"]
+            if sys.platform != "win32":
+                punctuation_cases.extend(["/C:", "/local:"])
+            for punctuation in punctuation_cases:
+                for component in ("root", "var"):
+                    path = f"manual{punctuation}/{component}/guide.txt"
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("Guide", encoding="utf-8")
+                    uri = path.replace("&", "&amp;")
+                    with self.subTest(path=path):
+                        link = f'<a href="{uri}">{uri}</a>'
+                        page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+            for directory in ("华为", "位于"):
+                target = root / directory / "var/guide.txt"
+                target.parent.mkdir(parents=True)
+                target.write_text("Guide", encoding="utf-8")
+            for markup, reject in (
+                ("<p>See docs/var/guide.html for details.</p>", False),
+                ("<p>华为/var/guide.txt</p>", False),
+                ('<a href="华为/var/guide.txt">华为/var/guide.txt 下载</a>', False),
+                ('<a href="位于/var/guide.txt">位于/var/guide.txt 下载</a>', False),
+                ('<a href="位于/var/guide.txt">位于/var/guide.txt <code>/tmp/file.cj</code></a>', True),
+                ('<a href="华为/var/guide.txt">请打开/var/log/build.log</a>', True),
+                ("<p>请打开/var/log/build.log</p>", True),
+                ("<p>指南/var/reference.html</p>", False),
+                ("<p>See 资料/<em>root</em>/guide.txt.</p>", False),
+                ("<p>équipe/docs/var/guide</p>", False),
+                ("<pre>PATH=./bin:/home/example/work/bin</pre>", True),
+                ("<pre>PATH=./x:/home/example/work/bin</pre>", True),
+                ('<pre>export PATH="./x:/home/example/bin"</pre>', True),
+                ("<pre>PATH='../lib/y:/var/build'</pre>", True),
+                ('<pre>PATH="./x:../lib/var/tools"</pre>', False),
+                ("<p>./guide/C:/home/manual</p>", False),
+                ("<code>guide/C:/home/manual</code>", False),
+                ("<code>guide/C:/Users/manual</code>", False),
+                ("<code>./bin:/home/example/work/bin</code>", True),
+                ("<code>../bin:<em>/root</em>/tools</code>", True),
+                ("<code>PATH=../bin:<em>/var</em>/build</code>", True),
+                ("<code>PATH=./bin:../lib/var/tools</code>", False),
+                ("<p>https://docs.example.test/docs:/home/manual</p>", False),
+                ("<p>PATH=C:/assets/home/guide;D:/Users/example/work</p>", True),
+                ('<a href="https://example.test/guide-file:/home/manual">'
+                 'https://example.test/guide-<em>file:/home/manual</em></a>', False),
+                ("<p>https://example.test/guide-<em>file:///var/manual</em></p>", False),
+                ("<code>https://example.test/guide-<em>file:/Users/manual</em></code>", False),
+                ('<a href="https://example.test/guide-">https://example.test/guide-</a>'
+                 '<code>file:///home/example</code>', True),
+                ('<a href="https://example.test/guide-">https://example.test/guide-</a>'
+                 '<code>file://home/share/manual</code>', False),
+                ("<p>C:/assets<em>/var/manual.png</em></p>", False),
+                (r"<p>C:\assets<strong>/home/manual.png</strong></p>", False),
+                ("<p>C:/assets<em>/../Users/example</em></p>", True),
+                ("<p>C:/assets <em>/var/build</em></p>", True),
+                ("<code>C:/assets</code><code>/var/build</code>", True),
+                ("<p>See docs/<em>root</em>/guide.html after <a href=\"#top\">this</a>.</p>", False),
+                ("<p>Read <a href=\"#top\">this</a> first, then api/v1/home/guide.txt.</p>", False),
+                ("<p>See docs/var/guide.html?source=%2Froot%2Fsrc</p>", True),
+                ("<p>See /var/guide.html for details.</p>", True),
+                ("<p>位置：/root/build</p>", True),
+                ("<p>位于/home/example/project</p>", True),
+                ("<p>位于/home/example/project.cj</p>", True),
+                ("<p>在/tmp/file.cj</p>", True),
+                ("<p>文件位于/tmp/guide.html</p>", True),
+                ("<p>复制到/root/docs/guide.md</p>", True),
+                ("<p>See 资料/<em>root</em>/v1/guide.txt.</p>", False),
+                ("<p>资料/root/v1/guide.txt</p>", False),
+                ("<p>https://docs.example.test/位于/home/example/project.cj</p>", False),
+                ("<p>文件在/Us<em>ers</em>/example/docs/guide.html</p>", True),
+                ("<p>位于/var/lib/build.log</p>", True),
+                ("<p>./指南/home/example/project.cj</p>", False),
+                ("<p><code>资料/home/example/project.cj</code></p>", False),
+                ("<p>https://docs.example.test/指南/home/example/project.cj</p>", False),
+                ("<p>gcc -I/home/example/include demo.c</p>", True),
+                ("<p>gcc <code>-L/var/lib</code> demo.c</p>", True),
+                ("<p><code>clang -isystem/tmp/headers demo.c</code></p>", True),
+                ("<p>See project-src/api/v1.2+extra/var/guide.html.</p>", False),
+                ("<p>See <em>docs</em>/var/guide.html.</p>", False),
+                ("<p>See ../..<em>/var/guide.txt</em></p>", False),
+                ("<p>See .<strong>/root/guide.txt</strong></p>", False),
+                ("<p>See ./docs<code>/home/guide.txt</code></p>", False),
+                ("<p>../run;OUT=<em>/var/build</em></p>", True),
+                ("<p>See x/docs<code>/var/build</code></p>", True),
+                ("<p>See<code>/var/build</code></p>", True),
+                ("<p>Read<strong>/ro</strong>ot/build</p>", True),
+                ("<p>See <code>docs<em>/var/guide.html</em></code> now.</p>", False),
+                ("<p>See docs/var/guide.html, then /home/example.</p>", True),
+                ("<code>docs/var/guide.html</code>", False),
+                ("<code>docs/root/guide.html</code>", False),
+                ("<code>docs/<em>home</em>/guide.html</code>", False),
+                ("https://docs.example.test/<code>api/v1</code>/home/manual", False),
+                ("https://docs.example.test/<code>api/var/v1</code>/home/manual", False),
+                ("<code>https://docs.example.test/<kbd>api/v1</kbd>/home/manual</code>", False),
+                ("https://docs.example.test/<code>api/v1</code>/home/manual?src=%2Ftmp%2Fbuild", True),
+                ("https://docs.example.test/<code>api/v1</code><code>/home/manual</code>", True),
+                ("<code>docs/var/guide.html</code><code>/root/build</code>", True),
+                ("<code>docs/root/guide.html?file=%2Fvar%2Fbuild</code>", True),
+                ("<code>run;OUT=/var/build</code>", True),
+                ("<code>file:///root/build</code>", True),
+                ("<code>./docs/var/guide.html</code>", False),
+                ("<code>../docs/root/guide.html</code>", False),
+                ("<code>./manual;/home/guide.html</code>", False),
+                ("<code>./run;OUT='/root/build'</code>", True),
+                ("<code>../run;OUT=/home/example</code>", True),
+                ("<code>./run;OUT=../docs/root/guide.html</code>", False),
+                ("<code>['./docs','/root/build']</code>", True),
+                ("<code>['../docs','/var/build']</code>", True),
+                ("<code>['./docs','../docs/root/guide.html']</code>", False),
+                ("<code>/var/guide.html</code>", True),
+                ("<code>./docs/var/guide.html</code><code>/root/build</code>", True),
+                ('<a href="manual;/var/guide.txt?src=%2Froot%2Fbuild">Guide</a>', True),
+                ('<a href="manual;/var/guide.txt">/var/build</a>', True),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_reader_routes_distinguish_root_members_from_local_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for attributes, reject in (
+                ('data-cjdoc-copy-link="../../pkg/Config/root/index.html"', False),
+                ('data-cjdoc-current-page="pkg/Config/root/index.html"', False),
+                ('data-cjdoc-tree-key="packages/var/index.html" data-cjdoc-tree-item="package"', False),
+                ('data-cjdoc-copy-link="/root/checkout"', True),
+                ('data-cjdoc-copy-link="pkg/Config/root/index.html?src=%2Fvar%2Fbuild"', True),
+                ('data-cjdoc-current-page="file:///var/build"', True),
+                ('data-cjdoc-tree-item="package" data-cjdoc-tree-key="C:/Users/example-user"', True),
+                ('data-cjdoc-tree-item="member" data-cjdoc-tree-key="note/root/checkout"', True),
+            ):
+                with self.subTest(attributes=attributes):
+                    page.write_text(original.replace("</main>", f"<span {attributes}></span></main>"),
+                                    encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_prose_delimiters_cannot_shorten_a_displayed_link(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for opening, closing in (("(", ")"), ("[", "]"), ("‘", "’"), ("'", "'")):
+                for suffix in ("/home/manual", "/var/manual", "/C:/Users/manual"):
+                    url = f"https://docs.example.test/guide{closing}{suffix}"
+                    link = f'{opening}<a href="{url}">{url}</a>{closing}'
+                    for markup, reject in ((link, False), (link + "/root/build", True),
+                                           (link.replace(suffix, suffix + "?src=%2Ftmp%2Fbuild"), True)):
+                        with self.subTest(markup=markup):
+                            page.write_text(original.replace("</main>", f"<p>{markup}</p></main>"), encoding="utf-8")
+                            result = self.validate(root)
+                            self.assertEqual(result.returncode, int(reject), result.stderr)
+                            if reject:
+                                self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_link_labels_keep_uri_context_without_hiding_adjacent_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for name in ("docs/var/guide.txt", "docs/root/guide.txt", "docs/home/guide.txt", "me/var/guide.txt",
+                         "docs/guide.txt", "localhost/home/guide.txt"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("Guide", encoding="utf-8")
+            link = '<a href="https://example.test/guide">Read https://example.test/guide</a>'
+            for markup, reject in (
+                (link + "<code>/home/example/project</code>", True),
+                (link + "<code>C:/Users/example/project</code>", True),
+                ('<a href="#top">top</a><code>D:/Windows/../UsersGuide/home/ref</code>', False),
+                ('<a href="#top">top</a><code>D:/Windows/../Users/example/ref</code>', True),
+                (link + "<span>/ro<em>ot</em>/checkout</span>", True),
+                ("<code>docs/var/guide.html?file=C:/assets/image.png</code>", False),
+                ("<code>docs/var/guide.html?file=C:/assets/image.png</code><code>/root/build</code>", True),
+                ("<code>docs/var/guide.html#file=C:/assets/image.png</code><code>/root/build</code>", True),
+                ("<samp>See <code>https://example.test/guide</code><code>C:/Users/example/project</code></samp>", True),
+                ("<code>GET https://example.test/?src=C:</code><em>&#92;Users&#92;example</em>", True),
+                ("<code>GET https://example.test/?src=C:</code><br><em>&#92;Users&#92;example</em>", False),
+                ("<code>GET https://example.test/?src=%2Fho</code><em>me%2Fexample</em>", True),
+                ("<code>GET https://example.test/?src=%2Fho</code><br><em>me%2Fexample</em>", False),
+                ('<a href="docs/home/guide.txt?view=full">docs/home/guide.txt?view=full</a>', False),
+                ('<a href="docs/home/guide.txt?view=full">docs/home/guide.txt?view=full</a>'
+                 '<code>/home/example/project</code>', True),
+                ('<a href="docs/var/guide.txt?view=full">docs/var/guide.txt?view=full</a>'
+                 '<em>/va</em>r/example/project', True),
+                ('<a href="index.html#top">index.html#top</a><code>/root/build</code>', True),
+                (link + '<a href="docs/var/guide.txt">docs/var/guide.txt</a>', False),
+                ('<a href="https://example.test/guide">Read <code>https://example.test</code>/home/doc</a>', False),
+                ('<a href="docs/var/guide.txt">docs/var/guide.txt</a>', False),
+                ('<a href="docs/var/guide.txt">Read docs/var/guide.txt.</a>', False),
+                ('<a href="docs/var/guide.txt">See (docs/var/guide.txt).</a>', False),
+                ('<a href="docs/root/guide.txt">参见《docs/<em>root</em>/guide.txt》。</a>', False),
+                ('<a href="docs/var/guide.txt">/tmp/build Read docs/var/guide.txt.</a>', True),
+                ('<a href="docs/var/guide.txt">Read docs/var/guide.txt.</a>/home/example', True),
+                ('<a href="docs/var/guide.txt">Read /var/guide.txt.</a>', True),
+                ('<a href="docs/var/guide.txt">docs/var/guide.txt</a><code>D:/users/example/project</code>', True),
+                ('<a href="docs/guide.txt">Read docs/guide.txt</a><code>D:/users/example</code>', True),
+                ('<a href="docs/guide.txt?view=full">Read docs/guide.txt?view=full</a><code>/home/example</code>', True),
+                ('<a href="docs/root/guide.txt?next=https://example.test/guide">'
+                 'Read docs/root/guide.txt?next=https://example.test/guide</a>', False),
+                ('<a href="docs/var/guide.txt">/home/example docs/var/guide.txt</a>', True),
+                ('<a href="localhost/home/guide.txt">localhost/home/guide.txt</a>', False),
+                ('file://<a href="localhost/home/guide.txt">localhost/home/guide.txt</a>', True),
+                ('<a href="https://example.test/redirect">Read <code>https://example.test/guide</code>'
+                 '<code>D:/users/example/project</code></a>', True),
+                ('See<a href="https://example.test/redirect"><em>https</em>://example.test/home/manual</a>', False),
+                ('See<a href="https://example.test/redirect"><em>https</em>://example.test/?src=%2Fhome%2Fexample</a>', True),
+                ('See<code>h<em>tt</em>ps://example.test/C:/Users/manual</code>', False),
+                ('See<code>h<em>tt</em>ps://example.test/#src=%2Fvar%2Fbuild</code>', True),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=docs/home/guide.txt</a>', False),
+                ('<a href="https://example.test/redirect"><code>https://example.test</code>'
+                 '<code>#file=docs/var/guide.txt</code></a>', False),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=%2Fhome%2Fexample</a>', True),
+                ('<a href="https://example.test"><code>https://example.test</code>?file=docs/home/guide.txt</a>'
+                 '<code>/var/build</code>', True),
+                ('<code>https://example.test</code>?file=docs<a href="#top">/home/example</a>', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs/home/manual', False),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=%2Fhome%2Fmanual', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs<a href="#top">/home/example</a>', True),
+                ('<code>GET https://example.test/?a=1</code>&amp;file=docs/home/manual <code>/var/build</code>', True),
+                ('<code>GET https://example.test/?file=</code><em>docs/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=</code><em>/home/manual</em>', True),
+                ('<code>GET https://example.test/?file=do</code><em>cs/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><em>%2Fhome%2Fmanual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><em>/home/manual</em>', False),
+                ('<code>GET https://example.test/?file=h</code><em>ttps%3A%2F%2Fexample.test%2Fvar%2Fmanual</em>', False),
+                ('<code>GET https://example.test/?file=docs</code><code>/home/manual</code>', True),
+                ('<code>https://example.test/</code><code>?file=docs</code><code>/home/manual</code>', True),
+                ('<code>https://example.test/</code><code>?file=docs</code><em>/home/manual</em>', False),
+                ('<code>https://example.test/</code><code>?file=docs</code><code></code><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><a href="#top"></a><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><samp hidden></samp><em>/home/manual</em>', False),
+                ('<code>https://example.test/?file=docs</code><code><kbd></kbd>/home/manual</code>', True),
+                ('<code>https://example.test/</code><em>?a=1</em><code>&amp;file=docs</code>'
+                 '<code>/home/manual</code>', True),
+                ('<a href="#top">返回</a> 参考（https://example.test/<code>guide</code>/home/manual）', False),
+                ('<code>https://example.test/old</code> https://example.test/?file=<code>docs</code>/home/manual', False),
+                ('<a href="#top">返回</a> https://example.test/?file=<code>/ho</code>me/manual', True),
+                ('(<a href="https://example.test/C:/Users/manual">https://example.test/<em>C:</em>/Users/manual</a>)', False),
+                ('‘<a href="https://example.test/C:/Users/manual">https://example.test/<em>C:</em>/Users/manual</a>’'
+                 '<code>D:/users/example</code>', True),
+                ('<a href="docs/root/guide.txt">docs/root/guide.txt</a><em>D:</em>/users/example', True),
+                ('<a href="https://example.test/guide">Read <code>https://example.test/guide</code>'
+                 '<code hidden>C:/Users/example/project</code></a>', True),
+                ('<a href="https://example.test/guide">Read <code>https://example.test/guide</code>'
+                 '<code>D:/users/example/project</code></a>', True),
+                ('<a href="https://example.test/guide/home/manual">Read <code>https://example.test/guide</code>'
+                 '<code>/home/manual</code></a>', False),
+                ('<a href="https://example.test/guide">https://example.test/guide'
+                 '<span hidden>/va<em>r</em>/build</span></a>', True),
+                ('<a href="https://example.test/guide">https://example.test/guide'
+                 '<span hidden>https://example.test/var/build</span></a>', False),
+                ('<a href="docs/root/guide.txt">docs/<em>root</em>/guide.txt</a>', False),
+                ('<a href="docs/var/guide.txt">/var/guide.txt</a>', True),
+                ('<a href="docs/root/guide.txt">docs/root/guide.txt</a><code>/var/build</code>', True),
+                ('/ho<a href="me/var/guide.txt">me/var/guide.txt</a>', True),
+                ('参考（<code>https://example.test/?v=1</code>）/home/example/project', True),
+                ('(<code>https://example.test/guide)/home/manual?name=docs</code>)/var/build', True),
+                ('(<code>https://example.test/guide)/home/manual?name=docs</code>)', False),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", f"<p>{markup}</p></main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(reject), result.stderr)
+                    if reject:
+                        self.assertIn("absolute filesystem path leaked into index.html", result.stderr)
+
+    def test_checks_joined_inline_path_text_without_crossing_rendered_breaks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for markup, should_reject in (
+                (r"<p><strong>C:</strong>\Users\example-user\project</p>", True),
+                ("<p><code>C</code>:<wbr>&#92;Us<em>ers</em>&#92;example-user</p>", True),
+                ("<p>Path<code>C:</code><code>&#92;Users&#92;example-user&#92;project</code></p>", True),
+                ("<p>Path<strong>C:</strong><em>&#92;Users&#92;example-user</em></p>", True),
+                ("<p><strong>Path</strong>C:<em>&#92;Users&#92;example-user</em></p>", True),
+                ("<p>Path<span hidden>separator</span>C:<em>&#92;Users&#92;example-user</em></p>", True),
+                ("<p>Path<code>C:</code><br><code>&#92;Users&#92;example-user</code></p>", False),
+                ("<p>https://example.test/guide-<strong>C:</strong>/Users/manual</p>", False),
+                ("<p>/<strong>ho</strong>me/example-user/project</p>", True),
+                ('<p>&#47;ho<em>m</em><input type="hidden">e/example-user/project.cj</p>', True),
+                ('<p>C:&#92;Us<input TYPE="HID&#68;EN"/>ers&#92;example-user</p>', True),
+                ('<p>/ho<meta itemprop="name" content="note">me/example-user</p>', True),
+                ('<p>/ho<datalist><option>other</option></datalist>me/example-user</p>', True),
+                ('<p>/ho<input type="text">me/example-user</p>', False),
+                ('<p>/ho<input>me/example-user</p>', False),
+                ('<p>https://example.test/ho<input type="hidden">me/manual</p>', False),
+                ('<p><input type="hidden" value="/home/example-user/project"></p>', True),
+                ("<p>C:<output>&#92;Users&#92;example-user&#92;project</output></p>", True),
+                ("<p>C:<span hidden>separator</span>&#92;Users&#92;example-user&#92;project</p>", True),
+                ("<p>C:<span hidden><em>separator</em></span><br hidden>&#92;Users&#92;example-user</p>", True),
+                (r"<p hidden>C:\Users\example-user\project</p>", True),
+                ("<p>C:<span>separator</span>&#92;Users&#92;example-user</p>", False),
+                ("<p>C:<span hidden>separator</span><br>&#92;Users&#92;example-user</p>", False),
+                ("<p>C:<span aria-hidden='true'>separator</span>&#92;Users&#92;example-user</p>", False),
+                (r"<!-- C:\Users\example-user\project -->", True),
+                ("<!-- /home/example-user/project -->", True),
+                ("<!-- https://example.test/Users/manual -->", False),
+                ("<p><strong>C:</strong><br>&#92;Users&#92;example-user</p>", False),
+                ("<p><strong>C:</strong></p><p>&#92;Users&#92;example-user</p>", False),
+                ("<p><strong>C:</strong>&amp;#92;Users&amp;#92;example-user</p>", False),
+                ('<p><a href="https://example.test&#47;Users&#47;guide">Guide</a></p>', False),
+                ('''<p><a href="https://docs'archive.example/home/manual">Guide</a></p>''', False),
+                ("<p>'https://docs&apos;archive.example/Users/manual'</p>", False),
+                ("<p>'https://example.test'/home/example-user/manual</p>", True),
+                ("<p>“https://docs.example.test/guide”/home/example-user/project</p>", True),
+                ("<p>参考（https://docs.example.test/guide）<code>/ho</code>me/example-user/project</p>", True),
+                ("<p>参考《https://docs.example.test/guide》<em>C:</em>&#92;Users&#92;example-user</p>", True),
+                ("<p>参考（https://docs.example.test/<code>guide</code>/home/manual）</p>", False),
+                ("<p>‘https://docs.example.test/guide/path’C:/Users/example-user</p>", True),
+                ("<p>&laquo;https://docs.example.test/path&raquo;/tmp/example-user</p>", True),
+                ("<p>“https://docs.example.test/guide/home/manual”</p>", False),
+                ("<p>“https://docs.example.test/guide?topic=manual#home”</p>", False),
+                ("<p>https://docs.example.test/Reader’s-guide/home/manual</p>", False),
+                ("<p>See<code>https://docs.example.test/home/manual</code></p>", False),
+                ("<p>See<code>https://docs.example.test/<em>Users</em>/manual</code></p>", False),
+                ("<p>See<code>https://docs.example.test/<em>C:</em>/Users/manual</code></p>", False),
+                ("<p>See<strong>https://docs.example.test/var/manual</strong></p>", False),
+                ("<p>参考（<strong>https://example.test/a</strong>）/home/example-user</p>", True),
+                ("<p>‘<em>https://example.test/Reader’s/home/manual</em>’/var/build</p>", True),
+                ('<p><a href="https://example.test/home/doc"><code>https://example.test</code>/home/doc</a></p>', False),
+                ('<p>See<a href="https://example.test/home/doc"><code>https://example.test</code>/home/doc</a>'
+                 '/root/checkout</p>', True),
+                ('<p><blockquote cite="./root/guide.html">Relative</blockquote></p>', False),
+                ('<p><blockquote cite="docs/var/guide.html">Relative</blockquote></p>', False),
+                ("<p>See<kbd>https://docs.example.test/root/manual</kbd></p>", False),
+                ("<p>See<code>https://docs.example.test/home/manual</code>/var/lib/build</p>", True),
+                ("<p>See<code>https://docs.example.test/tmp/manual?src=%2Froot%2Fsrc</code></p>", True),
+                ('<p>See<a href="https://example.test/"><code>https://example.test/home/manual</code></a>'
+                 '<code>/root/build</code></p>', True),
+                ("<p>See<code>https://example.test/home/manual</code><code>C:/Users/example-user</code></p>", True),
+                ("<p>C:<code>/Us</code>ers/example-user</p>", True),
+                ("<p>/ro<code>ot</code>/checkout</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s-guide/home/manual’</p>", False),
+                ("<p>参考‘https://docs.example.test/Reader&rsquo;s/Users/manual’。</p>", False),
+                ("<p>‘https://docs.example.test/Reader<em>’s</em>/tmp/manual’</p>", False),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual’/tmp/example-user</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual’C:/Users/example-user</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s?source=%2Ftmp%2Fexample-user’</p>", True),
+                ("<p>‘https://docs.example.test/a’、‘C:/Users/example-user’</p>", True),
+                ("<p>‘https://docs.example.test/Reader’s/home/manual&rsquo;、‘/tmp/example-user’</p>", True),
+                ("<p>'https://example.test/reader's-guide','/home/example-user'</p>", True),
+                ("<p>‘https://example.test/a’、‘https://docs.example.test/Reader’s/home/manual’</p>", False),
+                (r"<p>‘\\files.example.test\Reader’s Share/Users/manual’</p>", False),
+                (r"<p>‘\\files.example.test\Reader’s Share/Users/manual’/home/example-user</p>", True),
+                ('<p><a href="https://example.test/?source=C%3A&#9;%5CUsers%5Cexample%5Cproject">'
+                 'Reference</a></p>', True),
+                ('<p><a href="https://example.test/#source=%2Fhome%0D%2Fexample&#10;%2Fproject">'
+                 'Reference</a></p>', False),
+                ('<p><a href="https://example.test/#source=%2Fhome&#13;%2Fexample&#10;%2Fproject">'
+                 'Reference</a></p>', True),
+                ('<p><a href="https://example.test/?next=https%3A%2F%2Fdocs.example.test%2Fhome&#9;%2Fguide">'
+                 'Reference</a></p>', False),
+                ('<p><a href="https://example.test/guide">https://example.test/guide</a>'
+                 '<code>/home/example-user/project</code></p>', True),
+                ('<p><a href="https://example.test/redirect">https://example.test/guide</a>'
+                 '<code>/tmp/example-user/project</code></p>', True),
+                ('<p><a href="https://example.test/guide">https://example.test/<strong>guide</strong></a>'
+                 '<code>/Users/example-user/project</code></p>', True),
+                ('<p>C:&#92;Us<a href="https://example.test/guide">ers</a>&#92;example-user</p>', True),
+                ('<p><a href="https://example.test/home/guide">https://example.test/home/guide</a>'
+                 '<span>reference</span></p>', False),
+                ('<p>See<a href="https://example.test/home/guide">'
+                 'https://example.test/home/guide</a></p>', False),
+                ('<p>See<a href="https://example.test/Users/guide">'
+                 'https://example.test/<strong>Users</strong>/guide</a>'
+                 '<code>/tmp/example-user/project</code></p>', True),
+                ('<p>/home/example-user/<a href="https://example.test/guide">'
+                 'https://example.test/guide</a></p>', True),
+                ("<p>https://example.test/<strong>home</strong>&#47;guide</p>", False),
+                ('<p><a href="https&colon;//example.test/Users/guide">Guide</a></p>', False),
+                ('<p><a href="https:&sol;&sol;example.test/home/guide">Guide</a></p>', False),
+                ('<p><a href="https:&#47;&#47;example.test/Users/guide">Guide</a></p>', False),
+                ("<p>https://example.test/<strong>guide</strong>/Users/docs</p>", False),
+                ("<p><code>index.html?</code>source=%2F<em>home</em>%2Fexample%2Fproject</p>", True),
+                ("<p><code>index.html?</code>source=%2Fho<br>me%2Fexample%2Fproject</p>", False),
+                ("<p>https://example.test/guide-<strong>C:</strong>&#47;users&#47;reference</p>", False),
+                ("<p>https://example.test/guide/<strong>C:</strong>&#92;Users&#92;example-user</p>", True),
+            ):
+                with self.subTest(markup=markup):
+                    page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(should_reject), result.stderr)
+                    if should_reject:
+                        self.assertIn("absolute filesystem path leaked", result.stderr)
+                        self.assertIn(str(page.relative_to(root)), result.stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -498,10 +1271,14 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             self.write_site(root)
             page = root / "index.html"
             original = page.read_text(encoding="utf-8")
-            valid = "<h1>Fixture</h1><h2>Section</h2><h3>Detail</h3><h2>Next section</h2>"
+            valid = ("<!-- <h3>Not a heading</h3> --><h1>Fixture</h1>"
+                     "<h2>Section</h2><h3>Detail</h3><h2>Next section</h2>")
             page.write_text(original.replace("<h1>Fixture</h1>", valid), encoding="utf-8")
             result = self.validate(root)
             self.assertEqual(result.returncode, 0, result.stderr)
+            failures = []
+            check_headings("index.html", valid, failures)
+            self.assertEqual(failures, [])
             for headings, diagnostic in (
                 ("", "expected exactly one h1, found 0"),
                 ("<h1>Fixture</h1><h1>Second title</h1>", "expected exactly one h1, found 2"),
@@ -513,6 +1290,9 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     result = self.validate(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"index.html: {diagnostic}", result.stderr)
+                    failures = []
+                    check_headings("index.html", headings, failures)
+                    self.assertIn(f"index.html: {diagnostic}", failures)
 
 
     def test_accepts_classification_with_nullable_group_identity(self) -> None:

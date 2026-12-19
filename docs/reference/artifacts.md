@@ -130,6 +130,8 @@ target/doc/
 
 类型和独立成员的 HTML 正文写入 `<包>/<类型>/<成员>/index.html` 等实际文件。重载共用一个选择页，每条签名另有独立文件。两种旧 `symbols/*.html` 文件都直接链接到对应正文；它们不是正文或机器表示。存在概念文档时，`concepts/` 下还有首页、模块页、包页与配置的指南路由。分页的导航与全文产物按需追加 `navigation-index-part-<n>.json`、`llms-full-part-<n>.txt`。
 
+扩展方法的地址保留名称，并在需要区分大小写时注明大写字符的位置，例如 `ping/` 与 `Ping-case-0/`。目标全名不同的扩展即使类型短名相同也有各自的地址。新增这些扩展时，已有方法和签名仍使用原地址。分享链接时使用页面提供的“复制链接”，不要自行拼写路径。
+
 包参考页写入 `packages/<包名分段>/index.html`，例如 `packages/pocketkit/authoring/index.html`。HTTP 站点链接使用以 `/` 结尾的目录地址；通过 `file://` 打开时链接到实际文件。以前分享的 `packages/package-….html` 仍能打开同一个包并保留查询参数和片段；关闭 JavaScript 时，旧页面也可以直接阅读。
 
 `html/` 下的相对路径都以该文档根为基准，因此整棵目录既能用静态 HTTP 子路径托管，也能用 `file://` 打开。部署要复制整个 `html/`：只复制 `index.html`、或只搬运 `agent/` 都会让 manifest 指向的页面与全文入口失效。
@@ -143,7 +145,7 @@ target/doc/
 | `navigation-index.json` | `cjdoc.navigation-index/2` | 导航索引首片，含 `completeness` 与 `pagination`（`offset`、`returned`、`total`、`part`、`parts`、`next`、`pathBase`）；必须沿 `next` 读到结束，首片不是完整枚举 |
 | `search-index.json`、`search-index.js` | `cjdoc.search-index/12`，内嵌 `cjdoc.search-contract/3` | 静态站搜索用 `discovery` + `bounded-static`，只支持 `search` |
 | `symbol-index.json` | `cjdoc.symbol-index/2` | 符号库存，与 `--format symbol-index` 内容同类 |
-| `agent/manifest.json` | `cjdoc.machine-manifest/3` | 绑定快照、发布修订、作用域、资源哈希，以及每个 HTML/Markdown/JSON 表示的相对路径 |
+| `agent/manifest.json` | `cjdoc.machine-manifest/4` | 绑定快照、发布修订、作用域、资源哈希，以及每个 HTML/Markdown/JSON 表示的相对路径 |
 | `agent/docs.json` | `cjdoc.doc-ir/20` | 与 manifest 对应的自包含 Doc IR |
 | `agent/symbols/*.json` | `cjdoc.declaration/3` | 单条声明的独立表示，含分类与源码投影 |
 | `agent/pages/*.json`、`agent/pages/*.md` | `cjdoc.page/2` | 概念页、包页或项目页的独立表示 |
@@ -156,7 +158,7 @@ target/doc/
 
 Doc IR 只装在内存或只有 `docs.json` 时，结果的 `packagedRepresentations` 为 `false`：规范路由存在不代表资源真的随包复制。装载 `agent/manifest.json` 才会校验资源哈希与完整表示映射。
 
-新发布使用 `cjdoc.machine-manifest/3` + `cjdoc.read/3`：包的 HTML 表示使用新包地址的实际 `index.html` 文件，声明地址与 `/2` 相同。CLI 也能验证 `/1` + `/1` 和 `/2` + `/2` 的 manifest 与读取投影，沿用各自的原始地址。三种配对都要求 `agent/docs.json` 为当前 Doc IR v20；支持旧 manifest 不等于接受旧 Doc IR。
+新发布使用 `cjdoc.machine-manifest/4` + `cjdoc.read/4`：重载签名地址使用类型身份区分源码拼写相同的参数。CLI 仍可按原始地址校验 `/1` + `/1`、`/2` + `/2` 和 `/3` + `/3` 的文档包。所有配对都要求 `agent/docs.json` 为当前 Doc IR v20；支持旧 manifest 不等于接受旧 Doc IR。
 
 ## 多语言产物布局
 
@@ -248,7 +250,7 @@ versions/
 | `agent-full-index` | `cjdoc.agent-full-index/1` | 聚合全文分片索引 |
 | `declaration` | `cjdoc.declaration/3` | 单条声明的独立表示 |
 | `page` | `cjdoc.page/2` | 单个概念页的独立表示 |
-| `machine-manifest` | `cjdoc.machine-manifest/3`、`/2`、`/1` | 发布写 `/3`；schema 也描述可验证读取的 `/2` 和 `/1` 包 |
+| `machine-manifest` | `cjdoc.machine-manifest/4`、`/3`、`/2`、`/1` | 发布写 `/4`；schema 也描述可验证读取的 `/3`、`/2` 和 `/1` 包 |
 | `query-request` | `cjdoc.query-request/4` | 固定快照查询请求 |
 | `query-result` | `cjdoc.query-result/5` | 查询结果 envelope |
 | `search-contract` | `cjdoc.search-contract/3` | 不是 JSON Schema，是搜索行为契约数据 |

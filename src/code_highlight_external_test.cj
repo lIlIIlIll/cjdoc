@@ -155,9 +155,9 @@ class CodeHighlightExternalTest {
             for (block in blocks) {
                 let code = block["literal"].asString()
                 let highlight = block["metadata"].asObject()["codeHighlight"].asObject()
-                @Expect(highlight["state"].asString(), "complete")
-                @Expect(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
-                @Expect(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
+                @Assert(highlight["state"].asString(), "complete")
+                @Assert(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
+                @Assert(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
                 let spans = highlight["spans"].asArray()
                 @Assert(spans.size() > 0)
                 let restored = StringBuilder()
@@ -169,8 +169,9 @@ class CodeHighlightExternalTest {
                     restored.append(code[end..start]); restored.append(code[start..next]); end = next
                 }
                 restored.append(code[end..])
-                @Expect(restored.toString().toArray(), code.toArray())
+                @Assert(restored.toString().toArray(), code.toArray())
             }
+            reportNativeVerified("realBinaryHighlightsPinnedAdapterWhenProvisioned")
         } finally { let _ = removeIfExists(root, recursive: true) }
     }
 }

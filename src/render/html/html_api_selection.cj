@@ -39,38 +39,54 @@ protected func renderApiSelectionPage(documentation: DocumentationSet, projectio
     w.element("section", [htmlClass("cj-prose"), htmlAttr("aria-labelledby", "api-options")]) { section =>
         section.textElement("h2", label(locale, "Choose a declaration", "选择一个声明"),
             attrs: [htmlAttr("id", "api-options"), htmlAttr("data-cjdoc-toc-role", "group")])
-        section.element("ul", []) { list =>
-            let seen = HashMap<String, Int64>()
-            for (symbol in choice.symbols) {
-                let baseLabel = htmlContextLabel(symbol)
-                let choiceLabel = if (modules.size > 1) {
-                    let moduleName = findProjectedModule(projection, symbol.moduleId)
-                        .map({ module => module.name }).getOrDefault({ => symbol.moduleId })
-                    baseLabel + " · " + moduleName
-                } else { baseLabel }
-                let ordinal = seen.get(choiceLabel).getOrDefault({ => 0 }) + 1
-                seen[choiceLabel] = ordinal
-                // Candidates whose structured labels coincide (same parameter
-                // types, different defaults) stay distinguishable.
-                let entryLabel = if (ordinal > 1) { choiceLabel + " · #" + ordinal.toString() }
-                    else { choiceLabel }
-                let entryAttrs = [htmlAttr("id", symbolAnchor(symbol)),
-                    htmlAttr("data-cjdoc-toc-role", "entry")]
-                list.element("li", entryAttrs) { item =>
-                    let destination = apiPrefix + routes.fileHref(symbol.id)
-                    item.element("a", [htmlHref(SafeUrl.siteRoute(destination)),
-                        htmlFlag("data-cjdoc-api-link")]) { link =>
-                        link.element("code", []) { code => appendSoftWrappedLabel(code, entryLabel) }
+        let first = choice.symbols[0]
+        let grouped = choice.overloads && first.visibility == "private" &&
+            first.ownerId != choice.symbols[choice.symbols.size - 1].ownerId
+        var previous = None<String>
+        if (!grouped) { section.open("ul") }
+        let seen = HashMap<String, Int64>()
+        for (symbol in choice.symbols) {
+            if (grouped && symbol.ownerId != previous) {
+                let owner = symbol.ownerId.getOrThrow()
+                if (previous.isSome()) { section.close("ul") }
+                previous = Some(owner)
+                let names = sidebarPackageLabels(projection, symbol.moduleId, symbol.packageName)
+                section.element("h3", []) { heading =>
+                    heading.element("a", [htmlHref(SafeUrl.siteRoute(apiPrefix + routes.fileHref(owner)))]) { link =>
+                        link.text(label(locale, "Extension", "扩展") + " · " + names[owner])
                     }
-                    appendDeprecationBadgeFor(item, projection, symbol, locale)
-                    item.text(" · " + htmlKindLabel(symbol.kind, locale))
-                    if (let Some(action) <- deprecations.action(symbol.id)) {
-                        item.text(" · ")
-                        appendReplacementLink(item, action, projection, prefix, locale)
-                    }
+                }
+                section.open("ul")
+            }
+            let baseLabel = htmlContextLabel(symbol)
+            let choiceLabel = if (modules.size > 1) {
+                let moduleName = findProjectedModule(projection, symbol.moduleId)
+                    .map({ module => module.name }).getOrDefault({ => symbol.moduleId })
+                baseLabel + " · " + moduleName
+            } else { baseLabel }
+            let ordinal = seen.get(choiceLabel).getOrDefault({ => 0 }) + 1
+            seen[choiceLabel] = ordinal
+            // Candidates whose structured labels coincide (same parameter
+            // types, different defaults) stay distinguishable.
+            let entryLabel = if (ordinal > 1) { choiceLabel + " · #" + ordinal.toString() }
+                else { choiceLabel }
+            let entryAttrs = [htmlAttr("id", symbolAnchor(symbol)),
+                htmlAttr("data-cjdoc-toc-role", "entry")]
+            section.element("li", entryAttrs) { item =>
+                let destination = apiPrefix + routes.fileHref(symbol.id)
+                item.element("a", [htmlHref(SafeUrl.siteRoute(destination)),
+                    htmlFlag("data-cjdoc-api-link")]) { link =>
+                    link.element("code", []) { code => appendSoftWrappedLabel(code, entryLabel) }
+                }
+                appendDeprecationBadgeFor(item, projection, symbol, locale)
+                item.text(" · " + htmlKindLabel(symbol.kind, locale))
+                if (let Some(action) <- deprecations.action(symbol.id)) {
+                    item.text(" · ")
+                    appendReplacementLink(item, action, projection, prefix, locale)
                 }
             }
         }
+        section.close("ul")
     }
     appendPageEnd(w, documentation, locale: locale)
     w.toString()

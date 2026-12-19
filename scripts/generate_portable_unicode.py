@@ -9,8 +9,13 @@ def main() -> None:
         raise SystemExit("regenerate with a Python interpreter using Unicode 16.0.0")
     decompositions = []
     classes = []
+    marks = []
     for scalar in range(0x80, 0x110000):
         rune = chr(scalar)
+        # Some identifier marks (including vowel signs) have combining
+        # class zero, so the normalization table cannot identify them.
+        if ucd.category(rune) in ("Mn", "Mc"):
+            marks.append(f"{scalar:06x}")
         rank = ucd.combining(rune)
         if rank:
             classes.append(f"{scalar:06x}{rank:06x}")
@@ -30,6 +35,7 @@ def main() -> None:
     print("// Sorted fixed-width records of six-digit ASCII hexadecimal fields.")
     print(f'internal let PORTABLE_UNICODE_DECOMPOSITIONS = "{"".join(decompositions)}"')
     print(f'internal let PORTABLE_UNICODE_COMBINING_CLASSES = "{"".join(classes)}"')
+    print(f'internal let PORTABLE_UNICODE_MARKS = "{"".join(marks)}"')
 
 
 if __name__ == "__main__":

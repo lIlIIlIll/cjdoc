@@ -4,6 +4,7 @@ import cjdoc.render.codec as render_codec
 
 import cjdoc.binding.{DocumentationSet, SymbolDoc}
 import cjdoc.documentation.assets.LocalAssetCollector
+import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.documentation.markdown.{MarkdownGenerationContext, publicMarkdown}
 import cjdoc.highlight.{HighlightGenerationBudget, MAX_HIGHLIGHT_BLOCK_BYTES, MAX_HIGHLIGHT_SPANS_PER_BLOCK, MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES, MAX_HIGHLIGHT_TOTAL_SPANS}
 import cjdoc.source.model.SourceFileOrigin
@@ -141,7 +142,8 @@ class CodeHighlightBudgetTest {
         }
         let chunk = String.fromUtf8(Array<Byte>(1024 * 1024, repeat: b'x'))
         for (_ in 0..31) { input.diagnostics.add(Diagnostic("warning", "CJDOC3999", chunk)) }
-        let result = publicDocumentation(input, GenerationRequest("unused", lintProfile: "off", maxDocIrMiB: 32))
+        let result = publicDocumentation(input, GenerationRequest("unused", lintProfile: "off", maxDocIrMiB: 32),
+            DocumentationQualityConfig())
         @Assert(result.declarations.size, 150)
         for (symbol in result.declarations) {
             @Expect(symbol.headerSpelling, signature)

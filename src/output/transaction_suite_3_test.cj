@@ -3,8 +3,9 @@ protected package cjdoc.output
 import cjdoc.digest.Sha256Digest
 import cjdoc.render.*
 import std.collection.ArrayList
+import std.env.getVariable
 @When[os == "Linux"]
-import std.env.{getProcessId}
+import std.env.getProcessId
 import std.fs.*
 @When[os != "Windows"]
 import std.posix.symlink
@@ -529,8 +530,12 @@ class OutputSymlinkAncestorTest {
             }
             let _ = removeIfExists(parent, recursive: true)
         }
-        // Hosted logs must prove the fixture ran, not just show zero degradations.
-        eprintln("CJDOC_TEST_LINK_ANCESTOR fixture=${linkAncestorFixtureKind} " +
-            "targetIntact=true refused=linked-output,missing-normalized form=force-owned")
+        let marker = "CJDOC_TEST_LINK_ANCESTOR fixture=${linkAncestorFixtureKind} " +
+            "targetIntact=true refused=linked-output,missing-normalized form=force-owned"
+        let receipt = getVariable("CJDOC_TEST_LINK_ANCESTOR_RECEIPT").getOrDefault({ => "" })
+        // The native runner can drop case output. The strict stage reads this
+        // receipt only after the process and its assertions have finished.
+        if (receipt.isEmpty()) { eprintln(marker) }
+        else { File.writeTo(Path(receipt), marker.toArray()) }
     }
 }

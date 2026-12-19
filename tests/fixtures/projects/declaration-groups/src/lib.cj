@@ -3,13 +3,31 @@ package declaration_groups
 /**
  * 应用入口。
  * @summary[lang=en] Application entry.
+ * @precondition 先配置应用。
+ * @precondition[lang=en] Configure the application first.
+ * @postcondition 配置保持不变。
+ * @postcondition[lang=en] The configuration is preserved.
+ * @deprecated # 应用迁移
+ *
+ * 使用替代入口。
+ * @deprecated[lang=en] # Application migration
+ *
+ * Use the replacement entry point.
  * @group 10-application 应用 API
  */
 public class Application {
     /**
      * 应用成员。
      * @param value 输入值。
+     *
+     * # 输入单位
+     *
+     * 按整数计数。
      * @param[lang=en] value Input value.
+     *
+     * # Input units
+     *
+     * Counted as whole numbers.
      * @return 原值。
      * @return[lang=en] The input value.
      * @group 10-application 应用 API
@@ -41,6 +59,10 @@ public class Application {
     /**
      * 生成代码成员。
      * @group 20-generated-spi 生成代码 SPI
+     * @deprecated # Migration
+     *
+     * [Migration guide](https://example.test/migration)
+     * [Unsafe migration link](javascript:alert%281%29)
      */
     public func support(): Unit {}
 

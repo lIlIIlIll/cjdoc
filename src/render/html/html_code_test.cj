@@ -5,6 +5,15 @@ import cjdoc.model.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
+// Declarations are addressed by ID: array position is serialization order, so
+// a fixture may list them in any order and a failure still names its target.
+internal func htmlTestDeclaration(documentation: DocumentationSet, id: String): SymbolDoc {
+    for (declaration in documentation.declarations where declaration.id == id) {
+        return declaration
+    }
+    throw IllegalStateException("expected HTML test declaration: ${id}")
+}
+
 internal func uncoloredCode(value: String): String {
     var result = value
     for (name in ["keyword", "type", "string", "number", "literal", "comment", "operator",

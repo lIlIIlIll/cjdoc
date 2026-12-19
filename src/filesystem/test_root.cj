@@ -1,7 +1,5 @@
 protected package cjdoc.filesystem
 
-import std.collection.ArrayList
-import std.env.getCommandLine
 import std.fs.*
 
 // Test support: the checkout that owns the fixtures is a fact of the build, not of
@@ -9,54 +7,24 @@ import std.fs.*
 // tree, but a test process may be started from any working directory, and a bare
 // `unittest_bin` executable receives no project environment at all.
 //
-// Two anchors, cheapest first, both absolute positions the compiler or the loader
-// wrote into the binary:
-//
-// * `argv[0]` of the executing test binary, and
-// * the source position of this file, reported by a stack trace.
-//
-// Either one, walked upward, must reach a directory whose manifest declares this
-// module. The process working directory is never consulted, so a fixture path
-// cannot silently change with `cd`. There is deliberately no cached result and no
-// lock: this file is linked into the product too, and a module-level runtime object
-// would then be constructed at static-init time in every CLI process for a helper
-// only test processes call.
+// Only compiled source positions identify that checkout. The executable may be
+// relocated below a different checkout even when its path is absolute. Avoid a
+// global cache: this file is linked into the product but only tests call this.
 private let TEST_ROOT_MANIFEST = "cjpm.toml"
 private let TEST_ROOT_MANIFEST_MARKER = "name = \"cjdoc\""
 private let TEST_ROOT_MAIN_SOURCE = "src/main.cj"
 
 protected func testRepositoryRoot(): Path {
-    match (repositoryRootFromCommandLine()) {
-        case Some(root) => return root
-        case None => ()
-    }
-    for (anchor in sourcePositionAnchors()) {
-        if (let Some(root) <- repositoryRootAbove(anchor)) { return root }
-    }
-    throw IllegalStateException(
-        "cjdoc test root: no checkout above the test binary or its compiled source positions")
-}
-
-private func repositoryRootFromCommandLine(): ?Path {
-    let command = getCommandLine()
-    if (command.isEmpty()) { return None }
-    repositoryRootAbove(command[0])
-}
-
-// Frames the compiler recorded with a path that is not absolute (stdlib sources)
-// cannot anchor a filesystem walk and are skipped.
-private func sourcePositionAnchors(): Array<String> {
-    let anchors = ArrayList<String>()
     try {
         throw Exception("cjdoc test root anchor")
     } catch (error: Exception) {
         for (element in error.getStackTrace()) {
-            if (!element.fileName.isEmpty() && Path(element.fileName).isAbsolute()) {
-                anchors.add(element.fileName)
+            if (!element.fileName.isEmpty()) {
+                if (let Some(root) <- repositoryRootAbove(element.fileName)) { return root }
             }
         }
     }
-    anchors.toArray()
+    throw IllegalStateException("cjdoc test root: no checkout above the compiled source positions")
 }
 
 private func repositoryRootAbove(anchor: String): ?Path {

@@ -34,7 +34,11 @@ class ApiContractCodecTest {
         @Expect(decoded.exposures.size, 1)
         @Expect(decoded.exposures[0].exposedName, hostileName)
         @Expect(decoded.exposures[0].targetIds[0], "cjdoc:v2:codec-test\"target")
-        @Expect(decoded.declarations[0].returnType, Some("String"))
+        @Assert(decoded.declarations.size, 1)
+        for (declaration in decoded.declarations) {
+            @Assert(declaration.id, "cjdoc:v2:codec-test")
+            @Expect(declaration.returnType, Some("String"))
+        }
     }
 
     @TestCase

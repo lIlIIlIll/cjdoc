@@ -22,6 +22,10 @@ private func overviewPage(text: String, targets!: Array<String> = [],
         targetSymbolIds: targets, bindings: bindings)
 }
 
+private func overviewId(moduleName: String, name: String): String {
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3A${moduleName}::fixture::${name}"
+}
+
 private func overviewFixture(pages: Array<DocumentationPage>, duplicate!: Bool = false,
     audience!: String = "external"): DocumentationSet {
     let modules = ArrayList<ModuleDoc>()
@@ -31,17 +35,18 @@ private func overviewFixture(pages: Array<DocumentationPage>, duplicate!: Bool =
     let providers = ArrayList<ProviderInfo>()
     for (name in if (duplicate) { ["one", "two"] } else { ["one"] }) {
         let moduleId = "cjdoc:module:v1:" + name
-        let prefix = "cjdoc:v2:cjdoc%3Amodule%3Av1%3A" + name + "::fixture::"
+        let entryId = overviewId(name, "entry")
+        let hiddenId = overviewId(name, "secret")
         let path = if (name == "one") { "src/api.cj" } else { "deps/two/src/api.cj" }
         let source = SourceRange(path, SourcePosition(1, 1, 0), SourcePosition(1, 2, 1))
         providers.add(ProviderInfo("ast", "builtin", moduleId, "partial", SemanticCapabilities(false, false, false, false, false)))
         modules.add(ModuleDoc(moduleId, name, if (name == "one") { "root" } else { "pathDependency" },
             if (name == "one") { "" } else { "deps/two" }, packageNames: ["fixture"]))
-        packages.add(PackageDoc("fixture", moduleId, sourceFiles: [path], symbolIds: [prefix + "entry", prefix + "secret"]))
+        packages.add(PackageDoc("fixture", moduleId, sourceFiles: [path], symbolIds: [entryId, hiddenId]))
         files.add(FileDoc(path, moduleId, "fixture"))
-        symbols.add(SymbolDoc(prefix + "entry", "class", "Entry", "fixture.Entry", "fixture", moduleId,
+        symbols.add(SymbolDoc(entryId, "class", "Entry", "fixture.Entry", "fixture", moduleId,
             "public", source, "public class Entry", SemanticInfo("partial", "ast")))
-        symbols.add(SymbolDoc(prefix + "secret", "class", "Secret", "fixture.Secret", "fixture", moduleId,
+        symbols.add(SymbolDoc(hiddenId, "class", "Secret", "fixture.Secret", "fixture", moduleId,
             "private", source, "private class Secret", SemanticInfo("partial", "ast")))
     }
     let value = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete", ProjectInfo("package-overview"),
@@ -94,7 +99,7 @@ class HtmlPackageConceptsTest {
             @Expect(!overviewContent(values, "html/" + ambiguousRoutes.packageFile(pkg.moduleId, pkg.name))
                 .contains("class=\"cj-package-overview\""))
         }
-        let id = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Atwo::fixture::entry"
+        let id = overviewId("two", "entry")
         let exact = overviewFixture([overviewPage("Module two purpose", targets: [id])], duplicate: true)
         let rendered = HtmlDocumentationRenderer().render(exact)
         let routes = RenderProjection(exact, buildApiRoutes: true)
@@ -156,7 +161,7 @@ class HtmlPackageConceptsTest {
         let legacy = historicalPackagePagePath(pkg.moduleId, pkg.name)
         let aliased = overviewContent(artifacts, "html/" + legacy)
         let canonical = overviewContent(artifacts, "html/packages/fixture/index.html")
-        let anchor = symbolAnchor(documentation.declarations[0])
+        let anchor = symbolAnchor(renderTestDeclaration(documentation, overviewId("one", "entry")))
         @Expect(aliased.contains("data-cjdoc-route=\"package-alias\""))
         @Expect(!aliased.contains("data-cjdoc-page-id"))
         @Expect(aliased.contains("rel=\"canonical\" href=\"../packages/fixture/\""))
@@ -197,8 +202,8 @@ class AgentConceptualSemanticLinksTest {
     @TestCase
     func inlineLinksUseTheActualAgentOutputDirectory(): Unit {
         let base = overviewFixture([])
-        let target = base.declarations[0]
-        let page = overviewSemanticPage(target, base.declarations[1])
+        let target = renderTestDeclaration(base, overviewId("one", "entry"))
+        let page = overviewSemanticPage(target, renderTestDeclaration(base, overviewId("one", "secret")))
         let documentation = overviewFixture([page])
         let context = DocumentationReadSnapshot(documentation)
         let markdown = context.renderPageMarkdown(page.id, pagePath: agentPageMarkdownPath(page)).getOrThrow()
@@ -230,8 +235,8 @@ class AgentConceptualSemanticLinksTest {
     @TestCase
     func visiblePageDoesNotLinkAHiddenLocalDeclaration(): Unit {
         let base = overviewFixture([])
-        let hidden = base.declarations[1]
-        let page = overviewSemanticPage(base.declarations[0], hidden)
+        let hidden = renderTestDeclaration(base, overviewId("one", "secret"))
+        let page = overviewSemanticPage(renderTestDeclaration(base, overviewId("one", "entry")), hidden)
         let documentation = overviewFixture([page])
         let context = DocumentationReadSnapshot(documentation)
         let markdown = context.renderPageMarkdown(page.id,

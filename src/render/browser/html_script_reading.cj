@@ -206,7 +206,12 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
     };
     let clickedTarget = null;
     let releaseTimer = 0;
-    const releaseClick = () => {
+    const releaseClick = event => {
+      // Keyboard disclosure can move the page through focus and layout, not reader scrolling.
+      if (event?.type === "keydown" && (event.key === "Enter" || event.key === " ") &&
+          event.target?.closest?.(".cj-toc__toggle, [data-cjdoc-mobile-toc] > summary")) {
+        return;
+      }
       clickedTarget = null;
       if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = 0; }
       for (const type of CLICK_RELEASE_EVENTS) {

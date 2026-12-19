@@ -4,22 +4,17 @@
 Two defects this refuses, both of which stayed invisible because CI collects with
 `-m unittest` while a developer runs a file directly:
 
-* **A `unittest.main()` block in the middle of a file.** Everything defined after it
-  is never collected when the file is executed, so a local run reported "OK" with
-  fewer cases than CI ran. A module's main block must therefore be its last
-  statement.
+* **A `unittest.main()` invocation before later definitions.** The runner can
+  report "OK" before the later tests are defined. A direct-only setup block is
+  fine as long as it does not collect tests.
 * **A module collected as a passing suite that asserts nothing.** A file with no
   `TestCase` counted as one more green module while contributing zero checks, so
-  "modules collected" stopped meaning anything. A module is collectable only if it
-  declares real test methods; anything else must be a driver that a stage script
-  actually runs by name -- otherwise nothing runs it at all. Declarations are read
-  where `unittest` looks for them, module scope: a `TestCase` written inside a
-  function, inside another class, or inside the `__main__` guard binds nothing
-  a collector can see, so it is not a test case.
+  "modules collected" stopped meaning anything. The registered runner asks
+  unittest what it can actually load before allowing empty driver/helper files
+  to sit outside the suite. Static inspection checks layout, not collectability.
 
-`--print-modules` lists the static candidates. The gate uses `--run-registered`,
-which loads and runs those modules and the showcase discovery suite, rejecting
-any selected module that contributes no tests after import.
+`--print-modules` lists candidates with a statically visible check, without
+running test bodies. Only `--run-registered` verifies checks actually ran.
 `--verify-direct-collection` also proves that the three repaired modules run
 the same nonzero number of cases directly and through `-m unittest`.
 """
@@ -28,14 +23,29 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
+from dataclasses import dataclass
+from dis import get_instructions, opmap, stack_effect
+from functools import partial
+from hashlib import sha256
+from importlib import import_module
+from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR, Parameter, Signature, getattr_static
+import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
+import shutil
 import subprocess
 import sys
-from types import ModuleType
+from threading import get_ident
+from types import (BuiltinFunctionType, ClassMethodDescriptorType, CodeType, FunctionType,
+                   MethodDescriptorType, MethodType, MethodWrapperType, ModuleType, WrapperDescriptorType)
 import unittest
+from unittest._log import _AssertLogsContext
+from unittest.case import _AssertRaisesContext, _AssertWarnsContext
 
 sys.dont_write_bytecode = True
 
@@ -46,120 +56,1042 @@ MODULE_DIRS = ("scripts", "tests/showcase_contract")
 # Files that decide what the gate runs. A driver module is legitimate when one of
 # these names it, because then a stage executes it explicitly.
 GATE_SOURCES = ("scripts/check.sh", "scripts/check_cli.sh")
-# Modules the preflight stage already runs, so the python-tools list does not repeat
-# them (which would make the same SDK tests run twice per job).
+# Preflight runs these SDK modules in full; python-tools does not collect them
+# wholesale (it runs the print-env contract explicitly).
 PREFLIGHT_MODULES = frozenset({"test_install_cangjie_sdk.py", "test_with_stdx.py"})
 DIRECT_COLLECTION_FILES = (
     "scripts/test_ci_stage.py",
     "scripts/test_ci_candidate_source.py",
     "tests/showcase_contract/test_build_integration.py",
 )
-RUN_TEST_TOTAL = re.compile(r"^Ran ([1-9][0-9]*) tests? in ", re.MULTILINE)
+RUN_TEST_TOTAL = re.compile(r"^[ \t]*Ran ([0-9]+) tests?\b", re.MULTILINE)
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
-    """Every `test_*.py` the python-tools stage is responsible for, sorted."""
-    found: list[Path] = []
-    for directory in MODULE_DIRS:
-        found += sorted((root / directory).glob("test_*.py"))
-    return found
+    """Mirror the script module list and unittest's recursive showcase discovery."""
+    scripts, showcase = (root / directory for directory in MODULE_DIRS)
+    found = list(scripts.glob("test_*.py"))
+    packages = [(showcase, ())]
+    while packages:
+        directory, ancestors = packages.pop()
+        # Discovery imports each alias under its own module name. Resolve only
+        # for cycle detection, and never deduplicate sibling aliases.
+        target = directory.resolve()
+        if target in ancestors:
+            raise ValueError(f"{directory.relative_to(root).as_posix()}: cyclic showcase test package")
+        found.extend(directory.glob("test_*.py"))
+        parents = (*ancestors, target)
+        packages.extend((init.parent, parents) for init in directory.glob("*/__init__.py") if init.is_file())
+    return sorted(found)
 
 
-def main_guard_position(tree: ast.Module) -> int | None:
-    """Index in `tree.body` of the `if __name__ == "__main__":` block, if any."""
-    for index, node in enumerate(tree.body):
-        if isinstance(node, ast.If) and _is_main_guard(node.test):
-            return index
-    return None
+@dataclass(frozen=True)
+class _Literal:
+    value: object
+
+    def __bool__(self) -> bool:
+        return bool(self.value)
 
 
-def trailing_definitions(tree: ast.Module) -> list[str]:
-    """Classes and functions defined after the module's main guard."""
-    position = main_guard_position(tree)
-    if position is None:
-        return []
-    return [node.name for node in module_definitions(tree.body[position:])]
+@dataclass(frozen=True)
+class _CallArguments:
+    positional: tuple[_Values, ...]
+    keywords: tuple[tuple[str, _Values], ...]
+    first_expansion: int | None
+    expanded_keywords: bool
+
+    def followed_by(self, call: _CallArguments) -> _CallArguments:
+        expansion = self.first_expansion
+        if expansion is None and call.first_expansion is not None:
+            expansion = len(self.positional) + call.first_expansion
+        keywords = dict(self.keywords)
+        keywords.update(call.keywords)
+        return _CallArguments(self.positional + call.positional, tuple(keywords.items()),
+                              expansion, self.expanded_keywords or call.expanded_keywords)
 
 
-def _is_main_guard(test: ast.expr) -> bool:
-    if not isinstance(test, ast.Compare) or len(test.ops) != 1:
-        return False
-    left, comparator = test.left, test.comparators[0]
-    if not (isinstance(left, ast.Name) and left.id == "__name__"):
-        return False
-    if isinstance(test.ops[0], ast.Eq):
-        return isinstance(comparator, ast.Constant) and comparator.value == "__main__"
-    if isinstance(test.ops[0], ast.In) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
-        return any(isinstance(element, ast.Constant) and element.value == "__main__"
-                   for element in comparator.elts)
+@dataclass(frozen=True)
+class _PartialCall:
+    target: _Values
+    arguments: _CallArguments
+
+
+@dataclass(eq=False)
+class _LocalModule:
+    path: Path
+    bindings: _Bindings
+
+
+@dataclass(frozen=True, eq=False)
+class _EntryMap:
+    entries: _Bindings
+
+    def __bool__(self) -> bool:
+        return bool(self.entries)
+
+
+_EntryCallable = ast.FunctionDef | ast.Lambda
+_Values = frozenset[str | bool | _EntryCallable | _Literal | _PartialCall | _LocalModule | _EntryMap | None]
+_Bindings = dict[str, _Values]
+_ImportLookup = Callable[[int, str], _LocalModule | None]
+_UNKNOWN = frozenset({None})
+_IMPORTED_NAME = object()
+_UNITTEST_RUNNERS = frozenset({"main", "TestProgram"})
+_UNITTEST_RUNNER_EXPORTS = dict.fromkeys(_UNITTEST_RUNNERS, "runner")
+_ENTRY_IMPORTS = {
+    "unittest": (unittest, _UNITTEST_RUNNER_EXPORTS),
+    "unittest.main": (import_module("unittest.main"), _UNITTEST_RUNNER_EXPORTS),
+    "functools": (import_module("functools"), {"partial": "partial"}),
+}
+_UNITTEST_CASE_TYPES = frozenset({"TestCase", "IsolatedAsyncioTestCase"})
+_UNITTEST_CASE_MODULES = frozenset({"unittest", "unittest.case", "unittest.async_case"})
+
+
+def _binding_values(expression: ast.expr | None, bindings: _Bindings) -> _Values:
+    if isinstance(expression, ast.Constant):
+        return frozenset({_Literal(expression.value)})
+    if isinstance(expression, ast.Name):
+        return bindings.get(expression.id, _UNKNOWN)
+    if isinstance(expression, ast.NamedExpr):
+        return _binding_values(expression.value, bindings)
+    if isinstance(expression, ast.Lambda):
+        return frozenset({expression})
+    if isinstance(expression, ast.Attribute):
+        values: _Values = frozenset()
+        for value in _binding_values(expression.value, bindings):
+            if isinstance(value, _LocalModule):
+                values |= value.bindings.get(expression.attr, _UNKNOWN)
+            elif value == "unittest" and expression.attr in _UNITTEST_RUNNERS:
+                values |= {"runner"}
+            elif value == "functools" and expression.attr == "partial":
+                values |= {"partial"}
+            else:
+                values |= _UNKNOWN
+        return values
+    if isinstance(expression, ast.Dict):
+        entries = _literal_keywords(expression)
+        if None not in entries:
+            return frozenset({_EntryMap({key: _binding_values(item, bindings) for key, item in entries.items()})})
+    if isinstance(expression, ast.Subscript):
+        keys = _entry_map_keys(expression.slice, bindings)
+        result: _Values = frozenset()
+        for mapping in _binding_values(expression.value, bindings):
+            if isinstance(mapping, _EntryMap):
+                choices = mapping.entries if keys is None else keys
+                result |= frozenset().union(*(mapping.entries.get(key, _UNKNOWN) for key in choices))
+            else:
+                result |= _UNKNOWN
+        return result or _UNKNOWN
+    if isinstance(expression, ast.Compare) and len(expression.ops) == 1:
+        return _comparison_values(expression.left, expression.comparators[0], expression.ops[0], bindings)
+    if isinstance(expression, ast.UnaryOp) and isinstance(expression.op, ast.Not):
+        values = _binding_values(expression.operand, bindings)
+        return frozenset(None if value is None else _Literal(not value) for value in values)
+    if isinstance(expression, ast.BoolOp):
+        result: _Values = frozenset()
+        for operand in expression.values[:-1]:
+            values = _binding_values(operand, bindings)
+            continue_on = isinstance(expression.op, ast.And)
+            result |= frozenset(value for value in values if value is None or bool(value) != continue_on)
+            if all(value is not None and bool(value) != continue_on for value in values):
+                return result
+        return result | _binding_values(expression.values[-1], bindings)
+    if isinstance(expression, ast.IfExp):
+        return frozenset().union(*(_binding_values(arm, bindings) for arm in _selected_expressions(expression, bindings)))
+    if isinstance(expression, ast.Call) and "partial" in _binding_values(expression.func, bindings):
+        target = _binding_values(next(_literal_positionals(expression.args), None), bindings)
+        if any(isinstance(value, (_EntryCallable, _PartialCall)) or value == "runner" for value in target):
+            try:
+                return frozenset({_PartialCall(target, _call_arguments(expression, bindings, drop_first=True))})
+            except ValueError:
+                return _UNKNOWN
+    return _UNKNOWN
+
+
+def _selected_expressions(expression: ast.IfExp, bindings: _Bindings) -> Iterator[ast.expr]:
+    test = _binding_values(expression.test, bindings)
+    for choice, arm in ((True, expression.body), (False, expression.orelse)):
+        if None in test or any(bool(value) == choice for value in test):
+            yield arm
+
+
+def _entry_map_keys(expression: ast.expr, bindings: _Bindings) -> set[str] | None:
+    keys = _binding_values(expression, bindings)
+    if not all(isinstance(key, _Literal) and isinstance(key.value, str) for key in keys):
+        return None
+    return {key.value for key in keys}
+
+
+def _replace_entry_maps(bindings: _Bindings, replacements: dict[_EntryMap, _EntryMap | None]) -> None:
+    if not replacements:
+        return
+    for name, values in bindings.items():
+        if any(value in replacements for value in values):
+            bindings[name] = frozenset(replacements.get(value, value) for value in values)
+
+
+def _forget_escaped_maps(call: ast.Call, bindings: _Bindings) -> None:
+    arguments = [*(arg.value if isinstance(arg, ast.Starred) else arg for arg in call.args),
+                 *(item.value for item in call.keywords)]
+    if isinstance(call.func, ast.Attribute):
+        arguments.append(call.func.value)
+    _replace_entry_maps(bindings, {value: None for arg in arguments
+                                   for value in _binding_values(arg, bindings)
+                                   if isinstance(value, _EntryMap)})
+
+
+def _bind_target(target: ast.expr, bindings: _Bindings, values: _Values = _UNKNOWN, *, delete: bool = False) -> None:
+    if isinstance(target, ast.Name):
+        if values == _UNKNOWN:
+            bindings.pop(target.id, None)
+        else:
+            bindings[target.id] = values
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for item in target.elts:
+            _bind_target(item, bindings, delete=delete)
+    elif isinstance(target, ast.Starred):
+        _bind_target(target.value, bindings)
+    elif isinstance(target, ast.Subscript):
+        keys = _entry_map_keys(target.slice, bindings)
+        replacements: dict[_EntryMap, _EntryMap | None] = {}
+        for mapping in _binding_values(target.value, bindings):
+            if isinstance(mapping, _EntryMap):
+                if keys is not None and len(keys) == 1:
+                    key, = keys
+                    entries = mapping.entries.copy()
+                    if delete:
+                        entries.pop(key, None)
+                    else:
+                        entries[key] = values
+                    replacements[mapping] = _EntryMap(entries)
+                else:
+                    replacements[mapping] = None
+        _replace_entry_maps(bindings, replacements)
+
+
+def _unpacked_assignment(target: ast.expr, expression: ast.expr | None,
+                         bindings: _Bindings) -> Iterator[tuple[ast.expr, _Values]]:
+    if not isinstance(target, (ast.Tuple, ast.List)) or not isinstance(expression, (ast.Tuple, ast.List)):
+        yield target, _binding_values(expression, bindings)
+        return
+    values = list(_literal_positionals(expression.elts))
+    star = next((index for index, item in enumerate(target.elts) if isinstance(item, ast.Starred)), None)
+    required = len(target.elts) if star is None else len(target.elts) - 1
+    if None in values or len(values) < required or (star is None and len(values) != required):
+        yield target, _UNKNOWN
+        return
+    if star is not None:
+        # The starred target receives a new list, not one of its callables.
+        values[star:star + len(values) - required] = [None]
+    for item, value in zip(target.elts, values, strict=True):
+        yield from _unpacked_assignment(item, value, bindings)
+
+
+def _update_bindings(node: ast.stmt, bindings: _Bindings, lookup: _ImportLookup | None = None) -> None:
+    """Apply writes after evaluating the current statement's expressions."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        imported = (_ENTRY_IMPORTS.get(node.module or "")
+                    if isinstance(node, ast.ImportFrom) and node.level == 0 else None)
+        for item in node.names:
+            if imported is not None and item.name == "*":
+                module, known = imported
+                exported_names = getattr(module, "__all__", None)
+                if exported_names is None:
+                    exported_names = (name for name in vars(module) if not name.startswith("_"))
+                for exported in exported_names:
+                    if exported in known:
+                        bindings[exported] = frozenset({known[exported]})
+                    else:
+                        bindings.pop(exported, None)
+                continue
+            name = item.asname or item.name.split(".", 1)[0]
+            if imported is not None and item.name in imported[1]:
+                bindings[name] = frozenset({imported[1][item.name]})
+            elif isinstance(node, ast.Import) and item.name in {"unittest", "functools"}:
+                bindings[name] = frozenset({item.name})
+            elif isinstance(node, ast.Import) and item.name.startswith("unittest.") and item.asname is None:
+                bindings[name] = frozenset({"unittest"})
+            elif isinstance(node, ast.Import) and item.name == "unittest.main":
+                bindings[name] = frozenset({"runner"})
+            elif lookup is not None:
+                if isinstance(node, ast.ImportFrom):
+                    local = lookup(node.level, node.module or "")
+                    values = local.bindings.get(item.name, _UNKNOWN) if local is not None else _UNKNOWN
+                else:
+                    local = lookup(0, item.name if item.asname else name)
+                    values = frozenset({local}) if local is not None else _UNKNOWN
+                if values != _UNKNOWN:
+                    bindings[name] = values
+                else:
+                    bindings.pop(name, None)
+            else:
+                bindings.pop(name, None)
+    elif isinstance(node, ast.Assign):
+        if isinstance(node.value, (ast.Tuple, ast.List)) and any(
+            isinstance(target, (ast.Tuple, ast.List)) for target in node.targets
+        ):
+            # Evaluate every RHS element before updating any target, as in a swap.
+            writes = [write for target in node.targets
+                      for write in _unpacked_assignment(target, node.value, bindings)]
+            for target, values in writes:
+                _bind_target(target, bindings, values)
+        else:
+            values = _binding_values(node.value, bindings)
+            for target in node.targets:
+                _bind_target(target, bindings, values)
+    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        _bind_target(node.target, bindings, _binding_values(node.value, bindings))
+    elif isinstance(node, ast.Expr) and isinstance(node.value, ast.NamedExpr):
+        _bind_target(node.value.target, bindings, _binding_values(node.value.value, bindings))
+    elif isinstance(node, ast.AugAssign):
+        _bind_target(node.target, bindings)
+    elif isinstance(node, ast.Delete):
+        for target in node.targets:
+            _bind_target(target, bindings, delete=True)
+    elif isinstance(node, ast.FunctionDef) and not node.decorator_list:
+        bindings[node.name] = frozenset({node})
+    elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        bindings.pop(node.name, None)
+
+
+def _merge_bindings(bindings: _Bindings, branches: list[_Bindings]) -> None:
+    if len(branches) == 1:
+        bindings.clear()
+        bindings.update(branches[0])
+        return
+    joined = {}
+    for name in set().union(*branches):
+        values = frozenset().union(*(branch.get(name, _UNKNOWN) for branch in branches))
+        if values != _UNKNOWN:
+            joined[name] = values
+    bindings.clear()
+    bindings.update(joined)
+
+
+def _collects_unittest(node: ast.stmt, bindings: _Bindings, invokes: Callable[[ast.Call], bool],
+                       record_lambda: Callable[[ast.Lambda], None]) -> bool:
+    """Look in evaluated expressions, not in nested statement blocks or deferred bodies."""
+    pending: list[ast.AST | tuple[ast.Call]] = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, tuple):
+            call, = item
+            if "runner" in _binding_values(call.func, bindings) or invokes(call):
+                return True
+            continue
+        if isinstance(item, ast.Call):
+            # Callback arguments (including lambdas) are evaluated before
+            # entering the callee.
+            pending.append((item,))
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if isinstance(item, ast.Lambda):
+                record_lambda(item)
+            pending.extend(item.args.defaults)
+            pending.extend(default for default in item.args.kw_defaults if default is not None)
+        if isinstance(item, ast.BoolOp):
+            for operand in item.values:
+                pending.append(operand)
+                if not _can_take_branch(operand, direct=True, when_true=isinstance(item.op, ast.And),
+                                        bindings=bindings):
+                    break
+        elif isinstance(item, ast.IfExp):
+            pending.append(item.test)
+            for when_true, branch in ((True, item.body), (False, item.orelse)):
+                if _can_take_branch(item.test, direct=True, when_true=when_true, bindings=bindings):
+                    pending.append(branch)
+        elif not isinstance(item, (ast.Lambda, ast.GeneratorExp)):
+            pending.extend(child for child in reversed(list(ast.iter_child_nodes(item)))
+                           if isinstance(child, (ast.expr, ast.keyword, ast.withitem)))
     return False
 
 
-def module_definitions(body: list[ast.stmt]) -> Iterator[
-    ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-]:
-    """Definitions that can bind at module import, excluding main and typing guards.
-    Do not attempt to predict which platform-dependent branch executes. The
-    acceptance runner separately checks the real unittest collection.
-    """
-    definition_types = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-    for node in body:
-        if isinstance(node, ast.If):
-            guarded = _is_main_guard(node.test) or (
-                isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
-            if not guarded:
-                yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, (ast.Try, ast.TryStar)):
-            blocks = [node.body, node.orelse, node.finalbody]
-            blocks += [handler.body for handler in node.handlers]
-            for block in blocks:
-                yield from module_definitions(block)
-        elif isinstance(node, (ast.With, ast.AsyncWith)):
-            yield from module_definitions(node.body)
-        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            yield from module_definitions(node.body)
-            yield from module_definitions(node.orelse)
-        elif isinstance(node, ast.Match):
-            for case in node.cases:
-                yield from module_definitions(case.body)
-        elif isinstance(node, definition_types):
-            yield node
+def _is_generator(function: _EntryCallable) -> bool:
+    pending: list[ast.AST] = [function.body] if isinstance(function, ast.Lambda) else list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return True
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            pending.extend(ast.iter_child_nodes(node))
+    return False
 
 
-def declared_tests(tree: ast.Module) -> int:
-    """Count declared test candidates, independently of environment-dependent code.
+def _entry_defaults(args: ast.arguments, bindings: _Bindings) -> _Bindings:
+    positional = (args.posonlyargs + args.args)[len(args.posonlyargs) + len(args.args) - len(args.defaults):]
+    defaults = {param.arg: _binding_values(value, bindings) for param, value in zip(positional, args.defaults)}
+    defaults.update((param.arg, _binding_values(value, bindings))
+                    for param, value in zip(args.kwonlyargs, args.kw_defaults) if value is not None)
+    return defaults
 
-    Only `TestCase` subclasses count, and only their `test*` methods: a module-level
-    helper named `test_something` is not a test, and a fixture base class such as
-    `CaptureTestCase` declares setup for its children rather than cases of its own.
-    A module whose own `setUpModule` skips keeps its declared tests -- an optional
-    suite that is skipped without its input is not an empty one, and forcing it to
-    run would only make the gate depend on an unavailable toolchain.
 
-    A subclass is recognised through the bases that are resolvable in the same
-    module, so `class Cases(CaptureTestCase)` counts while a class nested inside a
-    function -- which the loader never reaches -- does not.
-    """
-    classes = {node.name: node for node in module_definitions(tree.body)
-               if isinstance(node, ast.ClassDef)}
+def _entry_signature(args: ast.arguments, defaults: _Bindings) -> Signature:
+    parameters = []
+    for kind, group in (
+        (Parameter.POSITIONAL_ONLY, args.posonlyargs),
+        (Parameter.POSITIONAL_OR_KEYWORD, args.args),
+        (Parameter.VAR_POSITIONAL, [args.vararg] if args.vararg is not None else []),
+        (Parameter.KEYWORD_ONLY, args.kwonlyargs),
+        (Parameter.VAR_KEYWORD, [args.kwarg] if args.kwarg is not None else []),
+    ):
+        parameters.extend(Parameter(param.arg, kind, default=defaults.get(param.arg, Parameter.empty))
+                          for param in group)
+    return Signature(parameters)
 
-    def is_case(node: ast.ClassDef, seen: frozenset[str]) -> bool:
-        for base in node.bases:
-            name = ast.unparse(base)
-            if name.split(".")[-1] == "TestCase":
+
+def _literal_positionals(args: list[ast.expr]) -> Iterator[ast.expr | None]:
+    for arg in args:
+        if not isinstance(arg, ast.Starred):
+            yield arg
+        elif isinstance(arg.value, (ast.Tuple, ast.List)):
+            yield from _literal_positionals(arg.value.elts)
+        else:
+            yield None
+
+
+def _literal_keywords(value: ast.expr) -> dict[str | None, ast.expr]:
+    if not isinstance(value, ast.Dict):
+        return {None: value}
+    result: dict[str | None, ast.expr] = {}
+    for key, item in zip(value.keys, value.values):
+        if key is None:
+            result.update(_literal_keywords(item))
+        elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+            result[key.value] = item
+        else:
+            result[None] = item
+    return result
+
+
+def _fresh_keyword_pack(node: ast.stmt, bindings: _Bindings) -> tuple[str, _Bindings] | None:
+    if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Dict)):
+        return None
+    values: _Bindings = {}
+    for name, expression in _literal_keywords(node.value).items():
+        if name is None:
+            return None
+        values[name] = _binding_values(expression, bindings)
+    return node.targets[0].id, values
+
+
+def _call_arguments(call: ast.Call, bindings: _Bindings,
+                    keyword_pack: tuple[str, _Bindings] | None = None, *,
+                    drop_first: bool = False) -> _CallArguments:
+    positional: list[_Values] = []
+    first_expansion = None
+    arguments = _literal_positionals(call.args)
+    if drop_first:
+        next(arguments, None)
+    for arg in arguments:
+        if arg is not None:
+            positional.append(_binding_values(arg, bindings))
+        elif first_expansion is None:
+            first_expansion = len(positional)
+    keywords: _Bindings = {}
+    expanded_keywords = False
+    for item in call.keywords:
+        if (item.arg is None and isinstance(item.value, ast.Name) and keyword_pack is not None
+                and item.value.id == keyword_pack[0]):
+            entries = keyword_pack[1]
+        else:
+            expressions = _literal_keywords(item.value) if item.arg is None else {item.arg: item.value}
+            entries = {name: _binding_values(value, bindings) for name, value in expressions.items()}
+        for name, values in entries.items():
+            if name is None:
+                expanded_keywords = True
+            elif name in keywords:
+                raise ValueError("duplicate keyword in wrapper call")
+            else:
+                keywords[name] = values
+    return _CallArguments(tuple(positional), tuple(keywords.items()), first_expansion, expanded_keywords)
+
+
+def _bind_entry_call(signature: Signature, call: _CallArguments) -> _Bindings:
+    positional, first_expansion = call.positional, call.first_expansion
+    keywords, expanded_keywords = dict(call.keywords), call.expanded_keywords
+
+    if first_expansion is None and not expanded_keywords:
+        bound = signature.bind(*positional, **keywords)
+    else:
+        # The unresolved packs may be empty. Bind just the known arguments
+        # first, then keep the parameters that a pack can fill indeterminate.
+        bound = signature.bind_partial(*positional, **keywords)
+    bound.apply_defaults()
+    result: _Bindings = {}
+    shifted = (_UNKNOWN.union(*positional[first_expansion:])
+               if first_expansion is not None else _UNKNOWN)
+    for index, parameter in enumerate(signature.parameters.values()):
+        name, kind = parameter.name, parameter.kind
+        value = bound.arguments.get(name)
+        if kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+            expanded = first_expansion is not None if kind == Parameter.VAR_POSITIONAL else expanded_keywords
+            result[name] = _UNKNOWN if expanded and not value else frozenset({bool(value)})
+            continue
+        positional_parameter = kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+        movable = positional_parameter and first_expansion is not None and index >= first_expansion
+        keyword_capable = kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+        via_keyword = (expanded_keywords and keyword_capable and name not in keywords
+                       and (not positional_parameter or movable or index >= len(positional)))
+        if (movable and (not keyword_capable or name not in keywords)) or via_keyword:
+            possible = shifted if movable else _UNKNOWN
+            result[name] = possible if value is None else possible | value
+        elif value is None:
+            raise TypeError("missing required wrapper argument")
+        else:
+            result[name] = value
+    return result
+
+
+@dataclass
+class _EntryDefinition:
+    defaults: _Bindings
+    enclosing: _EntryCallable | None
+    owner: _LocalModule | None
+
+
+def trailing_definitions(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> list[str]:
+    """Definitions a direct unittest invocation can silently miss."""
+    trailing = set()
+    direct_cases: set[ast.ClassDef] | None = None
+    imported_nodes: set[ast.stmt] = set()
+    direct = False
+    functions: dict[_EntryCallable, _EntryDefinition] = {}
+    active_frames: dict[_EntryCallable, _Bindings] = {}
+    modules: dict[Path, _LocalModule] = {}
+    root = root.resolve()
+    path = path.resolve() if path is not None else None
+
+    def load_module(source: Path | None, level: int, name: str) -> _LocalModule | None:
+        if source is None:
+            return None
+        target = _case_module_path(root, source, level, name)
+        if target is None or target == path:
+            return None
+        if target in modules:
+            return modules[target]
+        module = _LocalModule(target, {"__name__": frozenset({_Literal(_IMPORTED_NAME)})})
+        modules[target] = module
+        parsed = ast.parse(target.read_text(encoding="utf-8"), filename=str(target))
+        for node in _module_statements(parsed.body):
+            if isinstance(node, ast.FunctionDef) and not node.decorator_list:
+                functions[node] = _EntryDefinition(_entry_defaults(node.args, module.bindings), None, module)
+            _update_bindings(node, module.bindings, lambda level, name: load_module(target, level, name))
+        return module
+
+    def invokes_entry(call: ast.Call, bindings: _Bindings, globals_: _Bindings,
+                      keyword_pack: tuple[str, _Bindings] | None) -> bool:
+        targets = _binding_values(call.func, bindings)
+        if not any(isinstance(value, (_EntryCallable, _PartialCall)) for value in targets):
+            return False
+        try:
+            arguments = _call_arguments(call, bindings, keyword_pack)
+        except ValueError:
+            return False
+        return invoke(targets, arguments, globals_)
+
+    def invoke(targets: _Values, arguments: _CallArguments, globals_: _Bindings) -> bool:
+        for value in targets:
+            if value == "runner":
                 return True
-            local = classes.get(name)
-            if local is not None and name not in seen and is_case(local, seen | {name}):
+            if isinstance(value, _PartialCall) and invoke(value.target, value.arguments.followed_by(arguments), globals_):
                 return True
+            if not isinstance(value, _EntryCallable) or value not in functions or value in active_frames:
+                continue
+            definition = functions[value]
+            if definition.owner is not None:
+                lexical_globals = definition.owner.bindings
+            else:
+                lexical_globals = globals_
+            inherited = (lexical_globals if definition.enclosing is None
+                         else active_frames.get(definition.enclosing))
+            if inherited is None:
+                continue
+            signature = _entry_signature(value.args, definition.defaults)
+            try:
+                parameters = _bind_entry_call(signature, arguments)
+            except (TypeError, ValueError):
+                continue
+            if _is_generator(value):
+                continue
+            locals_ = inherited.copy()
+            locals_.update(parameters)
+            active_frames[value] = locals_
+            try:
+                body = [ast.Expr(value=value.body)] if isinstance(value, ast.Lambda) else value.body
+                if scan(body, locals_, importable=False, module_bindings=lexical_globals, scope=value):
+                    return True
+            finally:
+                del active_frames[value]
         return False
 
-    return sum(
-        sum(1 for item in node.body
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
-        for name, node in classes.items()
-        if is_case(node, frozenset({name}))
-    )
+    def add_definitions(body: list[ast.stmt]) -> None:
+        trailing.update(node for node in _module_statements(body)
+                        if node in imported_nodes
+                        and isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+
+    def is_direct_case(node: ast.stmt) -> bool:
+        nonlocal direct_cases
+        if not isinstance(node, ast.ClassDef):
+            return False
+        if direct_cases is None:
+            direct_cases = {case for case, _ in _test_case_classes(tree, path, root, direct=True)}
+        return node in direct_cases
+
+    def scan(body: list[ast.stmt], bindings: _Bindings, collected: bool = False, *,
+             importable: bool = True, module_bindings: _Bindings | None = None,
+             scope: _EntryCallable | None = None) -> bool:
+        globals_ = bindings if module_bindings is None else module_bindings
+        owner = functions[scope].owner if scope is not None else None
+
+        def lookup(level: int, name: str) -> _LocalModule | None:
+            return load_module(path if owner is None else owner.path, level, name)
+
+        def invokes(call: ast.Call) -> bool:
+            if scope is not None:
+                # Use the current branch of the defining frame, not the
+                # nested helper's caller or a snapshot taken at definition.
+                active_frames[scope] = bindings
+            # A just-created dict can be evaluated exactly by the immediately
+            # following bare call. Do not carry a snapshot of a mutable dict
+            # across other statements or argument evaluation with side effects.
+            simple_forward = (isinstance(node, ast.Expr) and node.value is call and not call.args
+                              and all(isinstance(item.value, (ast.Constant, ast.Name))
+                                      for item in call.keywords))
+            if invokes_entry(call, bindings, globals_, available_pack if simple_forward else None):
+                return True
+            _forget_escaped_maps(call, bindings)
+            return False
+
+        def record_lambda(function: ast.Lambda) -> None:
+            functions[function] = _EntryDefinition(_entry_defaults(function.args, bindings), scope, owner)
+
+        fresh_pack = None
+        for node in body:
+            if not direct and module_bindings is None:
+                imported_nodes.add(node)
+            available_pack = fresh_pack
+            fresh_pack = _fresh_keyword_pack(node, bindings)
+            if collected:
+                if importable:
+                    add_definitions([node])
+                if module_bindings is None:
+                    trailing.update(case for case in _module_statements([node], direct=True)
+                                    if is_direct_case(case))
+            elif direct and _collects_unittest(node, bindings, invokes, record_lambda):
+                collected = True
+            elif isinstance(node, ast.ClassDef):
+                # The class body executes now, but its names are not module
+                # bindings. A nested class looks up globals in the module.
+                collected = scan(node.body, globals_.copy(), importable=False, module_bindings=globals_)
+                if collected and module_bindings is None and is_direct_case(node):
+                    trailing.add(node)
+                _update_bindings(node, bindings)
+            elif isinstance(node, ast.If):
+                collected = scan_if(node, bindings, importable, module_bindings, scope)
+            elif isinstance(node, (ast.Try, ast.TryStar)):
+                normal = bindings.copy()
+                # A successful body continues into else; every exit also
+                # reaches finally. None can change a suite already collected.
+                collected = scan(node.body, normal, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
+                collected = scan(node.orelse, normal, collected, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
+                branches = [normal]
+                for handler in node.handlers:
+                    branch = bindings.copy()
+                    if handler.name is not None:
+                        branch.pop(handler.name, None)
+                    ran = scan(handler.body, branch, importable=importable,
+                               module_bindings=module_bindings, scope=scope)
+                    collected = ran or collected
+                    if handler.name is not None:
+                        branch.pop(handler.name, None)
+                    branches.append(branch)
+                _merge_bindings(bindings, branches)
+                collected = scan(node.finalbody, bindings, collected,
+                                 importable=importable, module_bindings=module_bindings, scope=scope)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                if _can_iterate(node, direct=direct, bindings=bindings):
+                    iteration = bindings.copy()
+                    if isinstance(node, (ast.For, ast.AsyncFor)):
+                        iterable = node.iter
+                        values = _UNKNOWN
+                        if isinstance(node, ast.For) and isinstance(iterable, (ast.Tuple, ast.List, ast.Set)):
+                            values = frozenset(value for item in _literal_positionals(iterable.elts)
+                                               for value in _binding_values(item, bindings))
+                        _bind_target(node.target, iteration, values)
+                    collected = scan(node.body, iteration, importable=importable,
+                                     module_bindings=module_bindings, scope=scope)
+                    _merge_bindings(bindings, [bindings, iteration])
+                if (not isinstance(node, ast.While) or
+                        _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings)):
+                    collected = scan(node.orelse, bindings, collected,
+                                     importable=importable, module_bindings=module_bindings, scope=scope)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None:
+                        _bind_target(item.optional_vars, bindings)
+                collected = scan(node.body, bindings, importable=importable,
+                                 module_bindings=module_bindings, scope=scope)
+            elif isinstance(node, ast.Match):
+                branches = [bindings]
+                for case in node.cases:
+                    branch = bindings.copy()
+                    for pattern in ast.walk(case.pattern):
+                        if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) and pattern.name is not None:
+                            branch.pop(pattern.name, None)
+                        elif isinstance(pattern, ast.MatchMapping) and pattern.rest is not None:
+                            branch.pop(pattern.rest, None)
+                    ran = scan(case.body, branch, importable=importable,
+                               module_bindings=module_bindings, scope=scope)
+                    collected = ran or collected
+                    branches.append(branch)
+                _merge_bindings(bindings, branches)
+            elif isinstance(node, (ast.Return, ast.Raise)):
+                break
+            else:
+                if direct and isinstance(node, ast.FunctionDef) and (scope is not None or module_bindings is None):
+                    functions[node] = _EntryDefinition(_entry_defaults(node.args, bindings), scope, owner)
+                _update_bindings(node, bindings, lookup)
+        return collected
+
+    def scan_if(node: ast.If, bindings: _Bindings, importable: bool,
+                module_bindings: _Bindings | None, scope: _EntryCallable | None) -> bool:
+        collected = False
+        branches = []
+        for when_true, body, other in ((True, node.body, node.orelse), (False, node.orelse, node.body)):
+            if not _can_take_branch(node.test, direct=direct, when_true=when_true, bindings=bindings):
+                continue
+            visible = importable and (not direct or any(item in imported_nodes for item in body))
+            branch = bindings.copy()
+            ran = scan(body, branch, importable=visible, module_bindings=module_bindings, scope=scope)
+            if ran and importable and not visible:
+                add_definitions(other)
+            collected = ran or collected
+            branches.append(branch)
+        _merge_bindings(bindings, branches)
+        return collected
+
+    # Follow imports and assignment aliases in two separate module frames.
+    # A value written only on the direct path must not decide import visibility.
+    scan(tree.body, {"__name__": frozenset({_Literal(_IMPORTED_NAME)})})
+    direct = True
+    scan(tree.body, {"__name__": frozenset({_Literal("__main__")})})
+    return [node.name for node in sorted(trailing, key=lambda node: (node.lineno, node.col_offset))]
+
+
+def _comparison_values(left: ast.expr, right: ast.expr, operator: ast.cmpop,
+                       bindings: _Bindings) -> _Values:
+    # Known call-site values need not take every branch of their wrapper.
+    if not isinstance(operator, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+        return _UNKNOWN
+    left_values = _binding_values(left, bindings)
+    if not all(isinstance(value, _Literal) for value in left_values):
+        return _UNKNOWN
+    if isinstance(operator, (ast.Eq, ast.NotEq)):
+        right_values = _binding_values(right, bindings)
+        if not all(isinstance(value, _Literal) for value in right_values):
+            return _UNKNOWN
+        if not _known_module_names([a.value for a in left_values], [b.value for b in right_values]):
+            return _UNKNOWN
+        matches = (a.value == b.value for a in left_values for b in right_values)
+    else:
+        if not isinstance(right, (ast.Tuple, ast.List, ast.Set)) or not all(
+            isinstance(item, ast.Constant) for item in right.elts
+        ):
+            return _UNKNOWN
+        options = tuple(item.value for item in right.elts)
+        if not _known_module_names([a.value for a in left_values], options):
+            return _UNKNOWN
+        matches = (a.value in options for a in left_values)
+    negated = isinstance(operator, (ast.NotEq, ast.NotIn))
+    return frozenset(_Literal(match != negated) for match in matches)
+
+
+def _known_module_names(left: list[object], right: list[object] | tuple[object, ...]) -> bool:
+    # During discovery the real module name is not necessarily its file stem.
+    # Comparisons with "__main__" are exact; other names stay indeterminate.
+    return not ((_IMPORTED_NAME in left and any(value not in (_IMPORTED_NAME, "__main__") for value in right))
+                or (_IMPORTED_NAME in right and any(value not in (_IMPORTED_NAME, "__main__") for value in left)))
+
+
+def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
+                     bindings: _Bindings | None = None) -> bool:
+    """Conservatively evaluate direct/import and known-literal conditions."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _can_take_branch(test.operand, direct=direct, when_true=not when_true, bindings=bindings)
+    if isinstance(test, ast.BoolOp):
+        possible = (_can_take_branch(value, direct=direct, when_true=when_true, bindings=bindings)
+                    for value in test.values)
+        return all(possible) if isinstance(test.op, ast.And) == when_true else any(possible)
+    if isinstance(test, ast.IfExp):
+        return any(
+            _can_take_branch(test.test, direct=direct, when_true=selected, bindings=bindings)
+            and _can_take_branch(branch, direct=direct, when_true=when_true, bindings=bindings)
+            for selected, branch in ((True, test.body), (False, test.orelse))
+        )
+    # The import inventory deliberately keeps conditional suite candidates for
+    # the loader's zero-test check. Direct execution uses the live bindings.
+    if bindings is not None:
+        values = _binding_values(test, bindings)
+        if None not in values:
+            return any(bool(value) == when_true for value in values)
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return not when_true
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1:
+        return True
+    left, comparator = test.left, test.comparators[0]
+    operator = test.ops[0]
+    if bindings is not None:
+        if isinstance(operator, (ast.Is, ast.IsNot)):
+            if isinstance(left, ast.Constant) and left.value is None:
+                left, comparator = comparator, left
+            if isinstance(comparator, ast.Constant) and comparator.value is None:
+                values = _binding_values(left, bindings)
+                if None not in values:
+                    negated = isinstance(operator, ast.IsNot)
+                    return any(((value == _Literal(None)) != negated) == when_true for value in values)
+    if isinstance(operator, (ast.Eq, ast.NotEq)):
+        if isinstance(comparator, ast.Name):
+            left, comparator = comparator, left
+        candidates = [comparator]
+    elif isinstance(operator, (ast.In, ast.NotIn)) and isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+        candidates = comparator.elts
+    else:
+        return True
+    if not (isinstance(left, ast.Name) and left.id == "__name__"):
+        return True
+    if not all(isinstance(element, ast.Constant) and isinstance(element.value, str) for element in candidates):
+        return True
+    if not direct and any(element.value != "__main__" for element in candidates):
+        return True
+    matches = direct and any(element.value == "__main__" for element in candidates)
+    negated = isinstance(operator, (ast.NotEq, ast.NotIn))
+    return (matches != negated) == when_true
+
+
+def _can_iterate(node: ast.For | ast.AsyncFor | ast.While, *, direct: bool,
+                 bindings: _Bindings | None) -> bool:
+    if isinstance(node, ast.While):
+        return _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings)
+    if isinstance(node, ast.For):
+        iterable = node.iter
+        if isinstance(iterable, (ast.List, ast.Tuple)):
+            return bool(iterable.elts)
+        if isinstance(iterable, ast.Dict):
+            return bool(iterable.keys)
+        if isinstance(iterable, ast.Constant) and isinstance(iterable.value, (str, bytes)):
+            return bool(iterable.value)
+    return True
+
+
+def _module_blocks(node: ast.stmt, *, direct: bool) -> Iterator[list[ast.stmt]]:
+    bindings: _Bindings = {}
+    if isinstance(node, ast.If):
+        if _can_take_branch(node.test, direct=direct, when_true=True, bindings=bindings):
+            yield node.body
+        if _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings):
+            yield node.orelse
+    elif isinstance(node, (ast.Try, ast.TryStar)):
+        yield node.body
+        for handler in node.handlers:
+            yield handler.body
+        yield node.orelse
+        yield node.finalbody
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        yield node.body
+    elif isinstance(node, ast.While):
+        if _can_iterate(node, direct=direct, bindings=bindings):
+            yield node.body
+        if _can_take_branch(node.test, direct=direct, when_true=False, bindings=bindings):
+            yield node.orelse
+    elif isinstance(node, (ast.For, ast.AsyncFor)):
+        if _can_iterate(node, direct=direct, bindings=bindings):
+            yield node.body
+        yield node.orelse
+    elif isinstance(node, ast.Match):
+        for case in node.cases:
+            yield case.body
+
+
+def _module_statements(body: list[ast.stmt], *, direct: bool = False) -> Iterator[ast.stmt]:
+    """Statements visible in the selected entry mode, without entering scopes."""
+    for node in body:
+        yield node
+        for block in _module_blocks(node, direct=direct):
+            yield from _module_statements(block, direct=direct)
+
+
+_CaseReference = ast.ClassDef | tuple[int, str]
+_CaseBindings = dict[str, frozenset[_CaseReference]]
+
+
+@dataclass
+class _CaseModule:
+    path: Path | None
+    references: _CaseBindings
+    bases: dict[ast.ClassDef, frozenset[_CaseReference]]
+    inactive: set[ast.ClassDef]
+
+
+def _case_references(value: ast.expr | None, references: _CaseBindings,
+                     values: _Bindings) -> frozenset[_CaseReference]:
+    if isinstance(value, ast.Name):
+        return references.get(value.id, frozenset())
+    if isinstance(value, ast.Attribute):
+        return frozenset((owner[0], f"{owner[1]}.{value.attr}")
+                         for owner in _case_references(value.value, references, values) if isinstance(owner, tuple))
+    if isinstance(value, ast.IfExp):
+        return frozenset().union(*(_case_references(arm, references, values)
+                                   for arm in _selected_expressions(value, values)))
+    return frozenset()
+
+
+def _case_module(tree: ast.Module, path: Path | None, *, direct: bool = False) -> _CaseModule:
+    references: _CaseBindings = {}
+    bases: dict[ast.ClassDef, frozenset[_CaseReference]] = {}
+    inactive_cases: set[ast.ClassDef] = set()
+
+    def visit(body: list[ast.stmt], refs: _CaseBindings, values: _Bindings, inactive: bool = False) -> None:
+        for node in body:
+            if isinstance(node, (ast.If, ast.While)):
+                live = []
+                for truth, arm in ((True, node.body), (False, node.orelse)):
+                    reachable = _can_take_branch(node.test, direct=direct, when_true=truth, bindings=values)
+                    if not reachable and (direct or not _can_take_branch(node.test, direct=False, when_true=truth)):
+                        continue
+                    arm_refs = refs.copy()
+                    arm_values = values.copy()
+                    # Keep discovery candidates for the real loader's zero-test
+                    # check, but never merge writes from a dead branch.
+                    visit(arm, arm_refs, arm_values, inactive or not reachable)
+                    if reachable:
+                        live.append((arm_refs, arm_values))
+                refs.clear()
+                for arm_refs, _ in live:
+                    for name, candidates in arm_refs.items():
+                        refs[name] = refs.get(name, frozenset()) | candidates
+                _merge_bindings(values, [arm_values for _, arm_values in live])
+                continue
+            if isinstance(node, ast.ClassDef):
+                # Freeze bases at class creation, before aliases can be rewritten.
+                bases[node] = frozenset(reference for base in node.bases
+                                        for reference in _case_references(base, refs, values))
+                refs[node.name] = frozenset({node})
+                if inactive:
+                    inactive_cases.add(node)
+            else:
+                _update_case_references(node, refs, values)
+            _update_bindings(node, values)
+            for block in _module_blocks(node, direct=direct):
+                visit(block, refs, values, inactive)
+
+    module_name = "__main__" if direct else _IMPORTED_NAME
+    visit(tree.body, references, {"__name__": frozenset({_Literal(module_name)})})
+    return _CaseModule(path, references, bases, inactive_cases)
+
+
+def _update_case_references(node: ast.stmt, references: _CaseBindings, values: _Bindings) -> None:
+    if isinstance(node, ast.Import):
+        for item in node.names:
+            name = item.asname or item.name.split(".", 1)[0]
+            references[name] = frozenset({(0, item.name if item.asname else name)})
+    elif isinstance(node, ast.ImportFrom):
+        prefix = (node.module + ".") if node.module else ""
+        for item in node.names:
+            if item.name != "*":
+                references[item.asname or item.name] = frozenset({(node.level, prefix + item.name)})
+            elif node.level == 0 and node.module in _UNITTEST_CASE_MODULES:
+                references.update((name, frozenset({(0, prefix + name)})) for name in _UNITTEST_CASE_TYPES)
+    elif isinstance(node, ast.Assign) or isinstance(node, ast.AnnAssign) and node.value is not None:
+        candidates = _case_references(node.value, references, values)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if candidates:
+                    references[target.id] = candidates
+                else:
+                    references.pop(target.id, None)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        references.pop(node.name, None)
+
+
+def _case_module_path(root: Path, source: Path, level: int, module: str) -> Path | None:
+    if level:
+        parent = source.parent
+        for _ in range(level - 1):
+            parent = parent.parent
+        search = (parent,)
+    else:
+        search = (root, source.parent, root / "scripts")
+    for parent in search:
+        stem = parent.joinpath(*module.split(".")) if module else parent
+        candidates = (stem.with_suffix(".py"), stem / "__init__.py") if module else (stem / "__init__.py",)
+        for candidate in candidates:
+            path = candidate.resolve()
+            if path.is_relative_to(root) and path.is_file():
+                return path
+    return None
+
+
+def _test_case_classes(tree: ast.Module, path: Path | None = None,
+                       root: Path = ROOT, *, direct: bool = False) -> Iterator[tuple[ast.ClassDef, int]]:
+    """Count methods on module-level TestCases, including through local imports.
+
+    Inspect imports without executing support modules or optional toolchain
+    setup. The real loader still rejects candidates that collect zero cases.
+    """
+    root = root.resolve()
+    own = _case_module(tree, path.resolve() if path is not None else None, direct=direct)
+    modules = {own.path: own}
+
+    def base_methods(scope: _CaseModule, candidates: frozenset[_CaseReference],
+                     seen: frozenset[tuple[Path | None, _CaseReference]]) -> set[str] | None:
+        result = None
+        for reference in candidates:
+            inherited = case_methods(scope, reference, seen)
+            if inherited is not None:
+                if result is None:
+                    result = set()
+                result.update(inherited)
+        return result
+
+    def case_methods(scope: _CaseModule, reference: _CaseReference,
+                     seen: frozenset[tuple[Path | None, _CaseReference]]) -> set[str] | None:
+        key = (scope.path, reference)
+        if key in seen:
+            return None
+        if isinstance(reference, ast.ClassDef):
+            methods = base_methods(scope, scope.bases[reference], seen | {key})
+            if methods is not None:
+                methods.update(item.name for item in reference.body
+                               if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                               and item.name.startswith("test"))
+            return methods
+        level, target = reference
+        module, _, member = target.rpartition(".")
+        if level == 0 and module in _UNITTEST_CASE_MODULES:
+            return set() if member in _UNITTEST_CASE_TYPES else None
+        if scope.path is None or (not level and not module):
+            return None
+        module_path = _case_module_path(root, scope.path, level, module)
+        if module_path is None:
+            return None
+        if module_path not in modules:
+            parsed = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+            modules[module_path] = _case_module(parsed, module_path)
+        foreign = modules[module_path]
+        return base_methods(foreign, foreign.references.get(member, frozenset()), seen | {key})
+
+    nodes = {value for choices in own.references.values() for value in choices if isinstance(value, ast.ClassDef)}
+    for node in sorted(nodes | own.inactive, key=lambda node: (node.lineno, node.col_offset)):
+        methods = case_methods(own, node, frozenset())
+        if methods:
+            yield node, len(methods)
+
+
+def declared_tests(tree: ast.Module, path: Path | None = None, root: Path = ROOT) -> int:
+    return sum(count for _, count in _test_case_classes(tree, path, root))
 
 
 def gate_text(root: Path = ROOT) -> str:
@@ -168,8 +1100,16 @@ def gate_text(root: Path = ROOT) -> str:
 
 
 def is_invoked(name: str, text: str) -> bool:
-    """True when a gate script names this module or file, i.e. runs it itself."""
-    return f"{name}.py" in text
+    """Match a script invocation, not a comment or another filename."""
+    return re.search(r'(?m)^\s*(?:"\$\{python_cmd\}"|python(?:3(?:\.\d+)?)?)\s+scripts/' +
+                     re.escape(name) + r'\.py(?:\s|$)', text) is not None
+
+
+def _has_driver_entry(tree: ast.Module) -> bool:
+    imported = set(_module_statements(tree.body))
+    return any(isinstance(statement, (ast.Expr, ast.Raise, ast.Assert)) and statement not in imported
+               and any(isinstance(item, (ast.Call, ast.Assert)) for item in ast.walk(statement))
+               for statement in _module_statements(tree.body, direct=True))
 
 
 def is_shared_helper(name: str, root: Path = ROOT) -> bool:
@@ -195,70 +1135,702 @@ def is_shared_helper(name: str, root: Path = ROOT) -> bool:
     return False
 
 
-def audit(root: Path = ROOT) -> list[str]:
-    """Structural problems, in a form a failing assertion can name individually."""
+class _CollectionObserved(BaseException):
+    """Stop before execution once the complete discovered suite was submitted."""
+
+
+def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittest.TestCase]:
+    if isinstance(test, unittest.BaseTestSuite):
+        for item in test:
+            yield from _cases(item)
+    else:
+        yield test
+
+
+_UNITTEST_INTERNAL_STATE = frozenset({
+    "_testMethodName", "_outcome", "_testMethodDoc", "_cleanups", "_subtest",
+    "_type_equality_funcs", "_description", "_message", "_setUpFunc", "_tearDownFunc",
+    "_testFunc", "_asyncioRunner", "_asyncioTestContext",
+})
+
+
+def _function_data(value: FunctionType, active: set[int]):
+    # A factory can create different checks at the same source position.
+    code = value.__code__
+    cells = []
+    for cell in value.__closure__ or ():
+        try:
+            cells.append(cell.cell_contents)
+        except ValueError:  # Unbound closure cell.
+            cells.append(None)
+    return (os.path.realpath(code.co_filename), code.co_firstlineno, code.co_qualname,
+            _fixture_data((value.__defaults__, value.__kwdefaults__, cells), active))
+
+
+def _fixture_data(value, active: set[int]):
+    """Capture fixture data without calling user serializers or hashing addresses."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, ModuleType):
+        return ModuleType.__getattribute__(value, "__name__")
+    kind = type(value).__qualname__
+    if isinstance(value, (bytes, bytearray)):
+        return kind, value.hex()
+    if isinstance(value, Path):
+        return kind, str(value)
+    if isinstance(value, type):
+        # The same case class is imported under its package name or __main__.
+        return kind, type.__getattribute__(value, "__qualname__")
+    if id(value) in active:
+        return kind, "cycle"
+    active.add(id(value))
+    try:
+        if isinstance(value, FunctionType):
+            return kind, _function_data(value, active)
+        if isinstance(value, MethodType):
+            return kind, _fixture_data((value.__func__, value.__self__), active)
+        if isinstance(value, partial):
+            return kind, _fixture_data((value.func, value.args, value.keywords, object.__getstate__(value)), active)
+        if isinstance(value, (BuiltinFunctionType, MethodDescriptorType, WrapperDescriptorType,
+                              ClassMethodDescriptorType, MethodWrapperType)):
+            return kind, value.__qualname__, _fixture_data(getattr(value, "__self__", None), active)
+        if isinstance(value, (staticmethod, classmethod)):
+            return kind, _fixture_data(value.__func__, active)
+        if isinstance(value, (list, tuple, set, frozenset)):
+            items = [_fixture_data(item, active) for item in value]
+            if isinstance(value, (set, frozenset)):
+                items.sort(key=json.dumps)
+            return kind, items
+        if isinstance(value, dict):
+            return kind, [(_fixture_data(k, active), _fixture_data(v, active)) for k, v in value.items()]
+        # Normalize only attribute and slot order. A fixture dictionary's
+        # iteration order can itself be the input to a test.
+        state = object.__getstate__(value)
+        fields = state if isinstance(state, tuple) else (state,)
+        # Keep user-supplied case attributes and slots, not runner bookkeeping.
+        ignored = _UNITTEST_INTERNAL_STATE if isinstance(value, unittest.TestCase) else ()
+        return kind, [sorted(((_fixture_data(k, active), _fixture_data(v, active))
+                              for k, v in group.items() if k not in ignored), key=json.dumps)
+                      for group in fields if group]
+    finally:
+        active.remove(id(value))
+
+
+def _case_key(case: unittest.TestCase, module: str) -> str:
+    # Direct runners can select the file by its importable name or as __main__.
+    name = case.id().removeprefix("__main__.").removeprefix(f"{module}.")
+    if isinstance(case, unittest.FunctionTestCase):
+        # runTest is shared even when a late assignment replaces the callback.
+        callbacks = (case._testFunc, case._setUpFunc, case._tearDownFunc)
+    else:
+        method = getattr(case, case._testMethodName)
+        callbacks = method.__func__ if isinstance(method, MethodType) and method.__self__ is case else method
+    encoded = json.dumps(_fixture_data((callbacks, case), set()))
+    return name + "\0" + sha256(encoded.encode()).hexdigest()
+
+
+def _custom_dispatch(test: unittest.BaseTestSuite | unittest.TestCase) -> bool:
+    if not isinstance(test, unittest.BaseTestSuite):
+        return False
+    # A custom suite may delegate to a different collection than it lists.
+    return type(test) not in (unittest.TestSuite, unittest.BaseTestSuite) or any(
+        _custom_dispatch(child) for child in test)
+
+
+def _observe_collection(mode: str, filename: str) -> list[str] | None:
+    # Keep the registered spelling: resolving only the file expands Windows
+    # short names and symlinks, losing its relationship to the discovery root.
+    root = Path.cwd()
+    path = root / filename
+    showcase = root / "tests/showcase_contract"
+    module = (".".join(path.relative_to(showcase).with_suffix("").parts)
+              if path.is_relative_to(showcase) else f"scripts.{path.stem}")
+    sys.argv[:] = [str(path)]
+    observed = None
+
+    remaining = Counter(json.load(sys.stdin)) if mode == "direct" else Counter()
+    in_batch = False
+
+    def observe(run):
+        def dispatch(test, *args, **kwargs):
+            nonlocal observed, in_batch
+            if mode == "discovery":
+                raise _CollectionObserved
+            if in_batch:
+                return run(test, *args, **kwargs)
+            if observed is None:
+                observed = []
+            if _custom_dispatch(test):
+                # Observe the suites and cases the custom runner actually invokes.
+                return run(test, *args, **kwargs)
+            for case in _cases(test):
+                name = _case_key(case, module)
+                observed.append(name)
+                if remaining[name] == 1:
+                    del remaining[name]
+                elif remaining[name] > 1:
+                    remaining[name] -= 1
+            if not remaining:
+                raise _CollectionObserved
+            # Only a partial dispatch can affect whether more cases follow.
+            # Its real result (including fixture and body skips) controls
+            # that decision. Nested suites belong to this same dispatch.
+            in_batch = True
+            try:
+                return run(test, *args, **kwargs)
+            finally:
+                in_batch = False
+        return dispatch
+
+    for runner in (unittest.BaseTestSuite, unittest.TestSuite, unittest.TestCase):
+        runner.run = observe(runner.run)
+    if mode == "discovery":
+        sys.path[:0] = [str(root), str(root / "scripts")]
+        if path.is_relative_to(showcase):
+            sys.path.insert(0, str(showcase))
+        loader = unittest.TestLoader()
+        try:
+            tests = loader.loadTestsFromName(module)
+        except unittest.SkipTest:
+            return []
+        except _CollectionObserved as error:
+            raise ValueError(f"{filename}: unittest starts during discovery import") from error
+        if loader.errors:
+            raise ValueError(f"{filename}: unittest discovery could not load {module}: {loader.errors[0]}")
+        return [_case_key(case, module) for case in _cases(tests)]
+
+    # A bare run may build an empty suite before the first class and
+    # conditionally skip the runner. Distinguish that from loader setup or
+    # a discovery-only module with no collection of its own.
+    load_module = unittest.TestLoader.loadTestsFromModule
+    load_case = unittest.TestLoader.loadTestsFromTestCase
+    collected_main = False
+
+    def collect(loader, module, *args, **kwargs):
+        nonlocal collected_main
+        if module is sys.modules["__main__"]:
+            collected_main = True
+        return load_module(loader, module, *args, **kwargs)
+
+    def collect_case(loader, testCaseClass):
+        nonlocal collected_main
+        # Named selectors delegate to this method as well. A loader that
+        # inspects a different module is not this file's direct entry.
+        if testCaseClass.__module__ == "__main__":
+            collected_main = True
+        return load_case(loader, testCaseClass)
+
+    unittest.TestLoader.loadTestsFromTestCase = collect_case
+    unittest.TestLoader.loadTestsFromModule = collect
+    sys.path[:0] = [str(path.parent), str(root)]
+    try:
+        run_path(str(path), run_name="__main__")
+    except SystemExit as error:
+        # A successful early exit silently omits every discovered case.
+        # A CLI driver rejecting missing arguments did not report success.
+        if observed is None and error.code in (None, 0):
+            return []
+    except (_CollectionObserved, ImportError, unittest.SkipTest):
+        pass
+    else:
+        if observed is None and collected_main:
+            return []
+    return observed
+
+
+def _probe_missing_cases(root: Path, relative: str) -> list[str]:
+    def observed(mode: str, expected: list[str] | None = None) -> list[str] | None:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--_collection-probe", mode, relative],
+            input=json.dumps(expected) if expected is not None else None,
+            cwd=root, env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+        if result.returncode != 0:
+            raise ValueError(f"{relative}: {mode} collection probe exited {result.returncode}: {result.stderr.strip()}")
+        return json.loads(result.stdout)
+
+    discovered = observed("discovery")
+    if not discovered:
+        return []
+    direct = observed("direct", discovered)
+    if direct is None:
+        return []
+    missing = Counter(discovered) - Counter(direct)
+    if missing:
+        names = sorted(key.partition("\0")[0] for key in missing)
+        return [f"{relative}: direct unittest collection omitted {', '.join(names)}"]
+    return []
+
+
+def audit(root: Path = ROOT, *, probe: bool = False) -> list[str]:
+    """Report layouts that may omit cases during direct execution."""
     problems: list[str] = []
-    text = gate_text(root)
     for path in test_files(root):
         relative = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-        trailing = trailing_definitions(tree)
+        trailing = trailing_definitions(tree, path, root)
         if trailing:
-            problems.append(f"{relative}: defined after `if __name__ == \"__main__\"`: "
-                            f"{', '.join(trailing)}; that code never runs when the file is "
-                            "executed directly")
-        tests = declared_tests(tree)
-        if tests:
-            continue
-        # Not a unittest suite. It is only acceptable as support code: a driver a
-        # stage runs by name, or a helper another test module imports. Otherwise the
-        # collection list counts it as a passing module that asserts nothing.
-        if not is_invoked(path.stem, text) and not is_shared_helper(path.stem, root):
-            problems.append(f"{relative}: declares no test cases and no stage runs it; "
-                            "collecting it reports zero assertions as a pass")
+            problems.append(f"{relative}: unittest runner can collect before: "
+                            f"{', '.join(trailing)}; direct execution can omit those definitions")
+        elif probe:
+            # Assignments, imports and load_tests can contribute cases after
+            # the last class. Only the discovery loader knows the final suite.
+            problems.extend(_probe_missing_cases(root, relative))
     return problems
 
 
-def collectable_modules(root: Path = ROOT) -> list[str]:
-    """`scripts.test_*` names that really declare test cases.
+class _ScriptTestLoader(unittest.TestLoader):
+    """Observe standard cases before a module's load_tests hook sees them."""
 
-    Preflight already runs its own two SDK modules, so they are not repeated here:
-    the list is exactly what the python-tools stage should collect.
-    """
-    names: list[str] = []
+    has_cases = False
+
+    def loadTestsFromTestCase(self, testCaseClass: type[unittest.TestCase]) -> unittest.TestSuite:
+        tests = super().loadTestsFromTestCase(testCaseClass)
+        self.has_cases = self.has_cases or tests.countTestCases() > 0
+        return tests
+
+
+def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, unittest.TestSuite]]:
+    root = root.resolve()
+    sys.path[:0] = [str(root), str(root / "scripts")]
+    stage_commands = gate_text(root) if refuse_empty else ""
+    loader = _ScriptTestLoader()
     for path in sorted((root / "scripts").glob("test_*.py")):
         if path.name in PREFLIGHT_MODULES:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
-        if declared_tests(tree):
-            names.append(f"scripts.{path.stem}")
-    return names
+        name = f"scripts.{path.stem}"
+        loader.has_cases = False
+        try:
+            tests = loader.loadTestsFromName(name)
+        except unittest.SkipTest as error:
+            raise SystemExit(f"{name}: skipped before test collection: {error}") from error
+        if loader.errors:
+            raise SystemExit("\n".join(loader.errors))
+        if tests.countTestCases():
+            yield name, tests
+        elif refuse_empty:
+            # A helper exemption applies only after unittest has looked for
+            # real tests. A declared suite that loads empty is still a failure.
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            driver = is_invoked(path.stem, stage_commands)
+            support = _has_driver_entry(tree) if driver else is_shared_helper(path.stem, root)
+            if loader.has_cases or not support or declared_tests(tree, path, root):
+                raise SystemExit(f"{name}: unittest collected no tests")
+
+
+_ASSERTIONS = frozenset(value for name, value in vars(unittest.TestCase).items()
+                        if name.startswith("assert") or name == "fail")
+_CONTEXT_ARGS = {
+    unittest.TestCase.assertRaises: 1, unittest.TestCase.assertRaisesRegex: 2,
+    unittest.TestCase.assertWarns: 1, unittest.TestCase.assertWarnsRegex: 2,
+}
+
+
+def _check_branches(instructions) -> set[tuple[int, int]]:
+    """Success edges of assert and explicit if-mismatch raises, not arbitrary throws."""
+    jumps = []
+    edges = set()
+    for index, op in enumerate(instructions):
+        if op.opname.startswith("POP_JUMP_IF"):
+            jumps.append(index)
+        elif op.opname == "LOAD_ASSERTION_ERROR" or (
+                op.opname == "LOAD_COMMON_CONSTANT" and "AssertionError" in op.argrepr):
+            # Only conditions *inside* the assert, not an enclosing if on the same line.
+            for start in reversed(jumps):
+                jump = instructions[start]
+                if (jump.positions.lineno or 0, jump.positions.col_offset or 0) < (
+                        op.positions.lineno or 0, op.positions.col_offset or 0):
+                    break
+                if jump.argval > op.offset:
+                    edges.add((jump.offset, jump.argval))
+        elif op.opname == "RAISE_VARARGS" and op.arg and jumps:
+            jump = instructions[jumps[-1]]
+            first = instructions[jumps[-1] + 1]
+            # The failure arm must start with this raise, not some earlier operation.
+            if (jump.argval > op.offset and first.opname == "LOAD_GLOBAL"
+                    and first.positions.lineno == op.positions.lineno
+                    and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)):
+                edges.add((jump.offset, jump.argval))
+    return edges
+
+
+def _helper_arguments(instructions, index, loads):
+    """Recover direct arguments without evaluating expressions in the test."""
+    call = instructions[index]
+    if not call.arg or call.opname == "CALL_FUNCTION_EX":
+        return (), {}
+    keywords = ()
+    cursor = index - 1
+    if instructions[cursor].opname == "KW_NAMES" or call.opname == "CALL_KW":
+        keywords = instructions[cursor].argval
+        cursor -= 1
+    arguments = [None] * call.arg
+    for slot in reversed(range(call.arg)):
+        if cursor < 0:
+            break
+        # Skip a computed argument as a unit, e.g. check(self, answer()).
+        top = instructions[cursor]
+        needed = 1
+        while cursor >= 0 and needed > 0:
+            op = instructions[cursor]
+            needed -= stack_effect(op.opcode, op.arg, jump=False)
+            cursor -= 1
+        if needed != 0:
+            break
+        if top.opname.startswith("LOAD_"):
+            arguments[slot] = loads.get((top.positions.lineno, top.positions.col_offset))
+    positional = len(arguments) - len(keywords)
+    return arguments[:positional], dict(zip(keywords, arguments[positional:]))
+
+
+def _declares_check(case: unittest.TestCase) -> bool:
+    """Inventory only: a branch may declare a check without ever reaching it."""
+    seen: set[CodeType] = set()
+
+    def checks(target, awaited: bool, namespace: dict, bindings: dict, arguments=None) -> bool:
+        while isinstance(target, partial):
+            target = target.func
+        receiver = target.__self__ if isinstance(target, MethodType) else None
+        if isinstance(target, (MethodType, staticmethod, classmethod)):
+            target = target.__func__
+        if isinstance(target, FunctionType):
+            if target in _ASSERTIONS:
+                return True
+            # Don't credit implementation details of utilities such as logging.
+            if (target.__module__ or "").partition(".")[0] in sys.stdlib_module_names:
+                return False
+            namespace = target.__globals__
+            code = target.__code__
+            bindings = {}
+            for name, cell in zip(code.co_freevars, target.__closure__ or ()):
+                try:
+                    bindings[name] = cell.cell_contents
+                except ValueError:  # Unbound closure cell.
+                    continue
+        elif isinstance(target, CodeType):
+            code = target
+            outer = bindings
+            bindings = {name: outer.get(name) for name in code.co_freevars}
+        else:
+            return False
+        if code in seen or code.co_flags & (CO_GENERATOR | CO_ASYNC_GENERATOR):
+            return False
+        if code.co_flags & CO_COROUTINE and not awaited:
+            return False
+        seen.add(code)
+        if receiver is not None and code.co_argcount:
+            bindings[code.co_varnames[0]] = receiver
+        if arguments:
+            positional, keywords = _helper_arguments(*arguments)
+            offset = int(receiver is not None)
+            bindings.update(zip(code.co_varnames[offset:code.co_argcount], positional))
+            bindings.update(keywords)
+        # A call and its callee start at the same source position; arguments
+        # (including other calls or references to assertions) start elsewhere.
+        loads = {}
+        instructions = list(get_instructions(code))
+        if _check_branches(instructions):
+            return True
+        for index, op in enumerate(instructions):
+            key = op.positions.lineno, op.positions.col_offset
+            if op.opname == "LOAD_GLOBAL":
+                loads[key] = namespace.get(op.argval)
+            elif op.opname == "LOAD_DEREF" or op.opname.startswith("LOAD_FAST"):
+                loads[key] = bindings.get(op.argval)
+            elif op.opname == "LOAD_CONST" and isinstance(op.argval, CodeType):
+                # MAKE_FUNCTION keeps this position; STORE supplies the
+                # actual local name, which can differ from co_name for a lambda.
+                loads[key] = op.argval
+            elif op.opname in {"STORE_FAST", "STORE_DEREF"}:
+                previous = instructions[index - 1].positions
+                bindings[op.argval] = loads.get((previous.lineno, previous.col_offset))
+                # A called local function can replace a captured callback.
+                if isinstance(target, CodeType) and op.argval in code.co_freevars:
+                    outer[op.argval] = bindings[op.argval]
+            elif op.opname in {"LOAD_ATTR", "LOAD_METHOD"}:
+                owner = loads.get(key)
+                member = getattr_static(owner, op.argval, None)
+                if isinstance(owner, unittest.TestCase) and isinstance(member, FunctionType):
+                    member = MethodType(member, owner)
+                loads[key] = member
+            elif op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}:
+                called = loads.pop(key, None)
+                if called is unittest.TestCase:
+                    loads[key] = unittest.TestCase
+                elif called is not None:
+                    after = instructions[index + 1].opname
+                    function = called.__func__ if isinstance(called, MethodType) else called
+                    if function in (unittest.TestCase.addCleanup, unittest.IsolatedAsyncioTestCase.addAsyncCleanup):
+                        callbacks, _ = _helper_arguments(instructions, index, loads)
+                        if callbacks and checks(callbacks[0], function is not unittest.TestCase.addCleanup,
+                                                namespace, bindings):
+                            return True
+                    elif (isinstance(function, FunctionType) and after == "POP_TOP"
+                          and op.arg == _CONTEXT_ARGS.get(function)):
+                        continue
+                    elif checks(called, after == "GET_AWAITABLE", namespace, bindings, (instructions, index, loads)):
+                        return True
+        return False
+
+    method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
+    return checks(method, isinstance(case, unittest.IsolatedAsyncioTestCase), {}, {})
+
+
+def collectable_modules(root: Path = ROOT) -> list[str]:
+    """List script modules with more than empty placeholder methods."""
+    return [name for name, tests in _script_suites(root, refuse_empty=False)
+            if any(_declares_check(case) for case in _cases(tests))]
+
+
+class _CheckMonitor:
+    """Observe successful checks during a single unittest run, including cleanups."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = str(root) + os.sep
+        self.checked = False
+        self.thread = get_ident()
+        # Monitoring is per code object, even for equal code in separate imports.
+        self.branches: dict[int, tuple[CodeType, set[tuple[int, int]]]] = {}
+
+    def _start(self, code, offset):
+        if (code.co_filename.startswith(self.root) and opmap["RAISE_VARARGS"] in code.co_code
+                and (edges := _check_branches(list(get_instructions(code))))):
+            self.branches[id(code)] = code, edges
+            sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
+        return sys.monitoring.DISABLE
+
+    def _branch(self, code, offset, target):
+        if not self.checked and (offset, target) in self.branches[id(code)][1] and get_ident() == self.thread:
+            self.checked = True
+
+    def _returned(self, code, offset, value):
+        # A context factory returns an object; the check happens on successful exit.
+        if (value is None or value is True) and get_ident() == self.thread:
+            self.checked = True
+
+    def __enter__(self):
+        monitor = sys.monitoring
+        self.tool = next((i for i in (3, 4, 5, 2, 1, 0) if monitor.get_tool(i) is None), None)
+        if self.tool is None:
+            raise SystemExit("no free Python monitoring tool for unittest checks")
+        monitor.use_tool_id(self.tool, "unittest checks")
+        self.returns = {function.__code__ for function in _ASSERTIONS}
+        self.returns.update(cls.__exit__.__code__ for cls in (
+            _AssertRaisesContext, _AssertWarnsContext, _AssertLogsContext))
+        monitor.register_callback(self.tool, monitor.events.PY_RETURN, self._returned)
+        monitor.register_callback(self.tool, monitor.events.BRANCH, self._branch)
+        monitor.register_callback(self.tool, monitor.events.PY_START, self._start)
+        for code in self.returns:
+            monitor.set_local_events(self.tool, code, monitor.events.PY_RETURN)
+        monitor.set_events(self.tool, monitor.events.PY_START)
+        return self
+
+    def __exit__(self, *exc):
+        monitor = sys.monitoring
+        monitor.set_events(self.tool, 0)
+        for code in self.returns:
+            monitor.set_local_events(self.tool, code, 0)
+        for code, _ in self.branches.values():
+            monitor.set_local_events(self.tool, code, 0)
+        for event in (monitor.events.PY_RETURN, monitor.events.BRANCH, monitor.events.PY_START):
+            monitor.register_callback(self.tool, event, None)
+        monitor.free_tool_id(self.tool)
+
+
+class _RegisteredResult(unittest.TextTestResult):
+    # testsRun also counts decorated skips, which never enter a test body.
+    def __init__(self, *args, monitor: _CheckMonitor, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.monitor = monitor
+        self.contributors: Counter[str] = Counter()
+        self.registrations: list[_ModuleSuite] = []
+
+    def startTest(self, test: unittest.TestCase) -> None:
+        super().startTest(test)
+        self.monitor.checked = False
+
+    def _credit(self, test: unittest.TestCase) -> None:
+        if not self.monitor.checked:
+            return
+        # A hook may delegate to another test module. Both registrations
+        # contributed the case, but an incidental import did not.
+        owner = type(test).__module__
+        if not self.registrations:
+            self.contributors[owner] += 1
+        for module in self.registrations:
+            if module.name == owner or id(test) in module.explicit:
+                self.contributors[module.name] += 1
+
+    def addSuccess(self, test: unittest.TestCase) -> None:
+        super().addSuccess(test)
+        self._credit(test)
+
+    def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
+        super().addExpectedFailure(test, err)
+        if isinstance(err[1], test.failureException):
+            self.monitor.checked = True
+        self._credit(test)
+
+
+def _deferred_stage(name: str) -> str | None:
+    # Ordinary checkouts have no installed highlight.js; highlight_ci.py
+    # runs this same module after provisioning the pinned dependency.
+    if name == "scripts.test_highlight_adapter" and not sys.modules[name].adapter_dependencies_installed():
+        return "the provisioned highlight worker stage"
+    if name in ("scripts.test_html_navigation", "scripts.test_html_search") and not shutil.which("node"):
+        return "the Node.js browser-script gate"
+    if os.name == "nt" and name == "scripts.test_chir_compiler_options":
+        return "the POSIX compiler argv gate"
+    if name in ("scripts.test_provider_stage_cleanup", "scripts.test_sts_compile_phases"):
+        if not sys.modules[name].usable_shell():
+            return "the POSIX shell gate"
+    return None
+
+
+class _ModuleSuite(unittest.TestSuite):
+    """Measure the contribution of a loaded module, including custom load_tests."""
+
+    def __init__(self, name: str, tests: unittest.TestSuite, empty: set[str], explicit: set[int]) -> None:
+        super().__init__([tests])
+        self.name = name
+        self.empty = empty
+        self.explicit = explicit
+
+    def run(self, result: _RegisteredResult, debug: bool = False) -> _RegisteredResult:
+        # Imported cases can pass while every case owned by this module skips.
+        before = result.contributors[self.name]
+        started = result.testsRun
+        result.registrations.append(self)
+        try:
+            super().run(result, debug)
+        finally:
+            result.registrations.pop()
+        if result.contributors[self.name] == before and result.wasSuccessful():
+            stage = _deferred_stage(self.name) if result.testsRun > started else None
+            if stage:
+                print(f"{self.name}: deferred to {stage}", file=sys.stderr)
+            else:
+                self.empty.add(self.name)
+        return result
 
 
 class NonEmptyTestLoader(unittest.TestLoader):
-    def loadTestsFromModule(self, module: ModuleType, *, pattern: str | None = None) -> unittest.TestSuite:
-        tests = super().loadTestsFromModule(module, pattern=pattern)
-        path = getattr(module, "__file__", None)
-        if path and Path(path).match("test_*.py") and tests.countTestCases() == 0:
-            raise SystemExit(f"{module.__name__}: unittest collected no tests")
-        return tests
+    def __init__(self, empty: set[str]) -> None:
+        super().__init__()
+        self.empty = empty
+
+    def _get_module_from_name(self, name: str) -> ModuleType:
+        # discover() converts import-time SkipTest to a synthetic passing
+        # suite before loadTestsFromModule can check for real cases.
+        try:
+            return super()._get_module_from_name(name)
+        except unittest.SkipTest as error:
+            raise ImportError(f"{name}: skipped before test collection: {error}") from error
+
+    def load_registered(self, root: Path, group: str) -> unittest.TestSuite:
+        # Package hooks may load children with a different TestLoader. Bind
+        # registrations at the module boundary on every loader during discovery.
+        original = unittest.TestLoader.loadTestsFromModule
+
+        def load(loader, module, *args, **kwargs):
+            path = getattr(module, "__file__", None)
+            if not path or not Path(path).match("test_*.py"):
+                return original(loader, module, *args, **kwargs)
+            hook = getattr(module, "load_tests", None)
+            explicit: set[int] = set()
+
+            def register(loader, defaults, pattern):
+                # A pass-through hook must not turn auto-imported cases into
+                # local contributions. Take the snapshot before in-place edits.
+                implicit = {id(case) for case in _cases(defaults)}
+                selected = hook(loader, defaults, pattern)
+
+                def record(test):
+                    if test is defaults:
+                        chosen = {id(case) for case in _cases(defaults)}
+                        explicit.update(chosen - implicit if implicit <= chosen else chosen)
+                    elif isinstance(test, unittest.BaseTestSuite):
+                        for child in test:
+                            record(child)
+                    else:
+                        explicit.add(id(test))
+
+                record(selected)
+                return selected
+
+            if hook is None:
+                tests = original(loader, module, *args, **kwargs)
+            else:
+                module.load_tests = register
+                try:
+                    tests = original(loader, module, *args, **kwargs)
+                finally:
+                    module.load_tests = hook
+            if group == "showcase" and not tests.countTestCases():
+                raise SystemExit(f"{module.__name__}: unittest collected no tests")
+            return _ModuleSuite(module.__name__, tests, self.empty, explicit)
+
+        unittest.TestLoader.loadTestsFromModule = load
+        try:
+            if group == "scripts":
+                return unittest.TestSuite(tests for _, tests in _script_suites(root, refuse_empty=True))
+            sys.path[:0] = [str(root), str(root / "scripts")]
+            return self.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
+        finally:
+            unittest.TestLoader.loadTestsFromModule = original
 
 
 def run_registered(root: Path, group: str) -> int:
     """Load and run a suite once, refusing an empty contributing module."""
     root = root.resolve()
-    sys.path[:0] = [str(root), str(root / "scripts")]
-    loader = NonEmptyTestLoader()
-    if group == "scripts":
-        names = collectable_modules(root)
-        if not names:
-            raise SystemExit("no script unittest modules found")
-        tests = loader.loadTestsFromNames(names)
-    else:
-        tests = loader.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
-        if tests.countTestCases() == 0:
-            raise SystemExit("no showcase unittest tests found")
-    return 0 if unittest.TextTestRunner().run(tests).wasSuccessful() else 1
+    empty: set[str] = set()
+    tests = NonEmptyTestLoader(empty).load_registered(root, group)
+    if tests.countTestCases() == 0:
+        raise SystemExit("no script unittest modules found" if group == "scripts" else "no showcase unittest tests found")
+    with _CheckMonitor(root) as monitor:
+        result = unittest.TextTestRunner(resultclass=partial(_RegisteredResult, monitor=monitor)).run(tests)
+    if result.testsRun == 0:
+        print(f"{group}: unittest ran no tests", file=sys.stderr)
+        return 1
+    if group == "showcase" and result.wasSuccessful():
+        # Package load_tests hooks can bypass discovery of entire subtrees.
+        # Include manually assembled suites, not just loader-wrapped modules.
+        showcase = root / "tests/showcase_contract"
+        for path in test_files(root):
+            if path.is_relative_to(showcase):
+                name = ".".join(path.relative_to(showcase).with_suffix("").parts)
+                if name not in result.contributors:
+                    empty.add(name)
+    # A skipped module setup produces one skip record but no test calls.
+    # Only the CLI stage can supply the native inputs for its own drivers.
+    cli = root / "scripts/check_cli.sh"
+    for skipped, reason in result.skipped:
+        setup = re.fullmatch(r"setUpModule \(([^)]+)\)", skipped.id())
+        if not setup:
+            continue
+        name = setup[1]
+        driver = name.removeprefix("scripts.")
+        if (group == "scripts" and cli.is_file() and
+                re.search(r'(?m)^\s*"\$\{python_cmd\}"\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
+                          cli.read_text(encoding="utf-8"))):
+            print(f"{name}: deferred to the CLI stage: {reason}", file=sys.stderr)
+            empty.discard(name)
+            continue
+        print(f"{name}: module setup skipped all tests: {reason}", file=sys.stderr)
+        return 1
+    if empty:
+        for name in sorted(empty):
+            print(f"{name}: unittest ran no tests", file=sys.stderr)
+        return 1
+    return 0 if result.wasSuccessful() else 1
+
+
+def positive_unittest_counts(output: str) -> list[int]:
+    """Read unittest summaries without letting a positive count hide a zero run."""
+    counts = [int(value) for value in RUN_TEST_TOTAL.findall(output)]
+    if 0 in counts:
+        raise ValueError("unittest log contains a zero-test run")
+    return counts
 
 
 def verify_direct_collection(root: Path) -> None:
@@ -277,10 +1849,13 @@ def verify_direct_collection(root: Path) -> None:
             )
             if result.returncode != 0:
                 raise ValueError(f"{filename}: {mode} unittest exited {result.returncode}")
-            totals = RUN_TEST_TOTAL.findall(result.stdout)
+            try:
+                totals = positive_unittest_counts(result.stdout)
+            except ValueError as error:
+                raise ValueError(f"{filename}: {mode}: {error}") from error
             if len(totals) != 1:
                 raise ValueError(f"{filename}: {mode} run did not report exactly one positive unittest count")
-            counts.append(int(totals[0]))
+            counts.append(totals[0])
         direct, discovery = counts
         if direct != discovery:
             raise ValueError(f"{filename}: direct ran {direct} tests, discovery ran {discovery}")
@@ -295,8 +1870,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the actual script and showcase suites, refusing empty modules")
     parser.add_argument("--verify-direct-collection", action="store_true",
                         help="compare positive test counts from direct and unittest runs of the repaired files")
+    parser.add_argument("--_collection-probe", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--repo", type=Path, default=ROOT)
     args = parser.parse_args(argv)
+    if args._collection_probe:
+        with redirect_stdout(sys.stderr):
+            observed = _observe_collection(*args._collection_probe)
+        print(json.dumps(observed, ensure_ascii=True))
+        return 0
     if args.verify_direct_collection:
         try:
             verify_direct_collection(args.repo)
@@ -308,7 +1889,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_modules:
         print(" ".join(collectable_modules(args.repo)))
         return 0
-    problems = audit(args.repo)
+    try:
+        problems = audit(args.repo, probe=True)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, f"test suite: {error}\n")
     for problem in problems:
         print(f"test suite: {problem}", file=sys.stderr)
     return 1 if problems else 0

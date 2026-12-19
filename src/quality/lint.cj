@@ -211,15 +211,14 @@ protected func lintDocumentation(documentation: DocumentationSet, missingParamet
                     case Some(parameter) where parameter.documentation.isNone() =>
                         parameter.documentation = Some(tag.description)
                     case Some(_) => ()
-                    case None => documentation.diagnostics.add(Diagnostic("warning", "CJDOC1001",
-                        "unknown @param '${tag.subject}'", source: symbol.source, symbolId: symbol.id))
+                    case None => addQualityDiagnostic(documentation, symbol, qualityConfig,
+                        "unknown-param", "CJDOC1001", "unknown @param '${tag.subject}'")
                 }
             }
             if (doc.returnTagCount > 0 && (symbol.returnType.isNone() ||
                 symbol.returnType.getOrThrow().display.trimAscii() == "Unit")) {
-                documentation.diagnostics.add(Diagnostic("warning", "CJDOC1023",
-                    "@return is present on a declaration without a value return",
-                    source: symbol.source, symbolId: symbol.id))
+                addQualityDiagnostic(documentation, symbol, qualityConfig, "unexpected-return", "CJDOC1023",
+                    "@return is present on a declaration without a value return")
             }
         }
     }

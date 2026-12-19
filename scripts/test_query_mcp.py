@@ -362,6 +362,21 @@ class ToolsCallTests(unittest.TestCase):
                 self.assertEqual(content[0]["type"], "text")
                 self.assertEqual(content[0]["text"], structured["text"])
 
+    def test_language_fallback_reuses_the_published_snapshot(self):
+        args = {"query": "cjdoc", "limit": 2}
+        _, original = self.call("search", args)
+        snapshots = original["scope"]["snapshots"]
+        self.assertTrue(snapshots)
+        requested = {**args, "language": "fr", "languageFallback": True}
+        if any(item["language"] == "fr" for item in snapshots):
+            requested["language"] = "de"
+        _, fallback = self.call("search", requested)
+        status, cli = cli_query({"operation": "search", **requested})
+        self.assertEqual(status, EXIT_CODES[fallback["status"]])
+        self.assertEqual(cli, fallback)
+        self.assertEqual(fallback["scope"]["snapshots"], snapshots)
+        self.assertEqual(fallback["result"]["items"], original["result"]["items"])
+
     def test_missing_symbols_are_never_reported_as_success(self):
         for name, arguments in (("get_symbol", {"qualifiedName": "missing.Symbol"}),
                                 ("get_symbol", {"name": "NonexistentSymbolXyz"})):

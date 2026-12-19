@@ -232,9 +232,11 @@ class SourceReferenceProjectionTest {
         @Expect(hasExposureSource, true)
         @Expect(hasTargetSource, true)
         var markdownHasTargetSource = false
+        let targetPage = "markdown/" + markdownSymbolPagePath(
+            renderTestDeclaration(documentation, SOURCE_REFERENCE_TARGET_SYMBOL))
         for (artifact in renderDocumentationFormatsWithOptions(documentation, ["markdown"],
             locale: "en")) {
-            if (artifact.path == "markdown/" + markdownSymbolPagePath(documentation.declarations[0])) {
+            if (artifact.path == targetPage) {
                 @Expect(artifact.content.contains(targetUrl), true)
                 @Expect(artifact.content.contains(exposureUrl), false)
                 @Expect(artifact.content.contains("verified/receipt_matched"), true)

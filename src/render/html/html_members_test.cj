@@ -1,7 +1,7 @@
 protected package cjdoc.render.html
 
 import cjdoc.render.publication.DeclarationGroupCatalog
-import cjdoc.render.routes.{docBlockAnchor, symbolAnchor, label}
+import cjdoc.render.routes.{docBlockAnchor, symbolAnchor}
 import cjdoc.model.*
 import std.collection.*
 import std.unittest.*
@@ -11,6 +11,11 @@ private func memberBrowserTestSource(line: Int64): SourceRange {
     SourceRange("src/api.cj", SourcePosition(line, 1, line * 10),
         SourcePosition(line, 8, line * 10 + 7))
 }
+
+private let MEMBER_SECTION_OWNER_ID = "section-owner"
+private let MEMBER_SECTION_INT_OVERLOAD_ID = "section-overload-int"
+private let MEMBER_SECTION_STRING_OVERLOAD_ID = "section-overload-string"
+private let MEMBER_SECTION_PROPERTY_ID = "section-property"
 
 @Test
 class HtmlMemberBrowserTest {
@@ -313,45 +318,46 @@ class HtmlMemberSectionsTest {
     }
 }
 
-private func memberSectionFixture(): (DocumentationSet, ArrayList<SymbolDoc>) {
+private func memberSectionFixture(): DocumentationSet {
     let moduleId = "cjdoc:module:v1:member-sections-page"
-    let ownerId = "section-owner"
-    let owner = SymbolDoc(ownerId, "class", "Box", "fixture.Box", "fixture", moduleId,
-        "public", memberBrowserTestSource(1), "public class Box", SemanticInfo("partial", "ast"))
-    let members = ArrayList<SymbolDoc>([
-        SymbolDoc("section-overload-int", "function", "read", "fixture.Box.read", "fixture",
-            moduleId, "public", memberBrowserTestSource(2),
-            "public func read(value: Int64): Int64", SemanticInfo("partial", "ast"),
-            ownerId: Some(ownerId),
-            parameters: [ParameterDoc("value", TypeRef("primitive", "Int64",
-                SemanticType("unavailable")))]),
-        SymbolDoc("section-overload-string", "function", "read", "fixture.Box.read", "fixture",
-            moduleId, "public", memberBrowserTestSource(3),
+    let owner = SymbolDoc(MEMBER_SECTION_OWNER_ID, "class", "Box", "fixture.Box", "fixture",
+        moduleId, "public", memberBrowserTestSource(1), "public class Box",
+        SemanticInfo("partial", "ast"))
+    let declarations = [owner,
+        SymbolDoc(MEMBER_SECTION_STRING_OVERLOAD_ID, "function", "read", "fixture.Box.read",
+            "fixture", moduleId, "public", memberBrowserTestSource(3),
             "public func read(value: String): String", SemanticInfo("partial", "ast"),
-            ownerId: Some(ownerId),
+            ownerId: Some(MEMBER_SECTION_OWNER_ID),
             parameters: [ParameterDoc("value", TypeRef("primitive", "String",
                 SemanticType("unavailable")))]),
-        SymbolDoc("section-property", "property", "size", "fixture.Box.size", "fixture",
-            moduleId, "public", memberBrowserTestSource(4), "public prop size: Int64",
-            SemanticInfo("partial", "ast"), ownerId: Some(ownerId))
-    ])
-    let declarations = ArrayList<SymbolDoc>([owner])
-    declarations.add(all: members)
-    let documentation = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+        SymbolDoc(MEMBER_SECTION_INT_OVERLOAD_ID, "function", "read", "fixture.Box.read",
+            "fixture", moduleId, "public", memberBrowserTestSource(2),
+            "public func read(value: Int64): Int64", SemanticInfo("partial", "ast"),
+            ownerId: Some(MEMBER_SECTION_OWNER_ID),
+            parameters: [ParameterDoc("value", TypeRef("primitive", "Int64",
+                SemanticType("unavailable")))]),
+        SymbolDoc(MEMBER_SECTION_PROPERTY_ID, "property", "size", "fixture.Box.size",
+            "fixture", moduleId, "public", memberBrowserTestSource(4),
+            "public prop size: Int64", SemanticInfo("partial", "ast"),
+            ownerId: Some(MEMBER_SECTION_OWNER_ID))
+    ]
+    DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
         ProjectInfo("member-sections-page"), ConfigurationSnapshot(audience: "external"),
         modules: [ModuleDoc(moduleId, "member-sections-page", "root", "",
             packageNames: ["fixture"])],
         packages: [PackageDoc("fixture", moduleId,
-            symbolIds: [ownerId, "section-overload-int", "section-overload-string",
-                "section-property"])],
-        declarations: declarations.toArray())
-    (documentation, declarations)
+            symbolIds: [MEMBER_SECTION_OWNER_ID, MEMBER_SECTION_INT_OVERLOAD_ID,
+                MEMBER_SECTION_STRING_OVERLOAD_ID,
+                MEMBER_SECTION_PROPERTY_ID])],
+        // The two read overloads are deliberately listed out of source order:
+        // selection is by ID, so a reordered fixture must still name its target.
+        declarations: declarations)
 }
 
-private func memberSectionPage(): String {
-    let (documentation, declarations) = memberSectionFixture()
+private func memberSectionPage(documentation: DocumentationSet): String {
     let projection = RenderProjection(documentation, buildApiRoutes: true)
-    renderSymbolPage(documentation, projection, projection.visibleIndex, declarations[0],
+    let owner = htmlTestDeclaration(documentation, MEMBER_SECTION_OWNER_ID)
+    renderSymbolPage(documentation, projection, projection.visibleIndex, owner,
         HashMap<String, String>(), HtmlTypeLinkIndex(documentation, projection))
 }
 
@@ -359,9 +365,9 @@ private func memberSectionPage(): String {
 class HtmlMemberSectionMarkupTest {
     @TestCase
     func kindGroupsOverloadFamiliesAndTocRolesKeepTheirContract(): Unit {
-        let html = memberSectionPage()
-        let (_, declarations) = memberSectionFixture()
-        let firstOverload = declarations[1]
+        let documentation = memberSectionFixture()
+        let html = memberSectionPage(documentation)
+        let firstOverload = htmlTestDeclaration(documentation, MEMBER_SECTION_INT_OVERLOAD_ID)
         // Kind sections are filterable containers with a labelled heading.
         @Expect(html.contains("<section class=\"cj-member-group\" data-cjdoc-member-group>"), true)
         @Expect(html.contains("id=\"functions\" data-cjdoc-toc-role=\"group\""), true)

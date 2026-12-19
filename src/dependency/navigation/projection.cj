@@ -75,8 +75,7 @@ private func bindReplacementTag(tag: nav_model.DocTag, count: Int64, owner: nav_
 
 private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_model.SymbolDoc,
     binder: DependencyNavigationBinder): nav_model.DocComment {
-    bindDependencyMarkdown(comment.markdown, owner, binder)
-    for (text in comment.localizedTexts) { bindDependencyMarkdown(text.markdown, owner, binder) }
+    visitCommentMarkdown(comment, { tree, _ => bindDependencyMarkdown(tree, owner, binder) })
     let tags = ArrayList<nav_model.DocTag>()
     var replacements: Int64 = 0
     for (tag in comment.tags where tag.name == "replacement") { replacements++ }
@@ -85,8 +84,6 @@ private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_mod
             tags.add(bindReplacementTag(tag, replacements, owner, binder))
             continue
         }
-        if (let Some(tree) <- tag.exampleMarkdown) { bindDependencyMarkdown(tree, owner, binder) }
-        if (let Some(tree) <- tag.descriptionMarkdown) { bindDependencyMarkdown(tree, owner, binder) }
         var navigation: ?nav_model.TypeNavigation = tag.navigation
         let genericReference = (tag.name == "see" || tag.name == "throws") && binder.genericReference(owner, tag.subject)
         if (tag.name == "see" || tag.name == "throws") {
@@ -181,7 +178,8 @@ private func bindDependencyPage(page: nav_model.DocumentationPage, moduleId: Str
 }
 
 protected func bindDependencyNavigation(documentation: nav_model.DocumentationSet, inputs: DependencyNavigationInputs,
-    origins: Array<SourceFileOrigin>, externalResolvers: Array<ExternalDocResolver>): nav_model.DocumentationSet {
+    origins: Array<SourceFileOrigin>, externalResolvers: Array<ExternalDocResolver>,
+    pendingLinks: PendingSemanticLinks): nav_model.DocumentationSet {
     let binder = DependencyNavigationBinder(documentation, inputs, origins, externalResolvers)
     let declarations = ArrayList<nav_model.SymbolDoc>()
     for (symbol in documentation.declarations) { declarations.add(bindDependencySymbol(symbol, binder)) }
@@ -202,6 +200,7 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
         pages.add(bindDependencyPage(page, moduleId, binder))
     }
     let diagnostics = ArrayList<nav_model.Diagnostic>(documentation.diagnostics.toArray())
+    pendingLinks.appendDiagnostics(diagnostics)
     diagnostics.add(all: binder.diagnostics)
     sort(diagnostics, lessThan: { left, right => comparePublicDiagnostic(left, right) < 0 }, stable: true)
     var status = documentation.status

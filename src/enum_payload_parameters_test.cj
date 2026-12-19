@@ -106,6 +106,7 @@ private func enumPayloadHtml(documentation: api_model.DocumentationSet,
     let pages = HashMap<String, String>()
     for (artifact in api_render.renderDocumentationFormatsWithOptions(documentation, ["html"],
         locale: locale)) {
+        if (artifact.path.endsWith("/search-index.json")) { pages["search-index"] = artifact.content }
         for (name in ["Origin", "Circle", "Rect"]) {
             if (artifact.path.endsWith("/${name}/index.html")) { pages[name] = artifact.content }
         }
@@ -218,6 +219,7 @@ class EnumPayloadParameterTest {
             @Expect(markdown.contains("- `#1`: "))
             @Expect(!markdown.contains("- `_0`: "))
             @Expect(markdown.contains("width of the rectangle"))
+            @Expect(markdown.contains("height of the rectangle"))
 
             let site = enumPayloadMarkdown(documentation, circle)
             let originSite = enumPayloadMarkdownMember(site, origin)
@@ -236,10 +238,15 @@ class EnumPayloadParameterTest {
             @Expect(queryParameters.size(), 2)
             @Expect(queryParameters[0].asObject().get("name").getOrThrow().asString(), "#0")
             @Expect(queryParameters[1].asObject().get("name").getOrThrow().asString(), "#1")
+            @Expect(queryParameters[0].asObject().get("documentation").getOrThrow().asString(),
+                "width of the rectangle")
+            @Expect(queryParameters[1].asObject().get("documentation").getOrThrow().asString(),
+                "height of the rectangle")
             @Expect(queryEnumCaseParameters(documentation, origin.id).size(), 0)
             let circleParameters = queryEnumCaseParameters(documentation, circle.id)
             @Expect(circleParameters.size(), 1)
             @Expect(circleParameters[0].asObject().get("name").getOrThrow().asString(), "#0")
+            @Expect(circleParameters[0].asObject().get("documentation").getOrThrow().isNull, true)
         } finally { let _ = removeIfExists(root, recursive: true) }
     }
 
@@ -281,10 +288,19 @@ class EnumPayloadParameterTest {
                 }
                 @Expect(duplicates, 1)
                 @Expect(rect.parameters[0].documentation, Some(description))
+                let unlinted = enumPayloadGenerate(root, "off")
+                let unlintedRect = enumCaseDeclaration(unlinted, "Rect")
+                let ordinal = queryEnumCaseParameters(unlinted, unlintedRect.id)[0].asObject()
+                @Expect(ordinal.get("documentation").getOrThrow().asString(), description)
                 let html = enumPayloadHtml(documentation)["Rect"]
                 @Expect(!html.contains("conflicting width"))
+                let site = enumPayloadMarkdownMember(enumPayloadMarkdown(unlinted, unlintedRect), unlintedRect)
+                @Expect(site.split("- `#0` — ").size, 2)
+                @Expect(!site.contains("conflicting width"))
+                @Expect(site.contains("- `#1` — height of the rectangle"))
                 if (!description.isEmpty()) {
                     @Expect(html.contains(description))
+                    @Expect(site.contains("- `#0` — ${description}"))
                     expectLocalizedPayloadReading(documentation, rect.id, "en",
                         [description, "height of the rectangle"])
                 }
@@ -317,6 +333,12 @@ class EnumPayloadParameterTest {
             let romanPages = enumPayloadHtml(documentation)
             @Expect(romanPages["Rect"].contains("width in English"))
             @Expect(romanPages["Rect"].contains("height in English"))
+            let searchIndex = romanPages["search-index"]
+            @Expect(searchIndex.contains("#0 width in English"))
+            @Expect(searchIndex.contains("#1 height in English"))
+            @Expect(!searchIndex.contains("_0 width in English"))
+            @Expect(!searchIndex.contains("_1 height in English"))
+            @Expect(searchIndex.contains("_0 the author name"))
             let localizedPages = enumPayloadHtml(documentation, locale: "zh-CN")
             @Expect(localizedPages["Rect"].contains("宽"))
             @Expect(localizedPages["Rect"].contains("高"))

@@ -1,6 +1,6 @@
 protected package cjdoc.dependency.navigation
 
-import cjdoc.documentation.{DocumentationQualityConfig, loadDocumentationQualityConfig}
+import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.model as public_model
 import cjdoc.model.scopedGenericReference
 import std.collection.*
@@ -151,14 +151,40 @@ protected func semanticLinkLocalUrl(symbolId: String): String {
     "symbols/symbol-${bounded}.html"
 }
 
-private func semanticLinkSeverity(config: DocumentationQualityConfig, rule: String): ?String {
-    let value = config.severity(rule)
-    if (value == "off") { None } else { Some(value) }
-}
+// The dependency pass can resolve an import alias that has no local spelling
+// match. Keep the node, not a provisional diagnostic or a partial status.
+protected class PendingSemanticLinks {
+    private let config: ?DocumentationQualityConfig
+    private let links = ArrayList<(public_model.MarkdownNodeMetadata, public_model.SymbolDoc, String)>()
 
-private func semanticLinkDiagnostic(symbol: public_model.SymbolDoc, severity: String, code: String,
-    message: String): public_model.Diagnostic {
-    public_model.Diagnostic(severity, code, message, source: Some(symbol.source), symbolId: Some(symbol.id))
+    init(config: ?DocumentationQualityConfig) {
+        this.config = config
+    }
+
+    func add(metadata: public_model.MarkdownNodeMetadata, owner: public_model.SymbolDoc, language: String): Unit {
+        if (config.isSome() && metadata.semanticState != Some("resolved")) {
+            links.add((metadata, owner, language))
+        }
+    }
+
+    func appendDiagnostics(diagnostics: ArrayList<public_model.Diagnostic>): Unit {
+        for ((metadata, owner, language) in links) {
+            let state = metadata.semanticState.getOrThrow()
+            if (state == "resolved") { continue }
+            let rule = if (state == "ambiguous") { "ambiguous-link" } else { "unresolved-type-link" }
+            let severity = config.getOrThrow().severity(rule)
+            if (severity == "off") { continue }
+            let target = metadata.semanticTarget.getOrThrow()
+            let (code, reason) = match (state) {
+                case "ambiguous" => ("CJDOC2030", "is ambiguous")
+                case "unavailable" => ("CJDOC2031", "is unavailable")
+                case _ => ("CJDOC2032", "could not be resolved")
+            }
+            let prefix = if (language.isEmpty()) { "" } else { "language ${language}: " }
+            diagnostics.add(public_model.Diagnostic(severity, code, "${prefix}semantic link target '${target}' ${reason}",
+                source: Some(owner.source), symbolId: Some(owner.id)))
+        }
+    }
 }
 
 private func resolveExternalLink(target: String, resolvers: Array<ExternalDocResolver>): (String, String) {
@@ -186,8 +212,8 @@ private func resolveExternalLink(target: String, resolvers: Array<ExternalDocRes
 
 private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: public_model.SymbolDoc,
     declarations: Array<public_model.SymbolDoc>, index: HashMap<String, public_model.SymbolDoc>,
-    audience: String, resolvers: Array<ExternalDocResolver>, config: DocumentationQualityConfig,
-    diagnostics: ArrayList<public_model.Diagnostic>): Unit {
+    audience: String, resolvers: Array<ExternalDocResolver>, pending: PendingSemanticLinks,
+    language: String): Unit {
     if (node.kind == "semantic_link") {
         match (node.metadata) {
             case Some(metadata) =>
@@ -197,7 +223,7 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
                     metadata.semanticTargetSymbolId = None
                     metadata.semanticExternalUrl = None
                     for (child in node.children) {
-                        resolveSemanticLinkNode(child, owner, declarations, index, audience, resolvers, config, diagnostics)
+                        resolveSemanticLinkNode(child, owner, declarations, index, audience, resolvers, pending, language)
                     }
                     return
                 }
@@ -224,82 +250,53 @@ private func resolveSemanticLinkNode(node: public_model.MarkdownNode, owner: pub
                     metadata.semanticState = "ambiguous"
                     metadata.semanticTargetSymbolId = None
                     metadata.semanticExternalUrl = None
-                    match (semanticLinkSeverity(config, "ambiguous-link")) {
-                        case Some(severity) => diagnostics.add(semanticLinkDiagnostic(owner, severity, "CJDOC2030",
-                            "semantic link target '${target}' is ambiguous"))
-                        case None => ()
-                    }
                 } else {
                     let (state, url) = resolveExternalLink(target, resolvers)
                     metadata.semanticState = state
                     metadata.semanticTargetSymbolId = None
                     metadata.semanticExternalUrl = if (state == "resolved") { Some(url) } else { None }
-                    if (state != "resolved") {
-                        let code = if (state == "ambiguous") { "CJDOC2030" }
-                            else if (state == "unavailable") { "CJDOC2031" } else { "CJDOC2032" }
-                        let message = if (state == "ambiguous") {
-                            "semantic link target '${target}' is ambiguous"
-                        } else if (state == "unavailable") {
-                            "semantic link target '${target}' is unavailable because an external index is stale or missing"
-                        } else {
-                            "semantic link target '${target}' could not be resolved"
-                        }
-                        let rule = if (state == "ambiguous") { "ambiguous-link" } else { "unresolved-type-link" }
-                        match (semanticLinkSeverity(config, rule)) {
-                            case Some(severity) => diagnostics.add(semanticLinkDiagnostic(owner, severity, code, message))
-                            case None => ()
-                        }
-                    }
-
                 }
+                pending.add(metadata, owner, language)
             case None => ()
         }
     }
     for (child in node.children) {
-        resolveSemanticLinkNode(child, owner, declarations, index, audience, resolvers, config, diagnostics)
+        resolveSemanticLinkNode(child, owner, declarations, index, audience, resolvers, pending, language)
+    }
+}
+
+// publicComment reuses localized trees for the default body, examples and
+// admonition tags. Both passes must visit an authored link exactly once.
+internal func visitCommentMarkdown(comment: public_model.DocComment,
+    visit: (public_model.MarkdownNode, String) -> Unit): Unit {
+    let ordinary = comment.localizationScope == "admonitions" || comment.localizedTexts.isEmpty()
+    if (ordinary) { visit(comment.markdown, "") }
+    for (text in comment.localizedTexts) {
+        visit(text.markdown, text.language.getOrDefault({ => "unknown" }))
+    }
+    if (!ordinary) { return }
+    for (tag in comment.tags) {
+        if (let Some(tree) <- tag.exampleMarkdown) { visit(tree, "") }
+        if (tag.name == "deprecated") {
+            if (let Some(tree) <- tag.descriptionMarkdown) { visit(tree, "") }
+        }
     }
 }
 
 protected func resolvePublicSemanticLinks(declarations: Array<public_model.SymbolDoc>, audience: String,
-    projectRoot: String, deferExternal!: Bool = false,
-    externalResolvers!: ?Array<ExternalDocResolver> = None): Array<public_model.Diagnostic> {
+    config: ?DocumentationQualityConfig, resolvers: Array<ExternalDocResolver>,
+    deferExternal!: Bool = false): PendingSemanticLinks {
     let index = HashMap<String, public_model.SymbolDoc>()
     for (symbol in declarations) { index[symbol.id] = symbol }
-    let resolvers = externalResolvers.getOrDefault({ => loadExternalDocResolvers(projectRoot) })
-    let config = loadDocumentationQualityConfig(projectRoot)
-    let diagnostics = ArrayList<public_model.Diagnostic>()
+    // With a catalog, the dependency binder reports the final outcome for
+    // every link, including ambiguities. Never enqueue a second diagnostic.
+    let pending = PendingSemanticLinks(if (deferExternal) { None } else { config })
     for (symbol in declarations) {
-        match (symbol.documentation) {
-            case Some(comment) =>
-                if (comment.localizationScope == "admonitions" || comment.localizedTexts.isEmpty()) {
-                    resolveSemanticLinkNode(comment.markdown, symbol, declarations, index,
-                        audience, resolvers, config, diagnostics)
-                }
-                for (text in comment.localizedTexts) {
-                    let start = diagnostics.size
-                    resolveSemanticLinkNode(text.markdown, symbol, declarations, index,
-                        audience, resolvers, config, diagnostics)
-                    for (index in start..diagnostics.size) {
-                        let diagnostic = diagnostics[index]
-                        diagnostics[index] = public_model.Diagnostic(diagnostic.severity, diagnostic.code,
-                            "language " + text.language.getOrDefault({ => "unknown" }) + ": " + diagnostic.message,
-                            source: diagnostic.source, symbolId: diagnostic.symbolId)
-                    }
-                }
-                for (tag in comment.tags) {
-                    if (comment.localizationScope != "admonitions" && !comment.localizedTexts.isEmpty()) { break }
-                    if (let Some(tree) <- tag.exampleMarkdown) {
-                        resolveSemanticLinkNode(tree, symbol, declarations, index,
-                            audience, resolvers, config, diagnostics)
-                    }
-                }
-            case None => ()
+        if (let Some(comment) <- symbol.documentation) {
+            visitCommentMarkdown(comment, { tree, language =>
+                resolveSemanticLinkNode(tree, symbol, declarations, index, audience, resolvers, pending, language)
+            })
         }
     }
-    if (!deferExternal) { return diagnostics.toArray() }
-    let retained = ArrayList<public_model.Diagnostic>()
-    for (diagnostic in diagnostics where diagnostic.code != "CJDOC2031" && diagnostic.code != "CJDOC2032") {
-        retained.add(diagnostic)
-    }
-    retained.toArray()
+    pending
 }
