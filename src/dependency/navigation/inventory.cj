@@ -327,6 +327,10 @@ private func parseExternalIndex(resolver: ExternalDocResolver, indexText: String
         if (schemaVersion == "cjdoc.symbol-index/2") { addDependencyExternalEntry(resolver, entry, index, budget) }
         else { addExternalEntry(resolver, entry, index, budget) }
     }
+    // Collect every rejected href before refusing the structured inventory as a whole.
+    if (schemaVersion == "cjdoc.symbol-index/2" && resolver.invalidHrefCount > 0) {
+        throw IllegalArgumentException("invalid structured inventory href")
+    }
 }
 
 internal func loadExternalInventories(inventories: ArrayList<ExternalDocInventory>,

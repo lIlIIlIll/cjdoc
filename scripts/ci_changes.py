@@ -251,18 +251,33 @@ class _DocumentPaths(ast.NodeVisitor):
         self.global_revision = 0
         self.active_functions: set[ast.AST] = set()
         self.starred: set[str] = set()
-        self.row_targets: dict[str, list[ast.expr]] = {}
+        self.row_targets: dict[str, set[tuple[ast.expr, str]]] = {}
         self.rows_visited = 0
 
     def _prepare(self, node: ast.Module) -> None:
         # Functions resolve globals when called, not when defined.
+        assignments: dict[str, list[ast.expr]] = {}
+        pending = []
         for item in ast.walk(node):
             if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name):
                 self.starred.add(item.value.id)
             if isinstance(item, (ast.For, ast.comprehension)) and isinstance(item.target, (ast.Tuple, ast.List)):
-                rows = self._row_source(item.iter)
-                if isinstance(rows, ast.Name):
-                    self.row_targets.setdefault(rows.id, []).append(item.target)
+                pending.append((item.target, item.iter, ""))
+            if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+                for target in item.targets if isinstance(item, ast.Assign) else [item.target]:
+                    if isinstance(target, ast.Name):
+                        assignments.setdefault(target.id, []).append(item.value)
+        # Carry the consumer's unpacking pattern through aliases and **mapping.
+        while pending:
+            target, source, view = pending.pop()
+            rows, view = self._row_source(source, view)
+            if isinstance(rows, ast.Name):
+                targets = self.row_targets.setdefault(rows.id, set())
+                if (target, view) not in targets:
+                    targets.add((target, view))
+                    pending.extend((target, value, view) for value in assignments.get(rows.id, ()))
+            elif isinstance(rows, ast.Dict):
+                pending.extend((target, value, view) for key, value in zip(rows.keys, rows.values) if key is None)
         self.functions = {statement.name: statement for statement in node.body
                           if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
         package = ".".join(("scripts", *self.module.split(".")[:-1]))
@@ -392,29 +407,55 @@ class _DocumentPaths(ast.NodeVisitor):
         return updates
 
     @staticmethod
-    def _row_source(iterable: ast.expr) -> ast.expr:
+    def _row_source(iterable: ast.expr, view: str) -> tuple[ast.expr, str]:
         while (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Name)
                and iterable.func.id in ("sorted", "list", "tuple") and iterable.args):
             iterable = iterable.args[0]
-        return iterable
+        if (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Attribute)
+                and iterable.func.attr in ("items", "keys", "values")):
+            return iterable.func.value, iterable.func.attr
+        return iterable, view
 
-    def _iteration(self, target: ast.expr, iterable: ast.expr) -> list[dict[str, _Strings]]:
+    def _iteration(self, target: ast.expr, iterable: ast.expr, view: str = "") -> list[dict[str, _Strings]]:
         if isinstance(target, ast.Name):
             return [{target.id: _path_literals(iterable, self.names)}]
-        iterable = self._row_source(iterable)
+        iterable, view = self._row_source(iterable, view)
         if (isinstance(iterable, ast.Call) and _call_name(iterable, self.names) in ("walk", "os.walk")
                 and isinstance(target, (ast.Tuple, ast.List)) and target.elts):
             # Only the first column of walk is a rooted path. The two lists
             # contain bare names, not paths relative to the repository.
             return [self._bindings(target.elts[0], iterable)]
         if isinstance(iterable, ast.Name):
-            prefix = f"row:{iterable.id}:{target.lineno}:{target.col_offset}:"
+            prefix = f"row:{iterable.id}:{view}:{target.lineno}:{target.col_offset}:"
             rows: dict[str, dict[str, _Strings]] = {}
             for key, values in self.names.items():
                 if key.startswith(prefix):
                     index, _, name = key[len(prefix):].partition(":")
                     rows.setdefault(index, {})[name] = values
             return list(rows.values())
+        if isinstance(iterable, ast.Dict):
+            if not any("docs" in value.split("/") for value in _path_literals(iterable, self.names)):
+                return []
+            # Preserve dictionary order and last-write wins across ** expansions.
+            # An empty name carries the literal key through named row tables;
+            # ambiguous keys must not hide another possible input.
+            entries = {}
+            for key, value in zip(iterable.keys, iterable.values):
+                if key is None:
+                    rows = self._iteration(target, value, view)
+                else:
+                    row = value if view == "values" else key
+                    if view == "items":
+                        row = ast.Tuple(elts=[key, value])
+                    bindings = self._bindings(target, row)
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        bindings[""] = frozenset({key.value})
+                    rows = [bindings]
+                for bindings in rows:
+                    keys = bindings.get("", _UNKNOWN)
+                    slot = next(iter(keys)) if len(keys) == 1 and _DYNAMIC not in keys else len(entries)
+                    entries[slot] = bindings
+            return list(entries.values())
         if isinstance(iterable, (ast.Tuple, ast.List, ast.Set)):
             # Keep all rows of a path table together, without inventing
             # paths by crossing the directory of one row with another leaf.
@@ -522,9 +563,9 @@ class _DocumentPaths(ast.NodeVisitor):
         for target in targets:
             updates.update(self._bindings(target, node.value))
             if isinstance(target, ast.Name):
-                for row in self.row_targets.get(target.id, ()):
-                    prefix = f"row:{target.id}:{row.lineno}:{row.col_offset}:"
-                    for i, bindings in enumerate(self._iteration(row, node.value)):
+                for row, view in self.row_targets.get(target.id, ()):
+                    prefix = f"row:{target.id}:{view}:{row.lineno}:{row.col_offset}:"
+                    for i, bindings in enumerate(self._iteration(row, node.value, view)):
                         updates.update((f"{prefix}{i}:{k}", v) for k, v in bindings.items())
         for key, values in updates.items():
             # A function can be invoked on either side of a global rebinding.
@@ -589,6 +630,8 @@ class _DocumentPaths(ast.NodeVisitor):
 
     def _visit_rows(self, target: ast.expr, iterable: ast.expr) -> list[dict[str, _Strings]]:
         rows = self._iteration(target, iterable)
+        for row in rows:
+            row.pop("", None)
         # Nested literal tables can multiply the work of a static scan.
         if len(rows) > 1:
             self.rows_visited += len(rows)

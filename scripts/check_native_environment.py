@@ -329,6 +329,22 @@ def qualify_example_link_failure(suite: Path, elsewhere: Path) -> None:
     print("example link failure: actual linker diagnostic reported one degradation, no platform refusal")
 
 
+def qualify_highlight_directories(repo: Path, suite: Path, elsewhere: Path) -> None:
+    environment = degrade_free_environment()
+    adapter = Path(environment.get("CJDOC_TEST_HIGHLIGHT_ADAPTER", repo / "tools/highlight/adapter.mjs"))
+    # Keep the real sibling installation present so an existence-only check cannot pass.
+    modules = adapter.parent / "node_modules"
+    if not (modules / "highlight.js").is_dir():
+        raise ValueError("the highlight directory control requires the installed dependency")
+    case = BINARY_REPLAY_CASE.split(".")[-1]
+    expected = f"{DEGRADED}{case}: {RAW_DEGRADED_CASES[case]}"
+    for key in ("CJDOC_TEST_HIGHLIGHT_ADAPTER", "CJDOC_HIGHLIGHT_NODE"):
+        counts, degraded, refused, totals = run_tests(
+            suite, elsewhere, {**environment, key: str(modules)}, case=BINARY_REPLAY_CASE)
+        if counts[0] != 1 or degraded != [expected] or refused or totals.verified or totals.degraded != 1:
+            raise ValueError(f"{key} directory was not reported as one named degradation")
+
+
 def qualify_tests(repo: Path, target: Path) -> None:
     environment = os.environ
     if "RUNNER_TEMP" not in environment:
@@ -339,7 +355,9 @@ def qualify_tests(repo: Path, target: Path) -> None:
         qualify_raw_cjpm(repo, target, elsewhere, missing_path=True)
         qualify_wrapper(repo, target, elsewhere)
         suite_directory = test_binaries(target)[0].parent
-        qualify_example_link_failure(executable(suite_directory, "cjdoc"), elsewhere)
+        root_suite = executable(suite_directory, "cjdoc")
+        qualify_example_link_failure(root_suite, elsewhere)
+        qualify_highlight_directories(repo, root_suite, elsewhere)
         qualify_fixture_checkout(repo, suite_directory, elsewhere)
         qualify_direct(repo, target, elsewhere)
 

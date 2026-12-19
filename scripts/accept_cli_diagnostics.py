@@ -864,6 +864,38 @@ def external_index_diagnostics(runner: Runner) -> None:
     assert reference["state"] == "unavailable" and not reference["url"], reference
 
 
+def check_structured_hrefs(runner: Runner) -> None:
+    project = runner.project("structured-hrefs", QUALITY_SOURCE + "\npublic class Another {}\n")
+    site = runner.root / "structured-site"
+    runner.run("generate", "--project", str(project), "--semantic", "source", "--format", "html",
+               "--output", str(site), "--no-cache")
+    inventory = json.loads((site / "html/symbol-index.json").read_bytes())
+    assert inventory["schemaVersion"] == "cjdoc.symbol-index/2"
+    catalog = project / "catalog.json"
+    base = "https://docs.example.test/api"
+    catalog.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
+        {"index": "structured.json", "baseUrl": base}
+    ]}), encoding="utf-8")
+
+    def load() -> dict:
+        (project / "structured.json").write_text(json.dumps(inventory), encoding="utf-8")
+        return runner.generate(project, "--doc-source", str(catalog))
+
+    valid = load()
+    assert [item["baseUrl"] for item in valid["documentSets"]] == [base]
+    assert not any(d["code"] in ("CJDOC2312", "CJDOC2313") for d in valid["diagnostics"])
+    # A valid entry between two rejected ones cannot make part of a v2 index usable.
+    first, _, last = inventory["entries"]
+    first["href"] = "bad path.html"
+    last["href"] = None
+    rejected = load()
+    assert not rejected["documentSets"]
+    assert any(d["code"] == "CJDOC2312" for d in rejected["diagnostics"])
+    warnings = [(d["severity"], d["message"]) for d in rejected["diagnostics"] if d["code"] == "CJDOC2313"]
+    prefix = "external documentation index 'structured.json': invalid href for record"
+    assert sorted(warnings) == sorted(("warning", f"{prefix} '{row['qualifiedName']}'") for row in (first, last)), warnings
+
+
 def check_invalid_href_batches(runner: Runner) -> None:
     project = runner.project("href-batches", QUALITY_SOURCE,
                              '[external-docs.partner]\nindex = "partner.json"\n'
@@ -1118,6 +1150,7 @@ def main() -> None:
     cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
     external_index_diagnostics(runner)
+    check_structured_hrefs(runner)
     check_invalid_href_batches(runner)
     check_strict_navigation_limit(runner)
     external_index_publication(runner)

@@ -25,6 +25,8 @@ import argparse
 import ast
 from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures.thread import _WorkItem
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from dis import get_instructions, opmap, stack_effect
@@ -46,6 +48,7 @@ from types import (BuiltinFunctionType, ClassMethodDescriptorType, CodeType, Fun
 import unittest
 from unittest._log import _AssertLogsContext
 from unittest.case import _AssertRaisesContext, _AssertWarnsContext
+from weakref import WeakSet
 
 sys.dont_write_bytecode = True
 
@@ -1418,6 +1421,9 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
                 raise SystemExit(f"{name}: unittest collected no tests")
 
 
+_SUBMIT = ThreadPoolExecutor.submit.__code__
+_GET_RESULT = Future._Future__get_result.__code__
+_WORK_ITEM = _WorkItem.run.__code__
 _ASSERTIONS = frozenset(value for name, value in vars(unittest.TestCase).items()
                         if name.startswith("assert") or name == "fail")
 _CONTEXT_ARGS = {
@@ -1589,6 +1595,8 @@ class _CheckMonitor:
         self.root = str(root) + os.sep
         self.checked = False
         self.thread = get_ident()
+        self.submitted: WeakSet[Future] = WeakSet()
+        self.worker_checks: WeakSet[Future] = WeakSet()
         # Monitoring is per code object, even for equal code in separate imports.
         self.branches: dict[int, tuple[CodeType, set[tuple[int, int]]]] = {}
 
@@ -1599,14 +1607,38 @@ class _CheckMonitor:
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
         return sys.monitoring.DISABLE
 
-    def _branch(self, code, offset, target):
-        if not self.checked and (offset, target) in self.branches[id(code)][1] and get_ident() == self.thread:
+    def _check(self):
+        if get_ident() == self.thread:
             self.checked = True
+            return
+        # Work can finish before submit returns. Match by future, not by pool thread.
+        frame = sys._getframe(2)
+        while frame:
+            if frame.f_code is _WORK_ITEM:
+                future = frame.f_locals["self"].future
+                if future.running():  # Exclude completion callbacks.
+                    self.worker_checks.add(future)
+                return
+            frame = frame.f_back
+
+    def _branch(self, code, offset, target):
+        if not self.checked and (offset, target) in self.branches[id(code)][1]:
+            self._check()
 
     def _returned(self, code, offset, value):
-        # A context factory returns an object; the check happens on successful exit.
-        if (value is None or value is True) and get_ident() == self.thread:
-            self.checked = True
+        if self.checked:
+            return
+        if code is _SUBMIT:
+            if get_ident() == self.thread:
+                self.submitted.add(value)
+        elif code is _GET_RESULT:
+            # Future.result clears self in finally; its successful getter still has it.
+            if get_ident() == self.thread:
+                future = sys._getframe(1).f_locals["self"]
+                self.checked = future in self.submitted and future in self.worker_checks
+        elif value is None or value is True:
+            # A context factory returns an object; the check happens on successful exit.
+            self._check()
 
     def __enter__(self):
         monitor = sys.monitoring
@@ -1615,6 +1647,7 @@ class _CheckMonitor:
             raise SystemExit("no free Python monitoring tool for unittest checks")
         monitor.use_tool_id(self.tool, "unittest checks")
         self.returns = {function.__code__ for function in _ASSERTIONS}
+        self.returns.update((_SUBMIT, _GET_RESULT))
         self.returns.update(cls.__exit__.__code__ for cls in (
             _AssertRaisesContext, _AssertWarnsContext, _AssertLogsContext))
         monitor.register_callback(self.tool, monitor.events.PY_RETURN, self._returned)
@@ -1648,6 +1681,8 @@ class _RegisteredResult(unittest.TextTestResult):
     def startTest(self, test: unittest.TestCase) -> None:
         super().startTest(test)
         self.monitor.checked = False
+        self.monitor.submitted.clear()
+        self.monitor.worker_checks.clear()
 
     def _credit(self, test: unittest.TestCase) -> None:
         if not self.monitor.checked:

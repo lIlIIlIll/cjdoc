@@ -21,7 +21,10 @@ private func externalTestResponse(source: String, spans: String): String {
 }
 
 private func externalTestNode(): ?String {
-    if (let Some(path) <- getVariable("CJDOC_HIGHLIGHT_NODE")) { return Some(path) }
+    if (let Some(path) <- getVariable("CJDOC_HIGHLIGHT_NODE")) {
+        if (path.isEmpty() || !exists(Path(path)) || !FileInfo(canonicalize(Path(path))).isRegular()) { return None }
+        return Some(path)
+    }
     if (let Some(paths) <- getVariable("PATH")) {
         let windows = nativeTestHost() == "Windows"
         let separator = if (windows) { ";" } else { ":" }
@@ -31,7 +34,10 @@ private func externalTestNode(): ?String {
             let directory = Path(path)
             if (!directory.isAbsolute()) { continue }
             let candidate = directory.join(executable)
-            if (exists(candidate)) { return Some(canonicalize(candidate).toString()) }
+            if (exists(candidate)) {
+                let resolved = canonicalize(candidate)
+                if (FileInfo(resolved).isRegular()) { return Some(resolved.toString()) }
+            }
         }
     }
     None
@@ -128,7 +134,9 @@ class CodeHighlightExternalTest {
         let node = externalTestNode()
         let adapter = Path(getVariable("CJDOC_TEST_HIGHLIGHT_ADAPTER").getOrDefault(
             { => nativeFixturePath("tools/highlight/adapter.mjs") }))
-        if (!exists(adapter) || !exists(adapter.parent.join("node_modules/highlight.js")) || node.isNone()) {
+        let library = adapter.parent.join("node_modules/highlight.js")
+        if (node.isNone() || !exists(adapter) || !FileInfo(canonicalize(adapter)).isRegular() ||
+            !exists(library) || !FileInfo(canonicalize(library)).isDirectory()) {
             reportNativeDegraded("realBinaryHighlightsPinnedAdapterWhenProvisioned",
                 "pinned Highlight.js adapter or Node is unavailable")
             return

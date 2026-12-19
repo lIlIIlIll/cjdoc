@@ -608,13 +608,39 @@ class ChangesRoutingTest(unittest.TestCase):
                         paths = {'policy': 'docs/how-to/gate-input.md'}
                         self.assertEqual(Path(self.GUIDE).read_text(), Path(paths['policy']).read_text())
                         self.assertTrue(Path(self.FILES.get('more')).read_bytes())
+                        for folder, leaf in {'docs': 'policy.md', 'src': 'how-to/generate-and-publish.md'}.items():
+                            (Path(folder) / leaf).read_text()
+                        inputs = {'docs': 'named.md', 'src': 'how-to/generate-and-publish.md'}
+                        for folder, leaf in inputs.items():
+                            (Path(folder) / leaf).read_text()
+                        extra = {'docs/reference': 'extra.md', 'docs': 'how-to/generate-and-publish.md'}
+                        merged = {**extra, **{'docs': 'merged.md'}}
+                        [Path(folder, leaf).read_bytes() for folder, leaf in sorted(merged.items())]
+                        override = {'docs': 'override.md'}
+                        for folder, leaf in {'docs': 'how-to/generate-and-publish.md', **override}.items():
+                            (Path(folder) / leaf).read_text()
+                        pairs = {('docs', 'key.md'): ('docs', 'how-to/generate-and-publish.md')}
+                        for folder, leaf in pairs.keys():
+                            (Path(folder) / leaf).read_text()
+                        values = {'guide': ('docs', 'value.md')}
+                        [open(Path(folder, leaf)) for folder, leaf in values.values()]
                     GUIDE = 'docs/reference/new-guide.md'
                     FILES = {'more': 'docs/reference/more.md'}
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
-                for path in ("docs/how-to/gate-input.md", "docs/reference/new-guide.md", "docs/reference/more.md"):
+                for path in ("docs/how-to/gate-input.md", "docs/reference/new-guide.md", "docs/reference/more.md",
+                             "docs/policy.md", "docs/named.md", "docs/reference/extra.md", "docs/merged.md",
+                             "docs/override.md", "docs/key.md", "docs/value.md"):
                     self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"], path)
-                self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+                    with mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                        plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                    self.assertEqual(plan["mode"], "classified")
+                    self.assertTrue(plan["jobSet"]["linux-acceptance"], path)
+                ordinary = "docs/how-to/generate-and-publish.md"
+                self.assertFalse(ci_changes.classify_paths([ordinary])["native"])
+                with mock.patch.object(ci_changes, "diff_paths", return_value=[ordinary]):
+                    plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                self.assertFalse(plan["native"])
 
     def test_each_branch_of_a_gate_read_routes_its_own_document(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4095,6 +4121,32 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if idle:
                         self.assertIn("test_mixed: unittest ran no tests", result.stderr)
 
+            self.write(f"{folder}/test_active.py", """\
+                import unittest
+                from concurrent.futures import ThreadPoolExecutor
+                from threading import Event
+                ready = Event()
+                class Active(unittest.TestCase):
+                    def test_submit(self):
+                        global pending
+                        def check():
+                            ready.wait(5)
+                            self.assertEqual(6 * 7, 42)
+                        pending = ThreadPoolExecutor(1).submit(check)
+                        self.assertEqual(2 + 3, 5)
+                """)
+            self.write(f"{folder}/test_mixed.py", f"""\
+                import unittest
+                import {prefix}test_active as active
+                class Local(unittest.TestCase):
+                    def test_consume(self):
+                        active.ready.set()
+                        active.pending.result()
+                """)
+            result = self.suite_guard("--run-registered", group)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("test_mixed: unittest ran no tests", result.stderr)
+
     def test_package_hook_must_run_every_showcase_module(self) -> None:
         package = self.root / "tests/showcase_contract/guide"
         package.mkdir()
@@ -4300,6 +4352,29 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     result = self.suite_guard("--run-registered", group)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("test_suspended: unittest ran no tests", result.stderr)
+
+            for task, consume, diagnostic in (
+                ("self.assertEqual, 6 * 7, 42", "future.result()", ""),
+                ("compare, 6 * 7", "future.result()", ""),
+                ("self.assertEqual, 6 * 7, 41", "future.result()", "AssertionError: 42 != 41"),
+                ("compare, 6 * 7", "pool.submit(int).result()", "test_suspended: unittest ran no tests"),
+            ):
+                with self.subTest(group=group, task=task, consume=consume):
+                    self.write(f"{folder}/test_suspended.py", f"""\
+                        import unittest
+                        from concurrent.futures import ThreadPoolExecutor
+                        def compare(value): assert value == 42
+                        class Worker(unittest.TestCase):
+                            def test_one(self):
+                                with ThreadPoolExecutor(1) as pool:
+                                    future = pool.submit({task})
+                                    {consume}
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(bool(diagnostic)), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                    if diagnostic:
+                        self.assertIn(diagnostic, result.stderr)
 
     def test_the_gate_collects_testcases_with_an_imported_local_base(self) -> None:
         self.write("scripts/shared_cases.py", """\

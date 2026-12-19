@@ -150,9 +150,10 @@ internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: 
     if (!moduleId.isEmpty() && !documentSet.moduleId.isEmpty() && moduleId != documentSet.moduleId) {
         throw IllegalArgumentException("inventory symbol belongs to another producer module")
     }
-    // Structured inventory admission stays atomic: logging the invalid href
-    // must not make an otherwise rejected index eligible for exact evidence.
-    let url = checkedExternalEntryHref(resolver, object, index, budget).getOrThrow()
+    let url = match (checkedExternalEntryHref(resolver, object, index, budget)) {
+        case Some(value) => value
+        case None => return
+    }
     let name = externalString(object, "qualifiedName")
     let fullName = if (name.startsWith(packageName + ".")) { name }
         else { packageName + "." + name }
