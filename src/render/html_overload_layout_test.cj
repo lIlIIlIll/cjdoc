@@ -412,6 +412,13 @@ class HtmlOverloadContractLayoutTest {
         }
         @Expect(routes.filePath("route:ά") != routes.filePath("route:ά"), true)
         for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            // Both original publishers already decomposed Hangul for filename claims.
+            for (flat in [false, true]) {
+                let (historical, _) = routeAllocationProjection([declare("가")], pages: [page("hangul", "가")],
+                    routeProjection: version, legacyRoutesMatch: { _ => !flat })
+                let route = historical.apiRoutes.getOrThrow().filePath("route:가").getOrThrow()
+                @Expect(route.startsWith("fixture/가~"))
+            }
             let (_, legacy) = routeAllocationProjection([declare("नमस्ते")], routeProjection: version)
             @Expect(legacy["route:नमस्ते"], "fixture/~ddb08d77c2d511947652161b35987022711aa216387b041dd459a03eb66a8304/index.html")
         }

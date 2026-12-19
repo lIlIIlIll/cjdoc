@@ -886,21 +886,20 @@ def external_index_diagnostics(runner: Runner) -> None:
     incomplete = runner.project("external-index-incomplete", QUALITY_SOURCE)
     broken = incomplete / "docs" / "mixed.json"
     broken.parent.mkdir()
-    broken.write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
-        {"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
-        {"qualifiedName": "cli_diagnostics.BadHref", "href": "invalid\npath.html"},
-        0,
-    ]}), encoding="utf-8")
+    entries = [{"qualifiedName": "cli_diagnostics.echo", "href": "echo.html"},
+               {"qualifiedName": "cli_diagnostics.BadHref", "href": "invalid\npath.html"}, 0]
     (incomplete / "cjdoc.toml").write_text(
         '[external-docs.partner]\nindex = "docs/mixed.json"\n'
         'base-url = "https://docs.example.test/api"\n', encoding="utf-8")
-    payload = runner.generate(incomplete)
-    warnings = [entry["message"] for entry in payload["diagnostics"] if entry["code"] == "CJDOC2313"]
-    assert warnings == ["external documentation index 'docs/mixed.json': "
-                        "invalid href for record 'cli_diagnostics.BadHref'"], warnings
-    echo, = [decl["id"] for decl in payload["declarations"] if decl["qualifiedName"] == "cli_diagnostics.echo"]
-    reference, = [ref for ref in payload["externalDocumentation"] if ref["symbolId"] == echo]
-    assert reference["state"] == "unavailable" and not reference["url"], reference
+    for rows in (entries, entries[::-1]):
+        broken.write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": rows}), encoding="utf-8")
+        payload = runner.generate(incomplete)
+        warnings = [entry["message"] for entry in payload["diagnostics"] if entry["code"] == "CJDOC2313"]
+        assert warnings == ["external documentation index 'docs/mixed.json': "
+                            "invalid href for record 'cli_diagnostics.BadHref'"], warnings
+        echo, = [decl["id"] for decl in payload["declarations"] if decl["qualifiedName"] == "cli_diagnostics.echo"]
+        reference, = [ref for ref in payload["externalDocumentation"] if ref["symbolId"] == echo]
+        assert reference["state"] == "unavailable" and not reference["url"], reference
 
 
 def check_structured_hrefs(runner: Runner) -> None:
@@ -927,12 +926,16 @@ def check_structured_hrefs(runner: Runner) -> None:
     first, _, last = inventory["entries"]
     first["href"] = "bad path.html"
     last["href"] = None
-    rejected = load()
-    assert not rejected["documentSets"]
-    assert any(d["code"] == "CJDOC2312" for d in rejected["diagnostics"])
-    warnings = [(d["severity"], d["message"]) for d in rejected["diagnostics"] if d["code"] == "CJDOC2313"]
+    entries = inventory["entries"]
     prefix = "external documentation index 'structured.json': invalid href for record"
-    assert sorted(warnings) == sorted(("warning", f"{prefix} '{row['qualifiedName']}'") for row in (first, last)), warnings
+    expected = sorted(("warning", f"{prefix} '{row['qualifiedName']}'") for row in (first, last))
+    for preceding in ([], [None], [dict(entries[1], identity="wrong")]):
+        inventory["entries"] = preceding + entries
+        rejected = load()
+        assert not rejected["documentSets"]
+        assert any(d["code"] == "CJDOC2312" for d in rejected["diagnostics"])
+        warnings = [(d["severity"], d["message"]) for d in rejected["diagnostics"] if d["code"] == "CJDOC2313"]
+        assert sorted(warnings) == expected, warnings
 
 
 def check_invalid_href_batches(runner: Runner) -> None:
@@ -983,6 +986,24 @@ def check_strict_navigation_limit(runner: Runner) -> None:
     assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == [
         f"Bad{i:04}" + "a" * 250 for i in range(4095)]
     assert any(d["code"] == "CJDOC2312" for d in diagnostics)
+
+    # Exactly 4096 individually safe names fit when no error or unavailable
+    # source needs a slot. Do not replace the last one with an ordinal.
+    single = project / "single.json"
+    single.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
+        {"index": "1.json", "baseUrl": "https://1.example.test/api"}
+    ]}), encoding="utf-8")
+    for count in (4095, 4096, 4097):
+        names = [f"Bad{i:04}" + "a" * 250 for i in range(count)]
+        (project / "1.json").write_text(json.dumps({
+            "schemaVersion": "cjdoc.symbol-index/1",
+            "symbols": [{"name": name, "href": "bad url"} for name in names],
+        }), encoding="utf-8")
+        payload = runner.generate(project, "--doc-source", str(single))
+        warnings = [d["message"] for d in payload["diagnostics"] if d["code"] == "CJDOC2313"]
+        assert len(warnings) <= 4096 and all("index '1.json'" in message for message in warnings)
+        assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == names[:4096]
+        assert re.findall(r"record #(\d+)", "\n".join(warnings)) == (["4097"] if count == 4097 else [])
 
     # Exhaust the shared name budget, then reject nonconsecutive records
     # from a second index. Its valid middle row must not enter the range.

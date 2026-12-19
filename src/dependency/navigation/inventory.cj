@@ -47,8 +47,8 @@ protected class ExternalDocInventoryBudget {
     }
 
     func reserveHrefBatch(): Bool {
-        // Preserve the global warning budget and one explicit overflow slot.
-        if (invalidHrefBatches >= EXTERNAL_DOC_WARNING_LIMIT - 1) { return false }
+        // The binder folds overflow positions into the last warning for the index.
+        if (invalidHrefBatches >= EXTERNAL_DOC_WARNING_LIMIT) { return false }
         invalidHrefBatches++
         true
     }
@@ -356,14 +356,27 @@ private func parseExternalIndex(resolver: ExternalDocResolver, indexText: String
         case None => object.get("entries").getOrThrow().asArray()
     }
     if (entries.size() > 32768) { throw IllegalArgumentException("external index entry budget exceeded") }
+    let structured = schemaVersion == "cjdoc.symbol-index/2"
+    var malformed = false
     for (index in 0..entries.size()) {
-        let entry = entries.get(index).getOrThrow().asObject()
-        if (schemaVersion == "cjdoc.symbol-index/2") { addDependencyExternalEntry(resolver, entry, index, budget) }
-        else { addExternalEntry(resolver, entry, index, budget) }
+        let entry = entries.get(index).getOrThrow()
+        if (entry.kind() != JsonKind.Object) {
+            malformed = true
+            continue
+        }
+        if (structured) {
+            // One malformed row invalidates admission, not the diagnostics for later rows.
+            try {
+                addDependencyExternalEntry(resolver, entry.asObject(), index, budget)
+            } catch (_: Exception) {
+                malformed = true
+            }
+        } else {
+            addExternalEntry(resolver, entry.asObject(), index, budget)
+        }
     }
-    // Collect every rejected href before refusing the structured inventory as a whole.
-    if (schemaVersion == "cjdoc.symbol-index/2" && resolver.invalidHrefCount > 0) {
-        throw IllegalArgumentException("invalid structured inventory href")
+    if (malformed || (structured && resolver.invalidHrefCount > 0)) {
+        throw IllegalArgumentException("invalid external inventory entry")
     }
 }
 

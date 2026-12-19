@@ -137,6 +137,11 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
         return frozenset().union(*(_path_literals(item, names)
                                    for item in (*node.keys, *node.values) if item is not None))
     if isinstance(node, ast.Subscript):
+        if ("__file__" in names and isinstance(node.value, ast.Attribute) and node.value.attr == "parents"
+                and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int)):
+            index = node.slice.value
+            return frozenset(str(path.parents[index]) if _DYNAMIC not in path.parts and 0 <= index < len(path.parents)
+                             else _DYNAMIC for path in map(PurePosixPath, _path_literals(node.value.value, names)))
         return _path_literals(node.value, names)
     if isinstance(node, ast.IfExp):
         return _path_literals(node.body, names) | _path_literals(node.orelse, names)
@@ -782,21 +787,27 @@ def _script_tree(source: str, filename: str) -> ast.Module:
     return ast.parse(source, filename=filename)
 
 
+def _declared_paths(tree: ast.Module, name: str) -> tuple[str, ...]:
+    values = [node.value for node in tree.body
+              if isinstance(node, (ast.Assign, ast.AnnAssign))
+              and any(isinstance(target, ast.Name) and target.id == name
+                      for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets))]
+    if not values:
+        return ()
+    value, = values
+    entries = ast.literal_eval(value)
+    if name == "DOC_FILE_TARGETS" and isinstance(entries, dict):
+        entries = tuple(entries)
+    if not isinstance(entries, (tuple, list)) or not all(
+            isinstance(entry, str) and entry for entry in entries):
+        raise ValueError(f"expected literal paths in {name}")
+    return tuple(entries)
+
+
 def _script_inputs(source: str, filename: str, sources: dict[str, str], exports: dict[str, dict[str, _Strings]]):
     """Also catch direct reads by tools that forgot to declare their inputs."""
     tree = _script_tree(source, filename)
-    values = [node.value for node in tree.body
-              if isinstance(node, (ast.Assign, ast.AnnAssign))
-              and any(isinstance(target, ast.Name) and target.id == "DOC_INPUTS"
-                      for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets))]
-    declared = ()
-    if values:
-        value, = values
-        entries = ast.literal_eval(value)
-        if not isinstance(entries, (tuple, list)) or not all(
-                isinstance(entry, str) and entry for entry in entries):
-            raise ValueError("expected a literal sequence of paths")
-        declared = tuple(entries)
+    declared = _declared_paths(tree, "DOC_INPUTS")
 
     visitor = _DocumentPaths(sources, filename, exports)
     visitor.visit(tree)
@@ -847,22 +858,70 @@ def _imported_paths(tree: ast.Module, package: str,
     return names
 
 
-def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
+class _ShowcaseReads(ast.NodeVisitor):
+    """Backstop for direct reads, not the temporary publication trees tests build."""
+
+    def __init__(self, path: Path) -> None:
+        self.names = {"__file__": frozenset({path.as_posix()})}
+        self.paths: set[str] = set()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
+        outer = self.names
+        self.names = outer.copy()
+        self.generic_visit(node)
+        self.names = outer
+
+    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
+
+    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        self.generic_visit(node)
+        if node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    self.names[target.id] = _path_literals(node.value, self.names)
+
+    visit_AnnAssign = visit_Assign
+
+    def visit_Call(self, node: ast.Call) -> None:
+        self.generic_visit(node)
+        if _call_name(node, self.names) not in ("open", "read_text", "read_bytes"):
+            return
+        for value in _path_literals(node, self.names):
+            # Unlike gate scripts, an unknown root (e.g. an unpacked fixture
+            # directory) is not evidence of a checkout read. Register indirect
+            # consumers in DOC_INPUTS; follow literals and __file__ aliases here.
+            path = posixpath.normpath(value)
+            if path.startswith("docs/"):
+                if _DYNAMIC in path:
+                    raise ValueError(f"dynamic documentation read on line {node.lineno}: use DOC_INPUTS")
+                self.paths.add(path)
+
+
+def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = None) -> frozenset[str]:
     """Paths the checked-in tools declare as inputs, read from their own sources.
 
-    Gate tools in `scripts/` declare literal `DOC_INPUTS` collections of
+    Gate tools in `scripts/` and `tests/showcase_contract/` declare `DOC_INPUTS` collections of
     repository-relative POSIX paths. Parse declarations without importing the
     tools; classification runs before their dependencies are available. Direct
     path literals are a backstop. Iterate DOC_INPUTS for variable paths; an
     independent dynamic read cannot be proved covered by a literal inventory.
     """
     root = scripts or Path(__file__).resolve().parent
+    repo = repo or root.parent
     try:
         snapshot = tuple((path.relative_to(root), path.read_text(encoding="utf-8"))
                          for path in sorted(root.rglob("*.py")))
+        showcase = tuple((path.relative_to(repo), path.read_text(encoding="utf-8"))
+                         for path in sorted((repo / "tests/showcase_contract").rglob("*.py")))
+        declared, literals = _scan_inputs(snapshot)
+        registered, reads, targets = _showcase_inputs(showcase)
+        if not declared and not registered:
+            raise LookupError("no gate documentation inputs declared")
+        # File presence can change without any Python source changing.
+        missing = (path for path in targets if not (repo / path).is_file())
+        return declared.union(literals, registered, reads, missing)
     except (OSError, UnicodeError) as error:
         raise LookupError(f"cannot read DOC_INPUTS: {error}") from error
-    return _scan_inputs(snapshot)
 
 
 def _may_use_docs(tree: ast.Module) -> bool:
@@ -881,8 +940,35 @@ def _may_use_docs(tree: ast.Module) -> bool:
     return False
 
 
+def _repository_input(raw: str) -> str:
+    # Git reports repository-relative paths without dot segments.
+    path = posixpath.normpath(raw)
+    if path in (".", "..") or path.startswith(("/", "../")) or "\\" in raw or _DYNAMIC in raw:
+        raise LookupError(f"not a repository-relative POSIX input: {raw!r}")
+    return path
+
+
 @lru_cache(maxsize=2)
-def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> frozenset[str]:
+def _showcase_inputs(showcase: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Strings, _Strings]:
+    declared: set[str] = set()
+    literals: set[str] = set()
+    targets: set[str] = set()
+    for path, source in showcase:
+        try:
+            tree = _script_tree(source, path.as_posix())
+            declared.update(_declared_paths(tree, "DOC_INPUTS"))
+            targets.update(map(_repository_input, _declared_paths(tree, "DOC_FILE_TARGETS")))
+            if _may_use_docs(tree):
+                reads = _ShowcaseReads(path)
+                reads.visit(tree)
+                literals.update(reads.paths)
+        except (SyntaxError, ValueError, TypeError, RecursionError) as error:
+            raise LookupError(f"{path}: cannot read DOC_INPUTS: {error}") from error
+    return frozenset(declared), frozenset(literals), frozenset(targets)
+
+
+@lru_cache(maxsize=2)
+def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Strings]:
     declared: set[str] = set()
     literals: set[str] = set()
     modules = {path: ".".join(path.with_suffix("").parts).removesuffix(".__init__") for path, _ in snapshot}
@@ -926,12 +1012,10 @@ def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> frozenset[str]:
         changed = pending
     else:
         raise LookupError("documentation imports did not converge")
-    if not declared:
-        raise LookupError("no gate documentation inputs declared in scripts/")
-    return frozenset(declared | literals)
+    return frozenset(declared), frozenset(literals)
 
 
-def tool_inputs() -> frozenset[str]:
+def tool_inputs(*, repo: Path | None = None) -> frozenset[str]:
     """Documentation that is also a tool/gate input, derived from its own sources.
 
     `docs/` mixes two kinds of file: prose a reader reads, and inputs a gate
@@ -949,20 +1033,12 @@ def tool_inputs() -> frozenset[str]:
     except ImportError:  # Direct script execution: `scripts/` is already on sys.path.
         from showcase_inputs import source_inputs
         from sync_api_comment_skill import SOURCES as api_comment_sources
-    # Git reports repository-relative paths without dot segments, even if
-    # the consumer opens the same input under a different spelling.
-    inputs = set()
-    for raw in (*api_comment_sources, *source_inputs(), *declared_tool_inputs()):
-        path = posixpath.normpath(raw)
-        if path in (".", "..") or path.startswith(("/", "../")) or "\\" in raw:
-            raise LookupError(f"not a repository-relative POSIX input: {raw!r}")
-        inputs.add(path)
-    return frozenset(inputs)
+    return frozenset(map(_repository_input, (*api_comment_sources, *source_inputs(), *declared_tool_inputs(repo=repo))))
 
 
-def classify_paths(paths: list[str]) -> dict[str, bool]:
+def classify_paths(paths: list[str], *, repo: Path | None = None) -> dict[str, bool]:
     native = site = docs = False
-    inputs = tool_inputs()
+    inputs = tool_inputs(repo=repo)
     for path in paths:
         rule = next((flags for prefix, flags in RULES if path == prefix or path.startswith(prefix)), None)
         if rule is None:
@@ -1023,7 +1099,7 @@ def plan_for(repo: Path, base: str, head: str, event: str, ref: str) -> dict[str
     if not paths:
         return full_plan("empty or incomparable diff")
     try:
-        classified = classify_paths(paths)
+        classified = classify_paths(paths, repo=repo)
     except LookupError as error:
         return full_plan(f"unclassified path: {error}")
     return {"schemaVersion": CHANGES_SCHEMA, "mode": "classified", "reason": "matched",

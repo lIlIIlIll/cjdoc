@@ -196,6 +196,65 @@ class ChangesRoutingTest(unittest.TestCase):
                 self.assertFalse(ci_changes.classify_paths(
                     ["docs/how-to/generate-and-publish.md"])["jobSet"]["linux-acceptance"])
 
+    def test_showcase_contract_routes_registered_and_checkout_reads_not_fixture_copies(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            (checks / "test_policy.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                import tempfile
+                ROOT = Path(__file__).resolve().parents[2]
+                DOC_INPUTS = ('docs/registered.md',)
+                DOCS = ROOT / 'docs'
+                class Policy:
+                    def fixture(self):
+                        folder = Path(tempfile.mkdtemp())
+                        return folder / 'repo', folder / 'site'
+                    def test_policy(self):
+                        repo, site = self.fixture()
+                        (repo / 'docs/fixture.md').read_text()
+                        page = site / 'docs/tutorials/first-site.md'
+                        (page.parent / link).read_bytes()
+                        directory = DOCS / 'reference'
+                        (directory / 'checkout.md').read_text()
+                        Path('docs/direct.md').read_bytes()
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
+                for path, required in (("docs/registered.md", True), ("docs/reference/checkout.md", True),
+                                       ("docs/direct.md", True), ("docs/fixture.md", False),
+                                       ("docs/tutorials/first-site.md", False)):
+                    with self.subTest(path=path), mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                        plan = ci_changes.plan_for(repo, "base", "head", "pull_request", "")
+                        self.assertEqual(plan["mode"], "classified")
+                        for result in (ci_changes.classify_paths([path]), plan):
+                            self.assertEqual(result["jobSet"]["linux-acceptance"], required)
+
+    def test_showcase_navigation_checks_presence_not_page_content(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            reader = Path(__file__).resolve().parents[1] / "tests/showcase_contract/test_reader_ui.py"
+            shutil.copyfile(reader, checks / reader.name)
+            for path in ("docs/how-to/generate-and-publish.md", "docs/tutorials/first-site.md",
+                         "docs/getting-started/install.md"):
+                page = repo / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text("new text", encoding="utf-8")
+                with self.subTest(path=path), mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                    for missing in (False, True):
+                        if missing:
+                            page.rename(page.with_suffix(".moved"))
+                        plan = ci_changes.plan_for(repo, "base", "head", "pull_request", "")
+                        self.assertEqual(plan["mode"], "classified")
+                        for result in (ci_changes.classify_paths([path], repo=repo), plan):
+                            self.assertEqual(result["jobSet"]["linux-acceptance"], missing)
+                            self.assertEqual(result["native"], missing)
+
     def test_helper_reads_route_the_actual_argument(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scripts = Path(temporary)
@@ -4405,6 +4464,79 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         if expected:
                             self.assertIn("test_placeholder: unittest ran no tests", result.stderr)
                     self.assertEqual(marker.read_text(), "xx")
+
+    def test_mock_checks_require_an_executed_standard_assertion(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for name, body in (
+                ("called", "item = Mock(); item(42); item.assert_called_once_with(42)"),
+                ("magic", "from unittest import mock; mock.MagicMock().assert_not_called()"),
+                ("awaited", "from unittest.mock import AsyncMock; item = AsyncMock(); "
+                            "await item(42); item.assert_awaited_once_with(42)"),
+            ):
+                self.write(f"{folder}/test_{name}.py", f"""\
+                    import unittest
+                    from unittest.mock import Mock
+                    class Calls(unittest.IsolatedAsyncioTestCase):
+                        async def test_calls(self): {body}
+                    """)
+            with self.subTest(group=group):
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [3])
+                for name, body in (
+                    ("fake", "Imitation().assert_called_once_with(42)"),
+                    ("unused", "check = Mock().assert_not_called"),
+                    ("disabled", "self.enabled and Mock().assert_not_called()"),
+                    ("caught", "self.ignore_failure(Mock().assert_called)"),
+                ):
+                    self.write(f"{folder}/test_{name}.py", f"""\
+                        import unittest
+                        from unittest.mock import Mock
+                        class Imitation:
+                            def assert_called_once_with(self, value): pass
+                        class Idle(unittest.TestCase):
+                            enabled = False
+                            def ignore_failure(self, check):
+                                try: check()
+                                except AssertionError: pass
+                            def test_idle(self): {body}
+                        """)
+                if group == "scripts":
+                    self.assertEqual(self.registered_modules(), [
+                        "scripts.test_awaited", "scripts.test_called", "scripts.test_caught",
+                        "scripts.test_disabled", "scripts.test_magic",
+                    ])
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [7])
+                for name in ("fake", "unused", "disabled", "caught"):
+                    self.assertIn(f"test_{name}: unittest ran no tests", result.stderr)
+
+    def test_doctest_requires_a_matched_nonempty_expectation(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for example, options, listed, diagnostic in (
+                (">>> 6 * 7\n42", "", True, ""),
+                (">>> 6 * 7\n41", "", True, "Failed example:"),
+                ("No examples.", "", False, "unittest collected no tests"),
+                (">>> value = 42", "", False, "unittest ran no tests"),
+                (">>> 6 * 7  # doctest: +SKIP\n42", "", False, "unittest ran no tests"),
+                (">>> 6 * 7\n42", "setUp=lambda test: test.examples.clear()", True, "unittest ran no tests"),
+            ):
+                with self.subTest(group=group, example=example, options=options):
+                    self.write(f"{folder}/test_examples.py", f"""\
+                        {example!r}
+                        import doctest
+                        def load_tests(loader, tests, pattern):
+                            return doctest.DocTestSuite({options})
+                        """)
+                    if group == "scripts":
+                        self.assertEqual(self.registered_modules(), ["scripts.test_examples"] if listed else [])
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(bool(diagnostic)), result.stderr)
+                    if diagnostic:
+                        self.assertIn(diagnostic, result.stderr)
+                    if diagnostic != "unittest collected no tests":
+                        self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
 
     def test_suspended_bodies_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):

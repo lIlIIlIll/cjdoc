@@ -30,7 +30,7 @@ from concurrent.futures.thread import _WorkItem
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from dis import get_instructions, opmap, stack_effect
-from functools import partial
+from functools import cache, partial
 from hashlib import sha256
 from importlib import import_module
 from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR, Parameter, Signature, getattr_static
@@ -1432,6 +1432,14 @@ _CONTEXT_ARGS = {
 }
 
 
+@cache
+def _mock_assertions() -> frozenset[CodeType]:
+    # AsyncMock also inherits the call assertions shared by Mock and MagicMock.
+    from unittest.mock import AsyncMock
+
+    return frozenset(getattr(AsyncMock, name).__code__ for name in dir(AsyncMock) if name.startswith("assert_"))
+
+
 def _check_branches(instructions) -> set[tuple[int, int]]:
     """Success edges of assert and explicit if-mismatch raises, not arbitrary throws."""
     jumps = []
@@ -1491,6 +1499,11 @@ def _helper_arguments(instructions, index, loads):
 
 def _declares_check(case: unittest.TestCase) -> bool:
     """Inventory only: a branch may declare a check without ever reaching it."""
+    if (doctest := sys.modules.get("doctest")) and isinstance(case, doctest.DocTestCase):
+        skipped = case._dt_optionflags & doctest.SKIP
+        return any(example.want and not example.options.get(doctest.SKIP, skipped)
+                   for example in case._dt_test.examples)
+
     seen: set[CodeType] = set()
 
     def checks(target, awaited: bool, namespace: dict, bindings: dict, arguments=None) -> bool:
@@ -1500,7 +1513,7 @@ def _declares_check(case: unittest.TestCase) -> bool:
         if isinstance(target, (MethodType, staticmethod, classmethod)):
             target = target.__func__
         if isinstance(target, FunctionType):
-            if target in _ASSERTIONS:
+            if target in _ASSERTIONS or (target.__module__ == "unittest.mock" and target.__code__ in _mock_assertions()):
                 return True
             # Don't credit implementation details of utilities such as logging.
             if (target.__module__ or "").partition(".")[0] in sys.stdlib_module_names:
@@ -1541,6 +1554,17 @@ def _declares_check(case: unittest.TestCase) -> bool:
             key = op.positions.lineno, op.positions.col_offset
             if op.opname == "LOAD_GLOBAL":
                 loads[key] = namespace.get(op.argval)
+            elif op.opname == "IMPORT_NAME":
+                # A dotted import without a from-list binds the top-level package.
+                imported = None
+                if op.argval in ("unittest", "unittest.mock"):
+                    names = instructions[index - 1].argval
+                    if op.argval == "unittest.mock" or (names and "mock" in names):
+                        import_module("unittest.mock")
+                    imported = sys.modules[op.argval] if names else unittest
+                loads[key] = imported
+            elif op.opname == "IMPORT_FROM":
+                loads[key] = getattr_static(imported, op.argval, None)
             elif op.opname == "LOAD_DEREF" or op.opname.startswith("LOAD_FAST"):
                 loads[key] = bindings.get(op.argval)
             elif op.opname == "LOAD_CONST" and isinstance(op.argval, CodeType):
@@ -1561,8 +1585,9 @@ def _declares_check(case: unittest.TestCase) -> bool:
                 loads[key] = member
             elif op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}:
                 called = loads.pop(key, None)
-                if called is unittest.TestCase:
-                    loads[key] = unittest.TestCase
+                if called is unittest.TestCase or (isinstance(called, type) and called.__module__ == "unittest.mock"
+                                                   and issubclass(called, unittest.mock.Mock)):
+                    loads[key] = called
                 elif called is not None:
                     after = instructions[index + 1].opname
                     function = called.__func__ if isinstance(called, MethodType) else called
@@ -1601,7 +1626,11 @@ class _CheckMonitor:
         self.branches: dict[int, tuple[CodeType, set[tuple[int, int]]]] = {}
 
     def _start(self, code, offset):
-        if (code.co_filename.startswith(self.root) and opmap["RAISE_VARARGS"] in code.co_code
+        # Tests can import mock inside the body. Arm its return event on first use.
+        if code.co_name.startswith("assert_") and "unittest.mock" in sys.modules and code in _mock_assertions():
+            self.returns.add(code)
+            sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.PY_RETURN)
+        elif (code.co_filename.startswith(self.root) and opmap["RAISE_VARARGS"] in code.co_code
                 and (edges := _check_branches(list(get_instructions(code))))):
             self.branches[id(code)] = code, edges
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
@@ -1636,6 +1665,12 @@ class _CheckMonitor:
             if get_ident() == self.thread:
                 future = sys._getframe(1).f_locals["self"]
                 self.checked = future in self.submitted and future in self.worker_checks
+        elif code is self.doctest_success:
+            # A setup statement can succeed with no expectation. Only count an
+            # example the runner actually evaluated and matched.
+            frame = sys._getframe(1)
+            if frame.f_back.f_code is self.doctest_run and frame.f_locals["example"].want:
+                self._check()
         elif value is None or value is True:
             # A context factory returns an object; the check happens on successful exit.
             self._check()
@@ -1647,6 +1682,11 @@ class _CheckMonitor:
             raise SystemExit("no free Python monitoring tool for unittest checks")
         monitor.use_tool_id(self.tool, "unittest checks")
         self.returns = {function.__code__ for function in _ASSERTIONS}
+        self.doctest_success = None
+        if doctest := sys.modules.get("doctest"):
+            self.doctest_success = doctest.DocTestRunner.report_success.__code__
+            self.doctest_run = doctest.DocTestRunner._DocTestRunner__run.__code__
+            self.returns.add(self.doctest_success)
         self.returns.update((_SUBMIT, _GET_RESULT))
         self.returns.update(cls.__exit__.__code__ for cls in (
             _AssertRaisesContext, _AssertWarnsContext, _AssertLogsContext))
