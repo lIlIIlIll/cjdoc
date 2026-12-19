@@ -879,8 +879,18 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         page.write_text(original.replace("</main>", link + "</main>"), encoding="utf-8")
                         result = self.validate(root)
                         self.assertEqual(result.returncode, 0, result.stderr)
+            for directory in ("华为", "位于"):
+                target = root / directory / "var/guide.txt"
+                target.parent.mkdir(parents=True)
+                target.write_text("Guide", encoding="utf-8")
             for markup, reject in (
                 ("<p>See docs/var/guide.html for details.</p>", False),
+                ("<p>华为/var/guide.txt</p>", False),
+                ('<a href="华为/var/guide.txt">华为/var/guide.txt 下载</a>', False),
+                ('<a href="位于/var/guide.txt">位于/var/guide.txt 下载</a>', False),
+                ('<a href="位于/var/guide.txt">位于/var/guide.txt <code>/tmp/file.cj</code></a>', True),
+                ('<a href="华为/var/guide.txt">请打开/var/log/build.log</a>', True),
+                ("<p>请打开/var/log/build.log</p>", True),
                 ("<p>指南/var/reference.html</p>", False),
                 ("<p>See 资料/<em>root</em>/guide.txt.</p>", False),
                 ("<p>équipe/docs/var/guide</p>", False),
@@ -917,6 +927,18 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p>See /var/guide.html for details.</p>", True),
                 ("<p>位置：/root/build</p>", True),
                 ("<p>位于/home/example/project</p>", True),
+                ("<p>位于/home/example/project.cj</p>", True),
+                ("<p>在/tmp/file.cj</p>", True),
+                ("<p>文件位于/tmp/guide.html</p>", True),
+                ("<p>复制到/root/docs/guide.md</p>", True),
+                ("<p>See 资料/<em>root</em>/v1/guide.txt.</p>", False),
+                ("<p>资料/root/v1/guide.txt</p>", False),
+                ("<p>https://docs.example.test/位于/home/example/project.cj</p>", False),
+                ("<p>文件在/Us<em>ers</em>/example/docs/guide.html</p>", True),
+                ("<p>位于/var/lib/build.log</p>", True),
+                ("<p>./指南/home/example/project.cj</p>", False),
+                ("<p><code>资料/home/example/project.cj</code></p>", False),
+                ("<p>https://docs.example.test/指南/home/example/project.cj</p>", False),
                 ("<p>gcc -I/home/example/include demo.c</p>", True),
                 ("<p>gcc <code>-L/var/lib</code> demo.c</p>", True),
                 ("<p><code>clang -isystem/tmp/headers demo.c</code></p>", True),
@@ -1136,6 +1158,14 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p>Path<code>C:</code><br><code>&#92;Users&#92;example-user</code></p>", False),
                 ("<p>https://example.test/guide-<strong>C:</strong>/Users/manual</p>", False),
                 ("<p>/<strong>ho</strong>me/example-user/project</p>", True),
+                ('<p>&#47;ho<em>m</em><input type="hidden">e/example-user/project.cj</p>', True),
+                ('<p>C:&#92;Us<input TYPE="HID&#68;EN"/>ers&#92;example-user</p>', True),
+                ('<p>/ho<meta itemprop="name" content="note">me/example-user</p>', True),
+                ('<p>/ho<datalist><option>other</option></datalist>me/example-user</p>', True),
+                ('<p>/ho<input type="text">me/example-user</p>', False),
+                ('<p>/ho<input>me/example-user</p>', False),
+                ('<p>https://example.test/ho<input type="hidden">me/manual</p>', False),
+                ('<p><input type="hidden" value="/home/example-user/project"></p>', True),
                 ("<p>C:<output>&#92;Users&#92;example-user&#92;project</output></p>", True),
                 ("<p>C:<span hidden>separator</span>&#92;Users&#92;example-user&#92;project</p>", True),
                 ("<p>C:<span hidden><em>separator</em></span><br hidden>&#92;Users&#92;example-user</p>", True),

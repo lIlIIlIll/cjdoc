@@ -191,7 +191,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
             for keyword in node.keywords:
                 if keyword.arg == "file":
                     return _path_literals(keyword.value, names)
-        if isinstance(node.func, ast.Name) and (key := f"{name}:{node.lineno}:{node.col_offset}") in names:
+        if (key := f"{name}:{node.lineno}:{node.col_offset}") in names:
             return names[key]
         if name in ("Path", "PurePath", "PurePosixPath", "joinpath", "join"):
             args = node.args
@@ -205,7 +205,14 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
 class _DocumentPaths(ast.NodeVisitor):
     """Follow directory constants and local aliases without executing a tool."""
 
-    def __init__(self) -> None:
+    def __init__(self, sources: dict[str, str], module: str, exports: dict[str, dict[str, _Strings]],
+                 modules: dict[str, _DocumentPaths] | None = None) -> None:
+        self.sources = sources
+        self.exports = exports
+        self.modules = modules if modules is not None else {}
+        self.module = module
+        self.imports: dict[str, set[str]] = {}
+        self.path_calls: set[ast.Call] = set()
         self.names: dict[str, _Strings] = {}
         self.paths: set[str] = set()
         self.module_scope = True
@@ -215,17 +222,55 @@ class _DocumentPaths(ast.NodeVisitor):
         self.global_revision = 0
         self.active_functions: set[ast.AST] = set()
         self.starred: set[str] = set()
+        self.row_targets: dict[str, list[ast.expr]] = {}
+        self.rows_visited = 0
 
-    def visit_Module(self, node: ast.Module) -> None:
+    def _prepare(self, node: ast.Module) -> None:
         # Functions resolve globals when called, not when defined.
-        self.starred = {item.value.id for item in ast.walk(node)
-                        if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name)}
+        for item in ast.walk(node):
+            if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name):
+                self.starred.add(item.value.id)
+            if (isinstance(item, (ast.For, ast.comprehension)) and isinstance(item.iter, ast.Name)
+                    and isinstance(item.target, (ast.Tuple, ast.List))):
+                self.row_targets.setdefault(item.iter.id, []).append(item.target)
         self.functions = {statement.name: statement for statement in node.body
                           if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        package = ".".join(("scripts", *self.module.split(".")[:-1]))
+        if self.module + ".__init__" in self.sources:
+            package += "." + self.module.rpartition(".")[2]
+        # A helper resolves globals in its defining module, not in the caller.
+        self.names.update(_imported_paths(node, package, self.exports))
+        for local, source in _imports(node, package):
+            if source in self.sources or source.rpartition(".")[0] in self.sources:
+                self.imports.setdefault(local, set()).add(source)
         for statement in node.body:
-            if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.If)):
+            if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.ImportFrom)) or (
+                    isinstance(statement, ast.If) and self.module not in self.modules):
                 self.visit(statement)
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self._prepare(node)
         self.generic_visit(node)
+
+    def _helpers(self, name: str, seen: set[tuple[str, str]]) -> Iterator[
+            tuple[_DocumentPaths, ast.FunctionDef | ast.AsyncFunctionDef]]:
+        if (self.module, name) in seen:
+            return
+        seen.add((self.module, name))
+        if name in self.functions:
+            yield self, self.functions[name]
+        local, _, attr = name.rpartition(".")
+        for source in self.imports.get(local or name, ()):
+            module, _, key = (source + "." + attr if local else source).rpartition(".")
+            if module not in self.sources:
+                continue
+            if module not in self.modules:
+                tree = _script_tree(self.sources[module], module)
+                if any(isinstance(item, ast.ClassDef) and item.name == key for item in tree.body):
+                    continue
+                helper = self.modules[module] = _DocumentPaths(self.sources, module, self.exports, self.modules)
+                helper._prepare(tree)
+            yield from self.modules[module]._helpers(key, seen)
 
     @staticmethod
     def _merge(target: dict[str, _Strings], alternative: dict[str, _Strings]) -> None:
@@ -250,8 +295,85 @@ class _DocumentPaths(ast.NodeVisitor):
 
     def visit_Match(self, node: ast.Match) -> None:
         self.visit(node.subject)
+        incoming = self.names
+        merged = incoming.copy()
+        for case in node.cases:
+            self.names = incoming.copy()
+            self.names.update(self._bindings(case.pattern, node.subject))
+            if self.module_scope:
+                self.global_revision += 1
+            self.visit(case)
+            self._merge(merged, self.names)
         # A non-exhaustive match can also retain the incoming bindings.
-        self._branches([[case] for case in node.cases] + [[]])
+        self.names = merged
+
+    def _bindings(self, target: ast.AST, value: ast.expr) -> dict[str, _Strings]:
+        """Keep unpacked positions separate: a sibling may only be a label."""
+        updates: dict[str, _Strings] = {}
+
+        def bind(pattern: ast.AST, item: ast.expr) -> None:
+            if isinstance(item, ast.IfExp):
+                bind(pattern, item.body)
+                bind(pattern, item.orelse)
+                return
+            if isinstance(pattern, (ast.Name, ast.MatchAs, ast.MatchStar)):
+                name = pattern.id if isinstance(pattern, ast.Name) else pattern.name
+                if name:
+                    updates[name] = updates.get(name, frozenset()) | _path_literals(item, self.names)
+                    if name in self.starred or any("docs" in part.split("/") for part in updates[name]):
+                        updates["*" + name] = updates.get("*" + name, frozenset()) | _expanded_parts(item, self.names)
+                if isinstance(pattern, ast.MatchAs) and pattern.pattern:
+                    bind(pattern.pattern, item)
+            elif isinstance(pattern, ast.Starred):
+                bind(pattern.value, item)
+            elif isinstance(pattern, ast.MatchOr):
+                for arm in pattern.patterns:
+                    bind(arm, item)
+            elif isinstance(pattern, ast.MatchMapping) and isinstance(item, ast.Dict):
+                for key, child in zip(pattern.keys, pattern.patterns):
+                    for field, val in zip(item.keys, item.values):
+                        if field is None or not isinstance(field, ast.Constant) or (
+                                isinstance(key, ast.Constant) and field.value == key.value):
+                            bind(child, val)
+                if pattern.rest:
+                    updates[pattern.rest] = _path_literals(item, self.names)
+            elif isinstance(pattern, (ast.Tuple, ast.List, ast.MatchSequence)) and isinstance(
+                    item, (ast.Tuple, ast.List)):
+                parts = pattern.patterns if isinstance(pattern, ast.MatchSequence) else pattern.elts
+                index = 0
+                for part in parts:
+                    if isinstance(part, (ast.Starred, ast.MatchStar)):
+                        end = index + len(item.elts) - len(parts) + 1
+                        bind(part, ast.List(elts=item.elts[index:end]))
+                        index = end
+                    elif index < len(item.elts):
+                        bind(part, item.elts[index])
+                        index += 1
+            elif isinstance(pattern, ast.pattern):
+                for child in ast.iter_child_nodes(pattern):
+                    if isinstance(child, ast.pattern):
+                        bind(child, item)
+
+        bind(target, value)
+        return updates
+
+    def _iteration(self, target: ast.expr, iterable: ast.expr) -> list[dict[str, _Strings]]:
+        if isinstance(target, ast.Name):
+            return [{target.id: _path_literals(iterable, self.names)}]
+        if isinstance(iterable, ast.Name):
+            prefix = f"row:{iterable.id}:{target.lineno}:{target.col_offset}:"
+            rows: dict[str, dict[str, _Strings]] = {}
+            for key, values in self.names.items():
+                if key.startswith(prefix):
+                    index, _, name = key[len(prefix):].partition(":")
+                    rows.setdefault(index, {})[name] = values
+            return list(rows.values())
+        if isinstance(iterable, (ast.Tuple, ast.List, ast.Set)):
+            # Keep all rows of a path table together, without inventing
+            # paths by crossing the directory of one row with another leaf.
+            if any("docs" in value.split("/") for value in _path_literals(iterable, self.names)):
+                return [self._bindings(target, row) for row in iterable.elts]
+        return []
 
     def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
         # A handler may see any prefix of the try body, but never its else.
@@ -337,28 +459,26 @@ class _DocumentPaths(ast.NodeVisitor):
         for child in ast.iter_child_nodes(node):
             if not isinstance(child, ast.stmt):
                 self.visit(child)
-        self._visit_function(node, {})
+        returned = self._visit_function(node, {})
+        if self.module_scope and any("docs" in value.split("/") for value in returned):
+            self.names[node.name + "()"] = returned
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
         if node.value is None:
             return
-        def bindings(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, _Strings]]:
-            if isinstance(target, ast.Name):
-                literals = _path_literals(value, self.names)
-                yield target.id, literals
-                # Iteration sees alternatives; joinpath(*parts) needs their order.
-                if target.id in self.starred or any("docs" in part.split("/") for part in literals):
-                    yield "*" + target.id, _expanded_parts(value, self.names)
-            elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
-                for part, item in zip(target.elts, value.elts):
-                    yield from bindings(part, item)
-
         self.generic_visit(node)
         targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
         # Unpacking evaluates all right-hand sides before rebinding aliases.
-        updates = {key: values for target in targets for key, values in bindings(target, node.value)}
+        updates = {}
+        for target in targets:
+            updates.update(self._bindings(target, node.value))
+            if isinstance(target, ast.Name):
+                for row in self.row_targets.get(target.id, ()):
+                    prefix = f"row:{target.id}:{row.lineno}:{row.col_offset}:"
+                    for i, bindings in enumerate(self._iteration(row, node.value)):
+                        updates.update((f"{prefix}{i}:{k}", v) for k, v in bindings.items())
         for key, values in updates.items():
             # A function can be invoked on either side of a global rebinding.
             if self.module_scope and key in self.names:
@@ -413,30 +533,55 @@ class _DocumentPaths(ast.NodeVisitor):
 
     visit_While = _visit_loop
 
+    def _visit_rows(self, target: ast.expr, iterable: ast.expr) -> list[dict[str, _Strings]]:
+        rows = self._iteration(target, iterable)
+        # Nested literal tables can multiply the work of a static scan.
+        if len(rows) > 1:
+            self.rows_visited += len(rows)
+            if self.rows_visited > 4096:
+                raise ValueError("too many documentation loop alternatives")
+        return rows or [{}]
+
     def visit_For(self, node: ast.For) -> None:
         self.visit(node.iter)
-        if isinstance(node.target, ast.Name):
-            if self.module_scope:
+        rows = self._visit_rows(node.target, node.iter)
+        # A break can leave any row in scope for a read after the loop.
+        # Keep those alternatives separate until the body has been checked.
+        early_exit = len(rows) > 1 and any(isinstance(n, ast.Break) for n in ast.walk(node))
+        incoming = self.names.copy()
+        for bindings in rows:
+            if self.module_scope and bindings:
                 self.global_revision += 1
-            self.names[node.target.id] = (self.names.get(node.target.id, _UNKNOWN)
-                                          | _path_literals(node.iter, self.names))
-        self._visit_loop(node)
+            self.names.update(bindings)
+            self._visit_loop(node)
+            if early_exit:
+                if isinstance(node.body[0], ast.Break):
+                    break
+                for key, values in self.names.items():
+                    incoming[key] = incoming.get(key, frozenset()) | values
+        for key, values in incoming.items():
+            self.names[key] = self.names.get(key, _UNKNOWN) | values
 
     def visit_ListComp(self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp) -> None:
-        outer = self.names
-        self.names = outer.copy()
-        for generator in node.generators:
+        def visit_generator(index: int) -> None:
+            if index == len(node.generators):
+                if isinstance(node, ast.DictComp):
+                    self.visit(node.key)
+                    self.visit(node.value)
+                else:
+                    self.visit(node.elt)
+                return
+            generator = node.generators[index]
             self.visit(generator.iter)
-            if isinstance(generator.target, ast.Name):
-                self.names[generator.target.id] = _path_literals(generator.iter, self.names)
-            for condition in generator.ifs:
-                self.visit(condition)
-        if isinstance(node, ast.DictComp):
-            self.visit(node.key)
-            self.visit(node.value)
-        else:
-            self.visit(node.elt)
-        self.names = outer
+            outer = self.names
+            for bindings in self._visit_rows(generator.target, generator.iter):
+                self.names = outer | bindings
+                for condition in generator.ifs:
+                    self.visit(condition)
+                visit_generator(index + 1)
+            self.names = outer
+
+        visit_generator(0)
 
     visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_ListComp
 
@@ -450,15 +595,40 @@ class _DocumentPaths(ast.NodeVisitor):
                 self.visit(arg)
             return
         # Resolve nested helper calls before inspecting the enclosing read.
+        if isinstance(node, ast.Call) and _call_name(node, self.names) in ("open", "read_text", "read_bytes"):
+            self.path_calls.update(child for child in ast.walk(node) if isinstance(child, ast.Call))
         self.generic_visit(node)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.functions:
-            function = self.functions[node.func.id]
-            positional = (*function.args.posonlyargs, *function.args.args)
-            passed = {arg.arg: _path_literals(value, self.names)
-                      for arg, value in zip(positional, node.args)}
-            passed.update({keyword.arg: _path_literals(keyword.value, self.names)
-                           for keyword in node.keywords if keyword.arg is not None})
-            self.names[f"{node.func.id}:{node.lineno}:{node.col_offset}"] = self._visit_function(function, passed)
+        if isinstance(node, ast.Call):
+            name = None
+            if isinstance(node.func, ast.Name):
+                name = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                receiver = node.func.value
+                if isinstance(receiver, (ast.Name, ast.Attribute)):
+                    local = receiver.id if isinstance(receiver, ast.Name) else ast.unparse(receiver)
+                    if local in self.imports:
+                        name = local + "." + node.func.attr
+            if name and name not in self.functions and (name.rpartition(".")[0] or name) in self.imports:
+                # Analyze imported helpers at document-bearing calls and in read
+                # expressions, not arbitrary library work (including CI itself).
+                args = (*node.args, *(keyword.value for keyword in node.keywords))
+                if name + "()" not in self.names and node not in self.path_calls and not any(
+                        "docs" in value.split("/") and "\n" not in value
+                        for arg in args for value in _path_literals(arg, self.names)):
+                    name = None
+            if name and (name in self.functions or (name.rpartition(".")[0] or name) in self.imports):
+                returned: _Strings = frozenset()
+                for owner, function in self._helpers(name, set()):
+                    positional = (*function.args.posonlyargs, *function.args.args)
+                    passed = {arg.arg: _path_literals(value, self.names)
+                              for arg, value in zip(positional, node.args)}
+                    passed.update({keyword.arg: _path_literals(keyword.value, self.names)
+                                   for keyword in node.keywords if keyword.arg is not None})
+                    returned |= owner._visit_function(function, passed)
+                    if owner is not self:
+                        self.paths.update(owner.paths)
+                if returned:
+                    self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
         for value in _path_literals(node, self.names):
             if "docs/" not in value:
                 continue
@@ -490,8 +660,7 @@ def _script_tree(source: str, filename: str) -> ast.Module:
     return ast.parse(source, filename=filename)
 
 
-@lru_cache(maxsize=512)
-def _script_inputs(source: str, filename: str, imported: tuple[tuple[str, _Strings], ...] = ()):
+def _script_inputs(source: str, filename: str, sources: dict[str, str], exports: dict[str, dict[str, _Strings]]):
     """Also catch direct reads by tools that forgot to declare their inputs."""
     tree = _script_tree(source, filename)
     values = [node.value for node in tree.body
@@ -507,8 +676,7 @@ def _script_inputs(source: str, filename: str, imported: tuple[tuple[str, _Strin
             raise ValueError("expected a literal sequence of paths")
         declared = tuple(entries)
 
-    visitor = _DocumentPaths()
-    visitor.names.update(imported)
+    visitor = _DocumentPaths(sources, filename, exports)
     visitor.visit(tree)
     # A local fixture name alone is not a read. Module-level inventories
     # also cover tools that iterate a set of documentation paths.
@@ -520,14 +688,13 @@ def _script_inputs(source: str, filename: str, imported: tuple[tuple[str, _Strin
                                  and item.value.removeprefix("./").startswith("docs/")
                                  and len(PurePosixPath(item.value).parts) > 1)
     exports = {name: values for name, values in visitor.names.items()
-               if name.isidentifier() and any("docs" in value.split("/") for value in values)}
+               if name.removesuffix("()").isidentifier() and any("docs" in value.split("/") for value in values)}
     return declared, frozenset(visitor.paths), exports
 
 
-def _imported_paths(tree: ast.Module, package: str,
-                    exports: dict[str, dict[str, _Strings]]) -> dict[str, _Strings]:
-    """Resolve static local directory constants without executing module initializers."""
-    names: dict[str, _Strings] = {}
+@lru_cache(maxsize=512)
+def _imports(tree: ast.Module, package: str) -> tuple[tuple[str, str], ...]:
+    imports = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
@@ -538,13 +705,23 @@ def _imported_paths(tree: ast.Module, package: str,
         for item in node.names:
             local = item.asname or item.name
             source = (prefix + item.name).removeprefix("scripts.")
-            # Either branch of a conditional import may supply this name.
-            owner, _, key = source.rpartition(".")
-            if values := exports.get(owner, {}).get(key):
-                names[local] = names.get(local, frozenset()) | values
-            for key, values in exports.get(source, {}).items():
-                attr = f"{local}.{key}"
-                names[attr] = names.get(attr, frozenset()) | values
+            imports.append((local, source))
+    return tuple(imports)
+
+
+def _imported_paths(tree: ast.Module, package: str,
+                    exports: dict[str, dict[str, _Strings]]) -> dict[str, _Strings]:
+    """Resolve static local directory constants without executing module initializers."""
+    names: dict[str, _Strings] = {}
+    for local, source in _imports(tree, package):
+        # Either branch of a conditional import may supply this name.
+        owner, _, key = source.rpartition(".")
+        for suffix in ("", "()"):
+            if values := exports.get(owner, {}).get(key + suffix):
+                names[local + suffix] = names.get(local + suffix, frozenset()) | values
+        for key, values in exports.get(source, {}).items():
+            attr = f"{local}.{key}"
+            names[attr] = names.get(attr, frozenset()) | values
     return names
 
 
@@ -557,22 +734,33 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
     path literals are a backstop. Iterate DOC_INPUTS for variable paths; an
     independent dynamic read cannot be proved covered by a literal inventory.
     """
+    root = scripts or Path(__file__).resolve().parent
+    try:
+        snapshot = tuple((path.relative_to(root), path.read_text(encoding="utf-8"))
+                         for path in sorted(root.rglob("*.py")))
+    except (OSError, UnicodeError) as error:
+        raise LookupError(f"cannot read DOC_INPUTS: {error}") from error
+    return _scan_inputs(snapshot)
+
+
+@lru_cache(maxsize=2)
+def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> frozenset[str]:
     declared: set[str] = set()
     literals: set[str] = set()
-    root = scripts or Path(__file__).resolve().parent
-    sources = {}
+    modules = {path: ".".join(path.with_suffix("").parts).removesuffix(".__init__") for path, _ in snapshot}
+    sources = {modules[path]: source for path, source in snapshot}
+    sources.update((modules[path] + ".__init__", source) for path, source in snapshot if path.name == "__init__.py")
     exports = {}
-    for path in sorted(root.rglob("*.py")):
+    for path, source in snapshot:
         try:
-            source = sources[path] = path.read_text(encoding="utf-8")
             if "DOC_INPUTS" not in source and not any(marker in source for marker in ("docs/", '"docs"', "'docs'")):
                 continue
-            entries, direct, bindings = _script_inputs(source, path.name)
+            entries, direct, bindings = _script_inputs(source, modules[path], sources, exports)
             declared.update(entries)
             literals.update(direct)
             if bindings:
-                exports[".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")] = bindings
-        except (OSError, SyntaxError, ValueError, TypeError) as error:
+                exports[modules[path]] = bindings
+        except (ImportError, SyntaxError, ValueError, TypeError, RecursionError) as error:
             raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
     # Re-exports need not be in filename order. Revisit only consumers of
     # changed bindings, and fail closed if a cycle keeps growing a path.
@@ -581,21 +769,21 @@ def declared_tool_inputs(scripts: Path | None = None) -> frozenset[str]:
         if not changed:
             break
         pending = set()
-        for path, source in sources.items():
+        for path, source in snapshot:
             if "import" not in source or not any(name in source for name in changed):
                 continue
             try:
-                package = ".".join(("scripts", *path.relative_to(root).parent.parts))
-                names = _imported_paths(_script_tree(source, path.name), package, exports)
+                package = ".".join(("scripts", *path.parent.parts))
+                names = _imported_paths(_script_tree(source, modules[path]), package, exports)
                 if not names:
                     continue
-                _, direct, bindings = _script_inputs(source, path.name, tuple(sorted(names.items())))
+                module = modules[path]
+                _, direct, bindings = _script_inputs(source, module, sources, exports)
                 literals.update(direct)
-                module = ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
                 if bindings and bindings != exports.get(module):
                     exports[module] = bindings
                     pending.add(module.rpartition(".")[2])
-            except (ImportError, SyntaxError, ValueError, TypeError) as error:
+            except (ImportError, SyntaxError, ValueError, TypeError, RecursionError) as error:
                 raise LookupError(f"{path.name}: cannot read DOC_INPUTS: {error}") from error
         changed = pending
     else:

@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from dis import get_instructions
+from functools import partial
 from hashlib import sha256
 from importlib import import_module
 from inspect import Parameter, Signature, isasyncgenfunction, iscoroutinefunction, isgeneratorfunction
@@ -39,7 +40,8 @@ from runpy import run_path
 import shutil
 import subprocess
 import sys
-from types import FunctionType, ModuleType
+from types import (BuiltinFunctionType, ClassMethodDescriptorType, FunctionType,
+                   MethodDescriptorType, MethodType, MethodWrapperType, ModuleType, WrapperDescriptorType)
 import unittest
 
 sys.dont_write_bytecode = True
@@ -1142,23 +1144,55 @@ def _cases(test: unittest.BaseTestSuite | unittest.TestCase) -> Iterator[unittes
         yield test
 
 
+_UNITTEST_INTERNAL_STATE = frozenset({
+    "_testMethodName", "_outcome", "_testMethodDoc", "_cleanups", "_subtest",
+    "_type_equality_funcs", "_description", "_message", "_setUpFunc", "_tearDownFunc",
+    "_testFunc", "_asyncioRunner", "_asyncioTestContext",
+})
+
+
+def _function_data(value: FunctionType, active: set[int]):
+    # A factory can create different checks at the same source position.
+    code = value.__code__
+    cells = []
+    for cell in value.__closure__ or ():
+        try:
+            cells.append(cell.cell_contents)
+        except ValueError:  # Unbound closure cell.
+            cells.append(None)
+    return (os.path.realpath(code.co_filename), code.co_firstlineno, code.co_qualname,
+            _fixture_data((value.__defaults__, value.__kwdefaults__, cells), active))
+
+
 def _fixture_data(value, active: set[int]):
     """Capture fixture data without calling user serializers or hashing addresses."""
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if isinstance(value, (type, FunctionType)):
-        return value.__qualname__
     if isinstance(value, ModuleType):
-        return value.__name__
+        return ModuleType.__getattribute__(value, "__name__")
     kind = type(value).__qualname__
     if isinstance(value, (bytes, bytearray)):
         return kind, value.hex()
     if isinstance(value, Path):
         return kind, str(value)
+    if isinstance(value, type):
+        # The same case class is imported under its package name or __main__.
+        return kind, type.__getattribute__(value, "__qualname__")
     if id(value) in active:
         return kind, "cycle"
     active.add(id(value))
     try:
+        if isinstance(value, FunctionType):
+            return kind, _function_data(value, active)
+        if isinstance(value, MethodType):
+            return kind, _fixture_data((value.__func__, value.__self__), active)
+        if isinstance(value, partial):
+            return kind, _fixture_data((value.func, value.args, value.keywords, object.__getstate__(value)), active)
+        if isinstance(value, (BuiltinFunctionType, MethodDescriptorType, WrapperDescriptorType,
+                              ClassMethodDescriptorType, MethodWrapperType)):
+            return kind, value.__qualname__, _fixture_data(getattr(value, "__self__", None), active)
+        if isinstance(value, (staticmethod, classmethod)):
+            return kind, _fixture_data(value.__func__, active)
         if isinstance(value, (list, tuple, set, frozenset)):
             items = [_fixture_data(item, active) for item in value]
             if isinstance(value, (set, frozenset)):
@@ -1170,42 +1204,26 @@ def _fixture_data(value, active: set[int]):
         # iteration order can itself be the input to a test.
         state = object.__getstate__(value)
         fields = state if isinstance(state, tuple) else (state,)
-        return kind, [sorted(((_fixture_data(k, active), _fixture_data(v, active)) for k, v in group.items()),
-                             key=json.dumps) for group in fields if group]
+        # Keep user-supplied case attributes and slots, not runner bookkeeping.
+        ignored = _UNITTEST_INTERNAL_STATE if isinstance(value, unittest.TestCase) else ()
+        return kind, [sorted(((_fixture_data(k, active), _fixture_data(v, active))
+                              for k, v in group.items() if k not in ignored), key=json.dumps)
+                      for group in fields if group]
     finally:
         active.remove(id(value))
-
-
-def _fixture_key(callback) -> str:
-    # Factory-created methods share a code object. Compare their captured
-    # data, not process-specific object addresses or the execution module.
-    values = list(getattr(callback, "__defaults__", None) or ())
-    values.append(getattr(callback, "__kwdefaults__", None))
-    for cell in getattr(callback, "__closure__", None) or ():
-        try:
-            values.append(cell.cell_contents)
-        except ValueError:  # Unbound closure cell.
-            values.append(None)
-    if len(values) == 1 and values[0] is None:
-        return ""
-    encoded = json.dumps(_fixture_data(values, set()))
-    return sha256(encoded.encode()).hexdigest()
 
 
 def _case_key(case: unittest.TestCase, module: str) -> str:
     # Direct runners can select the file by its importable name or as __main__.
     name = case.id().removeprefix("__main__.").removeprefix(f"{module}.")
-    callbacks = (getattr(case, case._testMethodName, None),)
     if isinstance(case, unittest.FunctionTestCase):
         # runTest is shared even when a late assignment replaces the callback.
         callbacks = (case._testFunc, case._setUpFunc, case._tearDownFunc)
-    for callback in callbacks:
-        code = getattr(callback, "__code__", None)
-        name += "\0"
-        if code is not None:
-            name += f"{os.path.realpath(code.co_filename)}:{code.co_firstlineno}:{code.co_qualname}"
-            name += ":" + _fixture_key(callback)
-    return name
+    else:
+        method = getattr(case, case._testMethodName)
+        callbacks = method.__func__ if isinstance(method, MethodType) and method.__self__ is case else method
+    encoded = json.dumps(_fixture_data((callbacks, case), set()))
+    return name + "\0" + sha256(encoded.encode()).hexdigest()
 
 
 def _custom_dispatch(test: unittest.BaseTestSuite | unittest.TestCase) -> bool:
@@ -1398,8 +1416,8 @@ def _script_suites(root: Path, *, refuse_empty: bool) -> Iterator[tuple[str, uni
 
 
 def _has_test_body(case: unittest.TestCase) -> bool:
-    # pass, a docstring and ... all compile to just a constant return.
-    # Do not require a particular assertion spelling: helpers can raise too.
+    # A setup assignment alone is not a check. Allow assertions, explicit
+    # failures and calls to helpers without prescribing an assertion library.
     method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
     # A green call returning a suspended body did not run that body's checks.
     if isgeneratorfunction(method) or isasyncgenfunction(method):
@@ -1409,12 +1427,9 @@ def _has_test_body(case: unittest.TestCase) -> bool:
     code = getattr(method, "__code__", None)
     if code is None:
         return True
-    for op in get_instructions(code):
-        if op.opname in {"RETURN_CONST", "RETURN_VALUE"}:
-            return False
-        if op.opname not in {"RESUME", "COPY_FREE_VARS", "NOP", "LOAD_CONST", "RETURN_GENERATOR", "POP_TOP"}:
-            return True
-    return False
+    # CALL_INTRINSIC_1 in an empty async method is interpreter cleanup.
+    return any(op.opname in {"LOAD_ASSERTION_ERROR", "RAISE_VARARGS", "CALL", "CALL_KW", "CALL_FUNCTION_EX"}
+               for op in get_instructions(code))
 
 
 def collectable_modules(root: Path = ROOT) -> list[str]:

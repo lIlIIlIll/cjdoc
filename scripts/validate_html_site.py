@@ -24,12 +24,13 @@ EXPECTED_CSP = (
 )
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 # Check paths in parsed text flows, not in raw markup. Inline formatting
-# and <wbr> do not interrupt text; blocks and replaced content do.
-PATH_TEXT_BREAKS = (VOID_ELEMENTS - {"wbr"}) | {
+# and non-rendering elements do not interrupt text; visible controls do.
+PATH_TEXT_BREAKS = {
+    "br", "embed", "hr", "img", "input",
     "address", "article", "aside", "audio", "blockquote", "body", "canvas", "caption", "dd",
     "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
     "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "html", "iframe",
-    "legend", "li", "main", "math", "menu", "nav", "object", "ol", "p", "pre", "script",
+    "legend", "li", "main", "math", "menu", "nav", "object", "ol", "p", "pre",
     "section", "select", "style", "summary", "svg", "table", "tbody", "td", "textarea",
     "tfoot", "th", "thead", "title", "tr", "ul", "video",
 }
@@ -99,6 +100,8 @@ RELATIVE_REFERENCE_BOUNDARY = rf"""(?<![^{RELATIVE_DELIMITERS}])"""
 # Require a directory-like first component, not a switch or a prose prefix.
 PROSE_DIRECTORY = re.compile(r"[\w.][\w.~+-]*(?:/[\w.~+-]+)*")
 PROSE_FILE = re.compile(r"(?:/[\w.~+-]+)*/[\w~-]+\.\w+")
+# Chinese location and direction markers need no space before the path.
+PROSE_PATH_MARKER = re.compile(r"[在从到至见]|\w*(?:位于|文件在|保存在|放在|写入|打开|复制到|移至|参见|(?:路径|目录)[为是])")
 DRIVE_SEGMENT = re.compile(r"/[A-Za-z]:")
 # RFC 3986 permits apostrophes in both user-info and a registered name.
 # Prose quotes are delimited separately, rather than excluded from the URI.
@@ -289,11 +292,11 @@ def _prose_directory(text: str, start: int, end: int) -> bool:
             return False
         if text[start - 1] in "\"'" and start > 1 and text[start - 2].isalnum():
             return False
-    # Without whitespace a non-ASCII word may also be prose immediately
-    # before an absolute path. A file extension or parent segment gives
-    # positive evidence of a relative reference even without markup.
-    if start < end and not text[start].isascii() and "/" not in text[start:end] and not PROSE_FILE.match(text, end):
-        return False
+    # A filename alone cannot turn an introductory phrase into a directory.
+    # Explicit relative paths and URL labels have already been handled.
+    if start < end and not text[start].isascii() and text.find("/", start, end) < 0:
+        if PROSE_PATH_MARKER.fullmatch(text, start, end) or not PROSE_FILE.match(text, end):
+            return False
     return PROSE_DIRECTORY.fullmatch(text, start, end) is not None
 
 
@@ -472,15 +475,18 @@ class _PathText:
         start = trimmed.rfind(href) if href else -1
         end = start + len(href) if href else 0
         if (start >= 0 and (start == 0 or trimmed[start - 1].isspace() or trimmed[start - 1] in CAPTION_OPEN)
-                and not trimmed[end:].strip(CAPTION_CLOSE)):
-            # Only an exact destination proves that a nested token was
-            # merely a styled prefix of this URL.
-            begin = offset + start
-            del self.uri_spans[bisect_right(self.uri_spans, begin, key=itemgetter(1)):]
-            self.uri_spans.append((begin, offset + end))
+                and (not trimmed[end:].strip(CAPTION_CLOSE) or trimmed[end].isspace())):
+            # Replace only labels inside the exact destination. A caption
+            # after it may contain independent links or a local path.
+            begin, limit = offset + start, offset + end
+            first = bisect_right(self.uri_spans, begin, key=itemgetter(1))
+            last = bisect_left(self.uri_spans, limit, key=itemgetter(0))
+            self.uri_spans[first:last] = [(begin, limit)]
             self.uri_spans.append((self.size, self.size))
             return
-        trailing = TRAILING_HTTP_LABEL.search(trimmed) or RELATIVE_PATH_LABEL.fullmatch(trimmed)
+        trailing = TRAILING_HTTP_LABEL.search(trimmed)
+        if not trailing and not PROSE_PATH_MARKER.fullmatch(trimmed, 0, trimmed.find("/")):
+            trailing = RELATIVE_PATH_LABEL.fullmatch(trimmed)
         if trailing and (not self.uri_spans or self.uri_spans[-1][1] <= offset + trailing.start()):
             span = (offset + trailing.start(), offset + len(trimmed))
             # A redirect may style just the host of the displayed URL.
@@ -695,7 +701,9 @@ class PageParser(HeadingParser):
         lowered_tag = tag.lower()
         self.starts_element = lowered_tag not in VOID_ELEMENTS
         attribute_names = [name.lower() for name, _ in attrs]
-        starts_hidden = "hidden" in attribute_names
+        # HTMLParser has already decoded the values, including URL schemes.
+        values = {name.lower(): value for name, value in attrs}
+        starts_hidden = "hidden" in values or lowered_tag == "datalist"
         hidden = starts_hidden or self.hidden_depth is not None
         if starts_hidden and self.visible_path_text is None and not self.has_local_path:
             # Retain the source-text check because hidden content still ships,
@@ -706,10 +714,9 @@ class PageParser(HeadingParser):
             # Hidden text ships independently of the visible URI around
             # it. Neither that URI nor an outer label can exempt its paths.
             self.hidden_path_text = _PathText()
-        if lowered_tag in PATH_TEXT_BREAKS:
+        hidden_input = lowered_tag == "input" and (values.get("type") or "").lower() == "hidden"
+        if lowered_tag in PATH_TEXT_BREAKS and not hidden_input:
             self.finish_path_text(visible_boundary=not hidden)
-        # HTMLParser has already decoded the values, including URL schemes.
-        values = {name.lower(): value for name, value in attrs}
         if not self.has_local_path:
             package_item = values.get("data-cjdoc-tree-item") == "package"
             self.has_local_path = any(

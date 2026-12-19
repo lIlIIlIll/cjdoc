@@ -35,6 +35,7 @@ WORKER_CASE = "extensionTargetsKeepPackageIdentityWhenNamesCollide"
 EXAMPLE_LINK_CASE = "ExampleCompilerTest.runExamplePinsItsStandardOutput"
 EXAMPLE_LINK_CONTROL = "CJDOC_TEST_PROVE_EXAMPLE_LINK_FAILURE"
 FIXTURE_REPLAY_CASE = "RendererSafetyTest.frozenSourceOnlyOldParseRendersItsAnnotationReason"
+BINARY_REPLAY_CASE = "CodeHighlightExternalTest.realBinaryHighlightsPinnedAdapterWhenProvisioned"
 RAW_DEGRADED_CASES = {
     WORKER_CASE: "missing CJDOC_CHIR_WORKER",
     "explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr": "missing CJDOC_CHIR_WORKER",
@@ -129,13 +130,14 @@ def degrade_free_environment() -> dict[str, str]:
     """
     environment = dict(os.environ)
     environment.pop("CJDOC_TEST_ROOT", None)
+    environment.pop("GITHUB_WORKSPACE", None)
     environment.pop("CJDOC_TEST_PROVE_MISSING_WORKER", None)
     environment.pop(EXAMPLE_LINK_CONTROL, None)
     return environment
 
 
-def qualify_fixture_checkout(repo: Path, render_suite: Path, elsewhere: Path) -> None:
-    """Re-run one golden reader beside an unrelated checkout's conflicting fixture."""
+def qualify_fixture_checkout(repo: Path, suite_directory: Path, elsewhere: Path) -> None:
+    """Neither the executable's checkout nor the CI workspace owns the build inputs."""
     competing = elsewhere / "competing-checkout"
     fixture = competing / "tests/fixtures/golden-v20/basic.docs.json"
     fixture.parent.mkdir(parents=True)
@@ -143,13 +145,24 @@ def qualify_fixture_checkout(repo: Path, render_suite: Path, elsewhere: Path) ->
     (competing / "src").mkdir()
     shutil.copyfile(repo / "cjpm.toml", competing / "cjpm.toml")
     shutil.copyfile(repo / "src/main.cj", competing / "src/main.cj")
-    relocated = competing / render_suite.name
-    shutil.copy2(render_suite, relocated)
-    counts, degraded, refused, _ = run_tests(relocated, elsewhere, degrade_free_environment(),
-                                            case=FIXTURE_REPLAY_CASE)
-    if counts[0] != 1 or degraded or refused:
-        raise ValueError("relocated renderer did not verify the build checkout's golden fixture")
+    # A nearby candidate exists and is executable but cannot generate the
+    # highlighted document that the selected test checks through the real CLI.
+    wrong_binary = competing / "target/release/bin" / executable(repo / "target/release/bin", "main").name
+    wrong_binary.parent.mkdir(parents=True)
+    wrong_binary.write_bytes(b"not the build checkout's CLI\n")
+    wrong_binary.chmod(0o755)
+    environment = dict(degrade_free_environment(), GITHUB_WORKSPACE=str(competing))
+    for suite, case in (("cjdoc.render", FIXTURE_REPLAY_CASE), ("cjdoc", BINARY_REPLAY_CASE)):
+        original = executable(suite_directory, suite)
+        relocated = competing / original.name
+        shutil.copy2(original, relocated)
+        counts, degraded, refused, totals = run_tests(relocated, elsewhere, environment, case=case)
+        if counts[0] != 1 or degraded or refused:
+            raise ValueError(f"relocated {suite} did not verify {case} from the build checkout")
+        if case == BINARY_REPLAY_CASE and totals.verified != 1:
+            raise ValueError("relocated CLI test did not verify the highlighted document")
     print("competing checkout: relocated renderer read the build checkout's golden fixture")
+    print("competing checkout: relocated root suite ran the build checkout's CLI")
 
 
 def qualify_direct(repo: Path, target: Path, elsewhere: Path) -> None:
@@ -327,7 +340,7 @@ def qualify_tests(repo: Path, target: Path) -> None:
         qualify_wrapper(repo, target, elsewhere)
         suite_directory = test_binaries(target)[0].parent
         qualify_example_link_failure(executable(suite_directory, "cjdoc"), elsewhere)
-        qualify_fixture_checkout(repo, executable(suite_directory, "cjdoc.render"), elsewhere)
+        qualify_fixture_checkout(repo, suite_directory, elsewhere)
         qualify_direct(repo, target, elsewhere)
 
 

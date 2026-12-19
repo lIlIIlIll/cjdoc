@@ -611,15 +611,37 @@ def check_compact_extension_blocks(binary: Path, repo: Path, work: Path, failure
                     f"adding another extension reassigned a compact block: {owner}", failures)
 
 
+def check_compact_module_prefixes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    # Identical package names can share a readable prefix. Once the package
+    # must be shortened, the module is already part of the compact prefix.
+    for size in (48, 53):
+        project = work / f"module-prefix-{size}"
+        package = "p" * size
+        for member in "ab":
+            owner = "L" * 12 + member.upper() * 23 + "R" * 11
+            root = write_project(project / member, f"package {package}\npublic class {owner} {{}}\n"
+                                 f"extend {owner} {{ public func ping(): Unit {{}} }}\n")
+            (root / "cjpm.toml").write_text(PACKAGE_MANIFEST.replace(ROUTES, package), encoding="utf-8")
+        (project / "cjpm.toml").write_text('[workspace]\nmembers = ["a", "b"]\n', encoding="utf-8")
+        html = generate(binary, repo, project, work / f"module-prefix-site-{size}", work)
+        routes = [path for path, body in page_paths(html).items()
+                  if (match := SYMBOL_PAGE.search(body)) and "::extend:" in match[1]]
+        require(len(routes) == 2 and all(p.startswith("~api/extensions/") and len(p.encode()) <= 116 for p in routes),
+                f"missing compact workspace routes: {routes}", failures)
+        suffixes = sum(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", p)) for p in routes)
+        require(suffixes == (1 if size == 48 else 0), f"unexpected workspace collision suffix: {routes}", failures)
+
+
 def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
     # The second nested block has space for exactly one 12-digit suffix.
     first, second = ("L" * 12 + letter * 47 + "R" * 11 for letter in "AB")
-    source = (f"package concepts\npublic class {first} {{}}\n"
-              f"public class {second} {{ public func Extensions(): Unit {{}} }}\n")
-    for owner in (first, second):
-        for index in range(1, 4):
-            source += f"extend {owner} {{ public func part{index}(): Unit {{}} }}\n"
-    project = write_project(work / "ordinal-owner", source)
+    classes = (f"package concepts\npublic class {first} {{}}\n"
+               f"public class {second} {{ public func Extensions(): Unit {{}} }}\n")
+
+    def blocks(owner: str) -> str:
+        return "".join(f"extend {owner} {{ public func part{index}(): Unit {{}} }}\n" for index in range(1, 4))
+
+    project = write_project(work / "ordinal-owner", classes + blocks(first) + blocks(second))
     (project / "cjpm.toml").write_text(PACKAGE_MANIFEST.replace(ROUTES, "concepts"), encoding="utf-8")
     (project / "docs").mkdir()
     occupied = f"concepts/{first}/extensions/2/index.html"
@@ -640,6 +662,26 @@ def check_compact_ordinal_ownership(binary: Path, repo: Path, work: Path, failur
         (project / f"docs/guide{count}.md").write_text(f"# Guide {count}\n", encoding="utf-8")
         config += f'[[docs.pages]]\nsource = "docs/guide{count}.md"\nroute = "{occupied}"\n'
         (project / "cjdoc.toml").write_text(config, encoding="utf-8")
+
+    # Move the first receiver's extensions across a package boundary. The
+    # occupied suffix belongs to the old package, not to the new declarations.
+    (project / "src/api.cj").write_text(classes + blocks(second), encoding="utf-8")
+    sibling = project / "src/extra"
+    sibling.mkdir()
+    (sibling / "api.cj").write_text("package concepts.extra\nimport concepts\n" + blocks(f"concepts.{first}"),
+                                    encoding="utf-8")
+    for collide in (False, True):
+        html = generate(binary, repo, project, work / f"ordinal-sibling-{collide}", work)
+        routes = {match[1]: path for path, body in page_paths(html).items()
+                  if (match := SYMBOL_PAGE.search(body)) and "::extend:" in match[1]}
+        require(len(routes) == 6, "missing cross-package extension block", failures)
+        path, = (p for key, p in routes.items() if second in key and "-extension-2" in p)
+        require(bool(re.search(r"~[0-9a-f]{12,}/index\.html$", path)) == collide,
+                f"compact reservation ignored the extension's package: {path}", failures)
+        if not collide:
+            actual, = (p for key, p in routes.items() if first in key and "/extensions/2~" in p)
+            require(actual != occupied, "sibling extension reused the occupied route", failures)
+            (project / "cjdoc.toml").write_text(config.replace(occupied, actual), encoding="utf-8")
 
 
 def check_compact_owner_overloads(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
@@ -792,6 +834,38 @@ def check_compact_receiver_identity(binary: Path, repo: Path, work: Path, failur
                 f"missing short singleton on {name}", failures)
 
 
+def check_repeated_private_signatures(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
+    def publish(order: str) -> dict[str, str]:
+        source = f"package {ROUTES}\npublic class Box {{}}\n"
+        for tag in order:
+            other = "" if tag == "A" else f"private func probe(n: {'Int64' if tag == 'B' else 'String'}): Unit {{}}"
+            source += (f"extend Box {{\n/** Private probe {tag}. */\nprivate func probe(): Unit {{}}\n"
+                       f"/** Private size {tag}. */\nprivate prop size: Int64 {{ get() {{ 1 }} }}\n{other}\n}}\n")
+        project = write_project(work / f"repeat-{order}", source)
+        return page_paths(generate(binary, repo, project, work / f"repeat-site-{order}", work, audience="all"))
+
+    originals = {tag: publish(tag) for tag in "ABC"}
+    for order in ("ABC", "CBA"):
+        pages = publish(order)
+        for tag, solo in originals.items():
+            members = {path: body for path, body in solo.items() if (match := SYMBOL_PAGE.search(body))
+                       and "::extension-block:" in match[1]}
+            require(len(members) == (2 if tag == "A" else 3), f"missing private declarations in {tag}", failures)
+            check_preserved_paths(members, pages, f"same-signature private block {tag} in {order}", failures,
+                                  preserve_declarations=True)
+            for path, body in members.items():
+                for label in ("probe", "size"):
+                    marker = f"Private {label} {tag}."
+                    if marker in main_content(body):
+                        require(marker in main_content(pages.get(path, "")), f"private page changed owner: {path}", failures)
+            for path, body in solo.items():
+                if 'data-cjdoc-route="api-choice"' in body:
+                    links = API_LINK.findall(main_content(pages.get(path, "")))
+                    prior = API_LINK.findall(main_content(body))
+                    require(len(prior) == 2 and len(links) == len(set(links)) == 4 and set(prior) <= set(links),
+                            f"lost private selector targets for {tag} in {order}", failures)
+
+
 def check_private_extension_scopes(binary: Path, repo: Path, work: Path, failures: list[str]) -> None:
     # Identical blocks have distinct private scopes, even before a second
     # declaration forces the public extension ID to become disambiguated.
@@ -812,6 +886,16 @@ def check_private_extension_scopes(binary: Path, repo: Path, work: Path, failure
         before = publish("a", singleton=singleton, label=label)
         old = {path: page for path, page in before.items() if "/probe/" in path}
         require(len(old) == (1 if singleton else 3), f"missing private probe routes: {label}", failures)
+        if singleton:
+            grown = publish("a", "private func probe(s: String): Unit {}\n", singleton=True, label=label)
+            check_preserved_paths(old, grown, "adding the first overload to a private method", failures)
+            path, = old
+            selectors = [p for p, body in grown.items() if 'data-cjdoc-route="api-choice"' in body]
+            targets = {urljoin(f"/{p}", link).lstrip("/") for p in selectors
+                       for link in API_LINK.findall(main_content(grown[p]))}
+            require(len(selectors) == 1 and len(targets) == 2 and path in targets and
+                    path.endswith("/signature-Int64/index.html") and SYMBOL_PAGE.search(grown.get(path, "")),
+                    f"new private selector lost the original signature: {path}", failures)
         for overloaded in (False, True):
             other = "private func probe(s: String): Unit {}"
             if overloaded:
@@ -1473,10 +1557,12 @@ def accept(binary: Path, repo: Path, workdir: Path) -> int:
     check_compact_ordinary_overloads(binary, repo, work, failures)
     check_compact_extension_blocks(binary, repo, work, failures)
     check_compact_ordinal_ownership(binary, repo, work, failures)
+    check_compact_module_prefixes(binary, repo, work, failures)
     check_unpublished_target_scopes(binary, repo, work, failures)
     check_compact_receiver_identity(binary, repo, work, failures)
     check_imported_extension_routes(binary, repo, work, failures)
     check_private_extension_scopes(binary, repo, work, failures)
+    check_repeated_private_signatures(binary, repo, work, failures)
     check_package_and_reserved_routes(binary, repo, work, failures)
     check_localized_owner_outline(binary, repo, work, failures)
     check_compact_owner_overloads(binary, repo, work, failures)

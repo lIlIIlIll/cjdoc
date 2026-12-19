@@ -248,7 +248,14 @@ class ChangesRoutingTest(unittest.TestCase):
             (scripts / "alternative.py").write_text(
                 'from pathlib import Path\nDOC_ROOT = Path("docs/how-to")\n', encoding="utf-8")
             (scripts / "gate.py").write_text(textwrap.dedent("""\
-                from bridge import ROOT
+                from pathlib import Path
+                from helper import read_from
+                from bridge import ROOT, read_page
+                import scripts.helper as pages
+                read_from(Path('docs'), 'how-to/new.md')
+                read_page(Path('docs'), relative='via-bridge.md')
+                pages.read_from(Path('docs'), 'module.md')
+                pages.location(Path('docs'), 'how-to').joinpath('returned.md').read_bytes()
                 (ROOT / 'reexported.md').read_text()
                 from locations import DOC_ROOT as root
                 import scripts.locations as paths
@@ -264,15 +271,40 @@ class ChangesRoutingTest(unittest.TestCase):
                     from .alternative import DOC_ROOT
                 (DOC_ROOT / "check.md").read_text()
             """), encoding="utf-8")
-            (scripts / "shared.py").write_text("from locations import DOC_ROOT\n", encoding="utf-8")
-            (scripts / "bridge.py").write_text("from shared import DOC_ROOT as ROOT\n", encoding="utf-8")
+            (scripts / "helper.py").write_text(textwrap.dedent("""\
+                def location(root, relative):
+                    return root / relative
+                def read_from(root, relative):
+                    return (root / relative).read_text()
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            (scripts / "shared.py").write_text(
+                "from locations import DOC_ROOT\nfrom .helper import read_from as load\n", encoding="utf-8")
+            (scripts / "bridge.py").write_text(
+                "from shared import DOC_ROOT as ROOT, load as read_page\n", encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for name in ("reference/new-policy", "reference/other-policy", "absolute", "relative",
-                             "check", "how-to/check", "reexported"):
+                             "check", "how-to/check", "reexported", "how-to/new", "via-bridge", "module",
+                             "how-to/returned"):
                     with self.subTest(name=name):
                         self.assertTrue(ci_changes.classify_paths(
                             [f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
+
+                (scripts / "roots.py").write_text(
+                    "from pathlib import Path\nfrom locations import DOC_ROOT\n"
+                    "def directory(): return Path('docs')\ndef imported(): return DOC_ROOT\n", encoding="utf-8")
+                (scripts / "gate.py").write_text(
+                    "from roots import directory\nroot = directory()\n(root / 'assigned.md').read_text()\n"
+                    "(directory() / 'direct.md').read_bytes()\nfrom roots import imported\n"
+                    "other = imported()\n(other / 'indirect.md').read_text()\n", encoding="utf-8")
+                for guide in ("assigned", "direct", "indirect"):
+                    self.assertTrue(ci_changes.classify_paths([f"docs/{guide}.md"])["native"])
+                (scripts / "gate.py").write_text(
+                    "from pathlib import Path\nfrom bridge import read_page\nread_page(Path('docs'), name)\n",
+                    encoding="utf-8")
+                with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                    ci_changes.classify_paths(["docs/unknown.md"])
 
     def test_literal_reads_cannot_hide_behind_another_tools_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -453,9 +485,32 @@ class ChangesRoutingTest(unittest.TestCase):
                         i += 1
                     stream("docs/fifth.md")
                     P("docs/sixth.md").read_bytes()
+                    repo = P('.')
+                    for folder, leaf in [('docs', 'routing.md')]:
+                        (repo / folder / leaf).read_text()
+                    [repo.joinpath(folder, leaf).read_bytes()
+                     for folder, leaf in [('docs', 'comp.md')]]
+                    for directory, filename in [('docs', 'first-only.md'), ('api', 'other.md')]:
+                        break
+                    (repo / directory / filename).read_text()
+                    for directory, filename in [('docs', 'early.md'), ('api', 'ordinary.md')]:
+                        if stop:
+                            break
+                    (repo / directory / filename).read_bytes()
+                    rows = [('docs', 'named.md'), ('api', 'neighbor.md')]
+                    for folder, leaf in rows:
+                        (repo / folder / leaf).read_text()
+                        (repo / "docs" / leaf).read_text()
+                    [repo.joinpath("docs", name).read_text()
+                     for base, name in [('docs', 'start.md'), ('api', 'end.md')]]
+                    [repo.joinpath(base, name).read_text()
+                     for base, name in [('docs', 'policy.md'), ('api', 'how-to/generate-and-publish.md')]]
+                    for label, output in [('docs/how-to/generate-and-publish.md', 'target/result')]:
+                        (repo / output).write_text(label)
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
-                for name in ("first", "second", "third", "fourth", "fifth", "sixth", "later"):
+                for name in ("first", "second", "third", "fourth", "fifth", "sixth", "later", "routing", "comp",
+                             "named", "neighbor", "start", "end", "policy", "first-only", "early"):
                     with self.subTest(name=name):
                         self.assertTrue(ci_changes.classify_paths([f"docs/{name}.md"])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
@@ -542,12 +597,19 @@ class ChangesRoutingTest(unittest.TestCase):
                         case True: path = 'docs/matched.md'
                         case False: path = 'docs/unmatched.md'
                     open(path)
+                    path = 'docs/old.md'
+                    match 'docs/new.md':
+                        case path: print(open(path).read())
+                    match ('docs', {'file': 'captured.md', 'label': 'generate-and-publish.md'}):
+                        case (folder, {'file': leaf}) if open(repo / folder / leaf):
+                            pass
             """), encoding="utf-8")
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
                 for path in ("docs/reference/policy.md", "docs/reference/strict-policy.md",
                              "docs/how-to/english.md", "docs/tutorials/chinese.md",
                              "docs/reference/full.md", "docs/reference/lite.md", "docs/normal.md",
-                             "docs/fallback.md", "docs/alternative.md", "docs/matched.md", "docs/unmatched.md"):
+                             "docs/fallback.md", "docs/alternative.md", "docs/matched.md", "docs/unmatched.md",
+                             "docs/new.md", "docs/captured.md"):
                     with self.subTest(path=path):
                         self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"])
                 self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"])["native"])
@@ -3368,6 +3430,20 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                                       audit.stderr)
 
     def test_factory_case_keeps_the_fixture_used_at_collection(self) -> None:
+        def compare_entries(source: str, changed: bool) -> None:
+            path = self.write("scripts/test_factory.py", source)
+            direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
+                                    text=True, timeout=10)
+            found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_factory"],
+                                   cwd=self.root, capture_output=True, text=True, timeout=10)
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            self.assertEqual(found.returncode, int(changed), found.stderr)
+            self.assertEqual("second fixture" in found.stderr, changed)
+            audit = self.suite_guard()
+            self.assertEqual(audit.returncode, int(changed), audit.stderr)
+            if changed:
+                self.assertIn("direct unittest collection omitted Suite.test_check", audit.stderr)
+
         for default, first, later, actual in (
             ("", "1", "{}", "value"),
             (", value=value", "1", "{}", "value"),
@@ -3375,15 +3451,31 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             ("", "SimpleNamespace(expected=1, tag=0)", "SimpleNamespace(tag=0, expected={})", "value.expected"),
             (", value=value", "Fixture([1])", "Fixture([{}])", "value.items[0]"),
             ("", "dict(a=1, b=2)", "dict(b=2, a=1) if {} == 2 else dict(a=1, b=2)", "next(iter(value.values()))"),
+            ("", "len", "sum if {} == 2 else len", "value([1, 2]) - 1"),
+            ("", "choose(1)", "choose({})", "value()"),
+            ("", "capture(1)", "capture({})", "value()"),
+            ("", "Fixture([1]).get", "Fixture([{}]).get", "value()"),
+            ("", "partial(int, '1')", "partial(int, '{}')", "value()"),
         ):
             for changed in (False, True):
                 with self.subTest(default=default, first=first, changed=changed):
-                    path = self.write("scripts/test_factory.py", f"""\
+                    compare_entries(f"""\
                         import unittest
+                        from functools import partial
                         from types import SimpleNamespace
                         class Fixture:
                             __slots__ = ("items",)
                             def __init__(self, items): self.items = items
+                            def get(self): return self.items[0]
+                        def choose(number):
+                            if number == 1:
+                                def selected(): return 1
+                            else:
+                                def selected(): return 2
+                            return selected
+                        def capture(number):
+                            def selected(): return number
+                            return selected
                         def make_check(value):
                             def check(self{default}): self.assertEqual({actual}, 1, 'second fixture')
                             return check
@@ -3391,18 +3483,33 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         Suite.test_check = make_check({first})
                         if __name__ == "__main__": unittest.main()
                         Suite.test_check = make_check({later.format(2 if changed else 1)})
-                        """)
-                    direct = subprocess.run([sys.executable, str(path)], cwd=self.root, capture_output=True,
-                                            text=True, timeout=10)
-                    found = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_factory"],
-                                           cwd=self.root, capture_output=True, text=True, timeout=10)
-                    self.assertEqual(direct.returncode, 0, direct.stderr)
-                    self.assertEqual(found.returncode, int(changed), found.stderr)
-                    self.assertEqual("second fixture" in found.stderr, changed)
-                    audit = self.suite_guard()
-                    self.assertEqual(audit.returncode, int(changed), audit.stderr)
-                    if changed:
-                        self.assertIn("direct unittest collection omitted Suite.test_check", audit.stderr)
+                        """, changed)
+
+        for changed in (False, True):
+            with self.subTest(partial=changed):
+                compare_entries(f"""\
+                    import functools
+                    import unittest
+                    def first(): unittest.TestCase().assertEqual(2 + 2, 4)
+                    def second(): raise AssertionError('second fixture')
+                    class Suite(unittest.TestCase): pass
+                    Suite.test_check = functools.partial(first)
+                    if __name__ == "__main__": unittest.main()
+                    Suite.test_check = functools.partial(second if {changed} else first)
+                    """, changed)
+            with self.subTest(instance=changed):
+                compare_entries(f"""\
+                    import unittest
+                    class Suite(unittest.TestCase):
+                        __slots__ = ("value",)
+                        def test_check(self): self.assertEqual(self.value, 1, 'second fixture')
+                    one, two = Suite("test_check"), Suite("test_check")
+                    one.value = two.value = 1
+                    def load_tests(loader, tests, pattern):
+                        return unittest.TestSuite([one, two])
+                    if __name__ == "__main__": unittest.main()
+                    two.value = {2 if changed else 1}
+                    """, changed)
 
     def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
         before = textwrap.dedent("""\
@@ -4037,6 +4144,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
             for prefix, body in (("", "pass"), ("", "..."), ("", "'not implemented'"), ("", "return None"),
+                                 ("", "self.fixture = None"), ("", "unused = []"), ("async ", "self.fixture = 1"),
+                                 ("", "self.fixture = 1; assert self.fixture == 1"),
                                  ("", "check()"), ("async ", "pass"), ("async ", "check()")):
                 with self.subTest(group=group, prefix=prefix, body=body):
                     base = "IsolatedAsyncioTestCase" if prefix else "TestCase"
@@ -4046,7 +4155,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         class Placeholder(unittest.{base}):
                             {prefix}def test_one(self): {body}
                         """)
-                    active = body == "check()"
+                    active = body in ("check()", "self.fixture = 1; assert self.fixture == 1")
                     if group == "scripts":
                         self.assertEqual(self.registered_modules(), ["scripts.test_placeholder"] if active else [])
                     result = self.suite_guard("--run-registered", group)

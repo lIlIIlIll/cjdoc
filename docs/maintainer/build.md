@@ -147,7 +147,9 @@ bash scripts/check.sh
 
 示例运行只有两种可接受结果：本机真正执行，或 macOS 文档化的 fail-closed 拒绝。macOS 拒绝必须同时带有限制器给出的原因（`address-space memory limit is unavailable on this platform`），断言通过后计为已验证的平台契约，并另外登记 `CJDOC_TEST_PLATFORM_REFUSAL`；这不表示例已执行。其他主机出现该拒绝、或出现编译/链接失败形式的 `CJDOC3074`，都不算已验证。CI 用 `CJDOC_TEST_PLATFORM_REFUSALS=required`（macOS）与 `forbidden`（Linux、Windows）区分这两种要求。
 
-测试不再从环境变量拿仓库根：fixture 路径由编译后的源码位置或测试二进制自身路径向上找到模块清单，进程工作目录不参与。要单独验证，从仓库根按前文设置 `GITHUB_WORKSPACE`、`RUNNER_TEMP` 并加载 STS wrapper，使用已认证的 SDK 和 stdx 完成 `build`（包含主程序和 CHIR worker）。将 Node.js 26.11.1 加入 `PATH`，或用 `CJDOC_HIGHLIGHT_NODE` 指定其原生绝对路径。
+原生测试根据编译时记录的源码位置查找构建仓库中的 fixture 和主程序。对照脚本会把渲染和根包测试程序复制到另一份仓库，将 `GITHUB_WORKSPACE` 指向那里，再从仓库外运行。即使这份仓库有同名的错误 golden 和主程序，测试也必须读取构建仓库的 golden，并用原主程序生成带高亮的文档。
+
+要单独验证，从仓库根按前文设置 `GITHUB_WORKSPACE`、`RUNNER_TEMP` 并加载 STS wrapper，使用已认证的 SDK 和 stdx 完成 `build`（包含主程序和 CHIR worker）。将 Node.js 26.11.1 加入 `PATH`，或用 `CJDOC_HIGHLIGHT_NODE` 指定其原生绝对路径。
 
 在 checkout 外安装锁定的 Highlight.js 依赖，再运行对照：
 
