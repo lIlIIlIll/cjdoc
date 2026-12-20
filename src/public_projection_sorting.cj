@@ -96,8 +96,9 @@ protected func boundGeneratedDocumentation(candidate: public_model.Documentation
         render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
         return candidate
     }
-    if (let Some(report) <- request.reportOmittedHref) {
-        for (diagnostic in candidate.diagnostics where diagnostic.code == "CJDOC2313") {
+    if (let Some(report) <- request.reportOmittedDiagnostic) {
+        // Backend failures are retained below and reported with the final document.
+        for (diagnostic in candidate.diagnostics where !diagnostic.isHighlightFailure) {
             report(diagnostic)
         }
     }

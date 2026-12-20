@@ -1494,11 +1494,12 @@ def _mock_assertions() -> frozenset[CodeType]:
 
 
 def _check_branches(
-    instructions, filename: str, literal_failures: set[int] | None = None,
+    instructions, filename: str, failures: dict[int, bool] | None = None,
 ) -> dict[tuple[int, int], str | None]:
-    """Success edges, with the local receiver to verify for a skipped TestCase.fail call."""
+    """Success edges and, when requested, which failure instructions test an input."""
     jumps = []
     edges = {}
+    guarded_assert = False
     for index, op in enumerate(instructions):
         if op.opname.startswith("POP_JUMP_IF"):
             jumps.append(index)
@@ -1514,6 +1515,12 @@ def _check_branches(
                     break
                 if jump.argval > op.offset:
                     edges[jump.offset, jump.argval] = None
+                    guarded_assert = True
+        elif op.opname == "RAISE_VARARGS" and guarded_assert:
+            # The assert's message may itself contain calls or branches.
+            if failures is not None:
+                failures[index] = True
+            guarded_assert = False
         elif op.opname == "RAISE_VARARGS" and op.arg and jumps:
             jump = instructions[jumps[-1]]
             first = instructions[jumps[-1] + 1]
@@ -1523,6 +1530,8 @@ def _check_branches(
                     and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)
                     and not _literal_assertion(None, filename, jump.positions)):
                 edges[jump.offset, jump.argval] = None
+                if failures is not None:
+                    failures[index] = True
         elif (jumps and op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}
               and instructions[index + 1].opname == "POP_TOP"):
             start = jumps[-1]
@@ -1532,10 +1541,11 @@ def _check_branches(
                     and member.opname in {"LOAD_ATTR", "LOAD_METHOD"} and member.argval == "fail"
                     and first.positions.lineno == op.positions.lineno
                     and first.positions.col_offset == op.positions.col_offset):
-                if not _literal_assertion(None, filename, jump.positions):
+                guarded = not _literal_assertion(None, filename, jump.positions)
+                if guarded:
                     edges[jump.offset, jump.argval] = first.argval
-                elif literal_failures is not None:
-                    literal_failures.add(index)
+                if failures is not None:
+                    failures[index] = guarded
     return edges
 
 
@@ -1575,6 +1585,9 @@ def _declares_check(case: unittest.TestCase) -> bool:
         return any(example.want and not example.options.get(doctest.SKIP, skipped)
                    for example in case._dt_test.examples)
 
+    method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
+    expecting_failure = (getattr(case, "__unittest_expecting_failure__", False)
+                         or getattr(method, "__unittest_expecting_failure__", False))
     seen: set[CodeType] = set()
 
     def checks(target, awaited: bool, namespace: dict, bindings: dict, arguments=None) -> bool:
@@ -1584,6 +1597,8 @@ def _declares_check(case: unittest.TestCase) -> bool:
         if isinstance(target, (MethodType, staticmethod, classmethod)):
             target = target.__func__
         if isinstance(target, FunctionType):
+            if target is unittest.TestCase.fail and expecting_failure:
+                return False  # Only a guarded call below can supply an expected failure.
             if target in _ASSERTIONS or (target.__module__ == "unittest.mock" and target.__code__ in _mock_assertions()):
                 return True
             # Don't credit implementation details of utilities such as logging.
@@ -1619,8 +1634,8 @@ def _declares_check(case: unittest.TestCase) -> bool:
         # (including other calls or references to assertions) start elsewhere.
         loads = {}
         instructions = list(get_instructions(code))
-        literal_failures = set()
-        if None in _check_branches(instructions, code.co_filename, literal_failures).values():
+        failures = {}
+        if None in _check_branches(instructions, code.co_filename, failures).values():
             return True
         for index, op in enumerate(instructions):
             key = op.positions.lineno, op.positions.col_offset
@@ -1660,10 +1675,13 @@ def _declares_check(case: unittest.TestCase) -> bool:
                 if called is unittest.TestCase or (isinstance(called, type) and called.__module__ == "unittest.mock"
                                                    and issubclass(called, unittest.mock.Mock)):
                     loads[key] = called
-                elif called is not None and index not in literal_failures:
+                elif called is not None:
                     after = instructions[index + 1].opname
                     function = called.__func__ if isinstance(called, MethodType) else called
-                    if function in (unittest.TestCase.addCleanup, unittest.IsolatedAsyncioTestCase.addAsyncCleanup):
+                    if function is unittest.TestCase.fail:
+                        if failures.get(index, not expecting_failure):
+                            return True
+                    elif function in (unittest.TestCase.addCleanup, unittest.IsolatedAsyncioTestCase.addAsyncCleanup):
                         callbacks, _ = _helper_arguments(instructions, index, loads)
                         if callbacks and checks(callbacks[0], function is not unittest.TestCase.addCleanup,
                                                 namespace, bindings):
@@ -1678,7 +1696,6 @@ def _declares_check(case: unittest.TestCase) -> bool:
                         return True
         return False
 
-    method = case._testFunc if isinstance(case, unittest.FunctionTestCase) else getattr(case, case._testMethodName)
     return checks(method, isinstance(case, unittest.IsolatedAsyncioTestCase), {}, {})
 
 
@@ -1747,6 +1764,36 @@ class _CheckMonitor:
                 return
         self._check()
 
+    @staticmethod
+    def _checks_value(code, caller, offset):
+        # assertEqual can delegate to further assertions, e.g. for strings.
+        if caller in _VALUE_ASSERTIONS:
+            return False
+        positions = next(islice(caller.co_positions(), offset // 2, None))
+        return not _literal_assertion(code, caller.co_filename, positions)
+
+    def failed_check(self, tb):
+        """Follow the escaping exception, not other checks declared in the same body."""
+        while tb.tb_next:
+            called = tb.tb_next.tb_frame.f_code
+            if called is unittest.TestCase.fail.__code__:
+                break
+            if called in _VALUE_ASSERTIONS:
+                return self._checks_value(called, tb.tb_frame.f_code, tb.tb_lasti)
+            if called in self.returns and (called.co_name == "__exit__" or called.co_name.startswith("assert_")):
+                return True
+            tb = tb.tb_next
+
+        code = tb.tb_frame.f_code
+        if not code.co_filename.startswith(self.root):
+            return False
+        instructions = list(get_instructions(code))
+        failures = {}
+        _check_branches(instructions, code.co_filename, failures)
+        # The caller's traceback offset can point into the CALL's inline cache.
+        index = next(i for i in reversed(range(len(instructions))) if instructions[i].offset <= tb.tb_lasti)
+        return failures.get(index, False)
+
     def _returned(self, code, offset, value):
         if self.checked:
             return
@@ -1769,11 +1816,7 @@ class _CheckMonitor:
             # A context factory returns an object; the check happens on successful exit.
             if code in _VALUE_ASSERTIONS:
                 caller = sys._getframe(2)
-                # assertEqual can delegate to further assertions, e.g. for strings.
-                if caller.f_code in _VALUE_ASSERTIONS:
-                    return
-                positions = next(islice(caller.f_code.co_positions(), caller.f_lasti // 2, None))
-                if _literal_assertion(code, caller.f_code.co_filename, positions):
+                if not self._checks_value(code, caller.f_code, caller.f_lasti):
                     return
             self._check()
 
@@ -1845,9 +1888,10 @@ class _RegisteredResult(unittest.TextTestResult):
         self._credit(test)
 
     def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
+        # unittest trims assertion frames when formatting the expected failure.
+        if not self.monitor.checked and isinstance(err[1], test.failureException):
+            self.monitor.checked = self.monitor.failed_check(err[2])
         super().addExpectedFailure(test, err)
-        if isinstance(err[1], test.failureException):
-            self.monitor.checked = True
         self._credit(test)
 
 

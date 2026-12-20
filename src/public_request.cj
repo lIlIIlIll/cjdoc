@@ -278,7 +278,6 @@ public class GenerationRequest {
         }
     }
 
-    // Only the CLI installs a sink on its command-local request. Never keep
-    // oversized index diagnostics in the resource-limited document.
-    internal var reportOmittedHref: Option<(public_model.Diagnostic) -> Unit> = None
+    // A bounded document can omit diagnostics, but the CLI must still apply its exit policy.
+    internal var reportOmittedDiagnostic: Option<(public_model.Diagnostic) -> Unit> = None
 }

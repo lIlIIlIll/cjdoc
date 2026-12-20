@@ -3,7 +3,7 @@
   "status": "transport-frozen-before-source-citation-corrected-model-comparison",
   "factProtocol": {
     "path": "evaluation-protocol-v2.json",
-    "sha256": "837cbf72463eb1a8442db9330a2d7c3a7e1706580b397539fbd76e1c10d1d01f"
+    "sha256": "457f56d86a5c0024dfff07c391d5c791cf815122918f32520fd1beb7d2e47fdf"
   },
   "clientTransport": "codex-0.163-mcp-host"
 }

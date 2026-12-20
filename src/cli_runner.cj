@@ -96,19 +96,24 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     }
 }
 
-private func printPublicDiagnostic(diagnostic: public_model.Diagnostic): Unit {
-    eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
-    match (diagnostic.source) {
-        case Some(source) => eprintln(" --> ${source.path}:${source.start.line}:${source.start.column}")
-        case None => ()
-    }
-}
+private class CommandDiagnostics {
+    let denyWarnings: Bool
+    var failed = false
 
-private func publicExitCode(documentation: public_model.DocumentationSet, denyWarnings: Bool): Int64 {
-    for (diagnostic in documentation.diagnostics) {
-        if (diagnostic.severity == "error" || (denyWarnings && diagnostic.severity == "warning")) { return 1 }
+    init(denyWarnings: Bool) {
+        this.denyWarnings = denyWarnings
     }
-    0
+
+    func report(diagnostic: public_model.Diagnostic): Unit {
+        eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
+        match (diagnostic.source) {
+            case Some(source) => eprintln(" --> ${source.path}:${source.start.line}:${source.start.column}")
+            case None => ()
+        }
+        if (diagnostic.severity == "error" || (denyWarnings && diagnostic.severity == "warning")) {
+            failed = true
+        }
+    }
 }
 
 private func apiSurfaceBaselineGate(documentation: public_model.DocumentationSet, path: String): Bool {
@@ -204,13 +209,14 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             maxDocIrMiB: options.maxDocIrMiB))
     }
     let renderLocale = selectedCliRenderLocale(options)
+    let diagnostics = CommandDiagnostics(options.denyWarnings)
     var documentation = match (generationRequest) {
         case Some(request) =>
             let semanticProvider: SemanticProvider = match (request.chir) {
                 case Some(chir) => AutoChirSemanticProvider(chir)
                 case None => defaultSemanticProvider()
             }
-            request.reportOmittedHref = Some(printPublicDiagnostic)
+            request.reportOmittedDiagnostic = Some({ diagnostic: public_model.Diagnostic => diagnostics.report(diagnostic) })
             generateDocumentationWithSource(request, semanticProvider).publicDocumentation
         case None =>
             let limit = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
@@ -241,13 +247,12 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
         documentation = renderedDocumentation
         rendered
     } else { Array<public_render.RenderArtifact>() }
-    for (diagnostic in documentation.diagnostics) { printPublicDiagnostic(diagnostic) }
-    let diagnosticsExit = publicExitCode(documentation, options.denyWarnings)
+    for (diagnostic in documentation.diagnostics) { diagnostics.report(diagnostic) }
     let contractExit = contractGateExitCode(documentation, options)
     if (options.command != "check" && options.stdout) {
         getStdOut().write(artifacts[0].content.toArray())
     }
-    if (diagnosticsExit != 0 || contractExit != 0) { 1 } else { 0 }
+    if (diagnostics.failed || contractExit != 0) { 1 } else { 0 }
 }
 
 internal func runServeRebuild(options: NewCliOptions, output: String, cache: ?String,

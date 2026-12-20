@@ -967,6 +967,27 @@ def check_invalid_href_batches(runner: Runner) -> None:
         assert reference["state"] == "available" and reference["url"].endswith("/echo.html"), reference
 
 
+def check_bounded_lint_exit(runner: Runner, catalog: Path) -> None:
+    # The oversized index forces the same bounded fallback for every severity.
+    # Do not use --deny-warnings: CJDOC3027 alone must not decide the outcome.
+    project = runner.project("bounded-lint", QUALITY_SOURCE)
+    for level in ("off", "warning", "error"):
+        (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "{level}"\n', encoding="utf-8")
+        for command in ("generate", "check"):
+            output = ["--format", "json", "--stdout"] if command == "generate" else []
+            result = runner.run(command, "--project", str(project), "--semantic", "source", "--no-cache",
+                                "--doc-source", str(catalog), "--max-doc-ir-mib", "1",
+                                "--lint-profile", "standard", *output, expected=int(level == "error"))
+            found = [(s, c) for s, c, _ in diagnostics(result)]
+            assert found.count(("warning", "CJDOC3027")) == 1
+            trivial = sorted((s, c) for s, c in found if c in TRIVIAL_RULES.values())
+            assert trivial == ([] if level == "off" else sorted((level, c) for c in TRIVIAL_RULES.values())), trivial
+            if output:
+                assert json.loads(result.stdout)["apiCollectionState"] == "unavailable"
+            else:
+                assert not result.stdout
+
+
 def check_strict_navigation_limit(runner: Runner) -> None:
     project = runner.project("strict-hrefs", "package cli_diagnostics\npublic func use(value: Missing): Unit {}\n")
     catalog = project / "docs.json"
@@ -1015,6 +1036,7 @@ def check_strict_navigation_limit(runner: Runner) -> None:
     single.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
         {"index": "1.json", "baseUrl": "https://1.example.test/api"}
     ]}), encoding="utf-8")
+    check_bounded_lint_exit(runner, single)
     for count in (4095, 4096, 4097):
         names = [f"Bad{i:04}" + "a" * 250 for i in range(count)]
         (project / "1.json").write_text(json.dumps({

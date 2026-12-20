@@ -317,6 +317,29 @@ class ChangesRoutingTest(unittest.TestCase):
             with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                 ci_changes.classify_paths(["docs/reference/deleted.md"], repo=repo)
 
+    def test_subprocess_file_arguments_are_gate_inputs(self) -> None:
+        for folder in ("scripts", "tests/showcase_contract"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as temporary:
+                repo = Path(temporary)
+                tests = repo / folder
+                tests.mkdir(parents=True)
+                (tests / "test_consumer.py").write_text(textwrap.dedent("""\
+                    import subprocess as sp
+                    from subprocess import check_output as capture
+                    from pathlib import Path
+                    DOC_INPUTS = ('docs/other.md',)
+                    def test_files():
+                        capture(['grep', 'required', 'docs/guide.md'])
+                        command = ['cat', 'docs/nested.md']
+                        sp.run(args=command, cwd=Path.cwd(), check=True)
+                        sp.check_call(['cat', 'docs/fixture.md'], cwd='build')
+                        sp.Popen(['tool'], env={'LABEL': 'docs/label.md'})
+                """), encoding="utf-8")
+                for filename in ("guide", "nested", "fixture", "label", "unrelated"):
+                    path = f"docs/{filename}.md"
+                    plan = ci_changes.classify_paths([path], repo=repo)
+                    self.assertEqual(plan["jobSet"]["linux-acceptance"], filename in ("guide", "nested"))
+
     def test_normalized_checkout_paths_still_select_linux_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
@@ -646,6 +669,60 @@ class ChangesRoutingTest(unittest.TestCase):
                 tool.write_text(dynamic, encoding="utf-8")
                 with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                     ci_changes.tool_inputs()
+
+    def test_formatted_checkout_reads_select_only_the_consumed_pages(self) -> None:
+        for folder in ("scripts", "tests/showcase_contract"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as temporary:
+                repo = Path(temporary)
+                tests = repo / folder
+                tests.mkdir(parents=True)
+                (tests / "test_pages.py").write_text(textwrap.dedent("""\
+                    from pathlib import Path
+                    from tempfile import TemporaryDirectory
+                    DOC_INPUTS = ('docs/other.md',)
+                    Path('{}/docs/how-to/generate-and-publish.md'.format(Path.cwd())).read_text()
+                    root = Path.cwd()
+                    leaf = 'one' if strict else 'two'
+                    open('{1}/docs/how-to/{0!s}.md'.format(leaf, root))
+                    Path('{root}/docs/how-to/{page}.md'.format(root=root, page='keyword')).read_bytes()
+                    open('{root}/docs/how-to/{page}.md'.format_map({'root': root, 'page': 'mapping'}))
+                    open('%s/docs/how-to/single.md' % root)
+                    open('%s/docs/how-to/%s.md' % (root, 'percent'))
+                    open('%(root)s/docs/how-to/100%%.md' % {'root': root})
+                    open('{}/docs/how-to/{{literal}}.md'.format(root))
+                    print('{}/docs/how-to/message.md'.format(root))
+                    print('%s/docs/how-to/label.md' % root)
+                    with TemporaryDirectory() as tmp:
+                        open('{root}/docs/how-to/fixture.md'.format_map({'root': tmp}))
+                        Path('%s/docs/how-to/copy.md' % tmp).read_bytes()
+                """), encoding="utf-8")
+                inputs = ("generate-and-publish", "one", "two", "keyword", "mapping",
+                          "single", "percent", "100%", "{literal}")
+                for page in (*inputs, "message", "label", "fixture", "copy", "unused"):
+                    with self.subTest(page=page):
+                        plan = ci_changes.classify_paths([f"docs/how-to/{page}.md"], repo=repo)
+                        self.assertEqual(plan["jobSet"]["linux-acceptance"], page in inputs)
+
+    def test_formatted_checkout_reads_reject_unknown_filenames(self) -> None:
+        for folder in ("scripts", "tests/showcase_contract"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as temporary:
+                repo = Path(temporary)
+                tests = repo / folder
+                tests.mkdir(parents=True)
+                for expression in ("'{}/docs/{}.md'.format(Path.cwd(), name)",
+                                   "'{root}/docs/{name}.md'.format_map({'root': Path.cwd(), 'name': name})",
+                                   "'%s/docs/%s.md' % (Path.cwd(), name)",
+                                   "'docs/{}.md'.format(Path('page').read_text())",
+                                   "'docs/%s.md' % content",
+                                   "f'docs/{content}.md'",
+                                   "'{}/docs/{item.attr}.md'.format(Path.cwd(), item=name)"):
+                    with self.subTest(expression=expression):
+                        (tests / "test_pages.py").write_text(
+                            "from pathlib import Path\nDOC_INPUTS = ('docs/other.md',)\n"
+                            "def check(name):\n    content = Path('page').read_text()\n"
+                            f"    Path({expression}).read_text()\n", encoding="utf-8")
+                        with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                            ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
 
     def test_unrelated_declaration_cannot_cover_a_dynamic_read_in_the_same_tool(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4705,6 +4782,55 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
                     if diagnostic:
                         self.assertIn(diagnostic, result.stderr)
+
+    def test_expected_failure_requires_an_executed_check(self) -> None:
+        checks = {
+            "completed": "self.assertEqual(int('42'), 42); self.fail('later')",
+            "value": "self.assertEqual(int('42'), 41)",
+            "bare": "assert int('42') == 41, str(self)",
+            "guard": "if int('42') != 41: self.fail('bad')",
+            "raise": "if int('42') != 41: raise AssertionError('bad')",
+            "helper": "self.compare(int('42'))",
+            "context": "with self.assertRaises(ValueError): int('42')",
+            "mock": "Mock().assert_called_once()",
+        }
+        placeholders = {
+            "direct": "raise AssertionError('TODO')",
+            "fail": "self.fail('TODO')",
+            "false": "assert False",
+            "literal": "self.assertTrue(False, str(self))",
+            "delegated": "self.assertEqual('a', 'b')",
+            "constant": "if 2 + 3 != 4: self.fail('bad')",
+            "nested": "self.placeholder()",
+        }
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            def write_case(name, body):
+                self.write(f"{folder}/test_{name}.py",
+                           "import unittest\nfrom unittest.mock import Mock\n"
+                           "class Example(unittest.TestCase):\n"
+                           "    def compare(self, value): self.assertEqual(value, 41)\n"
+                           "    def placeholder(self): self.fail('TODO')\n"
+                           "    @unittest.expectedFailure\n"
+                           "    def test_one(self):\n" + textwrap.indent(body, " " * 8))
+
+            with self.subTest(group=group):
+                for name, body in checks.items():
+                    write_case(name, body)
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"expected failures={len(checks)}", result.stderr)
+
+                for name, body in placeholders.items():
+                    write_case(name, body)
+                write_case("untaken", "if int('0'): self.compare(42)\nself.fail('TODO')")
+                if group == "scripts":
+                    self.assertEqual(self.registered_modules(),
+                                     [f"scripts.test_{name}" for name in sorted([*checks, "untaken"])])
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"expected failures={len(checks) + len(placeholders) + 1}", result.stderr)
+                for name in (*placeholders, "untaken"):
+                    self.assertIn(f"test_{name}: unittest ran no tests", result.stderr)
 
     def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):

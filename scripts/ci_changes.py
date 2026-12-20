@@ -25,6 +25,8 @@ from importlib.util import resolve_name
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
+import re
+from string import Formatter
 import subprocess
 import sys
 
@@ -86,6 +88,85 @@ def _expanded_parts(node: ast.expr, names: dict[str, _Strings]) -> _Strings:
     return _UNKNOWN
 
 
+def _interpolate(parts: Iterator[_Strings]) -> _Strings:
+    values = frozenset({""})
+    for part in parts:
+        values = _combine(values, part)
+    return values
+
+
+def _template_fields(template: str, percent: bool) -> Iterator[tuple[str, str | None]]:
+    # Parse only: never invoke field access, conversions or format specifications.
+    if not percent:
+        for literal, field, spec, conversion in Formatter().parse(template):
+            yield literal, field if not spec and conversion in (None, "s") else _DYNAMIC
+        return
+    start = 0
+    for match in re.finditer(r"%%|%(?:\(([^()]+)\))?s|%", template):
+        literal = template[start:match.start()]
+        if match[0] == "%":
+            yield literal, _DYNAMIC
+            return
+        if match[0] == "%%":
+            yield literal + "%", None
+        else:
+            yield literal, match[1] or ""
+        start = match.end()
+    yield template[start:], None
+
+
+def _formatted_paths(templates: _Strings, node: ast.Call | ast.BinOp, names: dict[str, _Strings]) -> _Strings:
+    mapping = None
+    fields = {}
+    if isinstance(node, ast.BinOp):
+        args = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        mapping = node.right
+    elif isinstance(node.func, ast.Attribute) and node.func.attr == "format_map":
+        args = []
+        mapping = node.args[0] if node.args else None
+    else:
+        args = node.args
+        fields = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
+    if isinstance(mapping, ast.Dict):
+        for key, value in zip(mapping.keys, mapping.values):
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                fields[key.value] = value
+            elif not isinstance(key, ast.Constant):
+                # A computed key or ** expansion can replace any earlier value.
+                fields.clear()
+
+    resolved: dict[ast.expr, _Strings] = {}
+
+    def parts(template: str) -> Iterator[_Strings]:
+        index = 0
+        for literal, field in _template_fields(template, isinstance(node, ast.BinOp)):
+            if literal:
+                yield frozenset({literal})
+            if field is None:
+                continue
+            if not field:
+                value = args[index] if index < len(args) else None
+                index += 1
+            elif field.isdecimal():
+                position = int(field)
+                value = args[position] if position < len(args) else None
+            else:
+                value = fields.get(field) if field.isidentifier() else None
+            if value is None:
+                yield _UNKNOWN
+            else:
+                if value not in resolved:
+                    resolved[value] = _path_literals(value, names)
+                yield resolved[value]
+
+    paths = set()
+    for template in templates:
+        paths.update(_interpolate(parts(template)))
+        if len(paths) > 128:
+            raise ValueError("too many alternative documentation paths")
+    return frozenset(paths)
+
+
 def _changed_leaf(paths: _Strings, method: str, replacements: _Strings) -> _Strings:
     if len(paths) * len(replacements) > 128:
         raise ValueError("too many alternative documentation paths")
@@ -111,7 +192,7 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
         if module == "ast" and node.func.attr == "walk":
             return "ast.walk"
         qualified = module + "." + node.func.attr
-        if qualified in _ENUMERATIONS or qualified in _COPIES:
+        if qualified in _ENUMERATIONS or qualified in _COPIES or qualified in _PROCESSES:
             return qualified
     return getattr(node.func, "attr", None)
 
@@ -119,6 +200,8 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
 _ENUMERATIONS = ("glob", "rglob", "iterdir", "walk", "os.walk", "os.scandir", "os.listdir",
                  "glob.glob", "glob.iglob")
 _COPIES = ("shutil.copyfile", "shutil.copy", "shutil.copy2", "shutil.copytree")
+_PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
+              "subprocess.check_call", "subprocess.check_output")
 
 
 def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: bool = False) -> _Strings:
@@ -155,16 +238,13 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
             return _UNKNOWN
         return _path_literals(node.value, names)
     if isinstance(node, ast.JoinedStr):
-        values = frozenset({""})
-        for item in node.values:
-            values = _combine(values, _path_literals(item, names))
-        return values
+        return _interpolate(_path_literals(item, names) for item in node.values)
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, (ast.Div, ast.Add)):
             return _combine(_path_literals(node.left, names), _path_literals(node.right, names),
                             "/" if isinstance(node.op, ast.Div) else "")
         if isinstance(node.op, ast.Mod):
-            return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
+            return _formatted_paths(_path_literals(node.left, names), node, names)
     if isinstance(node, ast.Call):
         name = _call_name(node, names)
         # check.sh starts both registered suites in the checkout root.
@@ -185,7 +265,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
             paths = _path_literals(node.func.value, names)
             return _changed_leaf(paths, name, _path_literals(argument, names) if argument else _UNKNOWN)
         if isinstance(node.func, ast.Attribute) and name in ("format", "format_map"):
-            return frozenset(s.partition("{")[0] + _DYNAMIC for s in _path_literals(node.func.value, names))
+            return _formatted_paths(_path_literals(node.func.value, names), node, names)
         if name in _ENUMERATIONS and (isinstance(node.func, ast.Attribute) or "." in name):
             # Never expand a checkout glob: the diff can include deleted files.
             keywords = {kw.arg: kw.value for kw in node.keywords}
@@ -223,6 +303,10 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                 return _path_literals(path, names)
         if isinstance(node.func, ast.Name) and name in ("str", "sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
+        # At the call site record the input path. Its contents or returned
+        # stream are not that path when used in a later expression.
+        if not enumeration and name in ("read_text", "read_bytes", "open"):
+            return _UNKNOWN
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
             receiver = _path_literals(node.func.value, names)
             if receiver != _UNKNOWN or name != "open":
@@ -314,9 +398,9 @@ class _DocumentPaths(ast.NodeVisitor):
         # A helper resolves globals in its defining module, not in the caller.
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
-            if source in ("os", "glob", "ast", "io", "builtins", "shutil"):
+            if source in ("os", "glob", "ast", "io", "builtins", "shutil", "subprocess"):
                 self.names["module:" + local] = frozenset({source})
-            elif source in _COPIES or source in _ENUMERATIONS and "." in source:
+            elif source in _COPIES or source in _PROCESSES or source in _ENUMERATIONS and "." in source:
                 self.names["import:" + local] = frozenset({source})
             if source in self.sources or source.rpartition(".")[0] in self.sources:
                 self.imports.setdefault(local, set()).add(source)
@@ -827,6 +911,18 @@ class _DocumentPaths(ast.NodeVisitor):
                         self.paths.update(owner.paths)
                 if returned:
                     self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
+            if (process := _call_name(node, self.names)) in _PROCESSES:
+                # A tool may read any file argument, even if it no longer exists.
+                # Its environment and the strings printed by the test are not argv.
+                keywords = {kw.arg: kw.value for kw in node.keywords}
+                argv = node.args[0] if node.args else keywords.get("args")
+                if argv is not None:
+                    paths = _path_literals(argv, self.names)
+                    if "cwd" in keywords:
+                        base = _path_literals(keywords["cwd"], self.names)
+                        paths = _combine(base, paths, "/")
+                    self._record_paths(node, paths, process)
+                return
             if (copier := _call_name(node, self.names)) in _COPIES:
                 source = node.args[0] if node.args else next(
                     (kw.value for kw in node.keywords if kw.arg == "src"), None)
@@ -839,6 +935,9 @@ class _DocumentPaths(ast.NodeVisitor):
                 if paths := self.names.get("bound-open:" + node.func.id):
                     if self.checkout is None or self._open_reads(node, 0):
                         self._record_paths(node, paths, "open")
+            # Like f-strings, formatting alone can just build a message.
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ("format", "format_map"):
+                return
         # Showcase tests also construct fake publications and navigation links.
         # Only reads with a known checkout root are evidence of a gate input.
         if self.checkout is not None and not self._checkout_read(node):
@@ -874,7 +973,8 @@ class _DocumentPaths(ast.NodeVisitor):
                                 and node.func.value.id == "docs"):
                             continue
                     # A gate can compare a directory inventory without opening its entries.
-                    if (name in _ENUMERATIONS or name in _COPIES or name in ("open", "read_text", "read_bytes")) and not any(
+                    if (name in _ENUMERATIONS or name in _COPIES or name in _PROCESSES or
+                            name in ("open", "read_text", "read_bytes")) and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
                                          "read the paths from DOC_INPUTS instead")

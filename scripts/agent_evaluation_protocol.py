@@ -263,6 +263,22 @@ POCKETKIT_OLD_IDENTITY = _lines(
     'name = "pocketkit"',
     'version = "0.1.0"',
 )
+POCKETKIT_DEPENDENCY = _lines(
+    "[package]",
+    'cjc-version = "1.1.0"',
+    'name = "pocketkit"',
+    'version = "0.2.0"',
+    'output-type = "static"',
+    "",
+    "[dependencies]",
+    'pocket_support = { path = "../support-v1", output-type = "static" }',
+)
+SUPPORT_IDENTITY = _lines(
+    "[package]",
+    'cjc-version = "1.1.0"',
+    'name = "pocket_support"',
+    'version = "0.1.0"',
+)
 CATALOG_SYNCHRONIZATION = _lines(
     " * TextCatalog 保留重复值和空字符串；索引从零开始。实例不提供内部同步，调用方必须",
     " * 在并发修改与读取之间安排同步。快照保留取得时的条目，之后的修改不会改变快照。",
@@ -297,6 +313,8 @@ BLOCK_WITNESSES = {
     ENTRY_STRING_EXTENSION: "Entry<String> extension with the byteLength contract and method",
     NON_EMPTY_SINCE: "nonEmpty declaration with its since tag",
     POCKETKIT_OLD_IDENTITY: "PocketKit 0.1.0 package identity",
+    POCKETKIT_DEPENDENCY: "PocketKit 0.2.0 dependency selection",
+    SUPPORT_IDENTITY: "pocket_support 0.1.0 package identity",
     CATALOG_SYNCHRONIZATION: "TextCatalog owner synchronization contract",
     FIRST_AUTHOR_CONTRACT: "first return contract and declaration",
     AUTHOR_LANGUAGES: "i18n table with default and supported languages",
@@ -327,7 +345,7 @@ SOURCE_WITNESSES = {
     "AG-09": (AUTHOR_LANGUAGES, ADD_ALL_AUTHOR_CONTRACT),
     "AG-10": ("macro package unsupported_fixture", "public macro Echo(input: Tokens)"),
     "AG-11": RETRY_WITNESSES,
-    "AG-12": ("@see pocket_support.SourceLabel.text",
+    "AG-12": (POCKETKIT_DEPENDENCY, SUPPORT_IDENTITY, "@see pocket_support.SourceLabel.text",
               "本地标签 / Local stamp，与独立依赖中的 pocket_support.Stamp 身份不同。 */"
               "\npublic struct Stamp {",
               "package pocket_support", "public struct SourceLabel {\n    /** 原样保存的标签文本。 */\n    public let text",

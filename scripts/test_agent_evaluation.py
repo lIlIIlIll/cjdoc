@@ -861,17 +861,37 @@ class SourceSliceTests(unittest.TestCase):
         protocol = self.load(protocol_module.FACT_PROTOCOL)
         protocol_module.verify_source_slices(protocol, REPO, ("AG-12",))
         task = next(task for task in protocol["tasks"] if task["id"] == "AG-12")
-        catalog, dependency = task["source"].split(";")
-        for citation, missing in (
-                (f"{catalog.replace('424-430', '424')};{dependency}", "Local stamp"),
-                (f"{catalog.replace('424-430', '424,425-430')};{dependency}", "Local stamp"),
-                (f"{catalog};{dependency}:1-19", "外部 Stamp")):
+        catalog, dependency, package, support = task["source"].split(";")
+        for index, citation, missing in (
+                (0, catalog.replace("424-430", "424"), "Local stamp"),
+                (0, catalog.replace("424-430", "424,425-430"), "Local stamp"),
+                (1, f"{dependency}:1-19", "外部 Stamp"),
+                (2, package.replace(":1-8", ":1-7"), "PocketKit 0.2.0 dependency selection"),
+                (2, package.replace(":1-8", ":1-4,7-8"), "PocketKit 0.2.0 dependency selection"),
+                (3, support.replace(":1-4", ":1-3"), "pocket_support 0.1.0 package identity")):
             with self.subTest(citation=citation):
-                task["source"] = citation
+                citations = [catalog, dependency, package, support]
+                citations[index] = citation
+                task["source"] = ";".join(citations)
                 with self.assertRaises(evaluation.ProtocolError) as raised:
                     protocol_module.verify_source_slices(protocol, REPO, ("AG-12",))
                 self.assertIn("AG-12: source slice no longer contains", str(raised.exception))
                 self.assertIn(missing, str(raised.exception))
+
+    def test_stamp_citations_reject_dependency_selection_and_version_drift(self):
+        protocol = self.load(protocol_module.DEFAULT_PROTOCOL)
+        task = next(task for task in protocol["tasks"] if task["id"] == "AG-12")
+        for module, before, after in (("demo-v2", "../support-v1", "../support-v2"),
+                                      ("support-v1", 'version = "0.1.0"', 'version = "0.2.0"')):
+            with self.subTest(module=module), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                for item in protocol_module.source_slices(task["source"], REPO):
+                    write(root / item["reference"], item["path"].read_text(encoding="utf-8"))
+                protocol_module.verify_source_slices(protocol, root, ("AG-12",))
+                manifest = root / "examples/pocketkit" / module / "cjpm.toml"
+                write(manifest, manifest.read_text(encoding="utf-8").replace(before, after))
+                with self.assertRaisesRegex(evaluation.ProtocolError, rf"AG-12: .*{module}/cjpm.toml.*differs"):
+                    protocol_module.verify_source_slices(protocol, root, ("AG-12",))
 
     def test_alias_citations_require_declaring_scope_and_both_conflicting_declarations(self):
         protocol = self.load(protocol_module.FACT_PROTOCOL)
