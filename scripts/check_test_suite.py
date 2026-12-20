@@ -1107,7 +1107,7 @@ def gate_text(root: Path = ROOT) -> str:
 
 def is_invoked(name: str, text: str) -> bool:
     """Match a script invocation, not a comment or another filename."""
-    return re.search(r'(?m)^\s*(?:"\$\{python_cmd\}"|python(?:3(?:\.\d+)?)?)\s+scripts/' +
+    return re.search(r'(?m)^\s*(?:run_driver|"\$\{python_cmd\}"|python(?:3(?:\.\d+)?)?)\s+scripts/' +
                      re.escape(name) + r'\.py(?:\s|$)', text) is not None
 
 
@@ -1454,15 +1454,16 @@ _VALUE_ASSERTIONS = {
 }
 
 
-@cache
-def _literal_locals(caller: CodeType) -> frozenset[str]:
-    """Only a single, direct constant store proves a local is not an input."""
+def _literal_stores(caller: CodeType, module_literals: frozenset[str] = frozenset()) -> frozenset[str]:
+    """Only a single, direct constant store proves a name is not an input."""
     literals = set()
     assigned = set(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
     previous = None
     for op in get_instructions(caller):
-        if op.opname in ("STORE_FAST", "STORE_FAST_LOAD_FAST"):
-            name = op.argval if op.opname == "STORE_FAST" else op.argval[0]
+        if op.opname == "LOAD_GLOBAL" and op.argval in module_literals:
+            literals.add(op.argval)
+        elif op.opname in ("STORE_FAST", "STORE_FAST_LOAD_FAST", "STORE_NAME"):
+            name = op.argval[0] if op.opname == "STORE_FAST_LOAD_FAST" else op.argval
             if (name not in assigned and not op.is_jump_target and previous is not None
                     and previous.opname in ("LOAD_CONST", "LOAD_SMALL_INT")):
                 literals.add(name)
@@ -1472,8 +1473,28 @@ def _literal_locals(caller: CodeType) -> frozenset[str]:
         elif op.opname == "STORE_FAST_STORE_FAST":
             assigned.update(op.argval)
             literals.difference_update(op.argval)
+        elif op.opname == "DELETE_NAME":
+            literals.discard(op.argval)
+        elif op.opname == "CALL_INTRINSIC_1" and "IMPORT_STAR" in op.argrepr:
+            return frozenset()  # An unknown set of module names can be rebound.
         previous = op
     return frozenset(literals)
+
+
+@cache
+def _module_literals(filename: str) -> frozenset[str]:
+    # Inspect module stores without importing again. STORE_GLOBAL is not
+    # proof of a constant: a nested function may also write that name.
+    try:
+        module = compile("".join(linecache.getlines(filename)), filename, "exec", dont_inherit=True)
+    except SyntaxError:
+        return frozenset()
+    return _literal_stores(module)
+
+
+@cache
+def _literal_locals(caller: CodeType, filename: str) -> frozenset[str]:
+    return _literal_stores(caller, _module_literals(filename))
 
 
 def _same_name(left: ast.expr, right: ast.expr) -> bool:
@@ -1481,11 +1502,16 @@ def _same_name(left: ast.expr, right: ast.expr) -> bool:
     return isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id
 
 
-@cache
 def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
     """Reject input-free operands, without evaluating them or counting a message."""
+    # Equal code objects can come from different files with different globals.
+    return _literal_operands(code, caller, positions, caller.co_filename)
+
+
+@cache
+def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple, filename: str) -> bool:
     first, last, start, end = positions
-    if None in positions or last > len(lines := linecache.getlines(caller.co_filename)):
+    if None in positions or last > len(lines := linecache.getlines(filename)):
         return False
     # Instruction columns are UTF-8 byte offsets, including on multi-call lines.
     prefix = "".join(lines[first - 1:last - 1]).encode()
@@ -1515,7 +1541,8 @@ def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple
     if len(operands) == 1 and isinstance(test := operands[0], ast.Compare) and len(test.ops) == 1:
         if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_name(test.left, test.comparators[0]):
             return True
-    return not any(isinstance(node, ast.Call) or isinstance(node, ast.Name) and node.id not in _literal_locals(caller)
+    return not any(isinstance(node, ast.Call)
+                   or isinstance(node, ast.Name) and node.id not in _literal_locals(caller, filename)
                    for value in operands for node in ast.walk(value))
 
 
@@ -2100,7 +2127,7 @@ def run_registered(root: Path, group: str) -> int:
         name = setup[1]
         driver = name.removeprefix("scripts.")
         if (group == "scripts" and cli.is_file() and
-                re.search(r'(?m)^\s*"\$\{python_cmd\}"\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
+                re.search(r'(?m)^\s*(?:run_driver|"\$\{python_cmd\}")\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
                           cli.read_text(encoding="utf-8"))):
             print(f"{name}: deferred to the CLI stage: {reason}", file=sys.stderr)
             empty.discard(name)
@@ -2148,7 +2175,23 @@ def verify_direct_collection(root: Path) -> None:
         print(f"{filename}: direct and discovery each ran {direct} tests")
 
 
-def _run_with_document_checks(root: Path, group: str) -> int:
+def _run_driver(arguments: list[str]) -> int:
+    # Keep the driver's original argv (including its --repo), cwd and sibling imports.
+    sys.argv[:] = arguments
+    if not sys.flags.safe_path:
+        sys.path[0] = str(Path(arguments[0]).resolve().parent)
+    try:
+        run_path(arguments[0], run_name="__main__")
+    except SystemExit as error:
+        # unittest.main() and raise SystemExit(main()) must still reach the audit.
+        if error.code is not None and (not isinstance(error.code, int) or error.code != 0):
+            raise
+    if not sys.flags.safe_path:
+        sys.path[0] = str(ROOT / "scripts")
+    return 0
+
+
+def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     """Check the files actually opened, even when the classifier cannot infer a path."""
     root = root.resolve()
     docs = root / "docs"
@@ -2169,12 +2212,18 @@ def _run_with_document_checks(root: Path, group: str) -> int:
         if not path.is_relative_to(docs):
             path = Path(os.path.realpath(absolute))
         if path.is_relative_to(docs) and not path.is_dir():
+            # Whole-worktree verification hashes every tracked blob, including
+            # unrelated prose. Don't exempt any subsequent read of that file.
+            identity = sys.modules.get("worktree_identity")
+            if (identity and sys._getframe(1).f_code is identity.hash_regular_blob.__code__
+                    and sys._getframe(2).f_code is identity.verify_working_files.__code__):
+                return
             reads.add(path.relative_to(root).as_posix())
 
     # Audit hooks live for the process lifetime. Install only in this one-shot
-    # CLI, before unittest imports any modules, not in library callers.
+    # CLI, before the suite or driver imports any modules, not in library callers.
     sys.addaudithook(observe)
-    status = run_registered(root, group)
+    status = run()
     if status or not reads:
         return status
 
@@ -2192,6 +2241,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="print the `scripts.test_*` modules a stage should collect")
     parser.add_argument("--run-registered", choices=("scripts", "showcase"),
                         help="run the actual script and showcase suites, refusing empty modules")
+    parser.add_argument("--run-driver", nargs=argparse.REMAINDER,
+                        help="run a Python acceptance script and check its documentation inputs")
     parser.add_argument("--verify-direct-collection", action="store_true",
                         help="compare positive test counts from direct and unittest runs of the repaired files")
     parser.add_argument("--_collection-probe", nargs=2, help=argparse.SUPPRESS)
@@ -2208,8 +2259,12 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as error:
             parser.exit(1, f"test suite: {error}\n")
         return 0
+    if args.run_driver is not None:
+        if not args.run_driver:
+            parser.error("--run-driver requires a script")
+        return _run_with_document_checks(args.repo, partial(_run_driver, args.run_driver))
     if args.run_registered:
-        return _run_with_document_checks(args.repo, args.run_registered)
+        return _run_with_document_checks(args.repo, partial(run_registered, args.repo, args.run_registered))
     if args.print_modules:
         print(" ".join(collectable_modules(args.repo)))
         return 0

@@ -222,7 +222,7 @@ private func compileExampleUnit(documentation: DocumentationSet,
 
 protected func compileDocumentationExamples(documentation: DocumentationSet,
     audience: String, qualityConfig: DocumentationQualityConfig): Unit {
-    let severity = qualityConfig.severity("example-not-compiling")
+    let severity = qualityConfig.severity("example-not-compiling", fallback: "error")
     let failureSeverity: ?String = if (severity == "off") { None } else { Some(severity) }
     let supervisor = ExampleSupervisor()
     try {

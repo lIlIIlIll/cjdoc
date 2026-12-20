@@ -215,6 +215,12 @@ _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
 
 
+def _shell_words(command: str) -> Iterator[str]:
+    words = shlex.shlex(command, posix=True, punctuation_chars=True)
+    words.whitespace_split = True
+    yield from words
+
+
 def _process_paths(arguments: _Strings, shell: bool) -> _Strings:
     # Only a shell interprets whitespace, quotes and redirections. Never
     # execute an argument or split ordinary file names containing spaces.
@@ -232,9 +238,7 @@ def _process_paths(arguments: _Strings, shell: bool) -> _Strings:
         if not shell or "docs/" not in argument or value.startswith((_CHECKOUT + "/docs/", "docs/", "./docs/", "../docs/")):
             paths.add(value)
             continue
-        words = shlex.shlex(argument, posix=True, punctuation_chars=True)
-        words.whitespace_split = True
-        for word in words:
+        for word in _shell_words(argument):
             path = operand(word)
             if "docs/" in path and any(char in path for char in "$`*?["):
                 raise ValueError("dynamic documentation read in shell command")
@@ -1118,6 +1122,33 @@ def _imported_paths(tree: ast.Module, package: str,
     return names
 
 
+def _shell_inputs(scripts: Path) -> Iterator[str]:
+    # Shell stages run from the checkout. Read literal operands and assignments
+    # without sourcing the scripts; an unknown file under docs/ must fail closed.
+    for script in scripts.rglob("*.sh"):
+        source = script.read_text(encoding="utf-8").replace("\\\n", "")
+        if "docs/" not in source:
+            continue
+        for line in source.splitlines():
+            if "docs/" not in line:
+                continue
+            try:
+                for word in _shell_words(line):
+                    if "docs/" not in word:
+                        continue
+                    path = re.sub(r"^[\w-]+=", "", word)
+                    root, _, tail = path.partition("/")
+                    if root.startswith("$") and root[1:].strip("{}") in ("repo", "repo_root", "PWD", "GITHUB_WORKSPACE"):
+                        path = tail
+                    path = posixpath.normpath(path)
+                    if path.startswith("docs/"):
+                        if any(char in path for char in "$`*?[{"):
+                            raise ValueError("dynamic documentation read")
+                        yield path
+            except ValueError as error:
+                raise LookupError(f"{script.name}: cannot read shell documentation inputs: {error}") from error
+
+
 def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = None) -> frozenset[str]:
     """Paths the checked-in tools declare as inputs, read from their own sources.
 
@@ -1140,7 +1171,7 @@ def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = Non
             raise LookupError("no gate documentation inputs declared")
         # File presence can change without any Python source changing.
         missing = (path for path in targets if not (repo / path).is_file())
-        return declared.union(literals, registered, reads, missing)
+        return declared.union(literals, registered, reads, missing, _shell_inputs(root))
     except (OSError, UnicodeError) as error:
         raise LookupError(f"cannot read DOC_INPUTS: {error}") from error
 

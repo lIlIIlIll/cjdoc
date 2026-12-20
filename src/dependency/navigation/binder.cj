@@ -5,6 +5,7 @@ import cjdoc.dependency.identity.{DependencyIdentityInputs, captureDependencyIde
 import cjdoc.source.model.SourceFileOrigin
 import cjdoc.model as link_model
 import cjdoc.model.{scopedGenericParameter, scopedGenericReference}
+import cjdoc.render.foundation.renderabilityIndex
 import cjdoc.stdlib_docs.{defaultStandardLibraryDocsVersion, hasBuiltInStandardLibraryDocsBase,
     hasStandardLibraryDocPackage, hasStandardLibraryDocTarget, isValidStandardLibraryDocsVersion,
     standardLibraryTypeNavigation}
@@ -93,6 +94,7 @@ internal class DependencyNavigationBinder {
     let diagnostics = ArrayList<link_model.Diagnostic>()
     private let local = HashMap<String, ArrayList<link_model.SymbolDoc>>()
     private let symbols = HashMap<String, link_model.SymbolDoc>()
+    private var diagnosticOwners: ?HashMap<String, Bool> = None
     private let sources = HashMap<String, SourceFileOrigin>()
     private let external = HashMap<String, ArrayList<(ExternalDocResolver, ExternalDocEntry)>>()
     private let dependenciesByName = HashMap<String, ArrayList<link_model.DependencyInstance>>()
@@ -228,6 +230,16 @@ internal class DependencyNavigationBinder {
         true
     }
 
+    // Public members of an internal extend can be published. Use the renderer's
+    // owner policy for diagnostics without changing which targets can bind.
+    func reportsFor(owner: link_model.SymbolDoc): Bool {
+        if (documentPolicy.audience == "all") { return true }
+        if (diagnosticOwners.isNone()) {
+            diagnosticOwners = Some(renderabilityIndex(documentation, symbols, documentPolicy.audience))
+        }
+        diagnosticOwners.getOrThrow()[owner.id]
+    }
+
     func resolveLocalReference(owner: link_model.SymbolDoc, id: String): link_model.TypeNavigation {
         if (let Some(target) <- symbols.get(id)) {
             if (!visible(target)) {
@@ -243,7 +255,7 @@ internal class DependencyNavigationBinder {
 
     private func referenceResult(owner: link_model.SymbolDoc, decision: link_model.TypeNavigation): link_model.TypeNavigation {
         if (let Some(level) <- inputs.severity(decision.state, diagnostics.size)) {
-            if (decision.reason != "target excluded by documentation audience" && visible(owner)) {
+            if (decision.reason != "target excluded by documentation audience" && reportsFor(owner)) {
                 diagnostics.add(link_model.Diagnostic(level, "CJDOC2311", "documentation reference: " + decision.reason,
                     source: Some(owner.source), symbolId: Some(owner.id)))
             }
@@ -681,7 +693,7 @@ internal class DependencyNavigationBinder {
             }
             decision = Some(navigation)
             if (let Some(level) <- inputs.severity(navigation.state, diagnostics.size)) {
-                if (visible(owner)) {
+                if (reportsFor(owner)) {
                     diagnostics.add(link_model.Diagnostic(level, "CJDOC2310",
                         "type '" + value.head + "': " + navigation.reason,
                         source: Some(owner.source), symbolId: Some(owner.id)))

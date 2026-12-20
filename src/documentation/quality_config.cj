@@ -88,9 +88,7 @@ protected class DocumentationQualityConfig {
 
     protected func severity(rule: String, fallback!: String = "warning"): String {
         if (let Some(value) <- configuredSeverity(rule)) { return value }
-        let level = defaultSeverity.getOrDefault({ => fallback })
-        if (rule == "example-not-compiling" && level != "off") { return "error" }
-        level
+        defaultSeverity.getOrDefault({ => fallback })
     }
 
     protected func packageThreshold(packageName: String, metric: String): ?Int64 {

@@ -166,7 +166,7 @@ protected class PendingSemanticLinks {
 
     // @see checks local declarations even with a catalog. Wait for the
     // import-aware binding pass so a valid alias never makes the IR partial.
-    func appendSeeDiagnostics(owner: public_model.SymbolDoc, binder: DependencyNavigationBinder,
+    func appendTagDiagnostics(owner: public_model.SymbolDoc, binder: DependencyNavigationBinder,
         diagnostics: ArrayList<public_model.Diagnostic>): Unit {
         if (config.isNone() || owner.documentation.isNone()) { return }
         let comment = owner.documentation.getOrThrow()
@@ -174,7 +174,7 @@ protected class PendingSemanticLinks {
         // Localized comments can project the same reference into both collections.
         let reported = if (comment.localizedTexts.isEmpty()) { None<HashSet<String>> } else { Some(HashSet<String>()) }
         let report = { subject: String, localState: String, navigation: public_model.TypeNavigation =>
-            if (subject.isEmpty() || localState == "resolved" || !binder.visible(owner) ||
+            if (subject.isEmpty() || localState == "resolved" || !binder.reportsFor(owner) ||
                 navigation.reason == "target excluded by documentation audience") { return }
             if (reported.isSome() && !reported.getOrThrow().add(subject)) { return }
             let ambiguous = localState == "ambiguous"
@@ -195,8 +195,21 @@ protected class PendingSemanticLinks {
         for (tag in comment.tags where tag.name == "see") {
             report(tag.subject, tag.referenceState, tag.navigation.getOrThrow())
         }
-        for (text in comment.localizedTexts where text.kind == "see") {
-            report(text.subject, text.referenceState, text.navigation.getOrThrow())
+        for (text in comment.localizedTexts) {
+            if (text.kind == "see") {
+                report(text.subject, text.referenceState, text.navigation.getOrThrow())
+            } else if (text.kind == "throws" && !deferExternal && text.referenceState != "resolved") {
+                // With a catalog the binder already owns @throws navigation diagnostics.
+                if (text.navigation.getOrThrow().reason == "target excluded by documentation audience" ||
+                    !binder.reportsFor(owner)) { continue }
+                let rule = if (text.referenceState == "ambiguous") { "ambiguous-link" } else { "unresolved-type-link" }
+                let severity = policy.severity(rule)
+                if (severity == "off") { continue }
+                let language = text.language.getOrDefault({ => "unknown" })
+                diagnostics.add(public_model.Diagnostic(severity, "CJDOC3109",
+                    "language ${language}: @throws target '${text.subject}' has no unique local binding",
+                    source: text.source, symbolId: Some(owner.id)))
+            }
         }
     }
 
@@ -206,10 +219,13 @@ protected class PendingSemanticLinks {
         }
     }
 
-    func appendDiagnostics(diagnostics: ArrayList<public_model.Diagnostic>): Unit {
+    func appendDiagnostics(binder: DependencyNavigationBinder, diagnostics: ArrayList<public_model.Diagnostic>): Unit {
         for ((metadata, owner, language) in links) {
             let state = metadata.semanticState.getOrThrow()
-            if (state == "resolved") { continue }
+            if (state == "resolved" || !binder.reportsFor(owner)) { continue }
+            if (let Some(decision) <- metadata.semanticNavigation) {
+                if (decision.reason == "target excluded by documentation audience") { continue }
+            }
             let rule = if (state == "ambiguous") { "ambiguous-link" } else { "unresolved-type-link" }
             let severity = config.getOrThrow().severity(rule)
             if (severity == "off") { continue }

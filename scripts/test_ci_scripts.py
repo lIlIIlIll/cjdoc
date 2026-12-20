@@ -27,6 +27,7 @@ import check_test_suite as suite
 import check_native_environment as native_env
 import measure_paired_samples as paired
 from paired_sample_report import unrecorded_axes
+from release_build_parameters import usable_shell
 import ci_required
 
 
@@ -375,6 +376,38 @@ class ChangesRoutingTest(unittest.TestCase):
                     "import subprocess\nsubprocess.run('cat docs/$name.md', shell=True)\n", encoding="utf-8")
                 with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                     ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
+
+    def test_shell_stages_route_inputs_without_executing_the_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            (scripts / "inventory.py").write_text("DOC_INPUTS = ('docs/other.md',)\n", encoding="utf-8")
+            (repo / "docs").mkdir()
+            for name in ("policy", "two words", "third"):
+                (repo / f"docs/{name}.md").write_text(name + "\n", encoding="utf-8")
+            stage = scripts / "check_cli.sh"
+            stage.write_text(textwrap.dedent("""\
+                set -eu
+                repo=$PWD
+                cat docs/policy.md  # docs/comment.md
+                cat < "${repo}/docs/two words.md"
+                guide=./docs/third.md
+                cat "$guide"
+                touch executed
+            """), encoding="utf-8")
+            for name in ("policy", "two words", "third", "comment", "ordinary"):
+                plan = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)
+                self.assertEqual(plan["jobSet"]["linux-acceptance"], name not in ("comment", "ordinary"), name)
+            self.assertFalse((repo / "executed").exists())
+            if shell := usable_shell():
+                output = subprocess.check_output([shell, "scripts/check_cli.sh"], cwd=repo, text=True)
+                self.assertEqual(output.splitlines(), ["policy", "two words", "third"])
+            (repo / "docs/policy.md").unlink()
+            self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
+            stage.write_text('cat "docs/$name.md"\n', encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                ci_changes.classify_paths(["docs/new.md"], repo=repo)
 
     def test_child_cwd_only_rebases_relative_document_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4782,6 +4815,121 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(covered.returncode, 0, covered.stderr)
                 policy.unlink()
 
+    def test_gate_driver_checks_configured_reads_without_changing_its_command(self) -> None:
+        (self.root / "docs").mkdir()
+        self.write("docs/policy.md", "required")
+        self.write("ordinary.txt", "required")
+        selected = self.write("input.txt", "docs/policy.md")
+        self.write("scripts/inputs.py", """\
+            from pathlib import Path
+            selected = Path('input.txt').read_text(encoding='utf-8')
+            content = Path(selected).read_bytes()
+            """)
+        self.write("scripts/test_driver.py", """\
+            import sys
+            from inputs import content
+            if __name__ == '__main__':
+                assert content == b'required'
+                print(sys.argv)
+                raise SystemExit(int(sys.argv[-1]))
+            """)
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        command = ["scripts/test_driver.py", "--binary", "a b", "--repo", "another", "0"]
+        missed = self.suite_guard("--run-driver", *command)
+        self.assertEqual(missed.stdout.strip(), repr(command))
+        self.assertEqual(missed.returncode, 1, missed.stderr)
+        self.assertIn("docs/policy.md: missing Linux acceptance", missed.stderr)
+        failed = self.suite_guard("--run-driver", *command[:-1], "17")
+        self.assertEqual(failed.returncode, 17, failed.stderr)
+        selected.write_text("ordinary.txt", encoding="utf-8")
+        ordinary = self.suite_guard("--run-driver", *command)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        selected.write_text("docs/policy.md", encoding="utf-8")
+        inventory.write_text("DOC_INPUTS = ('docs/policy.md',)", encoding="utf-8")
+        covered = self.suite_guard("--run-driver", *command)
+        self.assertEqual(covered.returncode, 0, covered.stderr)
+
+    def test_gate_drivers_cannot_bypass_document_checks(self) -> None:
+        # Check the actual stage commands, not standalone example gates used by
+        # collection tests. The runner itself is the sole direct script entry.
+        commands = suite.gate_text().replace("\\\n", " ")
+        direct = re.findall(
+            r'(?m)(?:^|\))[ \t]*(?:\w+=[^\s(]+[ \t]+)*(?:"?\$(?:\{python_cmd\}|python_cmd)"?|python(?:3(?:\.\d+)?)?)'
+            r'[ \t]+["\']?(?:\./)?scripts/([\w./-]+\.py)\b', commands)
+        self.assertEqual(set(direct) - {"check_test_suite.py"}, set(), "use run_driver for acceptance scripts")
+
+    def test_cli_driver_registration_requires_an_active_gate_command(self) -> None:
+        self.write("scripts/test_driver.py", """\
+            import sys
+            if __name__ == '__main__':
+                assert '--binary' in sys.argv
+            """)
+        self.write("scripts/test_optional.py", """\
+            import unittest
+            def setUpModule(): raise unittest.SkipTest("CLI binary required")
+            class Optional(unittest.TestCase):
+                def test_optional(self): self.fail("requires CLI")
+            """)
+        self.write("scripts/test_live.py", """\
+            import unittest
+            class Live(unittest.TestCase):
+                def test_value(self): self.assertEqual(int('2a', 16), 42)
+            """)
+        command = 'run_driver scripts/test_driver.py --binary "$binary"\n'
+        optional = 'run_driver scripts/test_optional.py --binary "$binary"\n'
+        self.write("scripts/check_cli.sh", "# " + command + optional)
+        missing = self.suite_guard("--run-registered", "scripts")
+        self.assertIn("scripts.test_driver: unittest collected no tests", missing.stderr)
+        self.write("scripts/check_cli.sh", command + optional)
+        active = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(active.returncode, 0, active.stderr)
+        self.assertIn("scripts.test_optional: deferred to the CLI stage", active.stderr)
+
+    def test_smoke_audits_both_drivers_but_not_worktree_identity_hashes(self) -> None:
+        shell = usable_shell()
+        if not shell or Path(shell).stem != "bash":
+            self.skipTest("check.sh needs Bash")
+        (self.root / "docs").mkdir()
+        self.write("docs/guide.md", "guide")
+        self.write("docs/policy.md", "policy")
+        self.write("docs/prose.md", "prose")
+        self.write("guide.txt", "docs/guide.md")
+        self.write("policy.txt", "docs/policy.md")
+        self.write("scripts/check_heap_guide.py", """\
+            from pathlib import Path
+            assert Path(Path('guide.txt').read_text()).read_bytes() == b'guide'
+            raise SystemExit(0)
+            """)
+        self.write("scripts/real_repository_smoke.py", """\
+            import hashlib
+            from pathlib import Path
+            from worktree_identity import HeadEntry, verify_working_files
+            policy = Path(Path('policy.txt').read_text())
+            entries = {}
+            for name in ('guide', 'policy', 'prose'):
+                data = name.encode()
+                digest = hashlib.sha1(b'blob %d\\0' % len(data) + data, usedforsecurity=False)
+                entries[(policy.parent / (name + '.md')).as_posix()] = HeadEntry('100644', 'blob', digest.hexdigest())
+            verify_working_files(Path.cwd(), Path.cwd() / policy.parent, entries)
+            assert policy.read_bytes() == b'policy'
+            """)
+        for script in ("worktree_identity.py", "safe_output_root.py"):
+            shutil.copyfile(suite.ROOT / "scripts" / script, self.root / "scripts" / script)
+        for inputs, missing in ((("docs/other.md",), "guide"), (("docs/guide.md",), "policy"),
+                                (("docs/guide.md", "docs/policy.md"), None)):
+            with self.subTest(inputs=inputs):
+                self.write("scripts/inventory.py", f"DOC_INPUTS = {inputs!r}")
+                result = subprocess.run(
+                    [shell, str(suite.ROOT / "scripts/check.sh"), "--inner", "smoke", "--repo", str(self.root)],
+                    cwd=self.root, capture_output=True, text=True, timeout=20,
+                    env=dict(os.environ, CJDOC_PYTHON=sys.executable, CJDOC_STDX_DIGEST="bound",
+                             CJDOC_STDX_PATH=str(self.root)),
+                )
+                self.assertEqual(result.returncode, int(missing is not None), result.stderr)
+                if missing:
+                    self.assertIn(f"docs/{missing}.md: missing Linux acceptance", result.stderr)
+                self.assertNotIn("docs/prose.md: missing", result.stderr)
+
     def test_the_collected_list_excludes_assertion_free_and_preflight_modules(self) -> None:
         self.write("scripts/test_real.py", """\
             import unittest
@@ -4805,6 +4953,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "computed": "self.assertTrue(True); self.assertEqual(sum([2, 3]), 5)",
             "bare": "answer = int('2a', 16); assert answer == 42",
             "variable": "answer = bool(int('1')); self.assertTrue(answer)",
+            "module_input": "self.assertTrue(READY)",
+            "module_reassigned": "self.assertTrue(READY)",
+            "local_shadow": "READY = bool(int('1')); self.assertTrue(READY)",
+            "module_attribute": "self.assertIsNotNone(unittest.TestCase)",
             "separate": "left = int('1'); right = 1; self.assertEqual(left, right)",
             "reassigned": "value = 0; value = int('1'); self.assertEqual(value, 1)",
             "repeated_call": "self.assertEqual(int('1'), int('1'))",
@@ -4815,6 +4967,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "true": "self.assertTrue(True)",
             "false": "self.assertFalse(False)",
             "named_literal": "answer = True; self.assertTrue(answer)",
+            "module_literal": "self.assertTrue(READY)",
+            "module_bare": "assert READY, str(self)",
+            "module_message": "self.assertEqual(READY, True, msg=str(self))",
             "named_pair": "value = 1; self.assertEqual(value, value)",
             "named_inputs": "result = int('1'); self.assertEqual(result, result, str(self))",
             "named_identity": "value = object(); self.assertIs(value, value)",
@@ -4832,9 +4987,17 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "alias": "check = self.assertIsNone; check(None)",
         }
 
+        # Keep identical test bodies at the same location across distinct modules.
+        declarations = {
+            "module_input": "READY = bool(int('1'))",
+            "module_reassigned": "READY = False; READY = bool(int('1'))",
+            "module_attribute": "TestCase = None",
+        }
+
         def write_case(folder, name, body):
             self.write(f"{folder}/test_{name}.py",
-                       "import unittest\nclass Example(unittest.TestCase):\n"
+                       f"import unittest\n{declarations.get(name, 'READY = True')}\n"
+                       "class Example(unittest.TestCase):\n"
                        "    def compare(self, value): self.assertEqual(value, 42)\n"
                        f"    def test_one(self): {body}\n")
 

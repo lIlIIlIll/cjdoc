@@ -1960,7 +1960,14 @@ test.describe('authored declaration groups', () => {
               await expect(mixed.locator('.cj-member-group__head > h3')).toHaveCount(2);
               await expect(single.locator('h3[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
               await expect(mixed.locator('h4[data-cjdoc-toc-role="overload"]')).toHaveCount(1);
-              const migration = mixed.locator('.cj-deprecation-note').filter({hasText: 'Migration'});
+              const support = mixed.locator('[data-cjdoc-overload-group]');
+              await expect(support).toHaveCount(1);
+              await expect(support.locator('h4[data-cjdoc-toc-role="overload"]')).toHaveText(/^support/);
+              const signatures = support.locator('details[data-cjdoc-member][data-member-name="support"]');
+              await expect(signatures).toHaveCount(2);
+              const deprecatedSupport = signatures.filter({has: page.locator('summary').filter({hasText: /support\(\)/})});
+              await expect(deprecatedSupport).toHaveCount(1);
+              const migration = deprecatedSupport.locator('.cj-deprecation-note').filter({hasText: 'Migration'});
               await expect(migration.getByRole('heading', {
                 level: 5, name: 'Migration', exact: true, includeHidden: true,
               })).toHaveCount(1);
@@ -2030,8 +2037,7 @@ test.describe('authored declaration groups', () => {
               }
               await page.locator('[data-cjdoc-members-expand]').click();
               await expect(single.locator('.cj-member__body h4').first()).toBeVisible();
-              const countedSupport = mixed.locator('details[data-cjdoc-member][data-member-name="support"]')
-                .filter({has: page.locator('summary').filter({hasText: /support\(count:/})});
+              const countedSupport = signatures.filter({has: page.locator('summary').filter({hasText: /support\(count:/})});
               await expect(countedSupport).toHaveCount(1);
               await expect(countedSupport.getByRole('heading', {
                 level: 5, name: locale === 'en' ? 'Parameters' : '参数', exact: true,

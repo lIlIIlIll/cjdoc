@@ -364,6 +364,41 @@ def semantic_link_lint(runner: Runner) -> None:
             ("error", "CJDOC2030"), ("error", "CJDOC2032")}, result.stderr
 
 
+def markdown_link_audience(runner: Runner) -> None:
+    project = runner.project("link-audience", """package cli_diagnostics
+/** A private link to {@link Missing}. */
+private class Hidden {}
+/** A link to {@link Hidden}. */
+public class Current {}
+""", '[lint]\nseverity = "off"\nunresolved-type-link = "error"\n')
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    for extra in ((), ("--doc-source", str(catalog))):
+        quiet = runner.check(project, "--audience", "external", *extra, "--deny-warnings")
+        assert not diagnostics(quiet), quiet.stderr
+
+    with (project / "src/api.cj").open("a", encoding="utf-8") as source:
+        source.write("""
+extend Current {
+    /** A published link to {@link Unknown}. */
+    public func visible() {}
+    /** Another private link to {@link Unavailable}. */
+    private func hidden() {}
+}
+""")
+    for extra, code in (((), "CJDOC2032"), (("--doc-source", str(catalog)), "CJDOC2311")):
+        for audience in ("external", "package", "all"):
+            result = runner.run("generate", "--project", str(project), "--semantic", "source", "--no-cache",
+                                "--format", "json", "--stdout", "--lint-profile", "standard",
+                                "--audience", audience, *extra, expected=1)
+            payload = json.loads(result.stdout)
+            expected = {"visible"} if audience != "all" else {"visible", "Hidden", "hidden"}
+            owners = [row["id"] for row in payload["declarations"] if row["name"] in expected]
+            assert len(owners) == len(expected), owners
+            found = sorted((d["severity"], d["code"], d["symbolId"]) for d in payload["diagnostics"])
+            assert found == sorted(("error", code, owner) for owner in owners), found
+
+
 def missing_see_lint(runner: Runner) -> None:
     project = runner.project("missing-see", """package cli_diagnostics
 /** See also.
@@ -422,6 +457,34 @@ public func many(i: String): Unit {}
     references = [(s, c, m) for s, c, m in diagnostics(localized) if c in ("CJDOC2311", "CJDOC3008")]
     assert [(s, c) for s, c, _ in references] == [("error", "CJDOC3008")] * 2, localized.stderr
     assert all(sum(f"'{name}'" in m for _, _, m in references) == 1 for name in ("Missing", "Other")), references
+
+
+def localized_reference_lint(runner: Runner) -> None:
+    project = runner.project("localized-reference", "package cli_diagnostics\n")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    config = '[i18n]\ndefault-language = "en"\nlanguages = ["en"]\n[lint]\nseverity = "off"\n'
+    for tag, rule in (("see", "broken-link"), ("throws", "unresolved-type-link")):
+        (project / "src/api.cj").write_text(
+            f"package cli_diagnostics\n/** A use.\n * @{tag}[lang=en] Missing Note.\n */\npublic class Owner {{}}\n",
+            encoding="utf-8")
+        for profile in ("standard", "strict"):
+            for extra in ((), ("--doc-source", str(catalog))):
+                (project / "cjdoc.toml").write_text(config, encoding="utf-8")
+                quiet = runner.check(project, *extra, "--lint-profile", profile, "--deny-warnings")
+                assert not diagnostics(quiet), quiet.stderr
+                (project / "cjdoc.toml").write_text(config + f'{rule} = "error"\n', encoding="utf-8")
+                restored = runner.check(project, *extra, "--lint-profile", profile, expected=1)
+                code = "CJDOC3008" if tag == "see" else ("CJDOC2311" if extra else "CJDOC3109")
+                assert [(s, c) for s, c, _ in diagnostics(restored)] == [("error", code)], restored.stderr
+
+    # A malformed field is a language validation error, not optional link lint.
+    (project / "src/api.cj").write_text(
+        "package cli_diagnostics\n/** A use.\n * @param[lang=en] absent Wrong.\n */\npublic class Owner {}\n",
+        encoding="utf-8")
+    (project / "cjdoc.toml").write_text(config, encoding="utf-8")
+    invalid = runner.check(project, expected=1)
+    assert ("error", "CJDOC3109") in [(s, c) for s, c, _ in diagnostics(invalid)], invalid.stderr
 
 
 def workspace_see_lint(runner: Runner) -> None:
@@ -781,12 +844,13 @@ def numeric_messages(runner: Runner) -> None:
         for option in NUMERIC_OPTIONS:
             for value in INVALID_INTEGERS:
                 reject(command, option, value, f"{option} must be an integer")
-        for option, value, message in (
-                ("--jobs", "0", "--jobs must be in 1..64"),
-                ("--max-doc-ir-mib", "0", "max-doc-ir-mib must be in 1..64"),
-                ("--min-symbol-coverage", "101", "coverage thresholds must be in 0..100"),
-                ("--min-parameter-coverage", "-1", "coverage thresholds must be in 0..100")):
-            reject(command, option, value, message)
+        for option, values, message in (
+                ("--jobs", ("0", "65"), "--jobs must be in 1..64"),
+                ("--max-doc-ir-mib", ("0", "65"), "max-doc-ir-mib must be in 1..64"),
+                ("--min-symbol-coverage", ("-1", "101"), "coverage thresholds must be in 0..100"),
+                ("--min-parameter-coverage", ("-1", "101"), "coverage thresholds must be in 0..100")):
+            for value in values:
+                reject(command, option, value, message)
 
 
 def declarations(payload: dict) -> set[str]:
@@ -1296,6 +1360,8 @@ public func answer(): Int64 { 42 }
     global_off = '[lint]\nseverity = "off"\n'
     for label, config, exit_code, severity in (
         ("default", None, 1, "error"),
+        ("global-warning", '[lint]\nseverity = "warning"\n', 0, "warning"),
+        ("rule-error", '[lint]\nseverity = "warning"\nexample-not-compiling = "error"\n', 1, "error"),
         ("global-off", global_off, 0, None),
         ("rule-off", '[lint]\nexample-not-compiling = "off"\n', 0, None),
         ("rule-warning", global_off + 'example-not-compiling = "warning"\n', 0, "warning"),
@@ -1389,7 +1455,9 @@ def main() -> None:
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
     semantic_link_lint(runner)
+    markdown_link_audience(runner)
     missing_see_lint(runner)
+    localized_reference_lint(runner)
     workspace_see_lint(runner)
     imported_link_lint(runner)
     deprecation_link_lint(runner)

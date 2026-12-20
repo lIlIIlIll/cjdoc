@@ -90,20 +90,20 @@ private func boundTagReference(navigation: ?nav_model.TypeNavigation, generic: B
 private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_model.SymbolDoc,
     binder: DependencyNavigationBinder): nav_model.DocComment {
     visitCommentMarkdown(comment, { tree, _ => bindDependencyMarkdown(tree, owner, binder) })
-    // The same @see subject on one owner has one dependency context, even
-    // when both the default tag and its translations project that reference.
-    let seeTargets: ?HashMap<String, nav_model.TypeNavigation> = if (comment.localizedTexts.isEmpty()) {
+    // A default tag and its translations share one lookup per owner and tag kind.
+    let tagTargets: ?HashMap<String, nav_model.TypeNavigation> = if (comment.localizedTexts.isEmpty()) {
         None
     } else { Some(HashMap<String, nav_model.TypeNavigation>()) }
     let resolveTag = { kind: String, subject: String, preferred: ?String =>
-        if (kind == "see" && seeTargets.isSome()) {
-            let targets = seeTargets.getOrThrow()
-            if (let Some(previous) <- targets.get(subject)) { return previous }
-            let decision = binder.resolveReference(owner, subject, preferredLocalId: preferred, see: true)
-            targets[subject] = decision
-            return decision
+        if (tagTargets.isNone()) {
+            return binder.resolveReference(owner, subject, preferredLocalId: preferred, see: kind == "see")
         }
-        binder.resolveReference(owner, subject, preferredLocalId: preferred, see: kind == "see")
+        let targets = tagTargets.getOrThrow()
+        let key = kind + ":" + subject
+        if (let Some(previous) <- targets.get(key)) { return previous }
+        let decision = binder.resolveReference(owner, subject, preferredLocalId: preferred, see: kind == "see")
+        targets[key] = decision
+        decision
     }
     let tags = ArrayList<nav_model.DocTag>()
     var replacements: Int64 = 0
@@ -216,7 +216,7 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
     let diagnostics = ArrayList<nav_model.Diagnostic>(documentation.diagnostics.toArray())
     for (symbol in declarations) {
         modulesBySymbol[symbol.id] = symbol.moduleId
-        pendingLinks.appendSeeDiagnostics(symbol, binder, diagnostics)
+        pendingLinks.appendTagDiagnostics(symbol, binder, diagnostics)
     }
     let roots = HashSet<String>()
     for (module in documentation.modules where module.role == "root") { roots.add(module.id) }
@@ -232,7 +232,7 @@ protected func bindDependencyNavigation(documentation: nav_model.DocumentationSe
         if (contexts.size == 1) { for (context in contexts) { moduleId = context } }
         pages.add(bindDependencyPage(page, moduleId, binder))
     }
-    pendingLinks.appendDiagnostics(diagnostics)
+    pendingLinks.appendDiagnostics(binder, diagnostics)
     diagnostics.add(all: binder.diagnostics)
     sort(diagnostics, lessThan: { left, right => comparePublicDiagnostic(left, right) < 0 }, stable: true)
     var status = documentation.status
