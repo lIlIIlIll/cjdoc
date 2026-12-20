@@ -4784,7 +4784,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
     def test_child_document_arguments_require_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
         inputs = ("docs/policy.md", "docs/two words=1.md", "docs/absolute.md", "docs/shell input.md")
-        if os.name == "posix" and shutil.which("bash"):
+        if os.name == "nt":
+            inputs += ("docs/cmd.md",)
+        elif shutil.which("bash"):
             inputs += ("docs/bash.md",)
         names = (*inputs, "docs/fixture.md", "docs/message.md")
         for name in names:
@@ -4803,9 +4805,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(read(plain), 'repository')
                     self.assertEqual(read('--input=../' + option, cwd='tests'), 'repository')
                     self.assertEqual(read(Path(absolute).resolve(), cwd=Path('tests').resolve()), 'repository')
-                    command = f'type "{shell[0]}"' if os.name == 'nt' else 'cat < ' + shlex.quote(shell[0])
+                    if os.name == 'nt':
+                        # Give cmd the spaced filename as one argument, without a second /c quoting layer.
+                        args = [os.environ['COMSPEC'], '/c', 'type', str(Path(shell[0]))]
+                        self.assertEqual(subprocess.check_output(args), b'repository')
+                        command = 'type ' + str(Path(shell[1]))
+                    else:
+                        command = 'cat < ' + shlex.quote(shell[0])
                     self.assertEqual(subprocess.check_output(command, shell=True), b'repository')
-                    if len(shell) > 1:
+                    if os.name == 'posix' and len(shell) > 1:
                         args = ['bash', '--noprofile', '--norc', '-c', 'cat ' + shlex.quote(shell[1])]
                         self.assertEqual(subprocess.check_output(args), b'repository')
                     with tempfile.TemporaryDirectory() as temporary:
