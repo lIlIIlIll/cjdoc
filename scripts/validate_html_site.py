@@ -8,6 +8,7 @@ import re
 import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
+from html import unescape
 from html.parser import HTMLParser
 from operator import itemgetter
 from pathlib import Path
@@ -255,6 +256,21 @@ def has_absolute_filesystem_path(text: str, *, uri: bool = False,
                                    for reference in SHORT_RELATIVE_WEB_TAIL.finditer(text)))
 
 
+DECODED_URI_FIELD_SEPARATOR = re.compile(r"[?#&]|;(?=[^;?#&=]*=)")
+
+
+def _has_decoded_uri_path(decoded: str) -> bool:
+    # The first URL's path can contain literal & and ; assignments. Only
+    # after ? or # do sibling fields bound the next URL, at any depth.
+    tail = re.search(r"[?#]", decoded)
+    start = 0
+    for separator in DECODED_URI_FIELD_SEPARATOR.finditer(decoded, tail.start() if tail else len(decoded)):
+        if _has_literal_filesystem_path(decoded[start:separator.start()], allow_relative_posix=True):
+            return True
+        start = separator.end()
+    return _has_literal_filesystem_path(decoded[start:], allow_relative_posix=True)
+
+
 def _has_filesystem_path_in_uri_tail(components: str) -> bool:
     # Split before decoding so a URL in one value cannot absorb a path
     # in the next parameter or fragment.
@@ -269,10 +285,7 @@ def _has_filesystem_path_in_uri_tail(components: str) -> bool:
             # plus signs in a complete nested web URL's pathname as URL data.
             decoded = unquote(field)
             if HTTP_LINK_LABEL.fullmatch(decoded):
-                # A nested URL starts fresh relative references after ? and #.
-                # The outer field has already used its single decoding pass.
-                if any(_has_literal_filesystem_path(part, allow_relative_posix=True)
-                       for part in re.split(r"[?#]", decoded)):
+                if _has_decoded_uri_path(decoded):
                     return True
             else:
                 if "+" in field:
@@ -393,6 +406,10 @@ def valid_classification_title(value: object) -> bool:
 
 
 class HeadingParser(HTMLParser):
+    # Older 3.12 parsers tokenize apparent tags in title/textarea as elements.
+    if not hasattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS"):
+        CDATA_CONTENT_ELEMENTS = ("script", "style", "xmp", "iframe", "noembed", "noframes", "title", "textarea")
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.errors: list[str] = []
@@ -874,6 +891,8 @@ class PageParser(HeadingParser):
     handle_comment = handle_decl = handle_pi = unknown_decl = check_markup_metadata_path
 
     def handle_data(self, data: str) -> None:
+        if not hasattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS") and self.cdata_elem in ("title", "textarea"):
+            data = unescape(data)
         if not self.has_local_path and not self.script_depth:
             self.path_text.append(data, self.starts_element)
             if self.hidden_path_text is not None:

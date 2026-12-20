@@ -58,6 +58,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Directories whose `test_*.py` files the python-tools stage owns. The showcase
 # suite is discovered by path; the script suite is collected by module name.
 MODULE_DIRS = ("scripts", "tests/showcase_contract")
+SHOWCASE_PATTERN = "test_*.py"
 # Files that decide what the gate runs. A driver module is legitimate when one of
 # these names it, because then a stage executes it explicitly.
 GATE_SOURCES = ("scripts/check.sh", "scripts/check_cli.sh")
@@ -84,7 +85,7 @@ def test_files(root: Path = ROOT) -> list[Path]:
         target = directory.resolve()
         if target in ancestors:
             raise ValueError(f"{directory.relative_to(root).as_posix()}: cyclic showcase test package")
-        found.extend(directory.glob("test_*.py"))
+        found.extend(directory.glob(SHOWCASE_PATTERN))
         parents = (*ancestors, target)
         packages.extend((init.parent, parents) for init in directory.glob("*/__init__.py") if init.is_file())
     return sorted(found)
@@ -1295,7 +1296,11 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
             sys.path.insert(0, str(showcase))
         loader = unittest.TestLoader()
         try:
-            tests = loader.loadTestsFromName(module)
+            # Discovery forwards its pattern to load_tests; named loading does not.
+            if path.is_relative_to(showcase):
+                tests = loader.loadTestsFromModule(import_module(module), pattern=SHOWCASE_PATTERN)
+            else:
+                tests = loader.loadTestsFromName(module)
         except unittest.SkipTest:
             return []
         except _CollectionObserved as error:
@@ -1450,8 +1455,8 @@ _VALUE_ASSERTIONS = {
 
 
 @cache
-def _literal_assertion(code: CodeType, filename: str, positions: tuple) -> bool:
-    """Check only the written operands: Python folds e.g. 2 + 3 into LOAD_CONST."""
+def _literal_assertion(code: CodeType | None, filename: str, positions: tuple) -> bool:
+    """Reject input-free operands, without evaluating them or counting a message."""
     first, last, start, end = positions
     if None in positions or last > len(lines := linecache.getlines(filename)):
         return False
@@ -1459,16 +1464,25 @@ def _literal_assertion(code: CodeType, filename: str, positions: tuple) -> bool:
     prefix = "".join(lines[first - 1:last - 1]).encode()
     source = (prefix + lines[last - 1].encode()[:end])[start:]
     try:
-        call = ast.parse(source, mode="eval").body
-    except SyntaxError:
+        statement = ast.parse(source).body[0]
+    except (SyntaxError, IndexError):
         return False
-    if not isinstance(call, ast.Call):
-        return False
-    try:
-        args = _VALUE_ASSERTIONS[code].bind(None, *call.args, **{kw.arg: kw.value for kw in call.keywords})
-    except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
-        return False
-    return all(isinstance(value, ast.Constant) for name, value in args.arguments.items() if name not in ("self", "msg"))
+    if code is None:
+        if isinstance(statement, ast.Assert):
+            operands = (statement.test,)
+        elif isinstance(statement, ast.Expr):
+            operands = (statement.value,)
+        else:
+            return False
+    else:
+        if not isinstance(statement, ast.Expr) or not isinstance(call := statement.value, ast.Call):
+            return False
+        try:
+            args = _VALUE_ASSERTIONS[code].bind(None, *call.args, **{kw.arg: kw.value for kw in call.keywords})
+        except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
+            return False
+        operands = (value for name, value in args.arguments.items() if name not in ("self", "msg"))
+    return not any(isinstance(node, (ast.Name, ast.Call)) for value in operands for node in ast.walk(value))
 
 
 @cache
@@ -1479,15 +1493,19 @@ def _mock_assertions() -> frozenset[CodeType]:
     return frozenset(getattr(AsyncMock, name).__code__ for name in dir(AsyncMock) if name.startswith("assert_"))
 
 
-def _check_branches(instructions) -> set[tuple[int, int]]:
-    """Success edges of assert and explicit if-mismatch raises, not arbitrary throws."""
+def _check_branches(
+    instructions, filename: str, literal_failures: set[int] | None = None,
+) -> dict[tuple[int, int], str | None]:
+    """Success edges, with the local receiver to verify for a skipped TestCase.fail call."""
     jumps = []
-    edges = set()
+    edges = {}
     for index, op in enumerate(instructions):
         if op.opname.startswith("POP_JUMP_IF"):
             jumps.append(index)
         elif op.opname == "LOAD_ASSERTION_ERROR" or (
                 op.opname == "LOAD_COMMON_CONSTANT" and "AssertionError" in op.argrepr):
+            if _literal_assertion(None, filename, op.positions):
+                continue
             # Only conditions *inside* the assert, not an enclosing if on the same line.
             for start in reversed(jumps):
                 jump = instructions[start]
@@ -1495,15 +1513,29 @@ def _check_branches(instructions) -> set[tuple[int, int]]:
                         op.positions.lineno or 0, op.positions.col_offset or 0):
                     break
                 if jump.argval > op.offset:
-                    edges.add((jump.offset, jump.argval))
+                    edges[jump.offset, jump.argval] = None
         elif op.opname == "RAISE_VARARGS" and op.arg and jumps:
             jump = instructions[jumps[-1]]
             first = instructions[jumps[-1] + 1]
             # The failure arm must start with this raise, not some earlier operation.
             if (jump.argval > op.offset and first.opname == "LOAD_GLOBAL"
                     and first.positions.lineno == op.positions.lineno
-                    and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)):
-                edges.add((jump.offset, jump.argval))
+                    and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)
+                    and not _literal_assertion(None, filename, jump.positions)):
+                edges[jump.offset, jump.argval] = None
+        elif (jumps and op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}
+              and instructions[index + 1].opname == "POP_TOP"):
+            start = jumps[-1]
+            jump, first, member = instructions[start], instructions[start + 1], instructions[start + 2]
+            # The arm must start with the fail call itself, not a print or outer guard.
+            if (jump.argval > op.offset and (first.opname.startswith("LOAD_FAST") or first.opname == "LOAD_DEREF")
+                    and member.opname in {"LOAD_ATTR", "LOAD_METHOD"} and member.argval == "fail"
+                    and first.positions.lineno == op.positions.lineno
+                    and first.positions.col_offset == op.positions.col_offset):
+                if not _literal_assertion(None, filename, jump.positions):
+                    edges[jump.offset, jump.argval] = first.argval
+                elif literal_failures is not None:
+                    literal_failures.add(index)
     return edges
 
 
@@ -1587,7 +1619,8 @@ def _declares_check(case: unittest.TestCase) -> bool:
         # (including other calls or references to assertions) start elsewhere.
         loads = {}
         instructions = list(get_instructions(code))
-        if _check_branches(instructions):
+        literal_failures = set()
+        if None in _check_branches(instructions, code.co_filename, literal_failures).values():
             return True
         for index, op in enumerate(instructions):
             key = op.positions.lineno, op.positions.col_offset
@@ -1627,7 +1660,7 @@ def _declares_check(case: unittest.TestCase) -> bool:
                 if called is unittest.TestCase or (isinstance(called, type) and called.__module__ == "unittest.mock"
                                                    and issubclass(called, unittest.mock.Mock)):
                     loads[key] = called
-                elif called is not None:
+                elif called is not None and index not in literal_failures:
                     after = instructions[index + 1].opname
                     function = called.__func__ if isinstance(called, MethodType) else called
                     if function in (unittest.TestCase.addCleanup, unittest.IsolatedAsyncioTestCase.addAsyncCleanup):
@@ -1665,22 +1698,33 @@ class _CheckMonitor:
         self.submitted: WeakSet[Future] = WeakSet()
         self.worker_checks: WeakSet[Future] = WeakSet()
         # Monitoring is per code object, even for equal code in separate imports.
-        self.branches: dict[int, tuple[CodeType, set[tuple[int, int]]]] = {}
+        self.branches: dict[int, tuple[CodeType, dict[tuple[int, int], str | None]]] = {}
 
     def _start(self, code, offset):
         # Tests can import mock inside the body. Arm its return event on first use.
         if code.co_name.startswith("assert_") and "unittest.mock" in sys.modules and code in _mock_assertions():
             self.returns.add(code)
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.PY_RETURN)
-        elif (code.co_filename.startswith(self.root) and opmap["RAISE_VARARGS"] in code.co_code
-                and (edges := _check_branches(list(get_instructions(code))))):
+        elif (code.co_filename.startswith(self.root)
+                and ("fail" in code.co_names or opmap["RAISE_VARARGS"] in code.co_code)
+                and (edges := _check_branches(list(get_instructions(code)), code.co_filename))):
             self.branches[id(code)] = code, edges
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
         return sys.monitoring.DISABLE
 
+    def _in_fixture(self) -> bool:
+        # unittest starts the result before setUp and records success after
+        # tearDown. Neither a precondition nor a teardown guard tests the body.
+        frame = sys._getframe(1)
+        while frame:
+            if frame.f_code in self.fixtures:
+                return True
+            frame = frame.f_back
+        return False
+
     def _check(self):
         if get_ident() == self.thread:
-            self.checked = True
+            self.checked = not self._in_fixture()
             return
         # Work can finish before submit returns. Match by future, not by pool thread.
         frame = sys._getframe(2)
@@ -1693,20 +1737,28 @@ class _CheckMonitor:
             frame = frame.f_back
 
     def _branch(self, code, offset, target):
-        if not self.checked and (offset, target) in self.branches[id(code)][1]:
-            self._check()
+        edges = self.branches[id(code)][1]
+        if self.checked or (offset, target) not in edges:
+            return
+        if (name := edges[offset, target]) is not None:
+            receiver = sys._getframe(1).f_locals.get(name)
+            if (not isinstance(receiver, unittest.TestCase)
+                    or getattr_static(receiver, "fail", None) is not unittest.TestCase.fail):
+                return
+        self._check()
 
     def _returned(self, code, offset, value):
         if self.checked:
             return
         if code is _SUBMIT:
-            if get_ident() == self.thread:
+            if get_ident() == self.thread and not self._in_fixture():
                 self.submitted.add(value)
         elif code is _GET_RESULT:
             # Future.result clears self in finally; its successful getter still has it.
             if get_ident() == self.thread:
                 future = sys._getframe(1).f_locals["self"]
-                self.checked = future in self.submitted and future in self.worker_checks
+                if future in self.submitted and future in self.worker_checks:
+                    self._check()
         elif code is self.doctest_success:
             # A setup statement can succeed with no expectation. Only count an
             # example the runner actually evaluated and matched.
@@ -1731,6 +1783,8 @@ class _CheckMonitor:
         if self.tool is None:
             raise SystemExit("no free Python monitoring tool for unittest checks")
         monitor.use_tool_id(self.tool, "unittest checks")
+        self.fixtures = {method.__code__ for cls in (unittest.TestCase, unittest.IsolatedAsyncioTestCase)
+                         for method in (cls._callSetUp, cls._callTearDown)}
         self.returns = {function.__code__ for function in _ASSERTIONS}
         self.doctest_success = None
         if doctest := sys.modules.get("doctest"):
@@ -1860,7 +1914,7 @@ class NonEmptyTestLoader(unittest.TestLoader):
 
         def load(loader, module, *args, **kwargs):
             path = getattr(module, "__file__", None)
-            if not path or not Path(path).match("test_*.py"):
+            if not path or not Path(path).match(SHOWCASE_PATTERN):
                 return original(loader, module, *args, **kwargs)
             hook = getattr(module, "load_tests", None)
             explicit: dict[int, unittest.TestCase] = {}
@@ -1927,7 +1981,7 @@ class NonEmptyTestLoader(unittest.TestLoader):
             if group == "scripts":
                 return unittest.TestSuite(tests for _, tests in _script_suites(root, refuse_empty=True))
             sys.path[:0] = [str(root), str(root / "scripts")]
-            return self.discover(str(root / "tests/showcase_contract"), pattern="test_*.py")
+            return self.discover(str(root / "tests/showcase_contract"), pattern=SHOWCASE_PATTERN)
         finally:
             unittest.TestLoader.loadTestsFromModule = original
 

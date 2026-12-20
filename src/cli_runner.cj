@@ -96,13 +96,11 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     }
 }
 
-private func printPublicDiagnostics(documentation: public_model.DocumentationSet): Unit {
-    for (diagnostic in documentation.diagnostics) {
-        eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
-        match (diagnostic.source) {
-            case Some(source) => eprintln(" --> ${source.path}:${source.start.line}:${source.start.column}")
-            case None => ()
-        }
+private func printPublicDiagnostic(diagnostic: public_model.Diagnostic): Unit {
+    eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
+    match (diagnostic.source) {
+        case Some(source) => eprintln(" --> ${source.path}:${source.start.line}:${source.start.column}")
+        case None => ()
     }
 }
 
@@ -212,6 +210,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 case Some(chir) => AutoChirSemanticProvider(chir)
                 case None => defaultSemanticProvider()
             }
+            request.reportOmittedHref = Some(printPublicDiagnostic)
             generateDocumentationWithSource(request, semanticProvider).publicDocumentation
         case None =>
             let limit = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
@@ -242,7 +241,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
         documentation = renderedDocumentation
         rendered
     } else { Array<public_render.RenderArtifact>() }
-    printPublicDiagnostics(documentation)
+    for (diagnostic in documentation.diagnostics) { printPublicDiagnostic(diagnostic) }
     let diagnosticsExit = publicExitCode(documentation, options.denyWarnings)
     let contractExit = contractGateExitCode(documentation, options)
     if (options.command != "check" && options.stdout) {

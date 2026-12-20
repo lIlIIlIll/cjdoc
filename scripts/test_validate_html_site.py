@@ -859,6 +859,35 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertIn("absolute filesystem path leaked", result.stderr)
                         self.assertIn(str(page.relative_to(root)), result.stderr)
 
+    def test_decoded_url_fields_bound_nested_links_without_decoding_again(self) -> None:
+        from urllib.parse import quote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "Fixture/example/index.html"
+            original = page.read_text(encoding="utf-8")
+            for tail, reject in (
+                ("?next=https://cdn.test/a&source=/tmp/build/api.cj", True),
+                ("?next=https://cdn.test/a;source=/tmp/build/api.cj", True),
+                ("#next=https://cdn.test/a&mode=full;source=C:/Users/example/api.cj", True),
+                ("?next=https://cdn.test/a#next=https://assets.test/b&source=/var/build", True),
+                ("&source=/tmp/manual;file=/home/manual?mode=full", False),
+                ("?next=https://cdn.test/a;/home/manual&source=docs/tmp/manual", False),
+                ("#next=https://cdn.test/Users/manual;source=../guide/root/manual", False),
+                ("?next=https://cdn.test/a&source=%2Ftmp%2Fbuild%2Fapi.cj", False),
+            ):
+                nested = quote("https://inner.test/doc" + tail, safe="")
+                for markup in (f'<a href="https://example.test/?to={nested}">Guide</a>',
+                               f"<code>https://example.test/#to={nested}</code>"):
+                    with self.subTest(tail=tail, markup=markup):
+                        page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(reject), result.stderr)
+                        if reject:
+                            self.assertIn("absolute filesystem path leaked", result.stderr)
+                            self.assertIn(str(page.relative_to(root)), result.stderr)
+
     def test_relative_uri_punctuation_does_not_start_a_filesystem_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1264,6 +1293,31 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                     if should_reject:
                         self.assertIn("absolute filesystem path leaked", result.stderr)
                         self.assertIn(str(page.relative_to(root)), result.stderr)
+
+    def test_text_only_elements_do_not_supply_page_headings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for tag in ("textarea", "title", "xmp"):
+                for present in (False, True):
+                    text = f"<{tag}><h1>Example</h1><h4>Text</h4></{tag}>"
+                    if present:
+                        text += "<h1>Fixture</h1><h2>Section</h2>"
+                    with self.subTest(tag=tag, present=present):
+                        failures = []
+                        check_headings("index.html", text, failures)
+                        diagnostic = "index.html: expected exactly one h1, found 0"
+                        self.assertEqual(failures, [] if present else [diagnostic])
+                        page.write_text(original.replace("<h1>Fixture</h1>", text), encoding="utf-8")
+                        result = self.validate(root)
+                        self.assertEqual(result.returncode, int(not present), result.stderr)
+                        if not present:
+                            self.assertIn(diagnostic, result.stderr)
+            page.write_text(original.replace("</main>", "<textarea>&#47;tmp/build.cj</textarea></main>"),
+                            encoding="utf-8")
+            self.assertIn("absolute filesystem path leaked", self.validate(root).stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

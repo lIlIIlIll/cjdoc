@@ -929,8 +929,13 @@ def check_structured_hrefs(runner: Runner) -> None:
     entries = inventory["entries"]
     prefix = "external documentation index 'structured.json': invalid href for record"
     expected = sorted(("warning", f"{prefix} '{row['qualifiedName']}'") for row in (first, last))
-    for preceding in ([], [None], [dict(entries[1], identity="wrong")]):
-        inventory["entries"] = preceding + entries
+    hidden = dict(entries[1], visibility="private", href="bad\npath.html")
+    missing_arrays = [{k: v for k, v in first.items() if k != "references"}, hidden,
+                      {k: v for k, v in last.items() if k != "typeNavigations"}]
+    wrong_identity = [dict(first, identity="wrong"), hidden, dict(last, documentSetId="wrong")]
+    for rows in (entries, [None, *entries], [dict(entries[1], identity="wrong"), *entries],
+                 missing_arrays, wrong_identity):
+        inventory["entries"] = rows
         rejected = load()
         assert not rejected["documentSets"]
         assert any(d["code"] == "CJDOC2312" for d in rejected["diagnostics"])
@@ -986,6 +991,24 @@ def check_strict_navigation_limit(runner: Runner) -> None:
     assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == [
         f"Bad{i:04}" + "a" * 250 for i in range(4095)]
     assert any(d["code"] == "CJDOC2312" for d in diagnostics)
+
+    # The names alone exceed 1 MiB. The bounded snapshot cannot carry them,
+    # but generate and check must still identify the rejected records once.
+    for command in ("generate", "check"):
+        output = ["--format", "json", "--stdout"] if command == "generate" else []
+        limited = runner.run(command, "--project", str(project), "--semantic", "source", "--no-cache",
+                             "--doc-source", str(catalog), "--max-doc-ir-mib", "1", "--deny-warnings",
+                             *output, expected=1)
+        assert "warning[CJDOC3027]" in limited.stderr
+        if output:
+            assert len(limited.stdout.encode("utf-8")) <= 1024 * 1024
+            assert json.loads(limited.stdout)["apiCollectionState"] == "unavailable"
+        else:
+            assert not limited.stdout
+        report = [line for line in limited.stderr.splitlines() if line.startswith("warning[CJDOC2313]")]
+        assert len(report) <= 4096 and all("index '1.json'" in line for line in report)
+        assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(report))) == [
+            f"Bad{i:04}" + "a" * 250 for i in range(4095)]
 
     # Crossing the warning limit must not replace safe names with ordinals.
     single = project / "single.json"

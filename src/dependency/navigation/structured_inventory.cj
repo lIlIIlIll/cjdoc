@@ -117,6 +117,15 @@ private func validateInventoryNavigations(entry: JsonObject): Unit {
 
 internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: JsonObject,
     index: Int64, budget: ExternalDocInventoryBudget): Unit {
+    let visibility = externalString(object, "visibility")
+    let visible = visibility == "public" || visibility == "protected"
+    // A malformed sibling field must not hide a rejected public href. Other
+    // entries need their document set's audience before we may name them.
+    var checked: ?String = None
+    if (visible) {
+        checked = checkedExternalEntryHref(resolver, object, index, budget)
+        if (checked.isNone()) { return }
+    }
     let setId = externalString(object, "documentSetId")
     let identity = externalString(object, "identity")
     var selected: ?DocumentSetIdentity = None
@@ -129,9 +138,12 @@ internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: 
     }
     let documentSet = selected.getOrThrow()
     if (identity != documentSet.identity) { throw IllegalArgumentException("entry identity mismatch") }
-    let visibility = externalString(object, "visibility")
-    if ((documentSet.audience == "external" && visibility != "public" && visibility != "protected") ||
-        (documentSet.audience == "package" && visibility == "private")) { return }
+    if (!visible) {
+        if (documentSet.audience == "external" ||
+            (documentSet.audience == "package" && visibility == "private")) { return }
+        checked = checkedExternalEntryHref(resolver, object, index, budget)
+        if (checked.isNone()) { return }
+    }
     validateInventoryNavigations(object)
     let packageName = externalString(object, "packageName")
     // Library includes the manifest organization; package names and portable
@@ -150,10 +162,7 @@ internal func addDependencyExternalEntry(resolver: ExternalDocResolver, object: 
     if (!moduleId.isEmpty() && !documentSet.moduleId.isEmpty() && moduleId != documentSet.moduleId) {
         throw IllegalArgumentException("inventory symbol belongs to another producer module")
     }
-    let url = match (checkedExternalEntryHref(resolver, object, index, budget)) {
-        case Some(value) => value
-        case None => return
-    }
+    let url = checked.getOrThrow()
     let name = externalString(object, "qualifiedName")
     let fullName = if (name.startsWith(packageName + ".")) { name }
         else { packageName + "." + name }

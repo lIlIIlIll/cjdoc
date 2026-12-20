@@ -317,6 +317,109 @@ class ChangesRoutingTest(unittest.TestCase):
             with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                 ci_changes.classify_paths(["docs/reference/deleted.md"], repo=repo)
 
+    def test_normalized_checkout_paths_still_select_linux_acceptance(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            for folder in ("scripts", "tests/showcase_contract"):
+                tests = repo / folder
+                tests.mkdir(parents=True)
+                (tests / "test_reads.py").write_text(textwrap.dedent(f"""\
+                    import os
+                    from os.path import realpath as resolve
+                    from os import fspath as filename, open as descriptor
+                    from pathlib import Path
+                    DOC_INPUTS = ('docs/other.md',)
+                    def check_directory(path):
+                        current = Path(path.anchor)
+                        for part in path.parts:
+                            current = current / part
+                            current.lstat()
+                    def read():
+                        check_directory(Path(os.path.abspath('docs/schema')))
+                        Path(os.path.abspath('docs/{tests.name}/absolute.md')).read_text()
+                        open(filename(Path('docs/{tests.name}/filename.md')))
+                        descriptor('docs/{tests.name}/descriptor.md', os.O_RDONLY)
+                        open(resolve('docs/{tests.name}/resolved.md'))
+                        open(os.path.normpath('docs/{tests.name}/sub/../normalized.md'))
+                """), encoding="utf-8")
+                for name in ("absolute", "resolved", "normalized", "filename", "descriptor"):
+                    path = f"docs/{tests.name}/{name}.md"
+                    self.assertTrue(ci_changes.classify_paths([path], repo=repo)["jobSet"]["linux-acceptance"])
+            self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"], repo=repo)["native"])
+
+    def test_copied_inputs_include_removed_children_but_not_copy_destinations(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            tests = repo / "tests/showcase_contract"
+            tests.mkdir(parents=True)
+            (tests / "test_copy.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                import shutil as files
+                from shutil import copyfile as copy
+                DOC_INPUTS = ('docs/other.md',)
+                def test_copy(self):
+                    copy(src=Path.cwd() / 'docs/source.md', dst=self.output)
+                    files.copytree(Path('docs/assets/brand'), self.output)
+                    files.copy2(self.output, Path('docs/destination.md'))
+                    files.copytree(self.output / 'docs/fixture', self.other)
+            """), encoding="utf-8")
+            for path, required in (("source.md", True), ("assets/brand/nested/removed.svg", True),
+                                   ("assets/brand-old/other.svg", False), ("destination.md", False),
+                                   ("fixture/item.md", False), ("how-to/generate-and-publish.md", False)):
+                with self.subTest(path=path):
+                    result = ci_changes.classify_paths(["docs/" + path], repo=repo)
+                    self.assertEqual(result["jobSet"]["linux-acceptance"], required)
+
+    def test_bound_readers_route_only_called_checkout_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            policy = checks / "test_policy.py"
+            policy.write_text(textwrap.dedent("""\
+                from pathlib import Path
+                from tempfile import TemporaryDirectory
+                DOC_INPUTS = ('docs/other.md',)
+                read_guide = (Path.cwd() / 'docs/how-to/new-guide.md').read_text
+                read_guide()
+                path = Path('docs/how-to/captured.md')
+                capture = path.read_text
+                path = Path('docs/how-to/generate-and-publish.md')
+                capture()
+                unused = Path('docs/how-to/unused.md').read_bytes
+                reader = Path('docs/how-to/replaced.md').read_text
+                reader = Path('docs/how-to/bytes.md').read_bytes
+                reader()
+                def test_page():
+                    page = Path('docs/how-to/stream.md')
+                    stream = page.open
+                    page = Path('docs/how-to/other.md')
+                    with stream('rb') as source:
+                        source.read()
+                    output = page.open
+                    output(mode='wb')
+                    read = Path('docs/how-to/update.md').open
+                    read('w+')
+                    read = Path('docs/how-to/alias.md').open
+                    alias = read
+                    read = Path('docs/how-to/discarded.md').read_text
+                    read = print
+                    read('message')
+                    alias()
+                    with TemporaryDirectory() as tmp:
+                        load = (Path(tmp) / 'docs/how-to/fixture.md').read_text
+                        load()
+            """), encoding="utf-8")
+            inputs = ("new-guide", "bytes", "stream", "update", "alias", "captured")
+            for name in (*inputs, "unused", "replaced", "other", "discarded", "fixture", "generate-and-publish"):
+                with self.subTest(name=name):
+                    plan = ci_changes.classify_paths([f"docs/how-to/{name}.md"], repo=repo)
+                    self.assertEqual(plan["jobSet"]["linux-acceptance"], name in inputs)
+            with policy.open("a", encoding="utf-8") as source:
+                source.write("read = (Path('docs/how-to') / name).read_bytes\nread()\n")
+            with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                ci_changes.classify_paths(["docs/how-to/deleted.md"], repo=repo)
+
     def test_showcase_navigation_checks_presence_not_page_content(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
@@ -3888,6 +3991,36 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn(f"direct unittest collection omitted First.{method}", result.stderr)
                     self.assertNotIn("late case ran", result.stderr)
 
+    def test_showcase_probe_uses_the_registered_load_tests_pattern(self) -> None:
+        source = textwrap.dedent("""\
+            import unittest
+            class Probe(unittest.TestCase):
+                def test_first(self): self.assertEqual(int('2a', 16), 42)
+                def extra(self): self.fail('pattern-only case')
+            def register(loader, tests, pattern):
+                if pattern == 'test_*.py':
+                    tests.addTest(Probe('extra'))
+                return tests
+            if __name__ == '__main__': unittest.main()
+            """)
+        for folder, group, extra in (("tests/showcase_contract", "showcase", True),
+                                     ("scripts", "scripts", False)):
+            with self.subTest(group=group):
+                path = self.write(f"{folder}/test_pattern.py", source + "load_tests = register\n")
+                direct = subprocess.run([sys.executable, str(path)], cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [1])
+                registered = self.suite_guard("--run-registered", group)
+                self.assertEqual(registered.returncode, int(extra), registered.stderr)
+                self.assertEqual(suite.positive_unittest_counts(registered.stderr), [2 if extra else 1])
+                self.assertEqual("AssertionError: pattern-only case" in registered.stderr, extra)
+                audit = self.suite_guard()
+                self.assertEqual(audit.returncode, int(extra), audit.stderr)
+                if extra:
+                    self.assertIn("direct unittest collection omitted Probe.extra", audit.stderr)
+                path.unlink()
+
     def test_explicit_selection_does_not_hide_late_registration_in_a_nested_package(self) -> None:
         directory = self.root / "tests/showcase_contract/guide/pages"
         directory.mkdir(parents=True)
@@ -4026,7 +4159,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Live(unittest.TestCase):
                 def test_value(self):
-                    self.assertEqual(1 + 2, 3)
+                    self.assertEqual(sum([1, 2]), 3)
             """)
         rejected = self.suite_guard("--run-registered", "scripts")
         self.assertEqual(rejected.returncode, 1, rejected.stderr)
@@ -4147,7 +4280,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.write(f"{folder}/test_real.py", """\
                     import unittest
                     class Real(unittest.TestCase):
-                        def test_answer(self): self.assertEqual(6 * 7, 42)
+                        def test_answer(self): self.assertEqual(int('2a', 16), 42)
                     """)
                 self.write(f"{folder}/test_optional.py", """\
                     import unittest
@@ -4177,7 +4310,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         real = """\
             import unittest
             class Active(unittest.TestCase):
-                def test_answer(self): self.assertEqual(6 * 7, 42)
+                def test_answer(self): self.assertEqual(int('2a', 16), 42)
             """
         optional = """\
             import unittest
@@ -4202,7 +4335,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         for group, folder, prefix in (("scripts", "scripts", "scripts."), ("showcase", "tests/showcase_contract", "")):
             self.write(f"{folder}/support.py", """\
                 import unittest
-                def check(): unittest.TestCase().assertEqual(2 + 3, 5)
+                def check(): unittest.TestCase().assertEqual(sum([2, 3]), 5)
                 def unavailable(): raise unittest.SkipTest("no SDK")
                 """)
             for callback in ("check", "unavailable"):
@@ -4224,7 +4357,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             self.write(f"{folder}/support.py", """\
                 import unittest
                 class SharedCase(unittest.TestCase):
-                    def test_value(self): self.assertEqual(6 * 7, 42)
+                    def test_value(self): self.assertEqual(int('2a', 16), 42)
                     def unavailable(self): self.skipTest("no SDK")
                 """)
             for body, count, passed in (
@@ -4257,7 +4390,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 def load_tests(loader, tests, pattern):
                     return loader.loadTestsFromName("{prefix}test_worker")
                 """)
-            for callback in ("unittest.TestCase().assertEqual(6 * 7, 42)", "raise unittest.SkipTest('offline')"):
+            for callback in ("unittest.TestCase().assertEqual(int('2a', 16), 42)", "raise unittest.SkipTest('offline')"):
                 with self.subTest(group=group, callback=callback):
                     self.write(f"{folder}/test_worker.py", f"""\
                         import unittest
@@ -4278,7 +4411,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         package.mkdir()
         self.write("tests/showcase_contract/guide/support.py", """\
             import unittest
-            def check(): unittest.TestCase().assertEqual(6 * 7, 42)
+            def check(): unittest.TestCase().assertEqual(int('2a', 16), 42)
             """)
         for loader in ("loader", "unittest.defaultTestLoader", "unittest.TestLoader()"):
             self.write("tests/showcase_contract/guide/__init__.py",
@@ -4301,7 +4434,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             self.write(f"{folder}/test_active.py", """\
                 import unittest
                 class Active(unittest.TestCase):
-                    def test_answer(self): self.assertEqual(6 * 7, 42)
+                    def test_answer(self): self.assertEqual(int('2a', 16), 42)
                 """)
             for idle in (True, False):
                 with self.subTest(group=group, idle=idle):
@@ -4312,7 +4445,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                             @classmethod
                             def setUpClass(cls):
                                 if {idle}: raise unittest.SkipTest("no SDK")
-                            def test_local(self): self.assertEqual(3 * 3, 9)
+                            def test_local(self): self.assertEqual(pow(3, 2), 9)
                         """)
                     result = self.suite_guard("--run-registered", group)
                     self.assertEqual(result.returncode, int(idle), result.stderr)
@@ -4337,7 +4470,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         from {prefix}test_active import Active
                         @unittest.skip("no SDK")
                         class Local(unittest.TestCase):
-                            def test_local(self): self.assertEqual(3 * 3, 9)
+                            def test_local(self): self.assertEqual(pow(3, 2), 9)
                         def load_tests(loader, tests, pattern):
                             {body}
                         """)
@@ -4356,9 +4489,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         global pending
                         def check():
                             ready.wait(5)
-                            self.assertEqual(6 * 7, 42)
+                            self.assertEqual(int('2a', 16), 42)
                         pending = ThreadPoolExecutor(1).submit(check)
-                        self.assertEqual(2 + 3, 5)
+                        self.assertEqual(sum([2, 3]), 5)
                 """)
             self.write(f"{folder}/test_mixed.py", f"""\
                 import unittest
@@ -4379,7 +4512,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             self.write(f"tests/showcase_contract/guide/test_{child}.py", """\
                 import unittest
                 class Example(unittest.TestCase):
-                    def test_answer(self): self.assertEqual(6 * 7, 42)
+                    def test_answer(self): self.assertEqual(int('2a', 16), 42)
                 """)
         for both in (False, True):
             for manual in (False, True):
@@ -4396,7 +4529,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         self.assertIn("guide.test_other: unittest ran no tests", result.stderr)
 
     def test_skipped_cases_do_not_make_an_idle_module_pass(self) -> None:
-        real = "class Real(unittest.TestCase):\n    def test_answer(self): self.assertEqual(6 * 7, 42)\n"
+        real = "class Real(unittest.TestCase):\n    def test_answer(self): self.assertEqual(int('2a', 16), 42)\n"
         for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
             self.write(f"{folder}/test_active.py", "import unittest\n" + real)
             for skip in ('@unittest.skip("not available")', 'def setUp(self): self.skipTest("not available")'):
@@ -4415,7 +4548,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.write("scripts/test_active.py", """\
             import unittest
             class Active(unittest.TestCase):
-                def test_answer(self): self.assertEqual(6 * 7, 42)
+                def test_answer(self): self.assertEqual(int('2a', 16), 42)
             """)
         for name in ("test_html_navigation", "test_html_search"):
             self.write(f"scripts/{name}.py", """\
@@ -4457,7 +4590,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Real(unittest.TestCase):
                 def test_it(self):
-                    self.assertEqual(2 + 3, 5)
+                    self.assertEqual(sum([2, 3]), 5)
             """)
         self.write("scripts/test_empty.py", "\"\"\"Nothing here.\"\"\"\n")
         self.write("scripts/test_install_cangjie_sdk.py", """\
@@ -4465,13 +4598,14 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Installer(unittest.TestCase):
                 def test_it(self):
-                    self.assertEqual(3 * 4, 12)
+                    self.assertEqual(int('c', 16), 12)
             """)
         self.assertEqual(self.registered_modules(), ["scripts.test_real"])
 
     def test_only_literal_operands_cannot_supply_a_module_contribution(self) -> None:
         checks = {
-            "folded": "self.assertTrue(True); self.assertEqual(2 + 3, 5)",
+            "computed": "self.assertTrue(True); self.assertEqual(sum([2, 3]), 5)",
+            "bare": "answer = int('2a', 16); assert answer == 42",
             "variable": "answer = True; self.assertTrue(answer)",
             "helper": "self.compare(int('42'))",
             "call": "self.assertFalse(bool(0))",
@@ -4480,6 +4614,11 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "true": "self.assertTrue(True)",
             "false": "self.assertFalse(False)",
             "equal": "self.assertEqual(42, 42)",
+            "folded": "self.assertEqual(2 + 3, 5)",
+            "compound": "self.assertTrue(2 + 3 == 5, str(self))",
+            "container": "self.assertEqual([2 + 3], [5])",
+            "bare_folded": "assert 2 + 3 == 5, str(self)",
+            "bare_literal": "assert 'same' == 'same'",
             "message": "self.assertTrue(1, str(self))",
             "keywords": "self.assertEqual(\n            second=42, msg=str(self), first=42)",
             "string": "label = '例'; self.assertEqual('same', 'same')",
@@ -4513,6 +4652,59 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 result = self.suite_guard("--run-registered", group)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("AssertionError: 41 != 42 : mismatch", result.stderr)
+
+    def test_fixture_guards_do_not_credit_an_empty_test_body(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for hook in ("setUp", "tearDown", "asyncSetUp", "asyncTearDown"):
+                prefix = "async " if hook.startswith("async") else ""
+                base = "IsolatedAsyncioTestCase" if prefix else "TestCase"
+                for active in (False, True):
+                    with self.subTest(group=group, hook=hook, active=active):
+                        self.write(f"{folder}/test_fixture.py", f"""\
+                            import unittest
+                            from pathlib import Path
+                            class Example(unittest.{base}):
+                                {prefix}def {hook}(self):
+                                    if not Path(__file__).is_file(): raise FileNotFoundError('fixture')
+                                    self.assertTrue(Path(__file__).is_file())
+                                {prefix}def test_one(self):
+                                    {"self.assertEqual(int('2a', 16), 42)" if active else "pass"}
+                        """)
+                        result = self.suite_guard("--run-registered", group)
+                        self.assertEqual(result.returncode, int(not active), result.stderr)
+                        self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                        if not active:
+                            self.assertIn("test_fixture: unittest ran no tests", result.stderr)
+
+    def test_conditional_failure_counts_only_an_executed_mismatch_check(self) -> None:
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            for body, listed, diagnostic in (
+                ("if actual != expected: self.fail('wrong result')", True, ""),
+                ("if actual == expected: self.fail('wrong result')", True, "AssertionError: wrong result"),
+                ("if actual != expected: print('wrong result')", False, "unittest ran no tests"),
+                ("if actual == expected: print('ok')", False, "unittest ran no tests"),
+                ("if 2 + 3 != 5: self.fail('wrong result')", False, "unittest ran no tests"),
+                ("if actual < 0:\n    if actual != expected: self.fail('wrong result')", True, "unittest ran no tests"),
+                ("other = Other()\nif actual != expected: other.fail('wrong result')", False, "unittest ran no tests"),
+            ):
+                with self.subTest(group=group, body=body):
+                    method = textwrap.indent(body, " " * 32)
+                    self.write(f"{folder}/test_result.py", f"""\
+                        import unittest
+                        class Other:
+                            def fail(self, message): print(message)
+                        class Example(unittest.TestCase):
+                            def test_one(self):
+                                actual, expected = int("2a", 16), 42
+{method}
+                        """)
+                    if group == "scripts":
+                        self.assertEqual(self.registered_modules(), ["scripts.test_result"] if listed else [])
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(bool(diagnostic)), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                    if diagnostic:
+                        self.assertIn(diagnostic, result.stderr)
 
     def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
@@ -4697,10 +4889,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertIn("test_suspended: unittest ran no tests", result.stderr)
 
             for task, consume, diagnostic in (
-                ("self.assertEqual, 6 * 7, 42", "future.result()", ""),
-                ("compare, 6 * 7", "future.result()", ""),
-                ("self.assertEqual, 6 * 7, 41", "future.result()", "AssertionError: 42 != 41"),
-                ("compare, 6 * 7", "pool.submit(int).result()", "test_suspended: unittest ran no tests"),
+                ("self.assertEqual, int('2a', 16), 42", "future.result()", ""),
+                ("compare, int('2a', 16)", "future.result()", ""),
+                ("self.assertEqual, int('2a', 16), 41", "future.result()", "AssertionError: 42 != 41"),
+                ("compare, int('2a', 16)", "pool.submit(int).result()", "test_suspended: unittest ran no tests"),
             ):
                 with self.subTest(group=group, task=task, consume=consume):
                     self.write(f"{folder}/test_suspended.py", f"""\
@@ -4947,7 +5139,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Optional(unittest.TestCase):
                 def test_answer(self):
-                    self.assertEqual(1 + 2, 3)
+                    self.assertEqual(sum([1, 2]), 3)
             """)
         result = subprocess.run(
             [sys.executable, str(Path(suite.__file__).resolve()), "--repo", str(self.root),

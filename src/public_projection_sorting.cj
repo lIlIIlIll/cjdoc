@@ -96,6 +96,11 @@ protected func boundGeneratedDocumentation(candidate: public_model.Documentation
         render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
         return candidate
     }
+    if (let Some(report) <- request.reportOmittedHref) {
+        for (diagnostic in candidate.diagnostics where diagnostic.code == "CJDOC2313") {
+            report(diagnostic)
+        }
+    }
     // Generation must return a valid, renderable value even when a hostile or
     // unexpectedly large source/provider field would exceed codec or output
     // transaction limits. Fixed source fields keep this fallback independent of

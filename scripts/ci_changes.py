@@ -60,6 +60,9 @@ _UNKNOWN = frozenset({_DYNAMIC})
 
 
 def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
+    # One unknown path already represents any number of unknown components.
+    if left == right == _UNKNOWN and separator == "/":
+        return _UNKNOWN
     # Do not enumerate an unbounded product of independent branch choices.
     if len(left) * len(right) > 128:
         raise ValueError("too many alternative documentation paths")
@@ -107,13 +110,15 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
         module = next(iter(names.get("module:" + local, ())), local)
         if module == "ast" and node.func.attr == "walk":
             return "ast.walk"
-        if module in ("os", "glob") and (qualified := module + "." + node.func.attr) in _ENUMERATIONS:
+        qualified = module + "." + node.func.attr
+        if qualified in _ENUMERATIONS or qualified in _COPIES:
             return qualified
     return getattr(node.func, "attr", None)
 
 
 _ENUMERATIONS = ("glob", "rglob", "iterdir", "walk", "os.walk", "os.scandir", "os.listdir",
                  "glob.glob", "glob.iglob")
+_COPIES = ("shutil.copyfile", "shutil.copy", "shutil.copy2", "shutil.copytree")
 
 
 def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: bool = False) -> _Strings:
@@ -170,7 +175,8 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
             if name == "get" and len(node.args) > 1:
                 values |= _path_literals(node.args[1], names)
             return values
-        if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute", "expanduser"):
+        if isinstance(node.func, ast.Attribute) and (name in ("resolve", "absolute") or (
+                name == "expanduser" and not node.args and not node.keywords)):
             # Keep the repository-relative spelling; the file may have been deleted.
             return _path_literals(node.func.value, names)
         if isinstance(node.func, ast.Attribute) and name in ("with_name", "with_suffix", "with_stem"):
@@ -208,6 +214,13 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                         paths |= _combine(roots, frozenset({"docs"}), "/")
                 roots = paths
             return _combine(roots, _UNKNOWN, "/")
+        if name in ("abspath", "realpath", "normpath", "fspath", "expanduser"):
+            # Keep checkout-relative provenance; resolving against the classifier's
+            # own cwd would also lose deleted inputs.
+            path = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg in ("path", "filename")), None)
+            if path is not None:
+                return _path_literals(path, names)
         if isinstance(node.func, ast.Name) and name in ("str", "sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
         if isinstance(node.func, ast.Attribute) and name in ("read_text", "read_bytes", "open"):
@@ -301,9 +314,9 @@ class _DocumentPaths(ast.NodeVisitor):
         # A helper resolves globals in its defining module, not in the caller.
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
-            if source in ("os", "glob", "ast", "io", "builtins"):
+            if source in ("os", "glob", "ast", "io", "builtins", "shutil"):
                 self.names["module:" + local] = frozenset({source})
-            elif source in _ENUMERATIONS and "." in source:
+            elif source in _COPIES or source in _ENUMERATIONS and "." in source:
                 self.names["import:" + local] = frozenset({source})
             if source in self.sources or source.rpartition(".")[0] in self.sources:
                 self.imports.setdefault(local, set()).add(source)
@@ -314,7 +327,18 @@ class _DocumentPaths(ast.NodeVisitor):
 
     def visit_Module(self, node: ast.Module) -> None:
         self._prepare(node)
-        self.generic_visit(node)
+        if self.checkout is None:
+            self.generic_visit(node)
+            return
+        # A bound reader captures the current path. Tests themselves run only
+        # after the module has finished assigning its globals.
+        definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        for statement in node.body:
+            if not isinstance(statement, definitions):
+                self.visit(statement)
+        for statement in node.body:
+            if isinstance(statement, definitions):
+                self.visit(statement)
 
     def _helpers(self, name: str, seen: set[tuple[str, str]]) -> Iterator[
             tuple[_DocumentPaths, ast.FunctionDef | ast.AsyncFunctionDef]]:
@@ -385,6 +409,18 @@ class _DocumentPaths(ast.NodeVisitor):
                 name = pattern.id if isinstance(pattern, ast.Name) else pattern.name
                 if name:
                     updates[name] = updates.get(name, frozenset()) | _path_literals(item, self.names)
+                    # A bound method captures its receiver now, but only a call reads it.
+                    for prefix, methods in (("bound-read:", ("read_text", "read_bytes")), ("bound-open:", ("open",))):
+                        key = prefix + name
+                        if key in self.names:
+                            updates.setdefault(key, frozenset())
+                        if isinstance(item, ast.Attribute) and item.attr in methods:
+                            paths = _path_literals(item.value, self.names)
+                        elif isinstance(item, ast.Name) and prefix + item.id in self.names:
+                            paths = self.names[prefix + item.id]
+                        else:
+                            continue
+                        updates[key] = updates.get(key, frozenset()) | paths
                     if (isinstance(item, ast.Name) and (
                             item.id == "open" or "open" in self.names.get("import:" + item.id, ()))
                             or isinstance(item, ast.Attribute) and item.attr == "open"
@@ -604,7 +640,8 @@ class _DocumentPaths(ast.NodeVisitor):
                         updates.update((f"{prefix}{i}:{k}", v) for k, v in bindings.items())
         for key, values in updates.items():
             # A function can be invoked on either side of a global rebinding.
-            if self.module_scope and key in self.names:
+            if (self.module_scope and self.checkout is None and key in self.names
+                    and not key.startswith(("bound-read:", "bound-open:"))):
                 values |= self.names[key]
             if self.module_scope and self.names.get(key) != values:
                 self.global_revision += 1
@@ -638,9 +675,10 @@ class _DocumentPaths(ast.NodeVisitor):
             self.names[node.optional_vars.id] = frozenset({"<temporary>"})
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        if node.module in ("pathlib", "os.path", "builtins", "io"):
+        if node.module in ("pathlib", "os", "os.path", "builtins", "io"):
             for item in node.names:
-                if item.asname:
+                # _prepare keeps directory iterators qualified (e.g. os.walk).
+                if item.asname and f"{node.module}.{item.name}" not in _ENUMERATIONS:
                     self.names["import:" + item.asname] = frozenset({item.name})
 
     def _visit_loop(self, node: ast.For | ast.While) -> None:
@@ -725,7 +763,9 @@ class _DocumentPaths(ast.NodeVisitor):
             return name in _ENUMERATIONS or name in ("read_text", "read_bytes")
         # Path.open takes mode first; open and io.open take the file first.
         method = isinstance(node.func, ast.Attribute) and _path_literals(node.func.value, self.names) != _UNKNOWN
-        index = 0 if method else 1
+        return self._open_reads(node, 0 if method else 1)
+
+    def _open_reads(self, node: ast.Call, index: int) -> bool:
         mode = node.args[index] if len(node.args) > index else next(
             (kw.value for kw in node.keywords if kw.arg == "mode"), None)
         return mode is None or any(not value.startswith(("w", "a", "x")) or "+" in value
@@ -787,12 +827,28 @@ class _DocumentPaths(ast.NodeVisitor):
                         self.paths.update(owner.paths)
                 if returned:
                     self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
+            if (copier := _call_name(node, self.names)) in _COPIES:
+                source = node.args[0] if node.args else next(
+                    (kw.value for kw in node.keywords if kw.arg == "src"), None)
+                if source is not None:
+                    self._record_paths(node, _path_literals(source, self.names), copier)
+                return
+            if isinstance(node.func, ast.Name):
+                if paths := self.names.get("bound-read:" + node.func.id):
+                    self._record_paths(node, paths, "read_text")
+                if paths := self.names.get("bound-open:" + node.func.id):
+                    if self.checkout is None or self._open_reads(node, 0):
+                        self._record_paths(node, paths, "open")
         # Showcase tests also construct fake publications and navigation links.
         # Only reads with a known checkout root are evidence of a gate input.
         if self.checkout is not None and not self._checkout_read(node):
             return
-        for value in _path_literals(node, self.names, enumeration=True):
-            if "docs/" not in value:
+        self._record_paths(node, _path_literals(node, self.names, enumeration=True))
+
+    def _record_paths(self, node: ast.Call | ast.BinOp, paths: _Strings, name: str | None = None) -> None:
+        tree = name == "shutil.copytree"
+        for value in paths:
+            if "docs/" not in value and not tree:
                 continue
             if self.checkout is None:
                 # For gate scripts the repository root itself need not be a constant.
@@ -800,13 +856,13 @@ class _DocumentPaths(ast.NodeVisitor):
             elif value.startswith((_DYNAMIC, "<temporary>")):
                 continue
             path = posixpath.normpath(value)
-            if path.startswith("docs/"):
+            if path.startswith("docs/") or tree and path == "docs":
                 if _DYNAMIC not in path:
-                    self.paths.add(path)
+                    self.paths.add(path + "/" if tree else path)
                 elif isinstance(node, ast.Call):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
                     # about the values substituted into an unrelated read.
-                    name = _call_name(node, self.names)
+                    name = name or _call_name(node, self.names)
                     # Pages publishes all manuals and rewrites the staged copies.
                     # Those traversals are not python-tools inventory checks.
                     if self.checkout is None and self.module == "showcase_build.integration":
@@ -818,7 +874,7 @@ class _DocumentPaths(ast.NodeVisitor):
                                 and node.func.value.id == "docs"):
                             continue
                     # A gate can compare a directory inventory without opening its entries.
-                    if (name in _ENUMERATIONS or name in ("open", "read_text", "read_bytes")) and not any(
+                    if (name in _ENUMERATIONS or name in _COPIES or name in ("open", "read_text", "read_bytes")) and not any(
                             path.startswith(prefix) and "native" in flags for prefix, flags in RULES):
                         raise ValueError(f"dynamic documentation read on line {node.lineno}: "
                                          "read the paths from DOC_INPUTS instead")
@@ -959,7 +1015,8 @@ def _repository_input(raw: str) -> str:
     path = posixpath.normpath(raw)
     if path in (".", "..") or path.startswith(("/", "../")) or "\\" in raw or _DYNAMIC in raw:
         raise LookupError(f"not a repository-relative POSIX input: {raw!r}")
-    return path
+    # Preserve a copied tree as a prefix, including files removed by the diff.
+    return path + "/" if raw.endswith("/") else path
 
 
 @lru_cache(maxsize=2)
@@ -1058,6 +1115,7 @@ def tool_inputs(*, repo: Path | None = None) -> frozenset[str]:
 def classify_paths(paths: list[str], *, repo: Path | None = None) -> dict[str, bool]:
     native = site = docs = False
     inputs = tool_inputs(repo=repo)
+    trees = tuple(name for name in inputs if name.endswith("/"))
     for path in paths:
         rule = next((flags for prefix, flags in RULES if path == prefix or path.startswith(prefix)), None)
         if rule is None:
@@ -1065,7 +1123,7 @@ def classify_paths(paths: list[str], *, repo: Path | None = None) -> dict[str, b
                 rule = frozenset({"native"})
             else:
                 raise LookupError(path)
-        if path in inputs:
+        if path in inputs or path.startswith(trees):
             rule = rule | {"native"}
         native = native or "native" in rule
         site = site or "site" in rule
