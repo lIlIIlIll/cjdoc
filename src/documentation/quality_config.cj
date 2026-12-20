@@ -82,9 +82,8 @@ protected class DocumentationQualityConfig {
         None
     }
 
-    protected func missingSeeSeverity(): String {
-        // Preserve the existing semantic-reference policy unless @see has its own override.
-        configuredSeverity("broken-link").getOrDefault({ => severity("unresolved-type-link") })
+    protected func missingSeeSeverity(unresolved: String): String {
+        configuredSeverity("broken-link").getOrDefault({ => unresolved })
     }
 
     protected func severity(rule: String, fallback!: String = "warning"): String {

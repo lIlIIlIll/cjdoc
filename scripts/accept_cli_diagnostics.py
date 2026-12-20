@@ -377,19 +377,78 @@ public class Current {}
 public func many(i: Int64): Unit {}
 public func many(i: String): Unit {}
 """)
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
     for profile, settings, level, target in (
         ("standard", 'broken-link = "error"', "error", "Missing"),
         ("strict", 'broken-link = "warning"', "warning", "Missing"),
         ("standard", 'unresolved-type-link = "error"\nbroken-link = "off"', "error", "T"),
         ("strict", 'unresolved-type-link = "off"\nbroken-link = "error"', "error", "Missing"),
+        ("strict", 'ambiguous-link = "error"', "error", "many"),
         ("off", 'broken-link = "error"', None, None),
     ):
         (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "off"\n{settings}\n', encoding="utf-8")
-        result = runner.check(project, "--lint-profile", profile, expected=int(level == "error"))
-        found = diagnostics(result)
-        assert [(s, c) for s, c, _ in found] == ([(level, "CJDOC3008")] if level else []), found
-        if level:
-            assert f"'{target}'" in found[0][2], found
+        for extra in ((), ("--doc-source", str(catalog))):
+            result = runner.check(project, *extra, "--lint-profile", profile, expected=int(level == "error"))
+            found = diagnostics(result)
+            assert [(s, c) for s, c, _ in found] == ([(level, "CJDOC3008")] if level else []), found
+            if level:
+                assert f"'{target}'" in found[0][2], found
+
+    source = project / "src/api.cj"
+    source.write_text("package cli_diagnostics\n/** See also.\n * @see Missing\n */\npublic class Owner {}\n",
+                      encoding="utf-8")
+    for level in ("off", "warning", "error"):
+        (project / "cjdoc.toml").write_text(
+            f'[lint]\nseverity = "off"\nunresolved-type-link = "error"\nbroken-link = "{level}"\n', encoding="utf-8")
+        result = runner.check(project, "--doc-source", str(catalog), expected=int(level == "error"))
+        assert [(s, c) for s, c, _ in diagnostics(result)] == (
+            [] if level == "off" else [(level, "CJDOC3008")]), result.stderr
+
+    (project / "cjdoc.toml").unlink()
+    for profile, level in (("standard", "warning"), ("strict", "error")):
+        result = runner.check(project, "--doc-source", str(catalog), "--lint-profile", profile,
+                              expected=int(level == "error"))
+        found = [(s, c) for s, c, _ in diagnostics(result) if c in ("CJDOC2311", "CJDOC3008")]
+        assert found == [(level, "CJDOC3008")], result.stderr
+
+    source.write_text("package cli_diagnostics\n/** See also.\n * @see Missing\n"
+                      " * @see[lang=en] Missing Note.\n * @see[lang=en] Other Note.\n */\npublic class Owner {}\n",
+                      encoding="utf-8")
+    (project / "cjdoc.toml").write_text(
+        '[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n'
+        '[lint]\nseverity = "off"\nbroken-link = "error"\n', encoding="utf-8")
+    localized = runner.check(project, "--doc-source", str(catalog), expected=1)
+    references = [(s, c, m) for s, c, m in diagnostics(localized) if c in ("CJDOC2311", "CJDOC3008")]
+    assert [(s, c) for s, c, _ in references] == [("error", "CJDOC3008")] * 2, localized.stderr
+    assert all(sum(f"'{name}'" in m for _, _, m in references) == 1 for name in ("Missing", "Other")), references
+
+
+def workspace_see_lint(runner: Runner) -> None:
+    # A globally unique declaration is not necessarily a dependency of its caller.
+    root = runner.root / "workspace-see"
+    for name, source in (("alpha", "/** See also.\n * @see beta.Widget\n */\npublic class Owner {}"),
+                         ("beta", "public class Widget {}")):
+        member = root / name
+        (member / "src").mkdir(parents=True)
+        (member / "cjpm.toml").write_text(MANIFEST.replace("cli_diagnostics", name), encoding="utf-8")
+        (member / "src/api.cj").write_text(f"package {name}\n{source}\n", encoding="utf-8")
+    (root / "cjpm.toml").write_text('[workspace]\nmembers = ["alpha", "beta"]\n', encoding="utf-8")
+    (root / "cjdoc.toml").write_text(
+        '[lint]\nseverity = "off"\nunresolved-type-link = "error"\nbroken-link = "off"\n', encoding="utf-8")
+    catalog = root / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    assert not diagnostics(runner.check(root))
+    result = runner.check(root, "--doc-source", str(catalog), expected=1)
+    assert [(s, c) for s, c, _ in diagnostics(result)] == [("error", "CJDOC2311")], result.stderr
+    with (root / "cjdoc.toml").open("a", encoding="utf-8") as config:
+        config.write('[i18n]\ndefault-language = "zh-CN"\nlanguages = ["zh-CN", "en"]\n')
+    (root / "alpha/src/api.cj").write_text(
+        "package alpha\n/** See also.\n * @see beta.Widget 说明。\n * @see[lang=en] beta.Widget Note.\n"
+        " */\npublic class Owner {}\n", encoding="utf-8")
+    result = runner.check(root, "--doc-source", str(catalog), expected=1)
+    assert [(s, c) for s, c, _ in diagnostics(result) if c in ("CJDOC2311", "CJDOC3008")] == [
+        ("error", "CJDOC2311")], result.stderr
 
 
 def imported_link_lint(runner: Runner) -> None:
@@ -1331,6 +1390,7 @@ def main() -> None:
     lint_matrix(runner)
     semantic_link_lint(runner)
     missing_see_lint(runner)
+    workspace_see_lint(runner)
     imported_link_lint(runner)
     deprecation_link_lint(runner)
     catalog_link_lint(runner)

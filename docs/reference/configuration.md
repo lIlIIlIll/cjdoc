@@ -352,7 +352,7 @@ missing-translation = "warn"
 | `incomplete-contract` | `@precondition` 等行为契约标签缺少说明（`CJDOC3043`） |
 | `missing-example` | 符号缺少 `@example` |
 | `empty-description` | 有摘要但没有详细说明 |
-| `broken-link` | `@see` 缺少目标或目标不存在。对找不到的非空目标，显式设置此项优先于 `unresolved-type-link`；未设置时沿用后者的级别。 |
+| `broken-link` | `@see` 缺少目标或目标不存在。对找不到的非空目标，显式设置此项优先于 `unresolved-type-link`，包括使用 `--doc-source` 或 `--build-context` 时。未设置时沿用后者的级别。 |
 | `ambiguous-link` | 引用目标无法唯一解析 |
 | `unresolved-type-link` | 类型或语义引用无法解析 |
 | `invalid-since-version` | `@since` 不是 2–4 段数字 |

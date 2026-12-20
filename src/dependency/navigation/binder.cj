@@ -519,7 +519,7 @@ internal class DependencyNavigationBinder {
     }
 
     func resolveReference(owner: link_model.SymbolDoc, target: String, importScope!: Bool = true,
-        preferredLocalId!: ?String = None): link_model.TypeNavigation {
+        preferredLocalId!: ?String = None, see!: Bool = false): link_model.TypeNavigation {
         if (genericReference(owner, target)) {
             return link_model.TypeNavigation("unavailable", "none", "reference denotes a generic parameter in declaration scope")
         }
@@ -538,7 +538,14 @@ internal class DependencyNavigationBinder {
                 if (!names.contains(value)) { names.add(value) }
             }
         }
-        referenceResult(owner, resolve(owner.moduleId, owner.packageName, names.toArray(), explicit: true))
+        let decision = resolve(owner.moduleId, owner.packageName, names.toArray(), explicit: true)
+        // Only defer failures owned by @see lint. A known declaration outside
+        // this module's dependencies still needs its own navigation diagnostic.
+        if (see && ((decision.state == "unresolved" && preferredLocalId.isNone()) ||
+            decision.reason == AMBIGUOUS_LOCAL_TARGETS)) {
+            return decision
+        }
+        referenceResult(owner, decision)
     }
 
     // A page has a real module context, not a fabricated declaration. Guide

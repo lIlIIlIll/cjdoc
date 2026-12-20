@@ -169,26 +169,34 @@ protected class PendingSemanticLinks {
     func appendSeeDiagnostics(owner: public_model.SymbolDoc, binder: DependencyNavigationBinder,
         diagnostics: ArrayList<public_model.Diagnostic>): Unit {
         if (config.isNone() || owner.documentation.isNone()) { return }
-        for (tag in owner.documentation.getOrThrow().tags where tag.name == "see" &&
-            !tag.subject.isEmpty() && tag.referenceState != "resolved") {
-            if (!binder.visible(owner)) { return }
-            let navigation = tag.navigation.getOrThrow()
-            if (navigation.reason == "target excluded by documentation audience") { continue }
-            // An external overload conflict does not make a local declaration ambiguous.
-            let ambiguous = tag.referenceState == "ambiguous"
-            let policy = config.getOrThrow()
+        let comment = owner.documentation.getOrThrow()
+        let policy = config.getOrThrow()
+        // Localized comments can project the same reference into both collections.
+        let reported = if (comment.localizedTexts.isEmpty()) { None<HashSet<String>> } else { Some(HashSet<String>()) }
+        let report = { subject: String, localState: String, navigation: public_model.TypeNavigation =>
+            if (subject.isEmpty() || localState == "resolved" || !binder.visible(owner) ||
+                navigation.reason == "target excluded by documentation audience") { return }
+            if (reported.isSome() && !reported.getOrThrow().add(subject)) { return }
+            let ambiguous = localState == "ambiguous"
             let severity = if (ambiguous) {
-                policy.severity("ambiguous-link")
+                if (deferExternal) { binder.inputs.ambiguousSeverity } else { policy.severity("ambiguous-link") }
             } else if (navigation.state == "unresolved") {
-                policy.missingSeeSeverity()
+                policy.missingSeeSeverity(if (deferExternal) { binder.inputs.unresolvedSeverity }
+                    else { policy.severity("unresolved-type-link") })
             } else {
                 // Generic parameters and external matches are not missing targets.
                 policy.severity("unresolved-type-link")
             }
-            if (severity == "off") { continue }
+            if (severity == "off") { return }
             let state = if (ambiguous) { "ambiguous" } else { "unresolved" }
             diagnostics.add(public_model.Diagnostic(severity, "CJDOC3008",
-                "${state} semantic reference '${tag.subject}'", source: Some(owner.source), symbolId: Some(owner.id)))
+                "${state} semantic reference '${subject}'", source: Some(owner.source), symbolId: Some(owner.id)))
+        }
+        for (tag in comment.tags where tag.name == "see") {
+            report(tag.subject, tag.referenceState, tag.navigation.getOrThrow())
+        }
+        for (text in comment.localizedTexts where text.kind == "see") {
+            report(text.subject, text.referenceState, text.navigation.getOrThrow())
         }
     }
 

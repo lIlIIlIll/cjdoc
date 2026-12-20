@@ -90,6 +90,21 @@ private func boundTagReference(navigation: ?nav_model.TypeNavigation, generic: B
 private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_model.SymbolDoc,
     binder: DependencyNavigationBinder): nav_model.DocComment {
     visitCommentMarkdown(comment, { tree, _ => bindDependencyMarkdown(tree, owner, binder) })
+    // The same @see subject on one owner has one dependency context, even
+    // when both the default tag and its translations project that reference.
+    let seeTargets: ?HashMap<String, nav_model.TypeNavigation> = if (comment.localizedTexts.isEmpty()) {
+        None
+    } else { Some(HashMap<String, nav_model.TypeNavigation>()) }
+    let resolveTag = { kind: String, subject: String, preferred: ?String =>
+        if (kind == "see" && seeTargets.isSome()) {
+            let targets = seeTargets.getOrThrow()
+            if (let Some(previous) <- targets.get(subject)) { return previous }
+            let decision = binder.resolveReference(owner, subject, preferredLocalId: preferred, see: true)
+            targets[subject] = decision
+            return decision
+        }
+        binder.resolveReference(owner, subject, preferredLocalId: preferred, see: kind == "see")
+    }
     let tags = ArrayList<nav_model.DocTag>()
     var replacements: Int64 = 0
     for (tag in comment.tags where tag.name == "replacement") { replacements++ }
@@ -101,7 +116,7 @@ private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_mod
         var navigation: ?nav_model.TypeNavigation = tag.navigation
         let genericReference = (tag.name == "see" || tag.name == "throws") && binder.genericReference(owner, tag.subject)
         if (tag.name == "see" || tag.name == "throws") {
-            navigation = Some(binder.resolveReference(owner, tag.subject, preferredLocalId: tag.targetSymbolId))
+            navigation = Some(resolveTag(tag.name, tag.subject, tag.targetSymbolId))
         }
         let (state, target) = boundTagReference(navigation, genericReference, tag.referenceState, tag.targetSymbolId)
         tags.add(nav_model.DocTag(tag.name, tag.subject, tag.description,
@@ -115,7 +130,7 @@ private func bindDependencyComment(comment: nav_model.DocComment, owner: nav_mod
     for (text in comment.localizedTexts) {
         let genericReference = (text.kind == "see" || text.kind == "throws") && binder.genericReference(owner, text.subject)
         let navigation: ?nav_model.TypeNavigation = if (text.kind == "see" || text.kind == "throws") {
-            Some(binder.resolveReference(owner, text.subject, preferredLocalId: text.targetSymbolId))
+            Some(resolveTag(text.kind, text.subject, text.targetSymbolId))
         } else { text.navigation }
         let (state, target) = boundTagReference(navigation, genericReference, text.referenceState, text.targetSymbolId)
         localized.add(nav_model.DocumentationText(text.fieldId, text.kind, text.subject, text.language,
