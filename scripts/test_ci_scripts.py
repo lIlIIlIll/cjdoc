@@ -4673,7 +4673,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         (self.root / "docs").mkdir()
         self.write("docs/policy.md", "required")
         self.write("docs/other.md", "other")
-        self.write("input.txt", "docs/policy.md")
+        selected = self.write("input.txt", "docs/policy.md")
+        if os.name == "posix":
+            (self.root / "alias").symlink_to(self.root, target_is_directory=True)
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
             with self.subTest(group=group):
                 policy = self.write(f"{folder}/test_policy.py", """\
@@ -4696,6 +4698,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(missed.returncode, 1, missed.stderr)
                 self.assertIn("docs/policy.md: missing Linux acceptance", missed.stderr)
                 self.assertNotIn("docs/other.md: missing", missed.stderr)
+                if os.name == "posix":
+                    selected.write_text("alias/docs/policy.md", encoding="utf-8")
+                    aliased = self.suite_guard("--run-registered", group)
+                    self.assertEqual(aliased.returncode, 1, aliased.stderr)
+                    self.assertIn("docs/policy.md: missing Linux acceptance", aliased.stderr)
+                    selected.write_text("docs/policy.md", encoding="utf-8")
                 inventory.write_text("DOC_INPUTS = ('docs/other.md', 'docs/policy.md')", encoding="utf-8")
                 covered = self.suite_guard("--run-registered", group)
                 self.assertEqual(covered.returncode, 0, covered.stderr)

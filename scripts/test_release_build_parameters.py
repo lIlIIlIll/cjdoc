@@ -47,8 +47,9 @@ class BuildParameterTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.repo = (Path(self.temporary.name) / "repo").resolve()
+        # Copy the build tree, not the manuals: they are not inputs to the option probe.
         shutil.copytree(PROJECT_ROOT, self.repo, ignore=shutil.ignore_patterns(
-            ".git", "target", "__pycache__", "*.pyc"))
+            ".git", "target", "docs", "__pycache__", "*.pyc"))
         self.assertTrue((self.repo / "cjpm.toml").is_file(), "fixture copy is incomplete")
 
     def edit(self, relative: str, old: str, new: str) -> None:

@@ -2160,10 +2160,15 @@ def _run_with_document_checks(root: Path, group: str) -> int:
         path, _, flags = args
         if isinstance(path, int) or flags & os.O_WRONLY:
             return
-        path = Path(os.path.abspath(os.fsdecode(path)))
-        # Directory handles (including dir_fd-relative fixture cleanup)
-        # do not read a checkout document.
-        if path != docs and path.is_relative_to(docs) and not path.is_dir():
+        absolute = os.path.abspath(os.fsdecode(path))
+        if f"{os.sep}docs{os.sep}" not in os.path.normcase(absolute):
+            return
+        path = Path(absolute)
+        # The launcher's cwd can use a Windows short name or directory alias.
+        # Preserve the actual checkout spelling when it already matches.
+        if not path.is_relative_to(docs):
+            path = Path(os.path.realpath(absolute))
+        if path.is_relative_to(docs) and not path.is_dir():
             reads.add(path.relative_to(root).as_posix())
 
     # Audit hooks live for the process lifetime. Install only in this one-shot
