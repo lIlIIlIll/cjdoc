@@ -7,7 +7,7 @@ import hashlib
 import re
 import sys
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from html import unescape
 from html.parser import HTMLParser
 from operator import itemgetter
@@ -181,7 +181,7 @@ def _closing_prose_bracket(text: str, opening: str, start: int, end: int) -> int
 
 
 def _web_reference_bounds(text: str, cursor: int = 0, *,
-                          uri_spans: list[tuple[int, int]] | None = None) -> Iterator[tuple[re.Match[str], int, int | None]]:
+                          uri_spans: Sequence[tuple[int, int]] | None = None) -> Iterator[tuple[re.Match[str], int, int | None]]:
     """Yield each reference, its effective path end, and any closing prose delimiter."""
     while (reference := WEB_REFERENCE_PATH.search(text, cursor)) is not None:
         end = reference.end()
@@ -214,7 +214,8 @@ def _web_reference_bounds(text: str, cursor: int = 0, *,
 
 
 def has_absolute_filesystem_path(text: str, *, uri: bool = False,
-                                 uri_spans: list[tuple[int, int]] | None = None) -> bool:
+                                 uri_spans: Sequence[tuple[int, int]] | None = ()) -> bool:
+    # Metadata and comments are prose without inline link spans.
     if uri:
         # URL parsing ignores these characters even when they appeared in
         # the HTML as character references. Prose still uses its own bounds.
@@ -341,7 +342,7 @@ def _path_exceeds_reference(path: re.Match[str], end: int) -> bool:
 
 def _has_literal_filesystem_path(text: str, start: int = 0, stop: int | None = None, *,
                                  allow_relative_posix: bool = False,
-                                 uri_spans: list[tuple[int, int]] | None = None) -> bool:
+                                 uri_spans: Sequence[tuple[int, int]] | None = None) -> bool:
     references = _web_reference_bounds(text, start, uri_spans=uri_spans)
     reference = None
     for path in LOCAL_FILESYSTEM_PATH.finditer(text, start, len(text) if stop is None else stop):
@@ -738,7 +739,8 @@ class PageParser(HeadingParser):
             package_item = values.get("data-cjdoc-tree-item") == "package"
             self.has_local_path = any(
                 value is not None and has_absolute_filesystem_path(
-                    value, uri=name in URI_ATTRIBUTES or (package_item and name == "data-cjdoc-tree-key"))
+                    value, uri=name in URI_ATTRIBUTES or (package_item and name == "data-cjdoc-tree-key"),
+                    uri_spans=None if name == "data-cjdoc-tree-key" else ())
                 for name, value in attrs
             )
         if lowered_tag in {"iframe", "object", "embed"}:

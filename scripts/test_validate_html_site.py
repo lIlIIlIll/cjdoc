@@ -914,6 +914,12 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 target.write_text("Guide", encoding="utf-8")
             for markup, reject in (
                 ("<p>See docs/var/guide.html for details.</p>", False),
+                ('<p title="docs/var/guide.txt">Guide</p>', False),
+                ('<p data-note="See docs/root/guide.txt for details.">Guide</p>', False),
+                ("<!-- docs/var/guide.txt -->", False),
+                ('<p title="docs/var/guide.txt /var/log/build.log">Guide</p>', True),
+                ('<p data-note="src=/var/log/build.log">Guide</p>', True),
+                ("<!-- docs/var/guide.txt /tmp/build.cj -->", True),
                 ("<p>华为/var/guide.txt</p>", False),
                 ('<a href="华为/var/guide.txt">华为/var/guide.txt 下载</a>', False),
                 ('<a href="位于/var/guide.txt">位于/var/guide.txt 下载</a>', False),

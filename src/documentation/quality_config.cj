@@ -77,10 +77,18 @@ protected class DocumentationQualityConfig {
     protected let packageOverrides = ArrayList<DocumentationCoveragePackageOverride>()
     protected let translationThresholds = HashMap<String, Int64>()
 
+    private func configuredSeverity(rule: String): ?String {
+        for (entry in ruleSeverities where entry.rule == rule) { return Some(entry.severityValue) }
+        None
+    }
+
+    protected func missingSeeSeverity(): String {
+        // Preserve the existing semantic-reference policy unless @see has its own override.
+        configuredSeverity("broken-link").getOrDefault({ => severity("unresolved-type-link") })
+    }
+
     protected func severity(rule: String, fallback!: String = "warning"): String {
-        for (entry in ruleSeverities) {
-            if (entry.rule == rule) { return entry.severityValue }
-        }
+        if (let Some(value) <- configuredSeverity(rule)) { return value }
         let level = defaultSeverity.getOrDefault({ => fallback })
         if (rule == "example-not-compiling" && level != "off") { return "error" }
         level

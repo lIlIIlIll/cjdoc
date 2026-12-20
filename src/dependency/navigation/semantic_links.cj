@@ -176,8 +176,15 @@ protected class PendingSemanticLinks {
             if (navigation.reason == "target excluded by documentation audience") { continue }
             // An external overload conflict does not make a local declaration ambiguous.
             let ambiguous = tag.referenceState == "ambiguous"
-            let rule = if (ambiguous) { "ambiguous-link" } else { "unresolved-type-link" }
-            let severity = config.getOrThrow().severity(rule)
+            let policy = config.getOrThrow()
+            let severity = if (ambiguous) {
+                policy.severity("ambiguous-link")
+            } else if (navigation.state == "unresolved") {
+                policy.missingSeeSeverity()
+            } else {
+                // Generic parameters and external matches are not missing targets.
+                policy.severity("unresolved-type-link")
+            }
             if (severity == "off") { continue }
             let state = if (ambiguous) { "ambiguous" } else { "unresolved" }
             diagnostics.add(public_model.Diagnostic(severity, "CJDOC3008",

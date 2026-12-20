@@ -364,6 +364,34 @@ def semantic_link_lint(runner: Runner) -> None:
             ("error", "CJDOC2030"), ("error", "CJDOC2032")}, result.stderr
 
 
+def missing_see_lint(runner: Runner) -> None:
+    project = runner.project("missing-see", """package cli_diagnostics
+/** See also.
+ * @see Missing
+ * @see Current
+ * @see many
+ * @see T
+ */
+public class Owner<T> {}
+public class Current {}
+public func many(i: Int64): Unit {}
+public func many(i: String): Unit {}
+""")
+    for profile, settings, level, target in (
+        ("standard", 'broken-link = "error"', "error", "Missing"),
+        ("strict", 'broken-link = "warning"', "warning", "Missing"),
+        ("standard", 'unresolved-type-link = "error"\nbroken-link = "off"', "error", "T"),
+        ("strict", 'unresolved-type-link = "off"\nbroken-link = "error"', "error", "Missing"),
+        ("off", 'broken-link = "error"', None, None),
+    ):
+        (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "off"\n{settings}\n', encoding="utf-8")
+        result = runner.check(project, "--lint-profile", profile, expected=int(level == "error"))
+        found = diagnostics(result)
+        assert [(s, c) for s, c, _ in found] == ([(level, "CJDOC3008")] if level else []), found
+        if level:
+            assert f"'{target}'" in found[0][2], found
+
+
 def imported_link_lint(runner: Runner) -> None:
     project = runner.project("imported-link-lint", """package cli_diagnostics
 import cli_diagnostics.types.Token as Alias
@@ -1302,6 +1330,7 @@ def main() -> None:
     runner = Runner(binary, args.workdir.resolve())
     lint_matrix(runner)
     semantic_link_lint(runner)
+    missing_see_lint(runner)
     imported_link_lint(runner)
     deprecation_link_lint(runner)
     catalog_link_lint(runner)

@@ -26,6 +26,7 @@ import json
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import shlex
 from string import Formatter
 import subprocess
 import sys
@@ -60,6 +61,14 @@ _DYNAMIC = "\0"
 _Strings = frozenset[str]
 _UNKNOWN = frozenset({_DYNAMIC})
 
+# A child cwd rebases relative arguments, never paths rooted in the checkout.
+_CHECKOUT = "/__cjdoc_checkout__"
+
+
+def _absolute_paths(paths: _Strings) -> _Strings:
+    return frozenset(path if path.startswith((_DYNAMIC, "<temporary>")) else posixpath.join(_CHECKOUT, path)
+                     for path in paths)
+
 
 def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
     # One unknown path already represents any number of unknown components.
@@ -68,6 +77,8 @@ def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
     # Do not enumerate an unbounded product of independent branch choices.
     if len(left) * len(right) > 128:
         raise ValueError("too many alternative documentation paths")
+    if separator == "/":
+        return frozenset(posixpath.join(a, b) for a in left for b in right)
     return frozenset(a + separator + b for a in left for b in right)
 
 
@@ -204,6 +215,33 @@ _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
 
 
+def _process_paths(arguments: _Strings, shell: bool) -> _Strings:
+    # Only a shell interprets whitespace, quotes and redirections. Never
+    # execute an argument or split ordinary file names containing spaces.
+    shell = shell or (any(posixpath.basename(arg) in ("sh", "bash", "dash", "zsh") for arg in arguments)
+                      and any(arg.startswith("-") and arg.endswith("c") for arg in arguments))
+    def operand(word: str) -> str:
+        # --input=path is one token, but only its value is relative to cwd.
+        return word.partition("=")[2] if word.startswith("-") and "=" in word else word
+
+    paths = set()
+    for argument in arguments:
+        value = operand(argument)
+        # sh -c also accepts positional file arguments. They are already
+        # separate argv elements, even when a file name contains spaces.
+        if not shell or "docs/" not in argument or value.startswith((_CHECKOUT + "/docs/", "docs/", "./docs/", "../docs/")):
+            paths.add(value)
+            continue
+        words = shlex.shlex(argument, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
+        for word in words:
+            path = operand(word)
+            if "docs/" in path and any(char in path for char in "$`*?["):
+                raise ValueError("dynamic documentation read in shell command")
+            paths.add(path)
+    return frozenset(paths)
+
+
 def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: bool = False) -> _Strings:
     """Possible literal paths at this point; never execute a tool to find them."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -218,7 +256,9 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                              for path in map(PurePosixPath, _path_literals(node.value, names)))
         return names.get(ast.unparse(node), _UNKNOWN)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-        return frozenset().union(*(_path_literals(item, names) for item in node.elts))
+        # A spread inside argv supplies separate arguments, not path components.
+        return frozenset().union(*(_path_literals(item.value if isinstance(item, ast.Starred) else item, names)
+                                   for item in node.elts))
     if isinstance(node, ast.Dict):
         # A mapping can be iterated by key or indexed for a value. Keep
         # both sets of possible inputs, including unpacked dictionaries.
@@ -248,21 +288,23 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
     if isinstance(node, ast.Call):
         name = _call_name(node, names)
         # check.sh starts both registered suites in the checkout root.
-        if not node.args and name in ("Path", "PurePath", "PurePosixPath", "cwd", "getcwd"):
+        if not node.args and name in ("cwd", "getcwd"):
+            return frozenset({_CHECKOUT})
+        if not node.args and name in ("Path", "PurePath", "PurePosixPath"):
             return frozenset({"."})
         if isinstance(node.func, ast.Attribute) and name in ("get", "keys", "values", "items"):
             values = _path_literals(node.func.value, names)
             if name == "get" and len(node.args) > 1:
                 values |= _path_literals(node.args[1], names)
             return values
-        if isinstance(node.func, ast.Attribute) and (name in ("resolve", "absolute") or (
-                name in ("expanduser", "as_posix", "__fspath__", "__str__", "encode", "decode")
-                and not node.args and not node.keywords)):
-            # Keep the repository-relative spelling; the file may have been deleted.
+        if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute"):
+            return _absolute_paths(_path_literals(node.func.value, names))
+        if (isinstance(node.func, ast.Attribute) and not node.args and not node.keywords
+                and name in ("expanduser", "as_posix", "__fspath__", "__str__", "encode", "decode")):
             return _path_literals(node.func.value, names)
         if (isinstance(node.func, ast.Attribute) and name == "relative_to" and len(node.args) == 1
-                and _path_literals(node.args[0], names) == {"."}):
-            return _path_literals(node.func.value, names)
+                and _path_literals(node.args[0], names) in ({"."}, {_CHECKOUT})):
+            return frozenset(path.removeprefix(_CHECKOUT + "/") for path in _path_literals(node.func.value, names))
         if isinstance(node.func, ast.Attribute) and name in ("with_name", "with_suffix", "with_stem"):
             argument = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg == name.removeprefix("with_")), None)
@@ -304,7 +346,8 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
             path = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg in ("path", "filename")), None)
             if path is not None:
-                return _path_literals(path, names)
+                paths = _path_literals(path, names)
+                return _absolute_paths(paths) if name in ("abspath", "realpath") else paths
         if isinstance(node.func, ast.Name) and name in ("str", "sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
         # At the call site record the input path. Its contents or returned
@@ -356,7 +399,7 @@ class _DocumentPaths(ast.NodeVisitor):
         self.names: dict[str, _Strings] = {}
         self.checkout = checkout
         if checkout is not None:
-            self.names["__file__"] = frozenset({checkout[module].as_posix()})
+            self.names["__file__"] = frozenset({_CHECKOUT + "/" + checkout[module].as_posix()})
         self.paths: set[str] = set()
         self.module_scope = True
         self.functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -889,7 +932,8 @@ class _DocumentPaths(ast.NodeVisitor):
                 # calls and reads, not for arbitrary combinations of fixture text.
                 args = (*node.args, *(keyword.value for keyword in node.keywords))
                 if name + "()" not in self.names and node not in self.path_calls and not any(
-                        ("docs" in value.split("/") or self.checkout is not None and value == ".") and "\n" not in value
+                        ("docs" in value.split("/") or self.checkout is not None and value in (".", _CHECKOUT))
+                        and "\n" not in value
                         for arg in args for value in _path_literals(arg, self.names)):
                     name = None
             if name and (name in self.functions or (name.rpartition(".")[0] or name) in self.imports):
@@ -921,7 +965,9 @@ class _DocumentPaths(ast.NodeVisitor):
                 keywords = {kw.arg: kw.value for kw in node.keywords}
                 argv = node.args[0] if node.args else keywords.get("args")
                 if argv is not None:
-                    paths = _path_literals(argv, self.names)
+                    shell = keywords.get("shell")
+                    paths = _process_paths(_path_literals(argv, self.names), shell is not None and not (
+                        isinstance(shell, ast.Constant) and not shell.value))
                     if "cwd" in keywords:
                         base = _path_literals(keywords["cwd"], self.names)
                         paths = _combine(base, paths, "/")
@@ -958,7 +1004,7 @@ class _DocumentPaths(ast.NodeVisitor):
                 value = value.removeprefix(_DYNAMIC + "/")
             elif value.startswith((_DYNAMIC, "<temporary>")):
                 continue
-            path = posixpath.normpath(value)
+            path = posixpath.normpath(value).removeprefix(_CHECKOUT + "/")
             if path.startswith("docs/") or tree and path == "docs":
                 if _DYNAMIC not in path:
                     self.paths.add(path + "/" if tree else path)
@@ -1033,7 +1079,8 @@ def _script_inputs(source: str, filename: str, sources: dict[str, str], exports:
                                  and len(PurePosixPath(item.value).parts) > 1)
     exports = {name: values for name, values in visitor.names.items()
                if name.removesuffix("()").isidentifier() and (
-                   checkout is not None and "." in values or any("docs" in value.split("/") for value in values))}
+                   checkout is not None and ("." in values or _CHECKOUT in values)
+                   or any("docs" in value.split("/") for value in values))}
     return declared, frozenset(visitor.paths), exports
 
 
@@ -1106,6 +1153,8 @@ def _may_use_docs(tree: ast.Module) -> bool:
         if isinstance(node, ast.Name) and node.id == "DOC_INPUTS":
             return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "docs/" in node.value:
+                return True
             for part in node.value.split("/"):
                 if part in "docs":
                     missing.difference_update(part)

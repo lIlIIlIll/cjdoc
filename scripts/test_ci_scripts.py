@@ -330,15 +330,84 @@ class ChangesRoutingTest(unittest.TestCase):
                     DOC_INPUTS = ('docs/other.md',)
                     def test_files():
                         capture(['grep', 'required', 'docs/guide.md'])
+                        sp.run(['tool', '--input=docs/option.md', '-i=docs/a=b.md'])
+                        capture(['tool', '--input=docs/fixture.md'], cwd='build')
+                        sp.call(['tool', f'--input={Path.cwd()}/docs/absolute.md'], cwd='build')
                         command = ['cat', 'docs/nested.md']
                         sp.run(args=command, cwd=Path.cwd(), check=True)
                         sp.check_call(['cat', 'docs/fixture.md'], cwd='build')
                         sp.Popen(['tool'], env={'LABEL': 'docs/label.md'})
                 """), encoding="utf-8")
-                for filename in ("guide", "nested", "fixture", "label", "unrelated"):
+                # No other docs literal or declaration should be needed to trigger the scan.
+                (tests / "test_option.py").write_text(
+                    "import subprocess\nsubprocess.run(['tool', '--input=docs/only.md'])\n", encoding="utf-8")
+                inputs = ("guide", "nested", "option", "a=b", "absolute", "only")
+                for filename in (*inputs, "fixture", "label", "unrelated"):
                     path = f"docs/{filename}.md"
                     plan = ci_changes.classify_paths([path], repo=repo)
-                    self.assertEqual(plan["jobSet"]["linux-acceptance"], filename in ("guide", "nested"))
+                    self.assertEqual(plan["jobSet"]["linux-acceptance"], filename in inputs)
+
+    def test_shell_document_inputs_include_redirects_and_quoted_names(self) -> None:
+        for folder in ("scripts", "tests/showcase_contract"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as temporary:
+                repo = Path(temporary)
+                scripts = repo / "scripts"
+                scripts.mkdir()
+                (scripts / "inventory.py").write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+                tests = repo / folder
+                tests.mkdir(parents=True, exist_ok=True)
+                (tests / "test_shell.py").write_text(textwrap.dedent("""\
+                    import subprocess
+                    from pathlib import Path
+                    subprocess.run(['sh', '-c', 'cat "$1"', 'sh', f'{Path.cwd()}/docs/with spaces.md'], cwd='tests')
+                    subprocess.run(f'cat < "{Path.cwd()}/docs/from-root.md"', cwd='tests', shell=True)
+                    subprocess.run('cat < docs/new.md', shell=True)
+                    subprocess.check_output(['sh', '-c', 'cat <"docs/quoted name.md"'])
+                    subprocess.run(['bash', '-lc', 'cat ../docs/up.md'], cwd='tests')
+                    subprocess.run('cat docs/fixture.md', cwd='tests', shell=True)
+                    subprocess.run(['tool', 'not a file docs/message.md'])
+                """), encoding="utf-8")
+                inputs = ("new", "quoted name", "up", "with spaces", "from-root")
+                for name in (*inputs, "fixture", "message", "unrelated", "with"):
+                    plan = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)
+                    self.assertEqual(plan["jobSet"]["linux-acceptance"], name in inputs, name)
+                (tests / "test_variable.py").write_text(
+                    "import subprocess\nsubprocess.run('cat docs/$name.md', shell=True)\n", encoding="utf-8")
+                with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                    ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
+
+    def test_child_cwd_only_rebases_relative_document_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            (repo / "docs").mkdir()
+            (repo / "tests/docs").mkdir()
+            (checks / "test_consumer.py").write_text(textwrap.dedent("""\
+                import os, subprocess, sys
+                from pathlib import Path
+                DOC_INPUTS = ('docs/other.md',)
+                root = Path(__file__).resolve().parents[2]
+                files = [str(Path.cwd() / 'docs/absolute.md'), root / 'docs/root.md',
+                         str(Path.cwd().resolve() / 'docs/policy.md'),
+                         Path('docs/resolved.md').resolve(), os.path.abspath('docs/abspath.md'),
+                         '../docs/parent.md', 'docs/local.md',
+                         (Path.cwd() / 'docs/relative.md').relative_to(Path.cwd())]
+                subprocess.run([sys.executable, '-c',
+                    'import sys; print(*(open(p).read() for p in sys.argv[1:]))', *files],
+                    cwd='tests', check=True)
+            """), encoding="utf-8")
+            checkout = ("absolute", "root", "policy", "resolved", "abspath", "parent")
+            local = ("local", "relative")
+            for name in (*checkout, *local):
+                for base, label in ((repo, "checkout"), (repo / "tests", "child")):
+                    (base / f"docs/{name}.md").write_text(label, encoding="utf-8")
+            output = subprocess.check_output([sys.executable, checks / "test_consumer.py"], cwd=repo, text=True)
+            self.assertEqual(output.split(), ["checkout"] * len(checkout) + ["child"] * len(local))
+            for name in (*checkout, *local):
+                path = f"docs/{name}.md"
+                self.assertEqual(ci_changes.classify_paths([path], repo=repo)["jobSet"]["linux-acceptance"],
+                                 name in checkout, path)
 
     def test_normalized_checkout_paths_still_select_linux_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
