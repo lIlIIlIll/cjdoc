@@ -459,6 +459,33 @@ public func many(i: String): Unit {}
     assert all(sum(f"'{name}'" in m for _, _, m in references) == 1 for name in ("Missing", "Other")), references
 
 
+def ordinary_tags_with_notes(runner: Runner) -> None:
+    project = runner.project("ordinary-tags", """package cli_diagnostics
+/** A use.
+ * @note Keep ordinary tags.
+ * @see
+ * @see run
+ * @throws A First.
+ * @throws A Second.
+ */
+public class Owner {}
+public class A {
+    public func run(i: Int64) {}
+    public func run(i: String) {}
+}
+""")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    for rule, code in (("broken-link", "CJDOC3005"), ("ambiguous-link", "CJDOC3008"),
+                       ("duplicate-throws", "CJDOC3022")):
+        (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "off"\n{rule} = "error"\n', encoding="utf-8")
+        for extra in ((), ("--doc-source", str(catalog))):
+            result = runner.check(project, *extra, expected=1)
+            assert [(s, c) for s, c, _ in diagnostics(result)] == [("error", code)], result.stderr
+            if rule == "ambiguous-link":
+                assert "ambiguous semantic reference 'run'" in result.stderr, result.stderr
+
+
 def localized_reference_lint(runner: Runner) -> None:
     project = runner.project("localized-reference", "package cli_diagnostics\n")
     catalog = project / "sources.json"
@@ -561,23 +588,37 @@ public class Use {}
         assert see["referenceState"] == "ambiguous" and see["targetSymbolId"] is None, see
         assert [(d["code"], d["severity"]) for d in overloaded["diagnostics"]] == [("CJDOC3008", "error")] * expected
 
-    # A catalog conflict is not a local overload. Only the unresolved
-    # local @see rule is enabled; the ambiguous navigation rule is off.
+    # The local declaration ID stays absent even when the catalog resolves
+    # the reference. Only the final navigation decision selects the rule.
     (project / "src/api.cj").write_text(
         "package cli_diagnostics\n/** Example.\n * @see outside.run\n */\npublic class Use {}\n", encoding="utf-8")
     catalog = project / "catalog.json"
     catalog.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
         {"index": "outside.json", "baseUrl": "https://docs.example.test/api"}
     ]}), encoding="utf-8")
-    (project / "outside.json").write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
-        {"name": "outside.run", "href": href} for href in ("one.html", "two.html")
-    ]}), encoding="utf-8")
-    conflict = json.loads(runner.run(*flags, "--doc-source", str(catalog), expected=1).stdout)
-    assert conflict["status"] == "partial"
-    assert [(d["code"], d["severity"]) for d in conflict["diagnostics"]] == [("CJDOC3008", "error")]
-    use, = [row for row in conflict["declarations"] if row["name"] == "Use"]
-    see, = [tag for tag in use["documentation"]["tags"] if tag["name"] == "see"]
-    assert see["navigation"][0] == "ambiguous" and see["targetSymbolId"] is None, see
+    for hrefs, state, errors in (
+        ((), "unresolved", {"broken-link": "CJDOC3008", "unresolved-type-link": "CJDOC3008"}),
+        (("one.html",), "resolved", {}),
+        (("one.html", "two.html"), "ambiguous", {"ambiguous-link": "CJDOC2311"}),
+    ):
+        (project / "outside.json").write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+            {"name": "outside.run", "href": href} for href in hrefs
+        ]}), encoding="utf-8")
+        for rule in ("unresolved-type-link", "ambiguous-link", "broken-link"):
+            (project / "cjdoc.toml").write_text(f'[lint]\nseverity = "off"\n{rule} = "error"\n', encoding="utf-8")
+            result = runner.run(*flags, "--doc-source", str(catalog), "--deny-warnings", expected=int(rule in errors))
+            payload = json.loads(result.stdout)
+            assert payload["status"] == ("partial" if rule in errors else "complete"), result.stderr
+            expected = [(errors[rule], "error")] if rule in errors else []
+            assert [(d["code"], d["severity"]) for d in payload["diagnostics"]] == expected, result.stderr
+            use, = [row for row in payload["declarations"] if row["name"] == "Use"]
+            see, = [tag for tag in use["documentation"]["tags"] if tag["name"] == "see"]
+            assert see["targetSymbolId"] is None, see
+            navigation = see["navigation"]
+            if state == "resolved":
+                assert navigation["state"] == state and navigation["url"] == "https://docs.example.test/api/one.html"
+            else:
+                assert navigation[0] == state, see
 
 
 def deprecation_link_lint(runner: Runner) -> None:
@@ -962,6 +1003,12 @@ public func available(): Int64 {{ 1 }}
                             f"os={non_host_os()}", expected=1)
     assert "does not match compiler target" in mismatch.stderr, mismatch.stderr
     assert ("error", "CJDOC3031") in [(s, c) for s, c, _ in diagnostics(mismatch)], mismatch.stderr
+
+    source = example / "src/api.cj"
+    source.write_text(source.read_text(encoding="utf-8").replace(
+        " * @example Basic", " * @note Host compilation only.\n * @example Basic"), encoding="utf-8")
+    noted = runner.check(example, "--check-examples", "--cfg", f"os={non_host_os()}", expected=1)
+    assert "does not match compiler target" in noted.stderr and "error[CJDOC3031]" in noted.stderr, noted.stderr
 
     no_examples = runner.project("cfg-no-examples",
                                  "package cli_diagnostics\npublic func common(): Int64 { 1 }\n")
@@ -1371,6 +1418,20 @@ public func answer(): Int64 { 42 }
         assert [level for level, code, _ in diagnostics(result) if code == "CJDOC3030"] == (
             [] if severity is None else [severity]), result.stderr
 
+    for label, directive, config, required in (
+        ("pass", "must-pass", global_off, True),
+        ("run", "run", '[lint]\nexample-not-compiling = "off"\n', True),
+        ("pass-flags", 'must-pass flags="-O0"', '[lint]\nseverity = "warning"\n', True),
+        ("options", 'flags="-O0"', global_off, False),
+        ("failure", "must-fail", global_off, False),
+    ):
+        note = " * @note A note.\n" if label in ("run", "pass-flags") else ""
+        pinned = source.replace(" * @example Type failure", f"{note} * @example Type failure {{{directive}}}")
+        project = runner.project(f"example-pin-{label}", pinned, config=config)
+        result = runner.check(project, "--check-examples", expected=int(required))
+        assert [(s, c) for s, c, _ in diagnostics(result) if c in ("CJDOC3030", "CJDOC3070")] == [
+            ("error", "CJDOC3030")] * required, result.stderr
+
 
 def cfg_mixed_unresolved_causes(runner: Runner) -> None:
     unsupported = "its @When expression is unsupported or unresolved"
@@ -1457,6 +1518,7 @@ def main() -> None:
     semantic_link_lint(runner)
     markdown_link_audience(runner)
     missing_see_lint(runner)
+    ordinary_tags_with_notes(runner)
     localized_reference_lint(runner)
     workspace_see_lint(runner)
     imported_link_lint(runner)

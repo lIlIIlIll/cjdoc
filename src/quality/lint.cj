@@ -176,7 +176,7 @@ private func lintQualityRules(documentation: DocumentationSet,
                     "duplicate @return")
             }
             var throwsIndex: Int64 = 0
-            while (doc.languageItems.isEmpty() && throwsIndex < doc.throwsTags.size) {
+            while (doc.usesOrdinaryTags && throwsIndex < doc.throwsTags.size) {
                 var previousThrows: Int64 = 0
                 while (previousThrows < throwsIndex) {
                     if (doc.throwsTags[previousThrows].subject == doc.throwsTags[throwsIndex].subject) {

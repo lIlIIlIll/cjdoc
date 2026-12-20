@@ -131,7 +131,7 @@ cjdoc generate --project "$TASK_ROOT/consumer" \
 
 两个路径基准不同：catalog 里的 `index` 相对 **catalog 文件所在目录**解释，`--doc-source` 与 `--doc-inventory-pin` 的相对路径相对 **`--project` 指定的项目根**。本页都使用绝对路径以避免混淆。`--doc-source` 可以重复，也可以直接给一个含 `cjdoc-documents.json` 的目录。
 
-**预期结果**：退出码为 `0`。终端仍可能出现 `CJDOC3008`（`unresolved semantic reference`）和 `CJDOC3041`（未解析类型链接）；这些 warning 表示语义引用没有绑定到本地声明，不表示外部链接没有生成。用 `docs.json` 确认：
+**预期结果**：退出码为 `0`。`@see linklib.Label` 在外部索引中找到唯一目标后，不再因缺少本地声明报告 `CJDOC3008`。类型仍可能报告 `CJDOC3041`（未解析类型链接）。用 `docs.json` 确认外部链接：
 
 ```bash
 python3 - "$TASK_ROOT/consumer-site/docs.json" <<'PY'

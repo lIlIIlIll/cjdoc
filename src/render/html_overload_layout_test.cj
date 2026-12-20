@@ -410,7 +410,13 @@ class HtmlOverloadContractLayoutTest {
         for (name in names[7..]) {
             @Expect(routes.filePath("route:" + name).getOrThrow().startsWith("fixture/${name}~"))
         }
-        @Expect(routes.filePath("route:ά") != routes.filePath("route:ά"), true)
+        // Once a filesystem normalizes the names, only the suffixes distinguish each pair.
+        for ((first, second) in [("ά", "ά"), ("A\u{030a}", "Å")]) {
+            let left = routes.filePath("route:" + first).getOrThrow()
+            let right = routes.filePath("route:" + second).getOrThrow()
+            @Expect(left.removePrefix("fixture/${first}~") != right.removePrefix("fixture/${second}~"))
+            @Expect(portableFileNameKey(left) != portableFileNameKey(right))
+        }
         for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
             // Both original publishers already decomposed Hangul for filename claims.
             for (flat in [false, true]) {

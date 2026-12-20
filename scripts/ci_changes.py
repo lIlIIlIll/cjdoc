@@ -215,9 +215,13 @@ _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
 
 
-def _shell_words(command: str) -> Iterator[str]:
+def _shell_words(command: str, *, cmd: bool = False) -> Iterator[str]:
     words = shlex.shlex(command, posix=True, punctuation_chars=True)
     words.whitespace_split = True
+    if cmd:
+        words.quotes = '"'
+        words.escape = "^"
+        words.commenters = ""
     yield from words
 
 
@@ -1127,24 +1131,36 @@ def _shell_inputs(scripts: Path) -> Iterator[str]:
     # without sourcing the scripts; an unknown file under docs/ must fail closed.
     for script in scripts.rglob("*.sh"):
         source = script.read_text(encoding="utf-8").replace("\\\n", "")
-        if "docs/" not in source:
+        if "docs" not in source:
             continue
+        # Keep all possible directory bindings across branches. Do not expand
+        # commands or read the checkout: the changed input may have been deleted.
+        directories: dict[str, set[str]] = {}
         for line in source.splitlines():
-            if "docs/" not in line:
+            if "docs" not in line and not any(name in line for name in directories):
                 continue
             try:
                 for word in _shell_words(line):
-                    if "docs/" not in word:
-                        continue
-                    path = re.sub(r"^[\w-]+=", "", word)
+                    assignment = re.match(r"^([\w-]+)=", word)
+                    path = word[assignment.end():] if assignment else word
                     root, _, tail = path.partition("/")
-                    if root.startswith("$") and root[1:].strip("{}") in ("repo", "repo_root", "PWD", "GITHUB_WORKSPACE"):
-                        path = tail
-                    path = posixpath.normpath(path)
-                    if path.startswith("docs/"):
-                        if any(char in path for char in "$`*?[{"):
+                    name = root[1:].strip("{}") if root.startswith("$") else ""
+                    if name in ("repo", "repo_root", "PWD", "GITHUB_WORKSPACE"):
+                        paths = (tail,)
+                    elif name in directories:
+                        paths = tuple(posixpath.join(base, tail) for base in directories[name])
+                    else:
+                        paths = (path,)
+                    for value in paths:
+                        value = posixpath.normpath(value)
+                        if value != "docs" and not value.startswith("docs/"):
+                            continue
+                        if any(char in value.replace("$$", "") for char in "$`*?[{"):
                             raise ValueError("dynamic documentation read")
-                        yield path
+                        if assignment:
+                            directories.setdefault(assignment[1], set()).add(value)
+                        if value != "docs":
+                            yield value
             except ValueError as error:
                 raise LookupError(f"{script.name}: cannot read shell documentation inputs: {error}") from error
 

@@ -62,6 +62,8 @@ SHOWCASE_PATTERN = "test_*.py"
 # Files that decide what the gate runs. A driver module is legitimate when one of
 # these names it, because then a stage executes it explicitly.
 GATE_SOURCES = ("scripts/check.sh", "scripts/check_cli.sh")
+# Only these unittest suites need a native binary and a generated snapshot.
+CLI_SUITES = frozenset({"scripts/test_query_mcp.py", "scripts/test_doc_ir_gc.py"})
 # Preflight runs these SDK modules in full; python-tools does not collect them
 # wholesale (it runs the print-env contract explicitly).
 PREFLIGHT_MODULES = frozenset({"test_install_cangjie_sdk.py", "test_with_stdx.py"})
@@ -2118,17 +2120,13 @@ def run_registered(root: Path, group: str) -> int:
                 if name not in result.contributors:
                     empty.add(name)
     # A skipped module setup produces one skip record but no test calls.
-    # Only the CLI stage can supply the native inputs for its own drivers.
-    cli = root / "scripts/check_cli.sh"
+    # The CLI stage checks completed runs, not command text in shell scripts.
     for skipped, reason in result.skipped:
         setup = re.fullmatch(r"setUpModule \(([^)]+)\)", skipped.id())
         if not setup:
             continue
         name = setup[1]
-        driver = name.removeprefix("scripts.")
-        if (group == "scripts" and cli.is_file() and
-                re.search(r'(?m)^\s*(?:run_driver|"\$\{python_cmd\}")\s+scripts/' + re.escape(driver) + r'\.py\s+--binary\s',
-                          cli.read_text(encoding="utf-8"))):
+        if group == "scripts" and name.replace(".", "/") + ".py" in CLI_SUITES:
             print(f"{name}: deferred to the CLI stage: {reason}", file=sys.stderr)
             empty.discard(name)
             continue
@@ -2191,27 +2189,101 @@ def _run_driver(arguments: list[str]) -> int:
     return 0
 
 
+def _run_cli_suite(root: Path, arguments: list[str]) -> int:
+    """A deferred unittest.main() must actually run a check in the driver."""
+    from unittest.mock import patch
+
+    result = None
+
+    def record(*args, **kwargs):
+        nonlocal result
+        result = _RegisteredResult(*args, monitor=monitor, **kwargs)
+        return result
+
+    with _CheckMonitor(root.resolve()) as monitor, patch.object(
+            unittest.TextTestRunner, "resultclass", staticmethod(record)):
+        _run_driver(arguments)
+    if result is None or not result.wasSuccessful() or not result.contributors["__main__"]:
+        print(f"{arguments[0]}: CLI suite ran no successful checks", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _windows_argv(command: str) -> list[str]:
+    # Windows audits the CreateProcess command line, not the original list.
+    import ctypes
+
+    count = ctypes.c_int()
+    split = ctypes.windll.shell32["CommandLineToArgvW"]
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    argv = split(command, ctypes.byref(count))
+    if not argv:
+        raise ctypes.WinError()
+    try:
+        return argv[:count.value]
+    finally:
+        ctypes.windll.kernel32.LocalFree(argv)
+
+
 def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
-    """Check the files actually opened, even when the classifier cannot infer a path."""
+    """Check runtime reads and child file operands the classifier cannot infer."""
+    import ci_changes
+
     root = root.resolve()
     docs = root / "docs"
     reads: set[str] = set()
 
-    def observe(event, args):
-        if event != "open":
-            return
-        path, _, flags = args
-        if isinstance(path, int) or flags & os.O_WRONLY:
-            return
-        absolute = os.path.abspath(os.fsdecode(path))
+    def document(raw: str) -> Path | None:
+        absolute = os.path.abspath(raw)
         if f"{os.sep}docs{os.sep}" not in os.path.normcase(absolute):
-            return
+            return None
         path = Path(absolute)
         # The launcher's cwd can use a Windows short name or directory alias.
         # Preserve the actual checkout spelling when it already matches.
         if not path.is_relative_to(docs):
             path = Path(os.path.realpath(absolute))
-        if path.is_relative_to(docs) and not path.is_dir():
+        return path if path.is_relative_to(docs) else None
+
+    def operands(argv) -> Iterator[str]:
+        arguments = iter(map(os.fsdecode, _windows_argv(argv) if isinstance(argv, str) else argv))
+        executable = Path(next(arguments)).stem.lower()
+        if executable == "cmd" and isinstance(argv, str):
+            # Popen wraps the entire /c payload in quotes, including any inner
+            # filename quotes. Recover it before splitting the command itself.
+            command = re.split(r"(?i)\s+/c\s+", argv, maxsplit=1)
+            if len(command) == 2:
+                payload = command[1].strip()
+                if payload.startswith('"') and payload.endswith('"'):
+                    payload = payload[1:-1]
+                yield from ci_changes._shell_words(payload, cmd=True)
+                return
+        shell = executable in ("sh", "bash", "dash", "zsh")
+        for argument in arguments:
+            # Split only the shell command, never --norc, inline Python or positional arguments.
+            if shell and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", argument):
+                yield from ci_changes._shell_words(next(arguments, ""))
+                shell = False
+            else:
+                yield argument
+
+    def observe(event, args):
+        if event == "subprocess.Popen":
+            _, argv, cwd, _ = args
+            base = os.fsdecode(cwd) if cwd is not None else ""
+            for argument in operands(argv):
+                if argument.startswith("-") and "=" in argument:
+                    argument = argument.partition("=")[2]
+                path = document(os.path.join(base, argument))
+                if path is not None and path.is_file():
+                    reads.add(path.relative_to(root).as_posix())
+            return
+        if event != "open":
+            return
+        path, _, flags = args
+        if isinstance(path, int) or flags & os.O_WRONLY:
+            return
+        path = document(os.fsdecode(path))
+        if path is not None and not path.is_dir():
             # Whole-worktree verification hashes every tracked blob, including
             # unrelated prose. Don't exempt any subsequent read of that file.
             identity = sys.modules.get("worktree_identity")
@@ -2227,8 +2299,6 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     if status or not reads:
         return status
 
-    import ci_changes
-
     for path in ci_changes.unrouted_test_documents(reads, root):
         print(f"{path}: missing Linux acceptance for a test input; declare it in DOC_INPUTS", file=sys.stderr)
         status = 1
@@ -2243,6 +2313,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the actual script and showcase suites, refusing empty modules")
     parser.add_argument("--run-driver", nargs=argparse.REMAINDER,
                         help="run a Python acceptance script and check its documentation inputs")
+    parser.add_argument("--verify-cli-suites", nargs="*",
+                        help="check the CLI stage's completed drivers against the deferred suites")
     parser.add_argument("--verify-direct-collection", action="store_true",
                         help="compare positive test counts from direct and unittest runs of the repaired files")
     parser.add_argument("--_collection-probe", nargs=2, help=argparse.SUPPRESS)
@@ -2259,9 +2331,16 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as error:
             parser.exit(1, f"test suite: {error}\n")
         return 0
+    if args.verify_cli_suites is not None:
+        missing = CLI_SUITES.difference(args.verify_cli_suites)
+        if missing:
+            parser.exit(1, f"CLI stage did not run: {', '.join(sorted(missing))}\n")
+        return 0
     if args.run_driver is not None:
         if not args.run_driver:
             parser.error("--run-driver requires a script")
+        if args.run_driver[0] in CLI_SUITES:
+            return _run_with_document_checks(args.repo, partial(_run_cli_suite, args.repo, args.run_driver))
         return _run_with_document_checks(args.repo, partial(_run_driver, args.run_driver))
     if args.run_registered:
         return _run_with_document_checks(args.repo, partial(run_registered, args.repo, args.run_registered))

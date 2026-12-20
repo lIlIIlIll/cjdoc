@@ -13,6 +13,18 @@ import std.collection.*
 import std.sort.*
 
 internal let AMBIGUOUS_LOCAL_TARGETS = "multiple authoritative local targets"
+private let GENERIC_REFERENCE = "reference denotes a generic parameter in declaration scope"
+
+// Decide once which pass owns a failed @see. A catalog conflict and a
+// declaration outside the owner's dependency graph belong to navigation.
+internal func needsSeeLint(decision: link_model.TypeNavigation, hasLocalTarget: Bool): Bool {
+    match (decision.state) {
+        case "unresolved" => !hasLocalTarget
+        case "ambiguous" => decision.reason == AMBIGUOUS_LOCAL_TARGETS
+        case "unavailable" => decision.reason == GENERIC_REFERENCE
+        case _ => false
+    }
+}
 
 protected struct DependencyNavigationInputs {
     let identity: DependencyIdentityInputs
@@ -533,7 +545,7 @@ internal class DependencyNavigationBinder {
     func resolveReference(owner: link_model.SymbolDoc, target: String, importScope!: Bool = true,
         preferredLocalId!: ?String = None, see!: Bool = false): link_model.TypeNavigation {
         if (genericReference(owner, target)) {
-            return link_model.TypeNavigation("unavailable", "none", "reference denotes a generic parameter in declaration scope")
+            return link_model.TypeNavigation("unavailable", "none", GENERIC_REFERENCE)
         }
         if (let Some(id) <- preferredLocalId) {
             if (let Some(candidate) <- symbols.get(id)) {
@@ -551,12 +563,7 @@ internal class DependencyNavigationBinder {
             }
         }
         let decision = resolve(owner.moduleId, owner.packageName, names.toArray(), explicit: true)
-        // Only defer failures owned by @see lint. A known declaration outside
-        // this module's dependencies still needs its own navigation diagnostic.
-        if (see && ((decision.state == "unresolved" && preferredLocalId.isNone()) ||
-            decision.reason == AMBIGUOUS_LOCAL_TARGETS)) {
-            return decision
-        }
+        if (see && needsSeeLint(decision, preferredLocalId.isSome())) { return decision }
         referenceResult(owner, decision)
     }
 

@@ -334,7 +334,7 @@ missing-translation = "warn"
 | `severity` | `off`、`warning`、`error` | `warning` |
 | 任一下列规则名 | `off`、`warning`、`error` | 跟随 `severity`，`example-not-compiling` 例外默认为 `error` |
 
-显式设置 `severity = "off"` 也关闭 `example-not-compiling`；单规则设置优先。
+显式设置 `severity = "off"` 也关闭 `example-not-compiling`；单规则设置优先。此规则只控制普通示例的编译失败。启用 `--check-examples` 后，写了 `must-pass` 或 `run` 的示例必须编译通过，否则仍报 `error[CJDOC3030]`。
 
 使用 `--doc-source` 或 `--build-context` 时，类型和文档引用的导航诊断（`CJDOC2310`、`CJDOC2311`）也遵循 `unresolved-type-link` 和 `ambiguous-link`。未设置严重级别时，它们在 `standard` 下为 warning，在 `strict` 下为 error。`--lint-profile off` 仍记录解析结果，但不报告这两项诊断。索引本身损坏或地址无效的告警（`CJDOC2312`、`CJDOC2313`）不受 lint 开关影响。
 

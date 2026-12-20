@@ -61,6 +61,8 @@ class HeapGuideTest(unittest.TestCase):
                 read_remedy(self.guide.replace(next_heading, f"{claim}\n\n{next_heading}"))
 
     def test_rejects_modified_or_additional_observations(self) -> None:
+        with self.assertRaises(ValueError):
+            read_remedy(self.guide.replace("当时的默认堆（256 MiB）", "256 MiB 堆"))
         row, = (line for line in self.guide.splitlines() if line.startswith("| 单次观测"))
         for replacement in (row.replace("522", "500"), row.replace("113,212", "100,000"),
                             row.replace("无法确定失败阶段", "编码阶段失败"),

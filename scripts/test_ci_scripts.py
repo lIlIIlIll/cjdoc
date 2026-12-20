@@ -384,7 +384,7 @@ class ChangesRoutingTest(unittest.TestCase):
             scripts.mkdir()
             (scripts / "inventory.py").write_text("DOC_INPUTS = ('docs/other.md',)\n", encoding="utf-8")
             (repo / "docs").mkdir()
-            for name in ("policy", "two words", "third"):
+            for name in ("policy", "two words", "third", "fourth"):
                 (repo / f"docs/{name}.md").write_text(name + "\n", encoding="utf-8")
             stage = scripts / "check_cli.sh"
             stage.write_text(textwrap.dedent("""\
@@ -394,15 +394,21 @@ class ChangesRoutingTest(unittest.TestCase):
                 cat < "${repo}/docs/two words.md"
                 guide=./docs/third.md
                 cat "$guide"
+                guide_dir="${repo}/docs"
+                cat "${guide_dir}/fourth.md"
                 touch executed
             """), encoding="utf-8")
-            for name in ("policy", "two words", "third", "comment", "ordinary"):
+            for name in ("policy", "two words", "third", "fourth", "comment", "ordinary"):
                 plan = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)
                 self.assertEqual(plan["jobSet"]["linux-acceptance"], name not in ("comment", "ordinary"), name)
             self.assertFalse((repo / "executed").exists())
             if shell := usable_shell():
                 output = subprocess.check_output([shell, "scripts/check_cli.sh"], cwd=repo, text=True)
-                self.assertEqual(output.splitlines(), ["policy", "two words", "third"])
+                self.assertEqual(output.splitlines(), ["policy", "two words", "third", "fourth"])
+            stage.write_text('guide_dir="${repo}/docs"\ncat "$guide_dir/fourth.md"\n', encoding="utf-8")
+            (repo / "docs/fourth.md").unlink()
+            self.assertTrue(ci_changes.classify_paths(["docs/fourth.md"], repo=repo)["native"])
+            stage.write_text('cat docs/policy.md\n', encoding="utf-8")
             (repo / "docs/policy.md").unlink()
             self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
             stage.write_text('cat "docs/$name.md"\n', encoding="utf-8")
@@ -4493,9 +4499,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertIn("skipped=1", result.stderr)
                 if group == "scripts":
                     self.write("scripts/check_cli.sh", '"${python_cmd}" scripts/test_optional.py --binary "${binary}"\n')
-                    deferred = self.suite_guard("--run-registered", group)
-                    self.assertEqual(deferred.returncode, 0, deferred.stderr)
-                    self.assertIn("scripts.test_optional: deferred to the CLI stage", deferred.stderr)
+                    rejected = self.suite_guard("--run-registered", group)
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertIn("scripts.test_optional: module setup skipped all tests", rejected.stderr)
 
     def test_class_setup_cannot_leave_one_registered_module_idle(self) -> None:
         real = """\
@@ -4775,6 +4781,56 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(suite.audit(self.root), [])
         self.assertEqual(self.registered_modules(), ["scripts.test_optional"])
 
+    def test_child_document_arguments_require_linux_acceptance(self) -> None:
+        (self.root / "docs").mkdir()
+        inputs = ("docs/policy.md", "docs/two words=1.md", "docs/absolute.md", "docs/shell input.md")
+        if os.name == "posix" and shutil.which("bash"):
+            inputs += ("docs/bash.md",)
+        names = (*inputs, "docs/fixture.md", "docs/message.md")
+        for name in names:
+            self.write(name, "repository")
+        self.write("input.txt", "\n".join(names))
+        self.write("scripts/test_child.py", """\
+            import os, shlex, subprocess, sys, tempfile, unittest
+            from pathlib import Path
+
+            class Child(unittest.TestCase):
+                def test_inputs(self):
+                    plain, option, absolute, *shell, fixture, message = Path('input.txt').read_text().splitlines()
+                    def read(arg, cwd=None):
+                        code = "import sys; print(open(sys.argv[1].removeprefix('--input=')).read())"
+                        return subprocess.check_output([sys.executable, '-c', code, arg], cwd=cwd, text=True).strip()
+                    self.assertEqual(read(plain), 'repository')
+                    self.assertEqual(read('--input=../' + option, cwd='tests'), 'repository')
+                    self.assertEqual(read(Path(absolute).resolve(), cwd=Path('tests').resolve()), 'repository')
+                    command = f'type "{shell[0]}"' if os.name == 'nt' else 'cat < ' + shlex.quote(shell[0])
+                    self.assertEqual(subprocess.check_output(command, shell=True), b'repository')
+                    if len(shell) > 1:
+                        args = ['bash', '--noprofile', '--norc', '-c', 'cat ' + shlex.quote(shell[1])]
+                        self.assertEqual(subprocess.check_output(args), b'repository')
+                    with tempfile.TemporaryDirectory() as temporary:
+                        local = Path(temporary) / fixture
+                        local.parent.mkdir()
+                        local.write_text('local')
+                        self.assertEqual(read(fixture, cwd=temporary), 'local')
+                    code = f"import sys; print('see {message} here', sys.argv[1])"
+                    output = subprocess.check_output([sys.executable, '-c', code, 'see ' + message], text=True)
+                    self.assertEqual(output.strip(), f'see {message} here see {message}')
+
+            if __name__ == '__main__':
+                unittest.main()
+            """)
+        for command in (("--run-driver", "scripts/test_child.py"), ("--run-registered", "scripts")):
+            with self.subTest(command=command):
+                inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+                missed = self.suite_guard(*command)
+                self.assertEqual(missed.returncode, 1, missed.stderr)
+                for name in inputs:
+                    self.assertIn(f"{name}: missing Linux acceptance", missed.stderr)
+                inventory.write_text(f"DOC_INPUTS = {inputs!r}", encoding="utf-8")
+                covered = self.suite_guard(*command)
+                self.assertEqual(covered.returncode, 0, covered.stderr)
+
     def test_registered_document_reads_require_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
         self.write("docs/policy.md", "required")
@@ -4880,10 +4936,76 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.write("scripts/check_cli.sh", "# " + command + optional)
         missing = self.suite_guard("--run-registered", "scripts")
         self.assertIn("scripts.test_driver: unittest collected no tests", missing.stderr)
-        self.write("scripts/check_cli.sh", command + optional)
+        for invocation in (optional, "never_called() {\n" + optional + "}\n"):
+            with self.subTest(invocation=invocation):
+                self.write("scripts/check_cli.sh", command + invocation)
+                rejected = self.suite_guard("--run-registered", "scripts")
+                self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                self.assertIn("scripts.test_optional: module setup skipped all tests", rejected.stderr)
+
+        (self.root / "scripts/test_optional.py").unlink()
         active = self.suite_guard("--run-registered", "scripts")
         self.assertEqual(active.returncode, 0, active.stderr)
-        self.assertIn("scripts.test_optional: deferred to the CLI stage", active.stderr)
+        self.assertEqual(suite.positive_unittest_counts(active.stderr), [1])
+
+    def test_deferred_cli_suites_must_run_checks_with_native_inputs(self) -> None:
+        self.write("scripts/test_live.py", """\
+            import unittest
+            class Live(unittest.TestCase):
+                def test_value(self): self.assertEqual(int('2a', 16), 42)
+            """)
+        for name in ("test_query_mcp", "test_doc_ir_gc"):
+            self.write(f"scripts/{name}.py", """\
+                import sys, unittest
+                def setUpModule():
+                    if '--binary' not in sys.argv: raise unittest.SkipTest("missing input")
+                class Native(unittest.TestCase):
+                    def test_binary(self): self.assertIn('--snapshot', sys.argv)
+                if __name__ == '__main__': unittest.main(argv=sys.argv[:1])
+                """)
+        registered = self.suite_guard("--run-registered", "scripts")
+        self.assertEqual(registered.returncode, 0, registered.stderr)
+        for name in ("test_query_mcp", "test_doc_ir_gc"):
+            self.assertIn(f"scripts.{name}: deferred to the CLI stage", registered.stderr)
+            skipped = self.suite_guard("--run-driver", f"scripts/{name}.py")
+            self.assertEqual(skipped.returncode, 1, skipped.stderr)
+            self.assertIn("CLI suite ran no successful checks", skipped.stderr)
+
+        shell = usable_shell()
+        if not shell or Path(shell).stem != "bash":
+            return
+        for enabled in ("neither", "query", "failed", "both"):
+            with self.subTest(enabled=enabled):
+                result = subprocess.run([shell, "-c", textwrap.dedent("""\
+                    set -euo pipefail
+                    repo_root=$1 python_cmd=$2
+                    source "$repo_root/scripts/check_cli.sh"
+                    run_driver() {
+                        "$python_cmd" "$repo_root/scripts/check_test_suite.py" --repo "$PWD" --run-driver "$@"
+                    }
+                    completed_cli_suites=()
+                    run_gc() {
+                        run_cli_suite scripts/test_doc_ir_gc.py --binary main --snapshot basic
+                    }
+                    if [[ "$3" != neither ]]; then
+                        run_cli_suite scripts/test_query_mcp.py --binary main --snapshot site
+                    fi
+                    if [[ "$3" == failed ]]; then
+                        run_cli_suite scripts/test_doc_ir_gc.py --binary main || echo "driver failed"
+                    fi
+                    if [[ "$3" == both ]]; then run_gc; fi
+                    verify_cli_suites
+                    """), "cli", str(suite.ROOT), sys.executable, enabled],
+                    cwd=self.root, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, int(enabled != "both"), result.stderr)
+                if enabled == "both":
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1, 1])
+                else:
+                    self.assertIn("CLI stage did not run: scripts/test_doc_ir_gc.py", result.stderr)
+                    self.assertEqual("scripts/test_query_mcp.py" in result.stderr, enabled == "neither")
+                    if enabled == "failed":
+                        self.assertIn("AssertionError", result.stderr)
+                        self.assertIn("driver failed", result.stdout)
 
     def test_smoke_audits_both_drivers_but_not_worktree_identity_hashes(self) -> None:
         shell = usable_shell()

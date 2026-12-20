@@ -86,7 +86,7 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     # #229 observed these two heaps on the same repository snapshot. The modern
     # smoke test is not a remeasurement of the 256 MiB failure.
     observations, _ = read_table(
-        section, ("记录性质", "仓颉源文件", "源码行数", "256 MiB 堆", "2 GB 堆"), source="Out of memory guide")
+        section, ("记录性质", "仓颉源文件", "源码行数", "当时的默认堆（256 MiB）", "2 GB 堆"), source="Out of memory guide")
     if observations != [("单次观测（非项目规模阈值）", "522", "113,212",
                          "Out of memory，日志无堆栈，无法确定失败阶段",
                          "完成生成，但目标目录已存在且不属于 cjdoc，未发布")]:

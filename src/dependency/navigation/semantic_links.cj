@@ -164,8 +164,7 @@ protected class PendingSemanticLinks {
         this.deferExternal = deferExternal
     }
 
-    // @see checks local declarations even with a catalog. Wait for the
-    // import-aware binding pass so a valid alias never makes the IR partial.
+    // Wait for import and catalog resolution before diagnosing a reference.
     func appendTagDiagnostics(owner: public_model.SymbolDoc, binder: DependencyNavigationBinder,
         diagnostics: ArrayList<public_model.Diagnostic>): Unit {
         if (config.isNone() || owner.documentation.isNone()) { return }
@@ -173,18 +172,19 @@ protected class PendingSemanticLinks {
         let policy = config.getOrThrow()
         // Localized comments can project the same reference into both collections.
         let reported = if (comment.localizedTexts.isEmpty()) { None<HashSet<String>> } else { Some(HashSet<String>()) }
-        let report = { subject: String, localState: String, navigation: public_model.TypeNavigation =>
-            if (subject.isEmpty() || localState == "resolved" || !binder.reportsFor(owner) ||
-                navigation.reason == "target excluded by documentation audience") { return }
+        let report = { subject: String, localState: String, hasLocalTarget: Bool, navigation: public_model.TypeNavigation =>
+            if (subject.isEmpty() || !needsSeeLint(navigation, hasLocalTarget) || !binder.reportsFor(owner)) { return }
             if (reported.isSome() && !reported.getOrThrow().add(subject)) { return }
-            let ambiguous = localState == "ambiguous"
+            // A qualified lookup miss does not disprove multiple simple-name matches.
+            let ambiguous = navigation.state == "ambiguous" ||
+                (navigation.state == "unresolved" && localState == "ambiguous")
             let severity = if (ambiguous) {
                 if (deferExternal) { binder.inputs.ambiguousSeverity } else { policy.severity("ambiguous-link") }
             } else if (navigation.state == "unresolved") {
                 policy.missingSeeSeverity(if (deferExternal) { binder.inputs.unresolvedSeverity }
                     else { policy.severity("unresolved-type-link") })
             } else {
-                // Generic parameters and external matches are not missing targets.
+                // A generic parameter is not a missing declaration.
                 policy.severity("unresolved-type-link")
             }
             if (severity == "off") { return }
@@ -193,11 +193,11 @@ protected class PendingSemanticLinks {
                 "${state} semantic reference '${subject}'", source: Some(owner.source), symbolId: Some(owner.id)))
         }
         for (tag in comment.tags where tag.name == "see") {
-            report(tag.subject, tag.referenceState, tag.navigation.getOrThrow())
+            report(tag.subject, tag.referenceState, tag.targetSymbolId.isSome(), tag.navigation.getOrThrow())
         }
         for (text in comment.localizedTexts) {
             if (text.kind == "see") {
-                report(text.subject, text.referenceState, text.navigation.getOrThrow())
+                report(text.subject, text.referenceState, text.targetSymbolId.isSome(), text.navigation.getOrThrow())
             } else if (text.kind == "throws" && !deferExternal && text.referenceState != "resolved") {
                 // With a catalog the binder already owns @throws navigation diagnostics.
                 if (text.navigation.getOrThrow().reason == "target excluded by documentation audience" ||

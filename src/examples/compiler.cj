@@ -102,7 +102,9 @@ private func judgeFailedCompile(documentation: DocumentationSet,
         }
         return
     }
-    match (failureSeverity) {
+    // Only ordinary compilation failures follow lint; an explicit outcome is mandatory.
+    let severity = if (target.requiresSuccess) { Some("error") } else { failureSeverity }
+    match (severity) {
         case Some(value) => addExampleDiagnostic(documentation, target.symbol, value,
             "CJDOC3030", "@example '${label}' failed to compile: ${bodyDetail}")
         case None => ()

@@ -1,6 +1,18 @@
 # CLI acceptance checks sourced by scripts/check.sh.
 
+run_cli_suite() {
+    run_driver "$@" || return $?
+    completed_cli_suites+=("$1")
+}
+
+verify_cli_suites() {
+    # Bash 3.2 under set -u requires guarding even a declared empty array.
+    "${python_cmd}" "${repo_root}/scripts/check_test_suite.py" --verify-cli-suites \
+        ${completed_cli_suites[@]+"${completed_cli_suites[@]}"}
+}
+
 stage_cli() {
+    local -a completed_cli_suites=()
     cd "${repo}"
     require_identity
     refuse_existing_outputs fixtures
@@ -57,6 +69,7 @@ stage_cli() {
         --output "${check_dir}/conceptual-contract"
     check_cli_output_ownership "${binary}" "${check_dir}"
     check_cli_external_artifacts "${binary}" "${check_dir}"
+    verify_cli_suites
     cleanup_cli
     trap - EXIT
 }
@@ -178,7 +191,7 @@ check_cli_agent_publication() {
         --root "${check_dir}/agent/html"
     # One independently expected fixture drives the CLI, live MCP session and
     # kernel actually published in this site's identical bounded projection.
-    run_driver scripts/test_query_mcp.py --binary "${binary}" \
+    run_cli_suite scripts/test_query_mcp.py --binary "${binary}" \
         --snapshot "${check_dir}/agent/html/agent/manifest.json" \
         --search-cases tests/fixtures/query-semantics/cases.json \
         --static-site "${check_dir}/agent/html"
@@ -187,7 +200,7 @@ check_cli_agent_publication() {
         --output "${check_dir}/declaration-tags" \
         --cache-dir "${check_dir}/cache/declaration-tags" >/dev/null
     for language in en zh-CN; do
-        run_driver scripts/test_query_mcp.py --binary "${binary}" \
+        run_cli_suite scripts/test_query_mcp.py --binary "${binary}" \
             --snapshot "${check_dir}/declaration-tags/html/${language}/agent/manifest.json" \
             --search-cases tests/fixtures/query-semantics/cases.json \
             --static-site "${check_dir}/declaration-tags/html/${language}"
@@ -200,7 +213,7 @@ check_cli_agent_publication() {
         --output "${check_dir}/admonitions"
     run_driver scripts/test_source_provenance.py --binary "${binary}" \
         --output "${check_dir}/source-provenance"
-    run_driver scripts/test_doc_ir_gc.py --binary "${binary}" \
+    run_cli_suite scripts/test_doc_ir_gc.py --binary "${binary}" \
         --snapshot "${check_dir}/all/first/docs.json"
     "${python_cmd}" -c 'import json,sys; root=sys.argv[1]; nav=json.load(open(root+"/navigation-index.json", encoding="utf-8")); assert nav["schemaVersion"]=="cjdoc.navigation-index/2" and nav["project"]["version"]=="1.3.0" and any(page["kind"]=="symbol" for page in nav["pages"]); assert "1.3.0" in open(root+"/llms.txt", encoding="utf-8").read() and len(open(root+"/llms-full.txt", encoding="utf-8").read().encode()) <= 16*1024*1024' "${check_dir}/agent/html"
 }
