@@ -2910,6 +2910,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(suite.audit(self.root), [])
 
     def test_direct_scan_distinguishes_runner_calls_from_setup(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
         self.write("scripts/suite_support.py", """\
             import unittest as harness
 
@@ -3186,14 +3188,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             with self.subTest(label=label):
                 cases = textwrap.indent(later, "    ") if middle.endswith("else:\n") else later
                 path = self.write("scripts/test_direct_runner.py", before + middle + cases + end)
-                direct = subprocess.run([sys.executable, path.name], cwd=path.parent,
-                                        capture_output=True, text=True, check=True, timeout=20)
-                discovery = subprocess.run([sys.executable, "-m", "unittest", "discover"],
-                                           cwd=path.parent, capture_output=True, text=True, check=True, timeout=20)
-                self.assertEqual(suite.positive_unittest_counts(direct.stderr), [expected])
-                self.assertEqual(suite.positive_unittest_counts(discovery.stderr), [2])
-                audit = subprocess.run([sys.executable, suite.__file__, "--repo", str(self.root)],
-                                       cwd=self.root, capture_output=True, text=True, timeout=20)
+                # The three processes only read this fixture. Join them before
+                # the next subtest rewrites it, including on timeout or failure.
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    direct = pool.submit(subprocess.run, [sys.executable, path.name], cwd=path.parent,
+                                         capture_output=True, text=True, check=True, timeout=20)
+                    discovery = pool.submit(subprocess.run, [sys.executable, "-m", "unittest", "discover"],
+                                            cwd=path.parent, capture_output=True, text=True, check=True, timeout=20)
+                    audit = self.suite_guard()
+                self.assertEqual(suite.positive_unittest_counts(direct.result().stderr), [expected])
+                self.assertEqual(suite.positive_unittest_counts(discovery.result().stderr), [2])
                 if expected == 1:
                     self.assertEqual(audit.returncode, 1, audit.stderr)
                     self.assertIn("Later; direct execution can omit", audit.stderr)
