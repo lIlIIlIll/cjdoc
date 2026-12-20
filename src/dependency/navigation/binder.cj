@@ -73,7 +73,7 @@ private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver
         }
         reported += batch.names.size
     }
-    if (let Some(positions) <- resolver.invalidHrefPositions) { tail.add(positions.labels()) }
+    if (let Some(overflow) <- resolver.invalidHrefOverflow) { overflow.appendTo(tail) }
     if (!tail.isEmpty()) {
         let labels = String.join(tail.toArray(), delimiter: "', '")
         diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",

@@ -34,7 +34,9 @@ from functools import cache, partial
 from hashlib import sha256
 from importlib import import_module
 from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR, Parameter, Signature, getattr_static
+from itertools import islice
 import json
+import linecache
 import os
 from pathlib import Path
 import re
@@ -1325,7 +1327,9 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
 
     unittest.TestLoader.loadTestsFromTestCase = collect_case
     unittest.TestLoader.loadTestsFromModule = collect
-    sys.path[:0] = [str(path.parent), str(root)]
+    # Replace the probe launcher's scripts/ entry, just as python <file> does.
+    if not sys.flags.safe_path:
+        sys.path[0] = str(path.parent)
     try:
         run_path(str(path), run_name="__main__")
     except SystemExit as error:
@@ -1333,7 +1337,10 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
         # A CLI driver rejecting missing arguments did not report success.
         if observed is None and error.code in (None, 0):
             return []
-    except (_CollectionObserved, ImportError, unittest.SkipTest):
+    except ImportError:
+        if filename in DIRECT_COLLECTION_FILES:
+            raise
+    except (_CollectionObserved, unittest.SkipTest):
         pass
     else:
         if observed is None and collected_main:
@@ -1341,12 +1348,18 @@ def _observe_collection(mode: str, filename: str) -> list[str] | None:
     return observed
 
 
+def _collection_environment() -> dict[str, str]:
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    environment.pop("PYTHONPATH", None)
+    return environment
+
+
 def _probe_missing_cases(root: Path, relative: str) -> list[str]:
     def observed(mode: str, expected: list[str] | None = None) -> list[str] | None:
         result = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--_collection-probe", mode, relative],
             input=json.dumps(expected) if expected is not None else None,
-            cwd=root, env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+            cwd=root, env=dict(_collection_environment(), PYTHONUTF8="1"),
             capture_output=True, encoding="utf-8", errors="replace", timeout=15)
         if result.returncode != 0:
             raise ValueError(f"{relative}: {mode} collection probe exited {result.returncode}: {result.stderr.strip()}")
@@ -1430,6 +1443,32 @@ _CONTEXT_ARGS = {
     unittest.TestCase.assertRaises: 1, unittest.TestCase.assertRaisesRegex: 2,
     unittest.TestCase.assertWarns: 1, unittest.TestCase.assertWarnsRegex: 2,
 }
+_VALUE_ASSERTIONS = {
+    function.__code__: Signature.from_callable(function) for function in _ASSERTIONS
+    if function is not unittest.TestCase.fail and "msg" in function.__code__.co_varnames[:function.__code__.co_argcount]
+}
+
+
+@cache
+def _literal_assertion(code: CodeType, filename: str, positions: tuple) -> bool:
+    """Check only the written operands: Python folds e.g. 2 + 3 into LOAD_CONST."""
+    first, last, start, end = positions
+    if None in positions or last > len(lines := linecache.getlines(filename)):
+        return False
+    # Instruction columns are UTF-8 byte offsets, including on multi-call lines.
+    prefix = "".join(lines[first - 1:last - 1]).encode()
+    source = (prefix + lines[last - 1].encode()[:end])[start:]
+    try:
+        call = ast.parse(source, mode="eval").body
+    except SyntaxError:
+        return False
+    if not isinstance(call, ast.Call):
+        return False
+    try:
+        args = _VALUE_ASSERTIONS[code].bind(None, *call.args, **{kw.arg: kw.value for kw in call.keywords})
+    except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
+        return False
+    return all(isinstance(value, ast.Constant) for name, value in args.arguments.items() if name not in ("self", "msg"))
 
 
 @cache
@@ -1599,6 +1638,9 @@ def _declares_check(case: unittest.TestCase) -> bool:
                     elif (isinstance(function, FunctionType) and after == "POP_TOP"
                           and op.arg == _CONTEXT_ARGS.get(function)):
                         continue
+                    elif (isinstance(function, FunctionType) and function.__code__ in _VALUE_ASSERTIONS
+                          and _literal_assertion(function.__code__, code.co_filename, op.positions)):
+                        continue
                     elif checks(called, after == "GET_AWAITABLE", namespace, bindings, (instructions, index, loads)):
                         return True
         return False
@@ -1673,6 +1715,14 @@ class _CheckMonitor:
                 self._check()
         elif value is None or value is True:
             # A context factory returns an object; the check happens on successful exit.
+            if code in _VALUE_ASSERTIONS:
+                caller = sys._getframe(2)
+                # assertEqual can delegate to further assertions, e.g. for strings.
+                if caller.f_code in _VALUE_ASSERTIONS:
+                    return
+                positions = next(islice(caller.f_code.co_positions(), caller.f_lasti // 2, None))
+                if _literal_assertion(code, caller.f_code.co_filename, positions):
+                    return
             self._check()
 
     def __enter__(self):
@@ -1937,10 +1987,7 @@ def positive_unittest_counts(output: str) -> list[int]:
 
 def verify_direct_collection(root: Path) -> None:
     root = root.resolve()
-    environment = dict(
-        os.environ, PYTHONDONTWRITEBYTECODE="1",
-        PYTHONPATH=os.pathsep.join(str(root / name) for name in MODULE_DIRS),
-    )
+    environment = _collection_environment()
     for filename in DIRECT_COLLECTION_FILES:
         module = filename.removesuffix(".py").replace("/", ".")
         counts = []

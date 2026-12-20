@@ -987,8 +987,7 @@ def check_strict_navigation_limit(runner: Runner) -> None:
         f"Bad{i:04}" + "a" * 250 for i in range(4095)]
     assert any(d["code"] == "CJDOC2312" for d in diagnostics)
 
-    # Exactly 4096 individually safe names fit when no error or unavailable
-    # source needs a slot. Do not replace the last one with an ordinal.
+    # Crossing the warning limit must not replace safe names with ordinals.
     single = project / "single.json"
     single.write_text(json.dumps({"schemaVersion": "cjdoc.doc-sources/1", "documents": [
         {"index": "1.json", "baseUrl": "https://1.example.test/api"}
@@ -1002,23 +1001,26 @@ def check_strict_navigation_limit(runner: Runner) -> None:
         payload = runner.generate(project, "--doc-source", str(single))
         warnings = [d["message"] for d in payload["diagnostics"] if d["code"] == "CJDOC2313"]
         assert len(warnings) <= 4096 and all("index '1.json'" in message for message in warnings)
-        assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == names[:4096]
+        assert sorted(re.findall(r"'(Bad[0-9]{4}a+)'", "\n".join(warnings))) == names
         assert re.findall(r"record #(\d+)", "\n".join(warnings)) == (["4097"] if count == 4097 else [])
 
-    # Exhaust the shared name budget, then reject nonconsecutive records
-    # from a second index. Its valid middle row must not enter the range.
+    # Once the first index fills the warning budget, the second still
+    # reports its own safe names and the exact positions of its bad rows.
     (project / "2.json").write_text(json.dumps({
         "schemaVersion": "cjdoc.symbol-index/1", "symbols": [
             {"name": "BadStart", "href": "bad url"},
             {"name": "Valid", "href": "valid.html"},
             {"name": "BadEnd", "href": None}, {"name": "Missing"},
+            {"name": "private/record", "href": None}, {}, {"name": "末尾", "href": None},
         ]
     }), encoding="utf-8")
     payload = runner.generate(project, "--doc-source", str(catalog))
     warnings = [d["message"] for d in payload["diagnostics"] if d["code"] == "CJDOC2313"]
     assert len(warnings) <= 4096
-    assert "external documentation index '2.json': invalid href for records 'record #1, records #3-#4' " \
-           "(diagnostic limit reached)" in warnings
+    second, = [message for message in warnings if "index '2.json'" in message]
+    assert all(f"'{name}'" in second for name in ("BadStart", "BadEnd", "Missing", "末尾")), second
+    assert "record #1, records #3-#7" in second and "diagnostic limit reached" in second, second
+    assert "private/record" not in second and "Valid" not in second, second
 
     # Earlier dependency warnings must leave room for both index labels
     # and the strict unresolved-type error.

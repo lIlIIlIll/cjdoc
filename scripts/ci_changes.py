@@ -162,6 +162,9 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
             return frozenset(s.partition("%")[0] + _DYNAMIC for s in _path_literals(node.left, names))
     if isinstance(node, ast.Call):
         name = _call_name(node, names)
+        # check.sh starts both registered suites in the checkout root.
+        if not node.args and name in ("Path", "PurePath", "PurePosixPath", "cwd", "getcwd"):
+            return frozenset({"."})
         if isinstance(node.func, ast.Attribute) and name in ("get", "keys", "values", "items"):
             values = _path_literals(node.func.value, names)
             if name == "get" and len(node.args) > 1:
@@ -241,7 +244,8 @@ class _DocumentPaths(ast.NodeVisitor):
     """Follow directory constants and local aliases without executing a tool."""
 
     def __init__(self, sources: dict[str, str], module: str, exports: dict[str, dict[str, _Strings]],
-                 modules: dict[str, _DocumentPaths] | None = None) -> None:
+                 modules: dict[str, _DocumentPaths] | None = None, *,
+                 checkout: dict[str, Path] | None = None) -> None:
         self.sources = sources
         self.exports = exports
         self.modules = modules if modules is not None else {}
@@ -249,6 +253,9 @@ class _DocumentPaths(ast.NodeVisitor):
         self.imports: dict[str, set[str]] = {}
         self.path_calls: set[ast.Call] = set()
         self.names: dict[str, _Strings] = {}
+        self.checkout = checkout
+        if checkout is not None:
+            self.names["__file__"] = frozenset({checkout[module].as_posix()})
         self.paths: set[str] = set()
         self.module_scope = True
         self.functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -286,7 +293,9 @@ class _DocumentPaths(ast.NodeVisitor):
                 pending.extend((target, value, view) for key, value in zip(rows.keys, rows.values) if key is None)
         self.functions = {statement.name: statement for statement in node.body
                           if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        package = ".".join(("scripts", *self.module.split(".")[:-1]))
+        self.module_functions = self.functions
+        root = "scripts" if self.checkout is None else "tests.showcase_contract"
+        package = ".".join((root, *self.module.split(".")[:-1]))
         if self.module + ".__init__" in self.sources:
             package += "." + self.module.rpartition(".")[2]
         # A helper resolves globals in its defining module, not in the caller.
@@ -323,7 +332,8 @@ class _DocumentPaths(ast.NodeVisitor):
                 tree = _script_tree(self.sources[module], module)
                 if any(isinstance(item, ast.ClassDef) and item.name == key for item in tree.body):
                     continue
-                helper = self.modules[module] = _DocumentPaths(self.sources, module, self.exports, self.modules)
+                helper = self.modules[module] = _DocumentPaths(
+                    self.sources, module, self.exports, self.modules, checkout=self.checkout)
                 helper._prepare(tree)
             yield from self.modules[module]._helpers(key, seen)
 
@@ -495,8 +505,13 @@ class _DocumentPaths(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         # A method sees the finished class namespace, including constants
         # declared below it. Class locals must not leak into the next test.
-        outer = self.names
+        outer, functions = self.names, self.functions
         self.names = outer.copy()
+        self.functions = functions.copy()
+        for method in node.body:
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for prefix in ("self", "cls", node.name):
+                    self.functions[f"{prefix}.{method.name}"] = method
         for statement in node.body:
             if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.If)):
                 self.visit(statement)
@@ -508,7 +523,7 @@ class _DocumentPaths(ast.NodeVisitor):
         for key, values in self.names.items():
             if key.startswith(node.name + "."):
                 outer[key] = values
-        self.names = outer
+        self.names, self.functions = outer, functions
 
     def visit_Return(self, node: ast.Return) -> None:
         if node.value is not None:
@@ -547,10 +562,16 @@ class _DocumentPaths(ast.NodeVisitor):
             self.names["*" + name] = passed.get("*" + name, _UNKNOWN)
         if node.args.kwarg:
             self.names[node.args.kwarg.arg] = _UNKNOWN
+        functions = self.functions
         self.active_functions.add(node)
         for statement in node.body:
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if self.functions is functions:
+                    self.functions = functions.copy()
+                self.functions[statement.name] = statement
             self.visit(statement)
         self.active_functions.remove(node)
+        self.functions = functions
         self.names, self.module_scope = outer, module_scope
         self.calls[call], self.returned = self.returned or _UNKNOWN, previous
         return self.calls[call]
@@ -696,6 +717,20 @@ class _DocumentPaths(ast.NodeVisitor):
 
     visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_ListComp
 
+    def _checkout_read(self, node: ast.Call | ast.BinOp) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        name = _call_name(node, self.names)
+        if name != "open":
+            return name in _ENUMERATIONS or name in ("read_text", "read_bytes")
+        # Path.open takes mode first; open and io.open take the file first.
+        method = isinstance(node.func, ast.Attribute) and _path_literals(node.func.value, self.names) != _UNKNOWN
+        index = 0 if method else 1
+        mode = node.args[index] if len(node.args) > index else next(
+            (kw.value for kw in node.keywords if kw.arg == "mode"), None)
+        return mode is None or any(not value.startswith(("w", "a", "x")) or "+" in value
+                                   for value in _path_literals(mode, self.names))
+
     def visit_Call(self, node: ast.Call | ast.BinOp) -> None:
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("write_bytes", "write_text") and isinstance(node.func.value, ast.BinOp)):
@@ -717,20 +752,27 @@ class _DocumentPaths(ast.NodeVisitor):
                 receiver = node.func.value
                 if isinstance(receiver, (ast.Name, ast.Attribute)):
                     local = receiver.id if isinstance(receiver, ast.Name) else ast.unparse(receiver)
-                    if local in self.imports:
-                        name = local + "." + node.func.attr
-            if name and name not in self.functions and (name.rpartition(".")[0] or name) in self.imports:
-                # Analyze imported helpers at document-bearing calls and in read
-                # expressions, not arbitrary library work (including CI itself).
+                    qualified = local + "." + node.func.attr
+                    if local in self.imports or qualified in self.functions:
+                        name = qualified
+            if name and name not in self.module_functions and (
+                    name in self.functions or (name.rpartition(".")[0] or name) in self.imports):
+                # Specialize nested, bound and imported helpers at document-bearing
+                # calls and reads, not for arbitrary combinations of fixture text.
                 args = (*node.args, *(keyword.value for keyword in node.keywords))
                 if name + "()" not in self.names and node not in self.path_calls and not any(
-                        "docs" in value.split("/") and "\n" not in value
+                        ("docs" in value.split("/") or self.checkout is not None and value == ".") and "\n" not in value
                         for arg in args for value in _path_literals(arg, self.names)):
                     name = None
             if name and (name in self.functions or (name.rpartition(".")[0] or name) in self.imports):
                 returned: _Strings = frozenset()
                 for owner, function in self._helpers(name, set()):
                     positional = (*function.args.posonlyargs, *function.args.args)
+                    if name in self.functions and "." in name:
+                        decorators = {d.id for d in function.decorator_list if isinstance(d, ast.Name)}
+                        if "classmethod" in decorators or (
+                                name.startswith(("self.", "cls.")) and "staticmethod" not in decorators):
+                            positional = positional[1:]
                     passed = {arg.arg: _path_literals(value, self.names)
                               for arg, value in zip(positional, node.args)}
                     if function.args.vararg and function.args.vararg.arg in owner.starred:
@@ -745,11 +787,19 @@ class _DocumentPaths(ast.NodeVisitor):
                         self.paths.update(owner.paths)
                 if returned:
                     self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
+        # Showcase tests also construct fake publications and navigation links.
+        # Only reads with a known checkout root are evidence of a gate input.
+        if self.checkout is not None and not self._checkout_read(node):
+            return
         for value in _path_literals(node, self.names, enumeration=True):
             if "docs/" not in value:
                 continue
-            # The repository root itself need not be a constant.
-            path = posixpath.normpath(value.removeprefix(_DYNAMIC + "/"))
+            if self.checkout is None:
+                # For gate scripts the repository root itself need not be a constant.
+                value = value.removeprefix(_DYNAMIC + "/")
+            elif value.startswith((_DYNAMIC, "<temporary>")):
+                continue
+            path = posixpath.normpath(value)
             if path.startswith("docs/"):
                 if _DYNAMIC not in path:
                     self.paths.add(path)
@@ -759,7 +809,7 @@ class _DocumentPaths(ast.NodeVisitor):
                     name = _call_name(node, self.names)
                     # Pages publishes all manuals and rewrites the staged copies.
                     # Those traversals are not python-tools inventory checks.
-                    if self.module == "showcase_build.integration":
+                    if self.checkout is None and self.module == "showcase_build.integration":
                         if (name == "os.walk" and self.functions.get("copy_tree") in self.active_functions
                                 and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id == "source"):
                             continue
@@ -804,16 +854,17 @@ def _declared_paths(tree: ast.Module, name: str) -> tuple[str, ...]:
     return tuple(entries)
 
 
-def _script_inputs(source: str, filename: str, sources: dict[str, str], exports: dict[str, dict[str, _Strings]]):
+def _script_inputs(source: str, filename: str, sources: dict[str, str], exports: dict[str, dict[str, _Strings]],
+                   checkout: dict[str, Path] | None):
     """Also catch direct reads by tools that forgot to declare their inputs."""
     tree = _script_tree(source, filename)
     declared = _declared_paths(tree, "DOC_INPUTS")
 
-    visitor = _DocumentPaths(sources, filename, exports)
+    visitor = _DocumentPaths(sources, filename, exports, checkout=checkout)
     visitor.visit(tree)
     # A local fixture name alone is not a read. Module-level inventories
     # also cover tools that iterate a set of documentation paths.
-    for node in tree.body:
+    for node in tree.body if checkout is None else ():
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
                 node.value, (ast.Constant, ast.Tuple, ast.List, ast.Set, ast.Dict)):
             visitor.paths.update(item.value for item in ast.walk(node.value)
@@ -821,13 +872,15 @@ def _script_inputs(source: str, filename: str, sources: dict[str, str], exports:
                                  and item.value.removeprefix("./").startswith("docs/")
                                  and len(PurePosixPath(item.value).parts) > 1)
     exports = {name: values for name, values in visitor.names.items()
-               if name.removesuffix("()").isidentifier() and any("docs" in value.split("/") for value in values)}
+               if name.removesuffix("()").isidentifier() and (
+                   checkout is not None and "." in values or any("docs" in value.split("/") for value in values))}
     return declared, frozenset(visitor.paths), exports
 
 
 @lru_cache(maxsize=512)
 def _imports(tree: ast.Module, package: str) -> tuple[tuple[str, str], ...]:
     imports = []
+    root = "tests.showcase_contract." if package.startswith("tests.") else "scripts."
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
@@ -837,7 +890,7 @@ def _imports(tree: ast.Module, package: str) -> tuple[tuple[str, str], ...]:
             prefix = module + "."
         for item in node.names:
             local = item.asname or item.name
-            source = (prefix + item.name).removeprefix("scripts.")
+            source = (prefix + item.name).removeprefix(root)
             imports.append((local, source))
     return tuple(imports)
 
@@ -858,45 +911,6 @@ def _imported_paths(tree: ast.Module, package: str,
     return names
 
 
-class _ShowcaseReads(ast.NodeVisitor):
-    """Backstop for direct reads, not the temporary publication trees tests build."""
-
-    def __init__(self, path: Path) -> None:
-        self.names = {"__file__": frozenset({path.as_posix()})}
-        self.paths: set[str] = set()
-
-    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
-        outer = self.names
-        self.names = outer.copy()
-        self.generic_visit(node)
-        self.names = outer
-
-    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
-
-    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
-        self.generic_visit(node)
-        if node.value is not None:
-            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                if isinstance(target, ast.Name):
-                    self.names[target.id] = _path_literals(node.value, self.names)
-
-    visit_AnnAssign = visit_Assign
-
-    def visit_Call(self, node: ast.Call) -> None:
-        self.generic_visit(node)
-        if _call_name(node, self.names) not in ("open", "read_text", "read_bytes"):
-            return
-        for value in _path_literals(node, self.names):
-            # Unlike gate scripts, an unknown root (e.g. an unpacked fixture
-            # directory) is not evidence of a checkout read. Register indirect
-            # consumers in DOC_INPUTS; follow literals and __file__ aliases here.
-            path = posixpath.normpath(value)
-            if path.startswith("docs/"):
-                if _DYNAMIC in path:
-                    raise ValueError(f"dynamic documentation read on line {node.lineno}: use DOC_INPUTS")
-                self.paths.add(path)
-
-
 def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = None) -> frozenset[str]:
     """Paths the checked-in tools declare as inputs, read from their own sources.
 
@@ -906,15 +920,15 @@ def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = Non
     path literals are a backstop. Iterate DOC_INPUTS for variable paths; an
     independent dynamic read cannot be proved covered by a literal inventory.
     """
-    root = scripts or Path(__file__).resolve().parent
+    root = scripts or (repo / "scripts" if repo is not None else Path(__file__).resolve().parent)
     repo = repo or root.parent
     try:
         snapshot = tuple((path.relative_to(root), path.read_text(encoding="utf-8"))
                          for path in sorted(root.rglob("*.py")))
         showcase = tuple((path.relative_to(repo), path.read_text(encoding="utf-8"))
                          for path in sorted((repo / "tests/showcase_contract").rglob("*.py")))
-        declared, literals = _scan_inputs(snapshot)
-        registered, reads, targets = _showcase_inputs(showcase)
+        declared, literals, _ = _scan_inputs(snapshot)
+        registered, reads, targets = _scan_inputs(showcase, tools=snapshot)
         if not declared and not registered:
             raise LookupError("no gate documentation inputs declared")
         # File presence can change without any Python source changing.
@@ -949,37 +963,41 @@ def _repository_input(raw: str) -> str:
 
 
 @lru_cache(maxsize=2)
-def _showcase_inputs(showcase: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Strings, _Strings]:
+def _scan_inputs(snapshot: tuple[tuple[Path, str], ...], *,
+                 tools: tuple[tuple[Path, str], ...] | None = None) -> tuple[_Strings, _Strings, _Strings]:
+    showcase = tools is not None
     declared: set[str] = set()
     literals: set[str] = set()
     targets: set[str] = set()
-    for path, source in showcase:
-        try:
-            tree = _script_tree(source, path.as_posix())
-            declared.update(_declared_paths(tree, "DOC_INPUTS"))
-            targets.update(map(_repository_input, _declared_paths(tree, "DOC_FILE_TARGETS")))
-            if _may_use_docs(tree):
-                reads = _ShowcaseReads(path)
-                reads.visit(tree)
-                literals.update(reads.paths)
-        except (SyntaxError, ValueError, TypeError, RecursionError) as error:
-            raise LookupError(f"{path}: cannot read DOC_INPUTS: {error}") from error
-    return frozenset(declared), frozenset(literals), frozenset(targets)
-
-
-@lru_cache(maxsize=2)
-def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Strings]:
-    declared: set[str] = set()
-    literals: set[str] = set()
-    modules = {path: ".".join(path.with_suffix("").parts).removesuffix(".__init__") for path, _ in snapshot}
+    root = Path("tests/showcase_contract") if showcase else Path(".")
+    modules = {path: ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
+               for path, _ in snapshot}
+    checkout = {module: path for path, module in modules.items()} if showcase else None
     sources = {modules[path]: source for path, source in snapshot}
-    sources.update((modules[path] + ".__init__", source) for path, source in snapshot if path.name == "__init__.py")
+    if tools is not None:
+        # The runner exposes scripts both as a package and on sys.path.
+        # Only follow helpers actually called from a showcase test.
+        for path, source in tools:
+            module = ".".join(path.with_suffix("").parts).removesuffix(".__init__")
+            for alias in (module, "scripts." + module):
+                if alias not in sources:
+                    sources[alias] = source
+                    checkout[alias] = Path("scripts") / path
+    for path, source in snapshot:
+        if path.name == "__init__.py":
+            alias = modules[path] + ".__init__"
+            sources[alias] = source
+            if checkout is not None:
+                checkout[alias] = path
     exports = {}
     for path, source in snapshot:
         try:
-            if not _may_use_docs(_script_tree(source, modules[path])):
+            tree = _script_tree(source, modules[path])
+            if showcase:
+                targets.update(map(_repository_input, _declared_paths(tree, "DOC_FILE_TARGETS")))
+            if not _may_use_docs(tree) and not (showcase and "__file__" in source):
                 continue
-            entries, direct, bindings = _script_inputs(source, modules[path], sources, exports)
+            entries, direct, bindings = _script_inputs(source, modules[path], sources, exports, checkout)
             declared.update(entries)
             literals.update(direct)
             if bindings:
@@ -997,12 +1015,13 @@ def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Str
             if "import" not in source or not any(name in source for name in changed):
                 continue
             try:
-                package = ".".join(("scripts", *path.parent.parts))
+                package = ".".join(("tests.showcase_contract" if showcase else "scripts",
+                                    *path.parent.relative_to(root).parts))
                 names = _imported_paths(_script_tree(source, modules[path]), package, exports)
                 if not names:
                     continue
                 module = modules[path]
-                _, direct, bindings = _script_inputs(source, module, sources, exports)
+                _, direct, bindings = _script_inputs(source, module, sources, exports, checkout)
                 literals.update(direct)
                 if bindings and bindings != exports.get(module):
                     exports[module] = bindings
@@ -1012,7 +1031,7 @@ def _scan_inputs(snapshot: tuple[tuple[Path, str], ...]) -> tuple[_Strings, _Str
         changed = pending
     else:
         raise LookupError("documentation imports did not converge")
-    return frozenset(declared), frozenset(literals)
+    return frozenset(declared), frozenset(literals), frozenset(targets)
 
 
 def tool_inputs(*, repo: Path | None = None) -> frozenset[str]:

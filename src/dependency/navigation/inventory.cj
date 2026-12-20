@@ -89,14 +89,19 @@ internal class InvalidHrefBatch {
     }
 }
 
-// After the shared name budget runs out, retain exact one-based positions
-// without retaining any more user strings. Never span a valid entry.
-internal class InvalidHrefPositions {
+// Bound warnings, not record coverage. Compact safe names from this index
+// into one buffer; anonymous rows only cost a range, never a user label.
+internal class InvalidHrefOverflow {
+    private let names = StringBuilder()
     private let ranges = StringBuilder()
     private var first: Int64 = 0
     private var last: Int64 = 0
 
-    func add(position: Int64): Unit {
+    func add(position: Int64, label: String): Unit {
+        if (!label.isEmpty()) {
+            if (names.size > 0) { names.append("', '") }
+            names.append(label)
+        }
         if (first == 0 || position != last + 1) {
             if (first != 0) {
                 ranges.append(current())
@@ -111,7 +116,10 @@ internal class InvalidHrefPositions {
         if (first == last) { "record #${first}" } else { "records #${first}-#${last}" }
     }
 
-    func labels(): String { ranges.toString() + current() }
+    func appendTo(tail: ArrayList<String>): Unit {
+        if (names.size > 0) { tail.add(names.toString()) }
+        tail.add(ranges.toString() + current())
+    }
 }
 
 protected class ExternalDocResolver {
@@ -135,7 +143,7 @@ protected class ExternalDocResolver {
     protected var priority: Int64 = 0
     protected let compatibilityMappings = HashMap<String, String>()
     let invalidHrefRecords = ArrayList<InvalidHrefBatch>()
-    var invalidHrefPositions: ?InvalidHrefPositions = None
+    var invalidHrefOverflow: ?InvalidHrefOverflow = None
     var invalidHrefCount: Int64 = 0
 
     protected init(name: String, baseUrl: String, state!: String = "available", reason!: String = "",
@@ -233,7 +241,7 @@ private func externalRecordLabel(object: JsonObject, index: Int64): String {
             }
         }
     }
-    "${prefix}(record #${index + 1})"
+    if (prefix.isEmpty()) { "" } else { "${prefix}(record #${index + 1})" }
 }
 
 private func hasExternalDiagnosticControl(value: String): Bool {
@@ -257,21 +265,22 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     }
     if (url.isNone()) {
         resolver.invalidHrefCount++
-        if (let Some(positions) <- resolver.invalidHrefPositions) {
-            positions.add(index + 1)
+        let name = externalRecordLabel(object, index)
+        if (let Some(overflow) <- resolver.invalidHrefOverflow) {
+            overflow.add(index + 1, name)
             return None
         }
         let batches = resolver.invalidHrefRecords
-        let label = externalRecordLabel(object, index)
+        let label = if (name.isEmpty()) { "(record #${index + 1})" } else { name }
         if (!batches.isEmpty() && batches[batches.size - 1].append(label)) { return None }
         if (budget.reserveHrefBatch()) {
             let batch = InvalidHrefBatch()
             let _ = batch.append(label)
             batches.add(batch)
         } else {
-            let positions = InvalidHrefPositions()
-            positions.add(index + 1)
-            resolver.invalidHrefPositions = Some(positions)
+            let overflow = InvalidHrefOverflow()
+            overflow.add(index + 1, name)
+            resolver.invalidHrefOverflow = Some(overflow)
         }
     }
     url

@@ -233,9 +233,95 @@ class ChangesRoutingTest(unittest.TestCase):
                         for result in (ci_changes.classify_paths([path]), plan):
                             self.assertEqual(result["jobSet"]["linux-acceptance"], required)
 
+    def test_showcase_helpers_route_checkout_reads_not_fixture_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            (scripts / "guide_reader.py").write_text(
+                "DOC_INPUTS = ('docs/other.md',)\ndef read(path): return path.read_bytes()\n", encoding="utf-8")
+            (scripts / "test_script.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                class Policy:
+                    def check(self, path):
+                        return Path(path).read_text()
+                    def test_page(self):
+                        def load(path): return Path(path).read_bytes()
+                        self.check('docs/reference/script-method.md')
+                        load('docs/reference/script-nested.md')
+            """), encoding="utf-8")
+            (checks / "support.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                ROOT = Path(__file__).resolve().parents[2]
+                GUIDE = ROOT / 'docs/reference/constant.md'
+                def load(path):
+                    return path.read_bytes()
+                raise RuntimeError('do not import')
+            """), encoding="utf-8")
+            (checks / "test_guide.py").write_text(textwrap.dedent("""\
+                from pathlib import Path
+                from support import load
+                ROOT = Path(__file__).resolve().parents[2]
+                def read_guide(path):
+                    return path.read_text()
+                def forward(page):
+                    load(path=page)
+                read_guide(ROOT / 'docs/reference/new-guide.md')
+                read_guide(path=ROOT / 'docs/reference/keyword.md')
+                (Path.cwd() / 'docs/reference/cwd.md').read_text()
+                read_guide(Path() / 'docs/reference/relative-root.md')
+                import os
+                read_guide(Path(os.getcwd()) / 'docs/reference/getcwd.md')
+                forward(ROOT / 'docs/reference/imported.md')
+                for page in ('docs/reference/relative.md',):
+                    read_guide(Path(page))
+                read_guide(temporary / 'docs/reference/fixture.md')
+                forward(Path('https://example.test/docs/reference/url.md'))
+                print(ROOT / 'docs/reference/message.md')
+                (ROOT / 'docs/reference/output.md').open('w')
+                open('docs/reference/written.md', mode='wb')
+                Path('docs/reference/created.md').write_text('fixture')
+                list((temporary / 'docs/reference').iterdir())
+            """), encoding="utf-8")
+            (checks / "test_alias.py").write_text(
+                "from .support import ROOT, load\nload(ROOT / 'docs/reference/alias.md')\n", encoding="utf-8")
+            (checks / "test_constant.py").write_text("from .support import GUIDE\nGUIDE.read_text()\n",
+                                                     encoding="utf-8")
+            (checks / "test_methods.py").write_text(textwrap.dedent("""\
+                from support import ROOT
+                from scripts.guide_reader import read
+                class Example:
+                    def test_guide(self):
+                        def inner(path): return path.read_bytes()
+                        inner(ROOT / 'docs/reference/nested.md')
+                        self.check(ROOT / 'docs/reference/method.md')
+                        self.load(ROOT / 'docs/reference/static.md')
+                        read(ROOT / 'docs/reference/tool.md')
+                    def check(self, path): return path.read_text()
+                    @staticmethod
+                    def load(path): return path.read_text()
+            """), encoding="utf-8")
+            inputs = ("new-guide", "keyword", "imported", "relative", "alias", "constant",
+                      "nested", "method", "static", "tool", "cwd", "relative-root", "getcwd",
+                      "script-method", "script-nested")
+            for name in (*inputs, "fixture", "url", "message", "output", "written", "created"):
+                path = f"docs/reference/{name}.md"
+                with self.subTest(path=path), mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
+                    plan = ci_changes.plan_for(repo, "base", "head", "pull_request", "")
+                    self.assertEqual(plan["mode"], "classified")
+                    self.assertEqual(plan["jobSet"]["linux-acceptance"], name in inputs)
+            (checks / "test_inventory.py").write_text(
+                "from support import ROOT\nlist((ROOT / 'docs/reference').iterdir())\n", encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                ci_changes.classify_paths(["docs/reference/deleted.md"], repo=repo)
+
     def test_showcase_navigation_checks_presence_not_page_content(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
+            (repo / "scripts").mkdir()
+            (repo / "scripts/inputs.py").write_text("DOC_INPUTS = ('docs/other.md',)\n", encoding="utf-8")
             checks = repo / "tests/showcase_contract"
             checks.mkdir(parents=True)
             reader = Path(__file__).resolve().parents[1] / "tests/showcase_contract/test_reader_ui.py"
@@ -257,7 +343,8 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_helper_reads_route_the_actual_argument(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary)
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
             (scripts / "new_tool.py").write_text(textwrap.dedent("""\
                 from pathlib import Path
                 DOC_INPUTS = ('docs/reference/configuration.md',)
@@ -459,7 +546,8 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_unrelated_declaration_cannot_cover_a_dynamic_read_in_the_same_tool(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary)
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
             tool = scripts / "gate.py"
             inventory = "DOC_INPUTS = ('docs/reference/configuration.md',)\n"
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
@@ -476,7 +564,7 @@ class ChangesRoutingTest(unittest.TestCase):
                         with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                             ci_changes.tool_inputs()
                         with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/reference/policy.md"]):
-                            plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                            plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
                         self.assertTrue(plan["jobSet"]["linux-acceptance"])
 
                 tool.write_text(inventory + textwrap.dedent("""\
@@ -556,7 +644,8 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_loop_carried_reads_and_import_aliases_route_every_input(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary)
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
             tool = scripts / "gate.py"
             tool.write_text(textwrap.dedent("""\
                 from pathlib import Path as P
@@ -634,7 +723,8 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_directory_reads_cannot_hide_new_or_deleted_document_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary)
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
             tool = scripts / "gate.py"
             inventory = "from pathlib import Path\nDOC_INPUTS = ('docs/reference/configuration.md',)\n"
             with mock.patch.object(ci_changes, "__file__", str(scripts / "ci_changes.py")):
@@ -674,7 +764,7 @@ class ChangesRoutingTest(unittest.TestCase):
                         with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                             ci_changes.classify_paths(["docs/how-to/old.md"])
                         with mock.patch.object(ci_changes, "diff_paths", return_value=["docs/how-to/old.md"]):
-                            plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                            plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
                         self.assertEqual(plan["mode"], "full")
                         self.assertTrue(plan["jobSet"]["linux-acceptance"])
                 for pages in ("(repo / 'docs/schema').glob('*.json')", "Path('docs').glob('schema/**/*.json')",
@@ -703,7 +793,8 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_test_class_and_mapping_inputs_reach_linux_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary)
+            scripts = Path(temporary) / "scripts"
+            scripts.mkdir()
             (scripts / "test_policy.py").write_text(textwrap.dedent("""\
                 from pathlib import Path
                 import unittest
@@ -738,13 +829,13 @@ class ChangesRoutingTest(unittest.TestCase):
                              "docs/override.md", "docs/key.md", "docs/value.md"):
                     self.assertTrue(ci_changes.classify_paths([path])["jobSet"]["linux-acceptance"], path)
                     with mock.patch.object(ci_changes, "diff_paths", return_value=[path]):
-                        plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                        plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
                     self.assertEqual(plan["mode"], "classified")
                     self.assertTrue(plan["jobSet"]["linux-acceptance"], path)
                 ordinary = "docs/how-to/generate-and-publish.md"
                 self.assertFalse(ci_changes.classify_paths([ordinary])["native"])
                 with mock.patch.object(ci_changes, "diff_paths", return_value=[ordinary]):
-                    plan = ci_changes.plan_for(scripts, "base", "head", "pull_request", "")
+                    plan = ci_changes.plan_for(scripts.parent, "base", "head", "pull_request", "")
                 self.assertFalse(plan["native"])
 
     def test_each_branch_of_a_gate_read_routes_its_own_document(self) -> None:
@@ -877,6 +968,8 @@ class ChangesRoutingTest(unittest.TestCase):
             git("config", "user.name", "t")
             (repo / "src").mkdir()
             (repo / "docs").mkdir()
+            (repo / "scripts").mkdir()
+            (repo / "scripts/inputs.py").write_text("DOC_INPUTS = ('docs/other.md',)\n", encoding="utf-8")
             (repo / "src/a.cj").write_text("// a\n", encoding="utf-8")
             git("add", "-A")
             git("commit", "-q", "-m", "test: add source")
@@ -893,6 +986,7 @@ class ChangesRoutingTest(unittest.TestCase):
             # Classifying only the final commit would skip native work.
             self.assertEqual(ci_changes.plan_for(repo, head, head, "pull_request", "refs/heads/dev")["mode"], "full")
             whole = ci_changes.plan_for(repo, first, head, "push", "refs/heads/dev")
+            self.assertEqual(whole["mode"], "classified")
             self.assertTrue(whole["native"], "the range includes a source change")
 
 
@@ -4190,7 +4284,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             self.write("tests/showcase_contract/guide/__init__.py",
                        "import unittest\ndef load_tests(loader, tests, pattern):\n"
                        f"    return {loader}.loadTestsFromName('guide.test_visible')\n")
-            for callback in ("from .support import check", "def check(): unittest.TestCase().assertTrue(1)"):
+            for callback in ("from .support import check", "def check(): unittest.TestCase().assertTrue(int('1'))"):
                 with self.subTest(loader=loader, callback=callback):
                     self.write("tests/showcase_contract/guide/test_visible.py", f"""\
                         import unittest
@@ -4374,6 +4468,51 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     self.assertEqual(3 * 4, 12)
             """)
         self.assertEqual(self.registered_modules(), ["scripts.test_real"])
+
+    def test_only_literal_operands_cannot_supply_a_module_contribution(self) -> None:
+        checks = {
+            "folded": "self.assertTrue(True); self.assertEqual(2 + 3, 5)",
+            "variable": "answer = True; self.assertTrue(answer)",
+            "helper": "self.compare(int('42'))",
+            "call": "self.assertFalse(bool(0))",
+        }
+        placeholders = {
+            "true": "self.assertTrue(True)",
+            "false": "self.assertFalse(False)",
+            "equal": "self.assertEqual(42, 42)",
+            "message": "self.assertTrue(1, str(self))",
+            "keywords": "self.assertEqual(\n            second=42, msg=str(self), first=42)",
+            "string": "label = '例'; self.assertEqual('same', 'same')",
+            "alias": "check = self.assertIsNone; check(None)",
+        }
+
+        def write_case(folder, name, body):
+            self.write(f"{folder}/test_{name}.py",
+                       "import unittest\nclass Example(unittest.TestCase):\n"
+                       "    def compare(self, value): self.assertEqual(value, 42)\n"
+                       f"    def test_one(self): {body}\n")
+
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            with self.subTest(group=group):
+                for name, body in checks.items():
+                    write_case(folder, name, body)
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+                for name, body in placeholders.items():
+                    write_case(folder, name, body)
+                if group == "scripts":
+                    self.assertEqual(self.registered_modules(), [f"scripts.test_{name}" for name in sorted(checks)])
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [len(checks) + len(placeholders)])
+                for name in placeholders:
+                    self.assertIn(f"test_{name}: unittest ran no tests", result.stderr)
+
+                write_case(folder, "failure", "self.assertEqual(41, 42, 'mismatch')")
+                result = self.suite_guard("--run-registered", group)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("AssertionError: 41 != 42 : mismatch", result.stderr)
 
     def test_placeholder_methods_cannot_supply_a_module_contribution(self) -> None:
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
@@ -4749,6 +4888,36 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("test_inactive: unittest collected no tests", result.stderr)
                 inactive.unlink()
+
+    def test_standalone_imports_do_not_borrow_the_guard_search_path(self) -> None:
+        for package in ("scripts", "tests", "tests/showcase_contract"):
+            self.write(f"{package}/__init__.py", "")
+        self.write("scripts/checkout_only.py", "def answer(): return int('2a', 16)\n")
+        source = textwrap.dedent("""\
+            import unittest
+            from checkout_only import answer
+            class Example(unittest.TestCase):
+                def test_value(self): self.assertEqual(answer(), 42)
+            if __name__ == "__main__": unittest.main()
+            """)
+        setup = ("import sys\nfrom pathlib import Path\n"
+                 "sys.path.insert(0, str(Path(__file__).resolve().parents[{}] / 'scripts'))\n")
+        for name in ("test_ci_stage", "test_ci_candidate_source"):
+            self.write(f"scripts/{name}.py", setup.format(1) + source)
+        filename = "tests/showcase_contract/test_build_integration.py"
+        target = self.write(filename, source)
+        with mock.patch.dict(os.environ, PYTHONPATH=str(self.root / "scripts")):
+            for arguments, diagnostic in (((), "direct collection probe exited"),
+                                          (("--verify-direct-collection",), "direct unittest exited")):
+                with self.subTest(arguments=arguments):
+                    result = self.suite_guard(*arguments)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"{filename}: {diagnostic}", result.stderr)
+            target.write_text(setup.format(2) + source, encoding="utf-8")
+            for arguments in ((), ("--verify-direct-collection",)):
+                result = self.suite_guard(*arguments)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"{filename}: direct and discovery each ran 1 tests", result.stdout)
 
     def test_direct_collection_rejects_a_zero_run_alongside_a_positive_summary(self) -> None:
         self.write("scripts/test_ci_stage.py", """\
