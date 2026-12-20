@@ -988,6 +988,27 @@ def check_bounded_lint_exit(runner: Runner, catalog: Path) -> None:
                 assert not result.stdout
 
 
+def check_reserved_navigation_error(runner: Runner, catalog: Path) -> None:
+    # 4095 href warnings leave one slot. Only an enabled error outranks
+    # the invalid replacement on the first declaration.
+    first = "package cli_diagnostics\n/** First.\n * @replacement Alternate\n */\npublic class Alpha {}\n"
+    missing = "/** See {@link Missing}. */\npublic class Zed {}\n"
+    overloaded = ("/** See {@link many}. */\npublic class Zed {}\n"
+                  "public func many(i: Int64): Unit {}\npublic func many(i: String): Unit {}\n")
+    for label, source, rule, expected in (
+        ("off", missing, "", ("warning", "CJDOC3138")),
+        ("missing", missing, "unresolved-type-link", ("error", "CJDOC2311")),
+        ("type", "public func zz(value: Missing): Unit {}\n", "unresolved-type-link", ("error", "CJDOC2310")),
+        ("ambiguous", overloaded, "ambiguous-link", ("error", "CJDOC2311")),
+    ):
+        settings = '[lint]\nseverity = "off"\n' + (f'{rule} = "error"\n' if rule else "")
+        project = runner.project("reserved-" + label, first + source, settings)
+        result = runner.check(project, "--doc-source", str(catalog), "--lint-profile", "standard", expected=int(bool(rule)))
+        found = [(s, c) for s, c, _ in diagnostics(result)]
+        assert found.count(("warning", "CJDOC2313")) == 4095
+        assert [(s, c) for s, c in found if c != "CJDOC2313"] == [expected], label
+
+
 def check_strict_navigation_limit(runner: Runner) -> None:
     project = runner.project("strict-hrefs", "package cli_diagnostics\npublic func use(value: Missing): Unit {}\n")
     catalog = project / "docs.json"
@@ -1037,6 +1058,7 @@ def check_strict_navigation_limit(runner: Runner) -> None:
         {"index": "1.json", "baseUrl": "https://1.example.test/api"}
     ]}), encoding="utf-8")
     check_bounded_lint_exit(runner, single)
+    check_reserved_navigation_error(runner, single)
     for count in (4095, 4096, 4097):
         names = [f"Bad{i:04}" + "a" * 250 for i in range(count)]
         (project / "1.json").write_text(json.dumps({

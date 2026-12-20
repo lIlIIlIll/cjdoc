@@ -1455,10 +1455,37 @@ _VALUE_ASSERTIONS = {
 
 
 @cache
-def _literal_assertion(code: CodeType | None, filename: str, positions: tuple) -> bool:
+def _literal_locals(caller: CodeType) -> frozenset[str]:
+    """Only a single, direct constant store proves a local is not an input."""
+    literals = set()
+    assigned = set(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
+    previous = None
+    for op in get_instructions(caller):
+        if op.opname in ("STORE_FAST", "STORE_FAST_LOAD_FAST"):
+            name = op.argval if op.opname == "STORE_FAST" else op.argval[0]
+            if (name not in assigned and not op.is_jump_target and previous is not None
+                    and previous.opname in ("LOAD_CONST", "LOAD_SMALL_INT")):
+                literals.add(name)
+            else:
+                literals.discard(name)
+            assigned.add(name)
+        elif op.opname == "STORE_FAST_STORE_FAST":
+            assigned.update(op.argval)
+            literals.difference_update(op.argval)
+        previous = op
+    return frozenset(literals)
+
+
+def _same_name(left: ast.expr, right: ast.expr) -> bool:
+    # Repeated calls, properties and subscriptions can return different values.
+    return isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id
+
+
+@cache
+def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
     """Reject input-free operands, without evaluating them or counting a message."""
     first, last, start, end = positions
-    if None in positions or last > len(lines := linecache.getlines(filename)):
+    if None in positions or last > len(lines := linecache.getlines(caller.co_filename)):
         return False
     # Instruction columns are UTF-8 byte offsets, including on multi-call lines.
     prefix = "".join(lines[first - 1:last - 1]).encode()
@@ -1481,8 +1508,15 @@ def _literal_assertion(code: CodeType | None, filename: str, positions: tuple) -
             args = _VALUE_ASSERTIONS[code].bind(None, *call.args, **{kw.arg: kw.value for kw in call.keywords})
         except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
             return False
-        operands = (value for name, value in args.arguments.items() if name not in ("self", "msg"))
-    return not any(isinstance(node, (ast.Name, ast.Call)) for value in operands for node in ast.walk(value))
+        operands = tuple(value for name, value in args.arguments.items() if name not in ("self", "msg"))
+        if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__):
+            if _same_name(*operands):
+                return True
+    if len(operands) == 1 and isinstance(test := operands[0], ast.Compare) and len(test.ops) == 1:
+        if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_name(test.left, test.comparators[0]):
+            return True
+    return not any(isinstance(node, ast.Call) or isinstance(node, ast.Name) and node.id not in _literal_locals(caller)
+                   for value in operands for node in ast.walk(value))
 
 
 @cache
@@ -1494,7 +1528,7 @@ def _mock_assertions() -> frozenset[CodeType]:
 
 
 def _check_branches(
-    instructions, filename: str, failures: dict[int, bool] | None = None,
+    instructions, caller: CodeType, failures: dict[int, bool] | None = None,
 ) -> dict[tuple[int, int], str | None]:
     """Success edges and, when requested, which failure instructions test an input."""
     jumps = []
@@ -1505,7 +1539,7 @@ def _check_branches(
             jumps.append(index)
         elif op.opname == "LOAD_ASSERTION_ERROR" or (
                 op.opname == "LOAD_COMMON_CONSTANT" and "AssertionError" in op.argrepr):
-            if _literal_assertion(None, filename, op.positions):
+            if _literal_assertion(None, caller, op.positions):
                 continue
             # Only conditions *inside* the assert, not an enclosing if on the same line.
             for start in reversed(jumps):
@@ -1528,7 +1562,7 @@ def _check_branches(
             if (jump.argval > op.offset and first.opname == "LOAD_GLOBAL"
                     and first.positions.lineno == op.positions.lineno
                     and (first.positions.col_offset or 0) > (op.positions.col_offset or 0)
-                    and not _literal_assertion(None, filename, jump.positions)):
+                    and not _literal_assertion(None, caller, jump.positions)):
                 edges[jump.offset, jump.argval] = None
                 if failures is not None:
                     failures[index] = True
@@ -1541,7 +1575,7 @@ def _check_branches(
                     and member.opname in {"LOAD_ATTR", "LOAD_METHOD"} and member.argval == "fail"
                     and first.positions.lineno == op.positions.lineno
                     and first.positions.col_offset == op.positions.col_offset):
-                guarded = not _literal_assertion(None, filename, jump.positions)
+                guarded = not _literal_assertion(None, caller, jump.positions)
                 if guarded:
                     edges[jump.offset, jump.argval] = first.argval
                 if failures is not None:
@@ -1635,7 +1669,7 @@ def _declares_check(case: unittest.TestCase) -> bool:
         loads = {}
         instructions = list(get_instructions(code))
         failures = {}
-        if None in _check_branches(instructions, code.co_filename, failures).values():
+        if None in _check_branches(instructions, code, failures).values():
             return True
         for index, op in enumerate(instructions):
             key = op.positions.lineno, op.positions.col_offset
@@ -1658,12 +1692,17 @@ def _declares_check(case: unittest.TestCase) -> bool:
                 # MAKE_FUNCTION keeps this position; STORE supplies the
                 # actual local name, which can differ from co_name for a lambda.
                 loads[key] = op.argval
-            elif op.opname in {"STORE_FAST", "STORE_DEREF"}:
+            elif op.opname in {"STORE_FAST", "STORE_DEREF", "STORE_FAST_LOAD_FAST"}:
                 previous = instructions[index - 1].positions
-                bindings[op.argval] = loads.get((previous.lineno, previous.col_offset))
+                name = op.argval[0] if op.opname == "STORE_FAST_LOAD_FAST" else op.argval
+                bindings[name] = loads.get((previous.lineno, previous.col_offset))
+                if op.opname == "STORE_FAST_LOAD_FAST":
+                    # The fused instruction carries the store's position, not the receiver's.
+                    use = instructions[index + 1].positions
+                    loads[use.lineno, use.col_offset] = bindings.get(op.argval[1])
                 # A called local function can replace a captured callback.
-                if isinstance(target, CodeType) and op.argval in code.co_freevars:
-                    outer[op.argval] = bindings[op.argval]
+                if isinstance(target, CodeType) and name in code.co_freevars:
+                    outer[name] = bindings[name]
             elif op.opname in {"LOAD_ATTR", "LOAD_METHOD"}:
                 owner = loads.get(key)
                 member = getattr_static(owner, op.argval, None)
@@ -1690,7 +1729,7 @@ def _declares_check(case: unittest.TestCase) -> bool:
                           and op.arg == _CONTEXT_ARGS.get(function)):
                         continue
                     elif (isinstance(function, FunctionType) and function.__code__ in _VALUE_ASSERTIONS
-                          and _literal_assertion(function.__code__, code.co_filename, op.positions)):
+                          and _literal_assertion(function.__code__, code, op.positions)):
                         continue
                     elif checks(called, after == "GET_AWAITABLE", namespace, bindings, (instructions, index, loads)):
                         return True
@@ -1724,7 +1763,7 @@ class _CheckMonitor:
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.PY_RETURN)
         elif (code.co_filename.startswith(self.root)
                 and ("fail" in code.co_names or opmap["RAISE_VARARGS"] in code.co_code)
-                and (edges := _check_branches(list(get_instructions(code)), code.co_filename))):
+                and (edges := _check_branches(list(get_instructions(code)), code))):
             self.branches[id(code)] = code, edges
             sys.monitoring.set_local_events(self.tool, code, sys.monitoring.events.BRANCH)
         return sys.monitoring.DISABLE
@@ -1770,7 +1809,7 @@ class _CheckMonitor:
         if caller in _VALUE_ASSERTIONS:
             return False
         positions = next(islice(caller.co_positions(), offset // 2, None))
-        return not _literal_assertion(code, caller.co_filename, positions)
+        return not _literal_assertion(code, caller, positions)
 
     def failed_check(self, tb):
         """Follow the escaping exception, not other checks declared in the same body."""
@@ -1789,7 +1828,7 @@ class _CheckMonitor:
             return False
         instructions = list(get_instructions(code))
         failures = {}
-        _check_branches(instructions, code.co_filename, failures)
+        _check_branches(instructions, code, failures)
         # The caller's traceback offset can point into the CALL's inline cache.
         index = next(i for i in reversed(range(len(instructions))) if instructions[i].offset <= tb.tb_lasti)
         return failures.get(index, False)
@@ -2109,6 +2148,39 @@ def verify_direct_collection(root: Path) -> None:
         print(f"{filename}: direct and discovery each ran {direct} tests")
 
 
+def _run_with_document_checks(root: Path, group: str) -> int:
+    """Check the files actually opened, even when the classifier cannot infer a path."""
+    root = root.resolve()
+    docs = root / "docs"
+    reads: set[str] = set()
+
+    def observe(event, args):
+        if event != "open":
+            return
+        path, _, flags = args
+        if isinstance(path, int) or flags & os.O_WRONLY:
+            return
+        path = Path(os.path.abspath(os.fsdecode(path)))
+        # Directory handles (including dir_fd-relative fixture cleanup)
+        # do not read a checkout document.
+        if path != docs and path.is_relative_to(docs) and not path.is_dir():
+            reads.add(path.relative_to(root).as_posix())
+
+    # Audit hooks live for the process lifetime. Install only in this one-shot
+    # CLI, before unittest imports any modules, not in library callers.
+    sys.addaudithook(observe)
+    status = run_registered(root, group)
+    if status or not reads:
+        return status
+
+    import ci_changes
+
+    for path in ci_changes.unrouted_test_documents(reads, root):
+        print(f"{path}: missing Linux acceptance for a test input; declare it in DOC_INPUTS", file=sys.stderr)
+        status = 1
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--print-modules", action="store_true",
@@ -2132,7 +2204,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.exit(1, f"test suite: {error}\n")
         return 0
     if args.run_registered:
-        return run_registered(args.repo, args.run_registered)
+        return _run_with_document_checks(args.repo, args.run_registered)
     if args.print_modules:
         print(" ".join(collectable_modules(args.repo)))
         return 0

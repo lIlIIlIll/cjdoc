@@ -350,6 +350,7 @@ class ChangesRoutingTest(unittest.TestCase):
                     import os
                     from os.path import realpath as resolve
                     from os import fspath as filename, open as descriptor
+                    from io import open as open_text
                     from pathlib import Path
                     DOC_INPUTS = ('docs/other.md',)
                     def check_directory(path):
@@ -361,11 +362,18 @@ class ChangesRoutingTest(unittest.TestCase):
                         check_directory(Path(os.path.abspath('docs/schema')))
                         Path(os.path.abspath('docs/{tests.name}/absolute.md')).read_text()
                         open(filename(Path('docs/{tests.name}/filename.md')))
+                        path = Path.cwd() / 'docs/{tests.name}'
+                        open((path / 'posix.md').as_posix())
+                        open((path / 'bytes.md').as_posix().encode())
+                        open_text('docs/{tests.name}/alias.md', encoding='utf-8')
+                        open((path / 'native.md').__fspath__())
+                        open(os.fsencode((path / 'encoded.md').relative_to(Path.cwd())))
                         descriptor('docs/{tests.name}/descriptor.md', os.O_RDONLY)
                         open(resolve('docs/{tests.name}/resolved.md'))
                         open(os.path.normpath('docs/{tests.name}/sub/../normalized.md'))
                 """), encoding="utf-8")
-                for name in ("absolute", "resolved", "normalized", "filename", "descriptor"):
+                for name in ("absolute", "resolved", "normalized", "filename", "descriptor",
+                             "posix", "native", "encoded", "bytes", "alias"):
                     path = f"docs/{tests.name}/{name}.md"
                     self.assertTrue(ci_changes.classify_paths([path], repo=repo)["jobSet"]["linux-acceptance"])
             self.assertFalse(ci_changes.classify_paths(["docs/how-to/generate-and-publish.md"], repo=repo)["native"])
@@ -4661,6 +4669,38 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         self.assertEqual(suite.audit(self.root), [])
         self.assertEqual(self.registered_modules(), ["scripts.test_optional"])
 
+    def test_registered_document_reads_require_linux_acceptance(self) -> None:
+        (self.root / "docs").mkdir()
+        self.write("docs/policy.md", "required")
+        self.write("docs/other.md", "other")
+        self.write("input.txt", "docs/policy.md")
+        for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
+            with self.subTest(group=group):
+                policy = self.write(f"{folder}/test_policy.py", """\
+                    import unittest
+                    from pathlib import Path
+                    import os
+                    import tempfile
+                    selected = Path('input.txt').read_text(encoding='utf-8')
+                    class Policy(unittest.TestCase):
+                        def test_input(self):
+                            with tempfile.TemporaryDirectory() as temporary:
+                                (Path(temporary) / 'docs').mkdir()
+                            if os.name == 'posix':
+                                os.close(os.open('docs', os.O_RDONLY))
+                            self.assertEqual(Path(selected).read_bytes(), b'required')
+                            self.assertEqual(Path('docs/other.md').read_bytes(), b'other')
+                """)
+                inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+                missed = self.suite_guard("--run-registered", group)
+                self.assertEqual(missed.returncode, 1, missed.stderr)
+                self.assertIn("docs/policy.md: missing Linux acceptance", missed.stderr)
+                self.assertNotIn("docs/other.md: missing", missed.stderr)
+                inventory.write_text("DOC_INPUTS = ('docs/other.md', 'docs/policy.md')", encoding="utf-8")
+                covered = self.suite_guard("--run-registered", group)
+                self.assertEqual(covered.returncode, 0, covered.stderr)
+                policy.unlink()
+
     def test_the_collected_list_excludes_assertion_free_and_preflight_modules(self) -> None:
         self.write("scripts/test_real.py", """\
             import unittest
@@ -4683,13 +4723,22 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         checks = {
             "computed": "self.assertTrue(True); self.assertEqual(sum([2, 3]), 5)",
             "bare": "answer = int('2a', 16); assert answer == 42",
-            "variable": "answer = True; self.assertTrue(answer)",
+            "variable": "answer = bool(int('1')); self.assertTrue(answer)",
+            "separate": "left = int('1'); right = 1; self.assertEqual(left, right)",
+            "reassigned": "value = 0; value = int('1'); self.assertEqual(value, 1)",
+            "repeated_call": "self.assertEqual(int('1'), int('1'))",
             "helper": "self.compare(int('42'))",
             "call": "self.assertFalse(bool(0))",
         }
         placeholders = {
             "true": "self.assertTrue(True)",
             "false": "self.assertFalse(False)",
+            "named_literal": "answer = True; self.assertTrue(answer)",
+            "named_pair": "value = 1; self.assertEqual(value, value)",
+            "named_inputs": "result = int('1'); self.assertEqual(result, result, str(self))",
+            "named_identity": "value = object(); self.assertIs(value, value)",
+            "named_truth": "result = int('1'); self.assertTrue(result == result)",
+            "named_bare": "value = int('1'); assert value == value",
             "equal": "self.assertEqual(42, 42)",
             "folded": "self.assertEqual(2 + 3, 5)",
             "compound": "self.assertTrue(2 + 3 == 5, str(self))",

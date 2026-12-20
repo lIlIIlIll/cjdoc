@@ -256,8 +256,12 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                 values |= _path_literals(node.args[1], names)
             return values
         if isinstance(node.func, ast.Attribute) and (name in ("resolve", "absolute") or (
-                name == "expanduser" and not node.args and not node.keywords)):
+                name in ("expanduser", "as_posix", "__fspath__", "__str__", "encode", "decode")
+                and not node.args and not node.keywords)):
             # Keep the repository-relative spelling; the file may have been deleted.
+            return _path_literals(node.func.value, names)
+        if (isinstance(node.func, ast.Attribute) and name == "relative_to" and len(node.args) == 1
+                and _path_literals(node.args[0], names) == {"."}):
             return _path_literals(node.func.value, names)
         if isinstance(node.func, ast.Attribute) and name in ("with_name", "with_suffix", "with_stem"):
             argument = node.args[0] if node.args else next(
@@ -294,7 +298,7 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                         paths |= _combine(roots, frozenset({"docs"}), "/")
                 roots = paths
             return _combine(roots, _UNKNOWN, "/")
-        if name in ("abspath", "realpath", "normpath", "fspath", "expanduser"):
+        if name in ("abspath", "realpath", "normpath", "fspath", "fsencode", "fsdecode", "expanduser"):
             # Keep checkout-relative provenance; resolving against the classifier's
             # own cwd would also lose deleted inputs.
             path = node.args[0] if node.args else next(
@@ -1212,9 +1216,21 @@ def tool_inputs(*, repo: Path | None = None) -> frozenset[str]:
     return frozenset(map(_repository_input, (*api_comment_sources, *source_inputs(), *declared_tool_inputs(repo=repo))))
 
 
-def classify_paths(paths: list[str], *, repo: Path | None = None) -> dict[str, bool]:
-    native = site = docs = False
+def unrouted_test_documents(reads: set[str], repo: Path) -> Iterator[str]:
+    # Scan the toolkit once, but check each path independently: a single
+    # registered input would otherwise turn the entire batch native.
     inputs = tool_inputs(repo=repo)
+    for path in sorted(reads):
+        if not _classify_paths([path], inputs)["jobSet"]["linux-acceptance"]:
+            yield path
+
+
+def classify_paths(paths: list[str], *, repo: Path | None = None) -> dict[str, bool]:
+    return _classify_paths(paths, tool_inputs(repo=repo))
+
+
+def _classify_paths(paths: list[str], inputs: frozenset[str]) -> dict[str, bool]:
+    native = site = docs = False
     trees = tuple(name for name in inputs if name.endswith("/"))
     for path in paths:
         rule = next((flags for prefix, flags in RULES if path == prefix or path.startswith(prefix)), None)

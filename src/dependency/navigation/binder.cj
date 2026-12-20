@@ -32,15 +32,18 @@ protected struct DependencyNavigationInputs {
         this.standardLibraryDocsBaseUrl = standardLibraryDocsBaseUrl
     }
 
-    func canReportError(): Bool {
-        unresolvedSeverity == "error" || ambiguousSeverity == "error"
+    func warningLimit(): Int64 {
+        // All navigation warnings share the budget, including @replacement.
+        if (unresolvedSeverity == "error" || ambiguousSeverity == "error") {
+            return EXTERNAL_DOC_WARNING_LIMIT - 1
+        }
+        EXTERNAL_DOC_WARNING_LIMIT
     }
 
     func severity(state: String, count: Int64): ?String {
         if (state == "resolved" || count >= EXTERNAL_DOC_WARNING_LIMIT) { return None }
         let level = if (state == "ambiguous") { ambiguousSeverity } else { unresolvedSeverity }
-        // An earlier warning must not crowd out a later error under mixed overrides.
-        if (level == "off" || (level != "error" && canReportError() && count == EXTERNAL_DOC_WARNING_LIMIT - 1)) {
+        if (level == "off" || (level != "error" && count >= warningLimit())) {
             return None
         }
         Some(level)
@@ -149,8 +152,7 @@ internal class DependencyNavigationBinder {
         let seenDocumentSets = HashSet<String>()
         // Reserve a final warning for each affected index and, under strict
         // policy, a separate slot for an enabled reference error.
-        let warningLimit = if (inputs.canReportError()) { EXTERNAL_DOC_WARNING_LIMIT - 1 }
-            else { EXTERNAL_DOC_WARNING_LIMIT }
+        let warningLimit = inputs.warningLimit()
         var invalidHrefs: Int64 = 0
         var remaining: Int64 = 0
         for (resolver in resolvers where resolver.invalidHrefCount > 0) {

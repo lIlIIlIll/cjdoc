@@ -63,7 +63,7 @@ private func bindReplacementTag(tag: nav_model.DocTag, count: Int64, owner: nav_
     binder: DependencyNavigationBinder): nav_model.DocTag {
     let navigation = replacementNavigation(tag, count, owner, binder)
     let local = navigation.state == "resolved" && navigation.documentSetId.isEmpty()
-    if (navigation.state != "resolved") {
+    if (navigation.state != "resolved" && binder.diagnostics.size < binder.inputs.warningLimit()) {
         binder.diagnostics.add(nav_model.Diagnostic("warning", "CJDOC3138",
             "@replacement: " + navigation.reason, source: tag.source, symbolId: Some(owner.id)))
     }

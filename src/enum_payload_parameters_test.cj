@@ -75,6 +75,13 @@ public func named(_0: Int64): Int64 { _0 }
  * @param[lang=en] #0 this selector names no parameter
  */
 public func misplaced(value: Int64): Int64 { value }
+
+/**
+ * 普通函数的位置选择器无效。
+ * @param #0 不应绑定
+ * @param[lang=en] #0 not an author name
+ */
+public func misplacedOrdinal(_0: Int64): Int64 { _0 }
 """
 
 private func enumPayloadLocalizedProject(): Path {
@@ -367,6 +374,17 @@ class EnumPayloadParameterTest {
                     @Expect(declaration.parameters[0].documentation, Some(expected))
                 }
                 @Expect(namedSeen, true)
+                var rejected = false
+                for (declaration in projected.declarations where declaration.name == "misplacedOrdinal") {
+                    @Expect(declaration.parameters[0].name, "_0")
+                    @Expect(declaration.parameters[0].documentation.isNone())
+                    for (diagnostic in documentation.diagnostics where diagnostic.symbolId == Some(declaration.id)) {
+                        if (diagnostic.code == "CJDOC3109" && diagnostic.message.contains("#0")) {
+                            rejected = true
+                        }
+                    }
+                }
+                @Expect(rejected, true)
                 // `#0` names no parameter of `misplaced`, so its prose is never
                 // adopted as that function's parameter documentation.
                 for (declaration in projected.declarations where declaration.name == "misplaced") {
