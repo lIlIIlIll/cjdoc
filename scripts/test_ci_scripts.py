@@ -435,6 +435,32 @@ class ChangesRoutingTest(unittest.TestCase):
             with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                 ci_changes.classify_paths(["docs/new.md"], repo=repo)
 
+    def test_shell_directory_operands_cover_relative_reads_and_deletions(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            (scripts / "inventory.py").write_text("DOC_INPUTS = ('docs/other.md',)\n", encoding="utf-8")
+            page = repo / "docs/guide/policy.md"
+            page.parent.mkdir(parents=True)
+            page.write_text("required\n", encoding="utf-8")
+            stage = scripts / "check_cli.sh"
+            stage.write_text('dir=docs/guide\n(cd "$dir" && grep -Fxq required policy.md)\n', encoding="utf-8")
+            if shell := usable_shell():
+                subprocess.run([shell, "scripts/check_cli.sh"], cwd=repo, check=True)
+            for present in (True, False):
+                if not present:
+                    page.unlink()
+                with self.subTest(present=present):
+                    self.assertTrue(ci_changes.classify_paths(["docs/guide/policy.md"], repo=repo)["native"])
+                    self.assertFalse(ci_changes.classify_paths(["docs/guides/policy.md"], repo=repo)["native"])
+            stage.write_text("(cd docs && grep -Fxq required policy.md)\n", encoding="utf-8")
+            self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
+            stage.unlink()
+            (scripts / "test_child.py").write_text(
+                "import subprocess\nsubprocess.run('cd docs && cat policy.md', shell=True)\n", encoding="utf-8")
+            self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
+
     def test_child_cwd_only_rebases_relative_document_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
@@ -639,6 +665,32 @@ class ChangesRoutingTest(unittest.TestCase):
                 with self.subTest(name=name):
                     job = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)["jobSet"]
                     self.assertEqual(job["linux-acceptance"], name not in ("link", "ordinary"))
+            directory = repo / "docs/check-inputs"
+            directory.mkdir()
+            only = directory / "only.md"
+            only.touch()
+            test.write_text(textwrap.dedent("""\
+                from pathlib import Path
+                from os.path import isdir as present
+                DOC_INPUTS = ('docs/other.md',)
+                assert Path('docs/check-inputs').is_dir()
+                probe = Path('docs/missing').is_dir
+                assert not probe()
+                assert not present('docs/absent')
+                assert not Path('docs/reference/samples').exists()
+                assert not Path('docs/reference/removed').exists()
+            """), encoding="utf-8")
+            subprocess.run([sys.executable, str(test)], cwd=repo, check=True)
+            only.unlink()
+            directory.rmdir()
+            failed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True)
+            self.assertIn("AssertionError", failed.stderr)
+            for name in ("check-inputs", "missing", "absent", "check-inputs-old"):
+                plan = ci_changes.classify_paths([f"docs/{name}/only.md"], repo=repo)
+                self.assertEqual(plan["native"], name != "check-inputs-old", name)
+            for name in ("samples", "removed", "ordinary"):
+                plan = ci_changes.classify_paths([f"docs/reference/{name}/only.md"], repo=repo)
+                self.assertEqual(plan["native"], name != "ordinary", name)
             test.write_text("from pathlib import Path\n(Path.cwd() / 'docs' / name).is_file()\n", encoding="utf-8")
             with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                 ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
@@ -5178,6 +5230,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "bare": "answer = int('2a', 16); assert answer == 42",
             "variable": "answer = bool(int('1')); self.assertTrue(answer)",
             "module_input": "self.assertTrue(READY)",
+            "active_or": "self.assertTrue(False or int('1'))",
+            "active_and": "self.assertTrue(READY and int('1'))",
+            "active_choice": "self.assertEqual(int('1') if READY else 2, 1)",
             "module_reassigned": "self.assertTrue(READY)",
             "local_shadow": "READY = bool(int('1')); self.assertTrue(READY)",
             "module_attribute": "self.assertIsNotNone(unittest.TestCase)",
@@ -5192,6 +5247,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "false": "self.assertFalse(False)",
             "named_literal": "answer = True; self.assertTrue(answer)",
             "module_literal": "self.assertTrue(READY)",
+            "inactive_or": "self.assertTrue(True or self.fail())",
+            "inactive_and": "self.assertFalse(False and self.fail())",
+            "inactive_named": "ready = True; self.assertTrue(ready or self.fail())",
+            "inactive_choice": "self.assertEqual(1 if READY else self.fail(), 1)",
             "module_bare": "assert READY, str(self)",
             "module_message": "self.assertEqual(READY, True, msg=str(self))",
             "named_pair": "value = 1; self.assertEqual(value, value)",
@@ -5443,7 +5502,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
             for name, body in (
                 ("called", "item = Mock(); item(42); item.assert_called_once_with(42)"),
-                ("magic", "from unittest import mock; mock.MagicMock().assert_not_called()"),
+                ("magic", "from unittest import mock; item = mock.MagicMock(); "
+                          "sorted([], key=item); item.assert_not_called()"),
                 ("awaited", "from unittest.mock import AsyncMock; item = AsyncMock(); "
                             "await item(42); item.assert_awaited_once_with(42)"),
             ):
@@ -5460,7 +5520,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 for name, body in (
                     ("fake", "Imitation().assert_called_once_with(42)"),
                     ("unused", "check = Mock().assert_not_called"),
-                    ("disabled", "self.enabled and Mock().assert_not_called()"),
+                    ("disabled", "item = Mock(); sorted([], key=item); self.enabled and item.assert_not_called()"),
+                    ("fresh", "from unittest import mock; mock.MagicMock().assert_not_called()"),
+                    ("fresh_named", "item = Mock(); item.assert_not_called()"),
+                    ("fresh_async", "from unittest.mock import AsyncMock as Callback; Callback().assert_not_awaited()"),
                     ("caught", "self.ignore_failure(Mock().assert_called)"),
                 ):
                     self.write(f"{folder}/test_{name}.py", f"""\
@@ -5482,8 +5545,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     ])
                 result = self.suite_guard("--run-registered", group)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(suite.positive_unittest_counts(result.stderr), [7])
-                for name in ("fake", "unused", "disabled", "caught"):
+                self.assertEqual(suite.positive_unittest_counts(result.stderr), [10])
+                for name in ("fake", "unused", "disabled", "caught", "fresh", "fresh_named", "fresh_async"):
                     self.assertIn(f"test_{name}: unittest ran no tests", result.stderr)
 
     def test_doctest_requires_a_matched_nonempty_expectation(self) -> None:

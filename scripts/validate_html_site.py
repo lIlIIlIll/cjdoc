@@ -417,8 +417,19 @@ class HeadingParser(HTMLParser):
         self.heading_level = 0
         self.h1_count = 0
         self.inert_depth = 0
+        self.foreign_depth = 0
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # HTML ignores the closing slash on non-void elements, unlike SVG and MathML.
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID_ELEMENTS:
+            if not self.foreign_depth:
+                self.errors.append(f"non-void HTML element <{tag}> cannot self-close")
+            self.handle_endtag(tag)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("svg", "math"):
+            self.foreign_depth += 1
         # Count only the active document, but still inspect fallback markup
         # for unsafe attributes and local paths in the full page validator.
         if self.inert_depth or tag in ("noscript", "template", "datalist") or any(
@@ -438,6 +449,8 @@ class HeadingParser(HTMLParser):
                 self.h1_count += 1
 
     def handle_endtag(self, tag: str) -> None:
+        if self.foreign_depth and tag in ("svg", "math"):
+            self.foreign_depth -= 1
         if self.inert_depth and tag not in VOID_ELEMENTS:
             self.inert_depth -= 1
 
@@ -682,8 +695,10 @@ class _PathText:
 
 
 class PageParser(HeadingParser):
-    def __init__(self) -> None:
+    def __init__(self, *, scripting: bool = True) -> None:
         super().__init__()
+        self.scripts_enabled = scripting
+        self.has_noscript = False
         self.ids: set[str] = set()
         self.links: list[str] = []
         self.script_depth = 0
@@ -735,7 +750,10 @@ class PageParser(HeadingParser):
         attribute_names = [name.lower() for name, _ in attrs]
         # HTMLParser has already decoded the values, including URL schemes.
         values = {name.lower(): value for name, value in attrs}
-        starts_hidden = "hidden" in values or lowered_tag == "datalist"
+        if lowered_tag == "noscript":
+            self.has_noscript = True
+        starts_hidden = ("hidden" in values or lowered_tag in ("datalist", "noembed", "noframes")
+                         or lowered_tag == "noscript" and self.scripts_enabled)
         hidden = starts_hidden or self.hidden_depth is not None
         if starts_hidden and self.visible_path_text is None and not self.has_local_path:
             # Retain the source-text check because hidden content still ships,
@@ -863,12 +881,6 @@ class PageParser(HeadingParser):
             elif lowered in IDREF_ATTRIBUTES:
                 for token in value.split():
                     self.idrefs.append((lowered, token))
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs)
-        lowered = tag.lower()
-        if lowered not in VOID_ELEMENTS:
-            self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
         super().handle_endtag(tag)
@@ -1273,6 +1285,12 @@ def main() -> int:
         parser = PageParser()
         parser.feed(page_text)
         parser.close()
+        if parser.has_noscript and not parser.has_local_path:
+            # A hidden span can split a path inside the script-disabled fallback.
+            fallback = PageParser(scripting=False)
+            fallback.feed(page_text)
+            fallback.close()
+            parser.has_local_path = fallback.has_local_path
         if parser.has_local_path:
             raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         if parser.errors:

@@ -1456,47 +1456,95 @@ _VALUE_ASSERTIONS = {
 }
 
 
-def _literal_stores(caller: CodeType, module_literals: frozenset[str] = frozenset()) -> frozenset[str]:
+def _literal_stores(caller: CodeType, module_literals: _Bindings | None = None) -> _Bindings:
     """Only a single, direct constant store proves a name is not an input."""
-    literals = set()
+    literals: _Bindings = {}
     assigned = set(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
     previous = None
     for op in get_instructions(caller):
-        if op.opname == "LOAD_GLOBAL" and op.argval in module_literals:
-            literals.add(op.argval)
+        if op.opname == "LOAD_GLOBAL" and module_literals and op.argval in module_literals:
+            literals[op.argval] = module_literals[op.argval]
         elif op.opname in ("STORE_FAST", "STORE_FAST_LOAD_FAST", "STORE_NAME"):
             name = op.argval[0] if op.opname == "STORE_FAST_LOAD_FAST" else op.argval
             if (name not in assigned and not op.is_jump_target and previous is not None
                     and previous.opname in ("LOAD_CONST", "LOAD_SMALL_INT")):
-                literals.add(name)
+                literals[name] = frozenset({_Literal(previous.argval)})
             else:
-                literals.discard(name)
+                literals.pop(name, None)
             assigned.add(name)
         elif op.opname == "STORE_FAST_STORE_FAST":
             assigned.update(op.argval)
-            literals.difference_update(op.argval)
+            for name in op.argval:
+                literals.pop(name, None)
         elif op.opname == "DELETE_NAME":
-            literals.discard(op.argval)
+            literals.pop(op.argval, None)
         elif op.opname == "CALL_INTRINSIC_1" and "IMPORT_STAR" in op.argrepr:
-            return frozenset()  # An unknown set of module names can be rebound.
+            return {}  # An unknown set of module names can be rebound.
         previous = op
-    return frozenset(literals)
+    return literals
 
 
 @cache
-def _module_literals(filename: str) -> frozenset[str]:
+def _module_literals(filename: str) -> _Bindings:
     # Inspect module stores without importing again. STORE_GLOBAL is not
     # proof of a constant: a nested function may also write that name.
     try:
         module = compile("".join(linecache.getlines(filename)), filename, "exec", dont_inherit=True)
     except SyntaxError:
-        return frozenset()
+        return {}
     return _literal_stores(module)
 
 
 @cache
-def _literal_locals(caller: CodeType, filename: str) -> frozenset[str]:
+def _literal_locals(caller: CodeType, filename: str) -> _Bindings:
     return _literal_stores(caller, _module_literals(filename))
+
+
+def _may_evaluate(test: ast.expr, truth: bool, literals: _Bindings) -> bool:
+    return any(v is None or bool(v) == truth for v in _binding_values(test, literals))
+
+
+@cache
+def _call_guards(filename: str) -> dict[tuple[int, int], list[tuple[ast.expr, bool]]]:
+    """An assertion can itself be nested in a short-circuited operand."""
+    guards: dict[tuple[int, int], list[tuple[ast.expr, bool]]] = {}
+
+    def guard(arm: ast.expr, test: ast.expr, truth: bool) -> None:
+        for child in ast.walk(arm):
+            if isinstance(child, ast.Call):
+                guards.setdefault((child.lineno, child.col_offset), []).append((test, truth))
+
+    try:
+        tree = ast.parse("".join(linecache.getlines(filename)))
+    except SyntaxError:
+        return guards
+    for node in ast.walk(tree):
+        if isinstance(node, ast.IfExp):
+            guard(node.body, node.test, True)
+            guard(node.orelse, node.test, False)
+        elif isinstance(node, ast.BoolOp):
+            for i, arm in enumerate(node.values):
+                for test in node.values[:i]:
+                    guard(arm, test, isinstance(node.op, ast.And))
+    return guards
+
+
+def _has_check_input(node: ast.AST, literals: _Bindings) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id not in literals
+    if isinstance(node, ast.Call):
+        return True
+    if isinstance(node, ast.BoolOp):
+        for operand in node.values:
+            if _has_check_input(operand, literals):
+                return True
+            if not _may_evaluate(operand, isinstance(node.op, ast.And), literals):
+                break
+        return False
+    if isinstance(node, ast.IfExp):
+        return _has_check_input(node.test, literals) or any(
+            _has_check_input(arm, literals) for arm in _selected_expressions(node, literals))
+    return any(_has_check_input(child, literals) for child in ast.iter_child_nodes(node))
 
 
 def _same_name(left: ast.expr, right: ast.expr) -> bool:
@@ -1543,9 +1591,8 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
     if len(operands) == 1 and isinstance(test := operands[0], ast.Compare) and len(test.ops) == 1:
         if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_name(test.left, test.comparators[0]):
             return True
-    return not any(isinstance(node, ast.Call)
-                   or isinstance(node, ast.Name) and node.id not in _literal_locals(caller, filename)
-                   for value in operands for node in ast.walk(value))
+    literals = _literal_locals(caller, filename)
+    return not any(_has_check_input(value, literals) for value in operands)
 
 
 @cache
@@ -1554,6 +1601,39 @@ def _mock_assertions() -> frozenset[CodeType]:
     from unittest.mock import AsyncMock
 
     return frozenset(getattr(AsyncMock, name).__code__ for name in dir(AsyncMock) if name.startswith("assert_"))
+
+
+def _fresh_mock_check(instructions, index: int, namespace: dict, bindings: dict) -> bool:
+    """A negative assertion on a just-constructed, unused mock observes only its default."""
+    if index < 3 or instructions[index - 1].argval not in ("assert_not_called", "assert_not_awaited"):
+        return False
+    index -= 2
+    receiver = instructions[index]
+    if receiver.opname == "STORE_FAST_LOAD_FAST" and receiver.argval[0] == receiver.argval[1]:
+        index -= 1
+    elif receiver.opname.startswith("LOAD_FAST"):
+        store = instructions[index - 1]
+        if store.opname != "STORE_FAST" or store.argval != receiver.argval:
+            return False
+        index -= 2
+    if index <= 0 or instructions[index].opname != "CALL" or instructions[index].arg:
+        return False
+    # CPython 3.13+ puts PUSH_NULL after the callable rather than before it.
+    index -= 2 if instructions[index - 1].opname == "PUSH_NULL" else 1
+    attributes = []
+    while index > 0 and instructions[index].opname == "LOAD_ATTR":
+        attributes.append(instructions[index].argval)
+        index -= 1
+    load = instructions[index]
+    if load.opname == "LOAD_GLOBAL":
+        factory = namespace.get(load.argval)
+    elif load.opname.startswith("LOAD_FAST"):
+        factory = bindings.get(load.argval)
+    else:
+        return False
+    for name in reversed(attributes):
+        factory = getattr_static(factory, name, None)
+    return any(factory is cls for cls in (unittest.mock.Mock, unittest.mock.MagicMock, unittest.mock.AsyncMock))
 
 
 def _check_branches(
@@ -1740,12 +1820,19 @@ def _declares_check(case: unittest.TestCase) -> bool:
                 loads[key] = member
             elif op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}:
                 called = loads.pop(key, None)
+                if called is not None and any(
+                        not _may_evaluate(test, truth, _literal_locals(code, code.co_filename))
+                        for test, truth in _call_guards(code.co_filename).get(key, ())):
+                    continue
                 if called is unittest.TestCase or (isinstance(called, type) and called.__module__ == "unittest.mock"
                                                    and issubclass(called, unittest.mock.Mock)):
                     loads[key] = called
                 elif called is not None:
                     after = instructions[index + 1].opname
                     function = called.__func__ if isinstance(called, MethodType) else called
+                    if (isinstance(function, FunctionType) and function.__module__ == "unittest.mock"
+                            and _fresh_mock_check(instructions, index, namespace, bindings)):
+                        continue
                     if function is unittest.TestCase.fail:
                         if failures.get(index, not expecting_failure):
                             return True
@@ -1885,6 +1972,12 @@ class _CheckMonitor:
             if code in _VALUE_ASSERTIONS:
                 caller = sys._getframe(2)
                 if not self._checks_value(code, caller.f_code, caller.f_lasti):
+                    return
+            elif code.co_name in ("assert_not_called", "assert_not_awaited"):
+                caller = sys._getframe(2)
+                ops = list(get_instructions(caller.f_code))
+                index = next(i for i in reversed(range(len(ops))) if ops[i].offset <= caller.f_lasti)
+                if _fresh_mock_check(ops, index, caller.f_globals, caller.f_locals):
                     return
             self._check()
 

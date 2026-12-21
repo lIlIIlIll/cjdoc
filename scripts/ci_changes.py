@@ -211,7 +211,9 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
 _ENUMERATIONS = ("glob", "rglob", "iterdir", "walk", "os.walk", "os.scandir", "os.listdir",
                  "glob.glob", "glob.iglob")
 _PRESENCE = ("is_file", "exists", "isfile", "lexists")
-_METADATA = (*_PRESENCE, "stat", "lstat", "is_symlink", "islink", "getsize", "getmtime", "getctime")
+_DIRECTORY_PROBES = ("is_dir", "isdir", "exists", "lexists", "stat", "lstat")
+_FILE_METADATA = ("is_file", "isfile", "is_symlink", "islink", "getsize", "getmtime", "getctime")
+_METADATA = (*_FILE_METADATA, *_DIRECTORY_PROBES)
 _COPIES = ("shutil.copyfile", "shutil.copy", "shutil.copy2", "shutil.copytree")
 _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
@@ -241,7 +243,7 @@ def _process_paths(arguments: _Strings, shell: bool) -> _Strings:
         value = operand(argument)
         # sh -c also accepts positional file arguments. They are already
         # separate argv elements, even when a file name contains spaces.
-        if not shell or "docs/" not in argument or value.startswith((_CHECKOUT + "/docs/", "docs/", "./docs/", "../docs/")):
+        if not shell or "docs" not in argument or value.startswith((_CHECKOUT + "/docs/", "docs/", "./docs/", "../docs/")):
             paths.add(value)
             continue
         for word in _shell_words(argument):
@@ -556,7 +558,8 @@ class _DocumentPaths(ast.NodeVisitor):
                 if name:
                     updates[name] = updates.get(name, frozenset()) | _path_literals(item, self.names)
                     # A bound method captures its receiver now, but only a call reads it.
-                    for prefix, methods in (("bound-read:", ("read_text", "read_bytes", *_METADATA)),
+                    for prefix, methods in (("bound-read:", ("read_text", "read_bytes", *_FILE_METADATA)),
+                                            ("bound-dir:", _DIRECTORY_PROBES),
                                             ("bound-open:", ("open",))):
                         key = prefix + name
                         if key in self.names:
@@ -1009,6 +1012,8 @@ class _DocumentPaths(ast.NodeVisitor):
             if isinstance(node.func, ast.Name):
                 if paths := self.names.get("bound-read:" + node.func.id):
                     self._record_paths(node, paths, "read_text")
+                if paths := self.names.get("bound-dir:" + node.func.id):
+                    self._record_paths(node, paths, "is_dir")
                 if paths := self.names.get("bound-open:" + node.func.id):
                     if self.checkout is None or self._open_reads(node, 0):
                         self._record_paths(node, paths, "open")
@@ -1023,9 +1028,10 @@ class _DocumentPaths(ast.NodeVisitor):
 
     def _record_paths(self, node: ast.Call | ast.BinOp, paths: _Strings, name: str | None = None) -> None:
         tree = name == "shutil.copytree"
-        child = name in _PROCESSES
+        # Git reports the child, not the directory, when its last file is removed.
+        subtree = name in _PROCESSES or name in _DIRECTORY_PROBES
         for value in paths:
-            if "docs/" not in value and not tree and not (child and "docs" in value.split("/")):
+            if "docs/" not in value and not tree and not (subtree and "docs" in value.split("/")):
                 continue
             if name in _METADATA and value.startswith((_DYNAMIC, "<temporary>")):
                 continue
@@ -1035,17 +1041,15 @@ class _DocumentPaths(ast.NodeVisitor):
             elif value.startswith((_DYNAMIC, "<temporary>")):
                 continue
             path = posixpath.normpath(value).removeprefix(_CHECKOUT + "/")
-            if path.startswith("docs/") or (tree or child) and path == "docs":
+            if path.startswith("docs/") or (tree or subtree) and path == "docs":
                 # A declared navigation destination routes on removal only.
                 # Reading its content or metadata still requires the full gate.
                 if name in _PRESENCE and path in self.file_targets:
                     continue
                 if _DYNAMIC not in path:
-                    # A child may walk an entire directory. Retain its prefix
-                    # even after the last file disappears from the checkout.
                     if not tree and path != "docs":
                         self.paths.add(path)
-                    if tree or child:
+                    if tree or subtree:
                         self.paths.add(path + "/")
                 elif isinstance(node, ast.Call):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
@@ -1184,7 +1188,13 @@ def _shell_inputs(scripts: Path) -> Iterator[str]:
             if "docs" not in line and not any(name in line for name in directories):
                 continue
             try:
+                directory_operand = False
                 for word in _shell_words(line):
+                    if word in ("cd", "pushd", "find"):
+                        directory_operand = True
+                        continue
+                    if directory_operand and word.startswith("-"):
+                        continue
                     assignment = re.match(r"^([\w-]+)=", word)
                     path = word[assignment.end():] if assignment else word
                     root, _, tail = path.partition("/")
@@ -1203,8 +1213,12 @@ def _shell_inputs(scripts: Path) -> Iterator[str]:
                             raise ValueError("dynamic documentation read")
                         if assignment:
                             directories.setdefault(assignment[1], set()).add(value)
+                        elif directory_operand:
+                            # A relative read can depend on a deleted descendant.
+                            yield value + "/"
                         if value != "docs":
                             yield value
+                    directory_operand = False
             except ValueError as error:
                 raise LookupError(f"{script.name}: cannot read shell documentation inputs: {error}") from error
 
@@ -1244,7 +1258,9 @@ def _may_use_docs(tree: ast.Module) -> bool:
         if isinstance(node, ast.Name) and node.id == "DOC_INPUTS":
             return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if "docs/" in node.value:
+            # A shell may use the directory as an operand, not a file prefix.
+            if "docs/" in node.value or ("docs" in node.value and re.search(
+                    r"""(?:^|[\s/'"=])docs(?:$|[\s'"&;|)])""", node.value)):
                 return True
             for part in node.value.split("/"):
                 if part in "docs":
