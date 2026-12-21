@@ -7,7 +7,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 // A positional enum payload has no source identifier. Doc IR therefore stores a
 // synthetic `_<index>` placeholder, but every reading surface must publish

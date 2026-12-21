@@ -7,7 +7,7 @@ import cjdoc.filesystem.safeSourceRepositoryPath
 import cjdoc.model as public_model
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 
 internal let SOURCE_PROVENANCE_RECEIPT_SCHEMA = "cjdoc.source-provenance/1"
 internal let MAX_SOURCE_PROVENANCE_RECEIPT_BYTES: Int64 = 16 * 1024 * 1024

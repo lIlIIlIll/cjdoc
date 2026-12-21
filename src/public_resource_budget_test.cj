@@ -5,7 +5,7 @@ import cjdoc.render as api_render
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func navigationOutputBoundaryFixture(occurrences: Int64, reason: String): api_model.DocumentationSet {
     let moduleId = "cjdoc:module:v1:navigation-budget"

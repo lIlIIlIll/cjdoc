@@ -10,7 +10,7 @@ import std.fs.*
 import std.io.*
 import std.process.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 internal func isSafeRootName(rootName: String): Bool {
     !rootName.isEmpty() && rootName != "." && rootName != ".." &&

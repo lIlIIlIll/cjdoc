@@ -36,7 +36,7 @@ class DependencyCacheKeyTests(unittest.TestCase):
             ("tools/chir-worker/cjpm.lock", "version = 1\n"),
             ("scripts/check.sh", "# build entrypoint\n"),
             ("scripts/dependency_cache_key.py", "# probe cache key implementation\n"),
-            ("vendor/yjson_algorithms/src/api.cj", "func api() {}\n"),
+            ("vendor/oros/core/src/api.cj", "func api() {}\n"),
             ("tools/chir-protocol/src/protocol.cj", "func protocol() {}\n"),
         ):
             path = self.repo / relative
@@ -78,7 +78,7 @@ class DependencyCacheKeyTests(unittest.TestCase):
 
     def test_path_dependency_source_changes_dependency_identity(self) -> None:
         before_prefix, before = cache_identity(self.repo, **self.identity)
-        path = self.repo / "vendor/yjson_algorithms/src/api.cj"
+        path = self.repo / "vendor/oros/core/src/api.cj"
         path.write_text("func api() { 1 }\n", encoding="utf-8")
         after_prefix, after = cache_identity(self.repo, **self.identity)
         self.assertNotEqual(before_prefix, after_prefix)

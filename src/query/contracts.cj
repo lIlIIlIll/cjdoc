@@ -4,8 +4,8 @@ import cjdoc.schema_data as query_schema
 import cjdoc.render.search as query_search
 import std.collection.*
 import std.sort.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 private let QUERY_SEARCH_CONTRACT: JsonObject =
     JsonNode.parse(query_schema.documentationSearchContract()).asObject()

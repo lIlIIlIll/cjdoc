@@ -4,7 +4,7 @@ import cjdoc.source.discovery.safeCjpmTargetName
 import cjdoc.filesystem.{hostPathIsAbsolute, normalizedHostPath, readTextBounded}
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 
 private func dependencyReceiptObject(node: JsonNode, keys: Array<String>): JsonObject {
     let object = node.asObject()

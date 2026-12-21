@@ -6,7 +6,7 @@ import cjdoc.render as api_render
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 // Public consumer tests: they build real captured Doc IR, query it through the
 // public session surface, and assert the documented observable behaviour. No test

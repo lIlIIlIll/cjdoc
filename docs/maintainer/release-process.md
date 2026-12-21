@@ -56,7 +56,7 @@ CJDOC_SOURCE_EDGES_TREE=<40-hex-subtree> \
 bash scripts/update_goldens.sh
 ```
 
-`scripts/update_schemas.sh` stages the complete published set, strictly parses all schemas (rejecting duplicate keys and non-finite numbers), verifies their draft, `$id`, version and root contract, then updates the current v20 and shared schemas. No frozen legacy Doc IR schemas are published. These Python shape checks do not implement the complete official Draft 2020-12 meta-schema. The built yjson-backed decoder separately validates and strictly round-trips every current v20 golden. Neither tool should hand-normalize a failing expected artifact. The repository-input gate verifies the current schema and golden inventories.
+`scripts/update_schemas.sh` stages the complete published set, strictly parses all schemas (rejecting duplicate keys and non-finite numbers), verifies their draft, `$id`, version and root contract, then updates the current v20 and shared schemas. No frozen legacy Doc IR schemas are published. These Python shape checks do not implement the complete official Draft 2020-12 meta-schema. The built Oros-backed decoder separately validates and strictly round-trips every current v20 golden. Neither tool should hand-normalize a failing expected artifact. The repository-input gate verifies the current schema and golden inventories.
 
 ## CI and SDK matrix
 
@@ -119,7 +119,7 @@ A tag carrying a pre-release suffix (`v0.7.4-rc.1`) publishes a GitHub **pre-rel
 
 The tag must equal `v` plus a release version whose stable core equals `package.version` (`v0.7.4` for a stable release, `v0.7.4-rc.1` for a pre-release), resolve to checked-out `HEAD`, and (in hosted CI) match `github.sha`. Immediately before draft creation, asset upload and publication, the publisher recursively peels the live GitHub tag ref through any annotated-tag chain and requires the final commit to remain `github.sha`.
 
-Before and after build/package gates, every HEAD/index/worktree entry is compared by Git mode and blob identity; `assume-unchanged`, `skip-worktree`, index drift, missing/modified tracked files, and ignored or untracked input paths are rejected. Only narrowly enumerated generated outputs below `target/`, build caches, Python bytecode caches and probe outputs are excluded. Git dependencies must use audited 40-hex `commitId` values, the lock and third-party notices/licenses must match, and the vendored yjson manifest must bind its license, upstream notice, adapted `cjpm.toml`, and an exact inventory with no extra native/script/build inputs.
+Before and after build/package gates, every HEAD/index/worktree entry is compared by Git mode and blob identity; `assume-unchanged`, `skip-worktree`, index drift, missing/modified tracked files, and ignored or untracked input paths are rejected. Only narrowly enumerated generated outputs below `target/`, build caches, Python bytecode caches and probe outputs are excluded. Git dependencies must use audited 40-hex `commitId` values, the lock and third-party notices/licenses must match, and the pinned Oros manifest must bind both licenses, both upstream `cjpm.toml` files and an exact source inventory with no extra native/script/build inputs.
 
 The `doc-ir` alias and `doc-ir-v20` schema must declare `cjdoc.doc-ir/20`. The [current schema and golden inventory](doc-ir.md) must remain tracked, and the performance baseline must be frozen with `purpose: hard-ceiling`. Any failed gate leaves the release unpublished; packaging failures occur before a draft is created.
 

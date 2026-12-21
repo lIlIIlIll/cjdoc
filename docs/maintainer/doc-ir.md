@@ -51,7 +51,7 @@ cjdoc schema source-provenance
 
 - 从 `target/release/bin/main`（或 `main.exe`）导出一整套发布 schema，先写入 staging 再原子替换。
 - 严格解析全部 schema（拒绝重复键与非有限数字），校验 `$id`、draft、版本与根契约，然后更新当前 v20 与共享 schema。
-- 不发布冻结的历史 Doc IR schema；它不实现完整的官方 Draft 2020-12 meta-schema，真正的严格验证在构建的 yjson-backed decoder 与 `check.sh` 的 round-trip 中。
+- 不发布冻结的历史 Doc IR schema；它不实现完整的官方 Draft 2020-12 meta-schema，真正的严格验证在构建的 Oros-backed decoder 与 `check.sh` 的 round-trip 中。
 - 需要先构建 binary；不要手工 normalize 一个失败的期望产物。
 
 ### `scripts/update_goldens.sh`

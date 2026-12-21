@@ -3,7 +3,7 @@ protected package cjdoc.render.search
 import cjdoc.render.publication.declarationClassificationJsonNode
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 private func searchApplyMatchedExposures(evidence: SearchEvidence,
     filterMatch: SearchFilterMatch): Unit {

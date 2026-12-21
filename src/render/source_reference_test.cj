@@ -6,7 +6,7 @@ import cjdoc.render.codec.{decodeDocIr, encodeDocIr}
 import cjdoc.model.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let SOURCE_REFERENCE_TEST_MODULE = "cjdoc:module:v1:source-reference-test"
 private let SOURCE_REFERENCE_TEST_DIGEST =

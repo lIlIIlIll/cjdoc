@@ -6,7 +6,7 @@ import cjdoc.render.codec as render_codec
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Shared result construction for every query operation. Search, get_symbol and
 // the parent's resolve_docs all describe their evidence with the same envelope,

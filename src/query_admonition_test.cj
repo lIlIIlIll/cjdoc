@@ -5,7 +5,7 @@ import cjdoc.model as api_model
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let QUERY_ADMONITION_MODULE = "cjdoc:module:v1:query-admonition"
 private let QUERY_ADMONITION_SYMBOL =

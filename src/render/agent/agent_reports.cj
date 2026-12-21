@@ -6,7 +6,7 @@ import cjdoc.render.foundation.{
     RENDER_ARTIFACT_LIMIT, RenderArtifactStore, ReportAttachmentView, reportAttachmentPath}
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 /**
  * An already captured validation or API-diff report to publish with a snapshot.

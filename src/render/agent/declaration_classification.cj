@@ -4,7 +4,7 @@ import cjdoc.render.publication.{DeclarationClassification, EMPTY_DECLARATION_CL
 import cjdoc.render.routes.label
 import cjdoc.render.foundation.{RenderTextBuffer, appendEscapedMarkdownText, appendMarkdownCodeSpan}
 import cjdoc.model.*
-import yjson.*
+import oros.json.*
 
 protected func capturedDeclarationClassification(context: DocumentationReadSnapshot,
     symbol: ?SymbolDoc): DeclarationClassification {

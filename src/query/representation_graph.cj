@@ -4,7 +4,7 @@ import cjdoc.render.agent as agent_render
 
 import cjdoc.render as query_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // A hash-valid package must also describe exactly the captured publication's
 // representation graph. Arbitrary or missing routes cannot become citations.

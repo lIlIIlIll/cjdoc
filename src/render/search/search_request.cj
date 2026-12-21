@@ -3,7 +3,7 @@ protected package cjdoc.render.search
 import cjdoc.model.*
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 /** Profile of one request; absence means the shared contract's default. */
 protected func searchRequestProfile(profile: String): String {

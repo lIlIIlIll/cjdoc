@@ -1,6 +1,6 @@
 package cjdoc.schema_data
 
-import yjson.*
+import oros.json.*
 
 private let SOURCE_PROVENANCE_SCHEMA_TEMPLATE = ##"{
   "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -8,7 +8,7 @@ import cjdoc.model.*
 import cjdoc.render.codec as inventory_codec
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 
 protected class ExternalDocEntry {
     protected let documentSet: DocumentSetIdentity

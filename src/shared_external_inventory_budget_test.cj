@@ -8,7 +8,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func inventoryBudgetGenerate(root: Path, sources!: Array<String> = []): api_model.DocumentationSet {
     let binary = getVariable("CJDOC_I18N_BINARY").getOrDefault({ => nativeTestBinary() })

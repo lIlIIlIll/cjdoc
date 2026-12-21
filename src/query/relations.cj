@@ -4,7 +4,7 @@ import cjdoc.render.codec as render_codec
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Bounded relationship expansion over captured evidence only. A walk starts at a
 // captured symbol identity and follows captured symbol/type relationships and

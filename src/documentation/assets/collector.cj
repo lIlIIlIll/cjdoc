@@ -8,13 +8,14 @@ import cjdoc.model as public_model
 import std.collection.*
 import std.fs.*
 import std.sort.*
+import oros.bytes.ByteView
+import oros.encoding.base64Encode
 
 private let LOCAL_ASSET_MAX_BYTES: Int64 = public_model.DOC_IR_MAX_ASSET_BYTES
 private let LOCAL_ASSET_TOTAL_MAX_BYTES: Int64 = public_model.DOC_IR_MAX_TOTAL_ASSET_BYTES
 private let LOCAL_ASSET_TOTAL_MAX_PIXELS: Int64 = public_model.DOC_IR_MAX_TOTAL_ASSET_PIXELS
 private let LOCAL_ASSET_INSPECTION_IO_MAX_BYTES: Int64 = 64 * 1024 * 1024
 private let LOCAL_ASSET_INSPECTION_CPU_MAX_BYTES: Int64 = 64 * 1024 * 1024
-private let BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 internal func localAssetBudgetAllows(totalBytes: Int64, itemBytes: Int64): Bool {
     itemBytes > 0 && itemBytes <= LOCAL_ASSET_MAX_BYTES && totalBytes >= 0 &&
@@ -25,40 +26,6 @@ internal func localAssetInspectionBudgetAllows(totalBytes: Int64, itemBytes: Int
     limitBytes: Int64): Bool {
     itemBytes > 0 && limitBytes >= 0 && totalBytes >= 0 && itemBytes <= limitBytes &&
         totalBytes <= limitBytes - itemBytes
-}
-
-private func localAssetBase64(bytes: Array<Byte>): String {
-    let out = StringBuilder()
-    var index: Int64 = 0
-    while (index + 3 <= bytes.size) {
-        let first = Int64(bytes[index])
-        let second = Int64(bytes[index + 1])
-        let third = Int64(bytes[index + 2])
-        for (value in [first >> 2, ((first & 3) << 4) | (second >> 4),
-            ((second & 15) << 2) | (third >> 6), third & 63]) {
-            out.append(BASE64_ALPHABET[value..value + 1])
-        }
-        index += 3
-    }
-    let remaining = bytes.size - index
-    if (remaining == 1) {
-        let first = Int64(bytes[index])
-        out.append(BASE64_ALPHABET[(first >> 2)..(first >> 2) + 1])
-        let second = (first & 3) << 4
-        out.append(BASE64_ALPHABET[second..second + 1])
-        out.append("==")
-    } else if (remaining == 2) {
-        let first = Int64(bytes[index])
-        let second = Int64(bytes[index + 1])
-        let firstIndex = first >> 2
-        let secondIndex = ((first & 3) << 4) | (second >> 4)
-        let thirdIndex = (second & 15) << 2
-        out.append(BASE64_ALPHABET[firstIndex..firstIndex + 1])
-        out.append(BASE64_ALPHABET[secondIndex..secondIndex + 1])
-        out.append(BASE64_ALPHABET[thirdIndex..thirdIndex + 1])
-        out.append("=")
-    }
-    out.toString()
 }
 
 private func localAssetMediaType(path: Path): ?String {
@@ -304,7 +271,7 @@ protected class LocalAssetCollector {
         totalBytes += bytes.size
         totalPixels += pixels
         assetsStorage.add(public_model.AssetDoc(id, mediaType, resolved.logicalPath,
-            localAssetBase64(bytes)))
+            base64Encode(ByteView(bytes))))
         Some(succeedCached(referenceKey, resolved.actualPath, id))
     }
 

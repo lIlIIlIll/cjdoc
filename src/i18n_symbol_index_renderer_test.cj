@@ -5,7 +5,7 @@ import cjdoc.render as api_render
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let READING_INDEX_MODULE = "cjdoc:module:v1:reading-index"
 private let READING_INDEX_SYMBOL = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Areading-index::fixture::function:api#g0()"

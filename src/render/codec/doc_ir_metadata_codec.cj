@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func appendDocumentationMetadata(out: StringBuilder, value: DocumentationMetadata): Unit {
     out.append("{\"groups\":[")

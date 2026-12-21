@@ -5,7 +5,7 @@ import cjdoc.dependency.graph.DependencyGraphIndex
 import cjdoc.filesystem.readTextBounded
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 import cjdoc.model.*
 
 internal let EXTERNAL_DOC_INDEX_MAX_BYTES: Int64 = 8 * 1024 * 1024

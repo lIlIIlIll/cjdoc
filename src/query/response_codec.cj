@@ -1,6 +1,6 @@
 protected package cjdoc.query
 
-import yjson.*
+import oros.json.*
 
 // Content selection and serialized transport have separate resource ceilings.
 // Every adapter decodes exactly the same bounded core result.

@@ -2,8 +2,8 @@ protected package cjdoc.query
 
 import cjdoc.model.*
 import cjdoc.schema_data.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 internal func validateQueryVersionCatalog(catalog: JsonObject): Unit {
     // Keep the published schema frozen. Its lookahead-based path constraint is

@@ -4,7 +4,7 @@ import cjdoc.digest.isSha256
 import cjdoc.model as query_model
 import cjdoc.render as query_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Attachments are recorded evidence, not instructions. Loading or querying a
 // report never invokes its compiler, runner, diff command or claimed executable.

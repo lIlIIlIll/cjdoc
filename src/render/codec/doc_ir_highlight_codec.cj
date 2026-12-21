@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func appendCodeHighlight(out: StringBuilder, value: CodeHighlight): Unit {
     out.append("{\"language\":${escapeJsonString(value.language)},")

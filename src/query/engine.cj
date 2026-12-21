@@ -7,7 +7,7 @@ import cjdoc.model as query_model
 import std.collection.*
 import std.sort.*
 import std.sync.*
-import yjson.*
+import oros.json.*
 
 /**
  * Operation dispatch over one frozen, already loaded documentation catalog.

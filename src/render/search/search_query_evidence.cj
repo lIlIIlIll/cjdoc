@@ -2,7 +2,7 @@ protected package cjdoc.render.search
 
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 /** One evidence row, including only the exposure contexts that proved it. */
 protected class SearchEvidence {

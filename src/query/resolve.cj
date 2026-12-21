@@ -11,7 +11,7 @@ import cjdoc.dependency.navigation.{
 import cjdoc.model as query_model
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 private class QueryDependencyContext {
     let input: QuerySnapshotInput

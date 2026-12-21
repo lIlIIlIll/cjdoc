@@ -1,6 +1,6 @@
 package cjdoc.schema_data
 
-import yjson.*
+import oros.json.*
 
 // Versioned contracts for the agent-readable artifacts that the HTML renderer
 // actually deploys under the document root. Each published schema is

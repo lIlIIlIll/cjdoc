@@ -7,7 +7,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func showcaseBindingFixture(): api_model.DocumentationSet {
     let source = api_model.SourceRange("src/api.cj", api_model.SourcePosition(1, 1, 0),

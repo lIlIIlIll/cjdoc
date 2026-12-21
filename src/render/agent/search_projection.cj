@@ -13,7 +13,7 @@ import cjdoc.model.*
 import cjdoc.schema_data.*
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 private func searchPortableSymbolKey(symbol: SymbolDoc): String {
     let parameters = ArrayList<String>()
     for (parameter in symbol.parameters) { parameters.add(parameter.typeRef.spelling) }

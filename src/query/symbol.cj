@@ -5,7 +5,7 @@ import cjdoc.render.reading as reading_render
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // get_symbol reads one captured declaration (or conceptual page) at a time.
 // Markdown chapters come from the shared declaration projection, so this result

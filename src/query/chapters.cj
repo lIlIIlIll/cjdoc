@@ -4,7 +4,7 @@ import cjdoc.render.reading as reading_render
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Structured chapters retain the frozen Doc IR records. In particular, binding
 // syntax stays in sourceApiSignature rather than being guessed from a header.

@@ -7,8 +7,8 @@ import cjdoc.render as bounds_render
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 private let BOUNDS_MODULE = "cjdoc:module:v1:root"
 private let BOUNDS_QUERY_SCHEMA = JsonSchema.parse(documentationQueryOutputSchema())

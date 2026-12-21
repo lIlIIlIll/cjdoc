@@ -9,7 +9,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func createNewCliTestTempDirectory(): Path {
     Directory.createTemp(canonicalize(getTempDirectory()))

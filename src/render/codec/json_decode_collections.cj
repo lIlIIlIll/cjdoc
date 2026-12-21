@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func decodeSymbol(node: JsonNode, path: String): SymbolDoc {
     let value = strictObject(node, path, ["id", "kind", "name", "qualifiedName", "packageName", "moduleId",

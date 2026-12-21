@@ -11,29 +11,21 @@ Their license texts are distributed with every binary archive.
 - Repository license text: `third_party/licenses/markdown-LICENSE`
 - Binary-archive license text: `licenses/markdown-MIT.txt`
 
-## yjson 0.1.0
+## Oros 0.1.0 (pure core and JSON algorithms)
 
-- Upstream: <https://github.com/lIlIIlIll/yjson>
-- Release: <https://github.com/lIlIIlIll/yjson/releases/tag/0.1.0>
-- Source commit: `54b4965dee0f0b96710cbc678ec5ec9a126b055c`
-- License: Apache-2.0
-- Repository license text: `vendor/yjson_algorithms/LICENSE`
-- Binary-archive license text: `licenses/yjson-Apache-2.0.txt`
+- Upstream: <https://github.com/lIlIIlIll/oros>
+- Commit: `798e8f11709ee062b01bc3b25cf111cc0c6e3e55`
+- License: Apache-2.0 (`vendor/oros/LICENSE`, distributed as `licenses/oros-Apache-2.0.txt`)
 
-## yjson_algorithms 0.1.0
+`vendor/oros/vendor-manifest.toml` lists the unmodified upstream files and their
+SHA-256 digests. It includes the two static package manifests and the pure
+sources for JSON, Schema, encoding and their dependencies, not native providers,
+macros or test suites. Source paths are relative to the pinned upstream tree.
 
-The five production `.cj` source files under `vendor/yjson_algorithms/src`
-are copied from `packages/yjson_algorithms` in the yjson 0.1.0 release at the
-same pinned source commit, with one cjdoc-local memory-safety patch in
-`src/lib_json_schema.cj` that counts JSON Schema string length without
-materializing a large `RuneArray`. The adjacent `cjpm.toml` is a
-cjdoc-local package manifest that pins yjson at that release commit.
-The exact source inventory, local patch declaration, and adapted manifest are
-bound by `vendor/yjson_algorithms/vendor-manifest.toml`.
-
-- License: Apache-2.0
-- Repository license text: `vendor/yjson_algorithms/LICENSE`
-- Binary-archive license text: `licenses/yjson-Apache-2.0.txt`
+The JSON implementation includes code adapted by Oros from
+[yjson](https://github.com/lIlIIlIll/yjson/tree/419990fa8978f45ae2537c06b598bccb61e960e0).
+Its Apache-2.0 license is retained in `vendor/oros/third_party/yjson/LICENSE`
+and distributed as `licenses/yjson-Apache-2.0.txt`.
 
 ## Highlight.js 11.11.1 (optional generation-time adapter)
 

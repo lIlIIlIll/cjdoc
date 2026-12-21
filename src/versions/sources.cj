@@ -5,7 +5,7 @@ import cjdoc.output.{isSafeOutputPath, validateOwnedManifest}
 import std.collection.*
 import std.fs.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 private func versionMediaType(path: String): String {
     if (path.endsWith(".html")) { return "text/html; charset=utf-8" }

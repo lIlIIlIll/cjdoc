@@ -6,7 +6,7 @@
 
 ## 工具链
 
-- **Cangjie 1.2.1 STS** 的 `cjc`/`cjpm` 以及 **静态 stdx 1.2.1.1**。`cjpm.toml` 使用固定 `commitId` 的 Git 依赖（`markdown`、`yjson`）和 `vendor/yjson_algorithms` path 依赖；`cjpm.lock` 必须与清单一致。
+- **Cangjie 1.2.1 STS** 的 `cjc`/`cjpm` 以及 **静态 stdx 1.2.1.1**。`cjpm.toml` 使用固定 `commitId` 的 `markdown` Git 依赖和 `vendor/oros` 下的 `core`、`json_algorithms` 两个静态 path 依赖；`cjpm.lock` 必须与清单一致。
 - CI 和稳定发布从 [`scripts/sts_sdk.py`](../../scripts/sts_sdk.py) 读取同一套官方归档 URL 和 SHA-256。要在本地安装同样的归档，在仓库根目录运行 `python3 scripts/sts_sdk.py install --destination "$HOME/toolchains/sts-1.2.1"`，然后加载打印出的 SDK 根目录里的 `envsetup.sh`（PowerShell 用 `envsetup.ps1`）。已安装的目标会重新校验，不会覆盖不匹配的文件。
 - macOS 构建需要 Xcode 的系统 SDK。`envsetup.sh` 在未设置 `SDKROOT` 时通过 `xcrun --sdk macosx --show-sdk-path` 查找它；CI 将 `SDKROOT` 传到后续的编译和链接步骤。
 - 根 `cjpm.toml` 的 `link-option` 与 `bin-dependencies.path-option` 引用环境变量 `${CJDOC_STDX_LINK_OPTIONS}` 和 `${CANGJIE_STDX_PATH}`；没有经过 `scripts/with_stdx.py` 认证并导出这些变量时，构建不会链接到正确的 sidecar。
@@ -30,7 +30,7 @@ fd API（`openat`、`O_NOFOLLOW`、`lseek` 等），其替代 `std.fs` API 无�
 `std.sync.ReentrantMutex`。`unused` 保持开启，保留死代码告警；没有用 `-Woff all`，以免同时关闭
 `semantics`、`parser`、`apilevel-check` 等组。
 
-抑制写在产品清单 override 里，因此会作用于整个产品依赖闭包（cjdoc 自身与 `yjson`、`markdown`
+抑制写在产品清单 override 里，因此会作用于整个产品依赖闭包（cjdoc 自身与 `oros`、`markdown`
 等同等待遇）。代价明确：新增的产品弃用 API 调用不会出现在产品构建日志，需靠 review 与 lint
 阶段发现。STS 1.2 Windows 产品编译在同时应用 `-Woff unused` 与 `-Woff deprecated` 时曾于
 `match (String)` 报错；当前策略仅抑制 `deprecated`，保留 `unused`。

@@ -1,6 +1,6 @@
 protected package cjdoc.render.publication
 
-import yjson.*
+import oros.json.*
 
 /** JSON-object consumers reuse the captured values without a serialize/parse copy. */
 protected func declarationClassificationJsonNode(value: DeclarationClassification): JsonObject {

@@ -5,7 +5,7 @@ import cjdoc.model as query_model
 import std.collection.*
 import std.convert.Parsable
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 /**
  * Read a bounded continuation offset bound to the complete canonical request.

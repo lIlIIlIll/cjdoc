@@ -6,7 +6,7 @@ import cjdoc.process.HighlightWorkerProcess
 import std.collection.*
 import std.env.*
 import cjdoc.render.{escapeJsonString}
-import yjson.*
+import oros.json.*
 
 protected let EXTERNAL_HIGHLIGHT_PROTOCOL = "cjdoc-highlight/1"
 protected let EXTERNAL_HIGHLIGHT_ENGINE = "highlight.js"

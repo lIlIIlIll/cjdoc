@@ -9,7 +9,7 @@ import cjdoc.model.*
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let ADMONITION_RENDER_MODULE = "cjdoc:module:v1:admonition-render"
 private let ADMONITION_RENDER_OWNER =
