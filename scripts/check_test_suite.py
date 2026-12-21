@@ -43,7 +43,9 @@ import re
 from runpy import run_path
 import shutil
 import subprocess
+import symtable
 import sys
+import tempfile
 from threading import get_ident
 from types import (BuiltinFunctionType, ClassMethodDescriptorType, CodeType, FunctionType,
                    MethodDescriptorType, MethodType, MethodWrapperType, ModuleType, WrapperDescriptorType)
@@ -823,7 +825,7 @@ def _known_module_names(left: list[object], right: list[object] | tuple[object, 
                 or (_IMPORTED_NAME in right and any(value not in (_IMPORTED_NAME, "__main__") for value in left)))
 
 
-def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
+def _can_take_branch(test: ast.expr, *, direct: bool | None, when_true: bool,
                      bindings: _Bindings | None = None) -> bool:
     """Conservatively evaluate direct/import and known-literal conditions."""
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
@@ -844,6 +846,8 @@ def _can_take_branch(test: ast.expr, *, direct: bool, when_true: bool,
         values = _binding_values(test, bindings)
         if None not in values:
             return any(bool(value) == when_true for value in values)
+    if direct is None:
+        return True  # Assertion operands do not assume an import or direct execution mode.
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return not when_true
     if not isinstance(test, ast.Compare) or len(test.ops) != 1:
@@ -1175,17 +1179,56 @@ def _function_data(value: FunctionType, active: set[int]):
             _fixture_data((value.__defaults__, value.__kwdefaults__, cells), active))
 
 
+# Each collection probe runs in its own process. Do not normalize arbitrary
+# paths under TMPDIR: a fixed fixture there can still distinguish two tests.
+_TEMP_PATHS: dict[str, str] = {}
+_TEMP_COUNTS: Counter[str] = Counter()
+
+
+def _temp_path(value: str) -> str:
+    # A temporary directory can contain another one. Match the child first.
+    for path in reversed(_TEMP_PATHS):
+        if value == path or value.startswith(path + os.sep):
+            return _TEMP_PATHS[path] + value[len(path):]
+    return value
+
+
+def _observe_temp_path(event, args) -> None:
+    if event not in ("tempfile.mkdtemp", "tempfile.mkstemp"):
+        return
+    frame = sys._getframe(1)
+    if frame.f_globals is not vars(tempfile):
+        return
+    # The event supplies the proposed path, not its random component. Only
+    # substitute when the creating frame confirms the exact decomposition.
+    fields = frame.f_locals
+    prefix = fields.get("prefix", fields.get("pre"))
+    suffix = fields.get("suffix", fields.get("suf"))
+    name = fields.get("name")
+    if not all(isinstance(part, (str, bytes)) for part in (prefix, suffix, name)):
+        return
+    path = os.fsdecode(args[0])
+    if not name or os.path.basename(path) != os.fsdecode(prefix + name + suffix):
+        return
+    for spelling in dict.fromkeys((path, os.path.realpath(path))):
+        base = os.path.join(_temp_path(os.path.dirname(spelling)), os.fsdecode(prefix) + "\0" + os.fsdecode(suffix))
+        _TEMP_COUNTS[base] += 1
+        _TEMP_PATHS[spelling] = f"{base}\0{event}:{_TEMP_COUNTS[base]}"
+
+
 def _fixture_data(value, active: set[int]):
     """Capture fixture data without calling user serializers or hashing addresses."""
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, (bool, int, float)):
         return value
+    if isinstance(value, str):
+        return _temp_path(value)
     if isinstance(value, ModuleType):
         return ModuleType.__getattribute__(value, "__name__")
     kind = type(value).__qualname__
     if isinstance(value, (bytes, bytearray)):
         return kind, value.hex()
     if isinstance(value, Path):
-        return kind, str(value)
+        return kind, _temp_path(str(value))
     if isinstance(value, type):
         # The same case class is imported under its package name or __main__.
         return kind, type.__getattribute__(value, "__qualname__")
@@ -1246,6 +1289,7 @@ def _custom_dispatch(test: unittest.BaseTestSuite | unittest.TestCase) -> bool:
 
 
 def _observe_collection(mode: str, filename: str) -> list[str] | None:
+    sys.addaudithook(_observe_temp_path)
     # Keep the registered spelling: resolving only the file expands Windows
     # short names and symlinks, losing its relationship to the discovery root.
     root = Path.cwd()
@@ -1547,9 +1591,35 @@ def _has_check_input(node: ast.AST, literals: _Bindings) -> bool:
     return any(_has_check_input(child, literals) for child in ast.iter_child_nodes(node))
 
 
-def _same_name(left: ast.expr, right: ast.expr) -> bool:
-    # Repeated calls, properties and subscriptions can return different values.
-    return isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id
+_FIXED_BUILTINS = frozenset({
+    "abs", "all", "any", "bool", "bytes", "chr", "dict", "float", "frozenset", "int", "len",
+    "list", "max", "min", "ord", "range", "round", "set", "sorted", "str", "sum", "tuple",
+})
+
+
+@cache
+def _module_stores(filename: str) -> frozenset[str]:
+    # Includes names declared global inside functions, even without a top-level store.
+    table = symtable.symtable("".join(linecache.getlines(filename)), filename, "exec")
+    return frozenset(s.get_name() for s in table.get_symbols()
+                     if s.is_assigned() or s.is_imported() or s.is_declared_global())
+
+
+def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
+    if isinstance(left, ast.Name):
+        return isinstance(right, ast.Name) and left.id == right.id
+    # Two identical conversions of literals provide no independent expectation.
+    # Calls that read state, including shadowed builtins, can return different values.
+    if not isinstance(left, ast.Call) or not isinstance(right, ast.Call) or ast.dump(left) != ast.dump(right):
+        return False
+    for node in ast.walk(left):
+        if isinstance(node, ast.Call) and not isinstance(node.func, ast.Name):
+            return False
+        if isinstance(node, ast.Name) and (
+                node.id not in _FIXED_BUILTINS or node.id in caller.co_varnames or node.id in caller.co_freevars
+                or node.id in caller.co_cellvars or node.id in _module_stores(caller.co_filename)):
+            return False
+    return True
 
 
 def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
@@ -1586,12 +1656,17 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
             return False
         operands = tuple(value for name, value in args.arguments.items() if name not in ("self", "msg"))
         if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__):
-            if _same_name(*operands):
+            if _same_input(*operands, caller):
                 return True
     if len(operands) == 1 and isinstance(test := operands[0], ast.Compare) and len(test.ops) == 1:
-        if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_name(test.left, test.comparators[0]):
+        if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_input(test.left, test.comparators[0], caller):
             return True
     literals = _literal_locals(caller, filename)
+    if code in (None, unittest.TestCase.assertTrue.__code__, unittest.TestCase.assertFalse.__code__):
+        test = operands[0]
+        if isinstance(test, (ast.BoolOp, ast.IfExp, ast.UnaryOp)) and not all(
+                _can_take_branch(test, direct=None, when_true=truth, bindings=literals) for truth in (True, False)):
+            return True
     return not any(_has_check_input(value, literals) for value in operands)
 
 
@@ -2354,14 +2429,7 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
                     payload = payload[1:-1]
                 yield from ci_changes._shell_words(payload, cmd=True)
                 return
-        shell = executable in ("sh", "bash", "dash", "zsh")
-        for argument in arguments:
-            # Split only the shell command, never --norc, inline Python or positional arguments.
-            if shell and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", argument):
-                yield from ci_changes._shell_words(next(arguments, ""))
-                shell = False
-            else:
-                yield argument
+        yield from ci_changes._command_arguments(executable, arguments)
 
     def observe(event, args):
         if event == "subprocess.Popen":

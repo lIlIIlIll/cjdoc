@@ -752,7 +752,7 @@ class PageParser(HeadingParser):
         values = {name.lower(): value for name, value in attrs}
         if lowered_tag == "noscript":
             self.has_noscript = True
-        starts_hidden = ("hidden" in values or lowered_tag in ("datalist", "noembed", "noframes")
+        starts_hidden = ("hidden" in values or lowered_tag in ("datalist", "template", "noembed", "noframes")
                          or lowered_tag == "noscript" and self.scripts_enabled)
         hidden = starts_hidden or self.hidden_depth is not None
         if starts_hidden and self.visible_path_text is None and not self.has_local_path:

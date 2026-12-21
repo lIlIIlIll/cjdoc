@@ -1202,6 +1202,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ('<noscript>/ho<span hidden>x</span>me/example-user</noscript>', True),
                 ('<noscript>/ho<span hidden>x</span><br>me/example-user</noscript>', False),
                 ('<p>/ho<noembed>offline</noembed>me/example-user</p>', True),
+                ('<p>C:&#92;Us<template>unused</template>ers&#92;example-user</p>', True),
                 ('<p>/ho<noframes>offline</noframes>me/example-user</p>', True),
                 ('<p>/ho<noscript>offline</noscript><br>me/example-user</p>', False),
                 ('<p>https://example.test/ho<noscript>offline</noscript>me/manual</p>', False),

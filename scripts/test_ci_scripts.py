@@ -383,13 +383,15 @@ class ChangesRoutingTest(unittest.TestCase):
                     subprocess.run(['sh', '-c', 'cat "$1"', 'sh', f'{Path.cwd()}/docs/with spaces.md'], cwd='tests')
                     subprocess.run(f'cat < "{Path.cwd()}/docs/from-root.md"', cwd='tests', shell=True)
                     subprocess.run('cat < docs/new.md', shell=True)
+                    subprocess.run('cat \\x5c\\ndocs/continued.md', shell=True)
+                    subprocess.run('# docs/ignored.md \\x5c\\ncat docs/after.md', shell=True)
                     subprocess.check_output(['sh', '-c', 'cat <"docs/quoted name.md"'])
                     subprocess.run(['bash', '-lc', 'cat ../docs/up.md'], cwd='tests')
                     subprocess.run('cat docs/fixture.md', cwd='tests', shell=True)
                     subprocess.run(['tool', 'not a file docs/message.md'])
                 """), encoding="utf-8")
-                inputs = ("new", "quoted name", "up", "with spaces", "from-root")
-                for name in (*inputs, "fixture", "message", "unrelated", "with"):
+                inputs = ("new", "quoted name", "up", "with spaces", "from-root", "continued", "after")
+                for name in (*inputs, "fixture", "message", "unrelated", "with", "ignored"):
                     plan = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)
                     self.assertEqual(plan["jobSet"]["linux-acceptance"], name in inputs, name)
                 (tests / "test_variable.py").write_text(
@@ -425,6 +427,12 @@ class ChangesRoutingTest(unittest.TestCase):
             if shell := usable_shell():
                 output = subprocess.check_output([shell, "scripts/check_cli.sh"], cwd=repo, text=True)
                 self.assertEqual(output.splitlines(), ["policy", "two words", "third", "fourth"])
+            stage.write_bytes(b"true # docs/comment.md \\\ncat docs/po\\\nlicy.md\n")
+            if shell:
+                output = subprocess.check_output([shell, "scripts/check_cli.sh"], cwd=repo, text=True)
+                self.assertEqual(output, "policy\n")
+            self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
+            self.assertFalse(ci_changes.classify_paths(["docs/comment.md"], repo=repo)["native"])
             stage.write_text('guide_dir="${repo}/docs"\ncat "$guide_dir/fourth.md"\n', encoding="utf-8")
             (repo / "docs/fourth.md").unlink()
             self.assertTrue(ci_changes.classify_paths(["docs/fourth.md"], repo=repo)["native"])
@@ -454,12 +462,56 @@ class ChangesRoutingTest(unittest.TestCase):
                 with self.subTest(present=present):
                     self.assertTrue(ci_changes.classify_paths(["docs/guide/policy.md"], repo=repo)["native"])
                     self.assertFalse(ci_changes.classify_paths(["docs/guides/policy.md"], repo=repo)["native"])
+            for script in (
+                "bash -c 'cd docs/guide && grep -Fxq required policy.md'",
+                '''env sh -ec 'cat "docs/guide/policy.md"' ''',
+                '''true && bash --norc -c "sh -c 'cd docs/guide && cat policy.md'"''',
+            ):
+                with self.subTest(script=script):
+                    stage.write_text(script + "\n", encoding="utf-8")
+                    page.write_text("required\n", encoding="utf-8")
+                    if shell:
+                        subprocess.run([shell, "scripts/check_cli.sh"], cwd=repo, check=True, capture_output=True)
+                    page.unlink()
+                    self.assertTrue(ci_changes.classify_paths(["docs/guide/policy.md"], repo=repo)["native"])
+                    self.assertFalse(ci_changes.classify_paths(["docs/guides/policy.md"], repo=repo)["native"])
+            for separator in ("", "';'", '"&&"', r"\|"):
+                stage.write_text(f"printf '%s' {separator} bash -c 'cd docs && cat policy.md'\n", encoding="utf-8")
+                self.assertFalse(ci_changes.classify_paths(["docs/guide/policy.md"], repo=repo)["native"])
             stage.write_text("(cd docs && grep -Fxq required policy.md)\n", encoding="utf-8")
             self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
             stage.unlink()
             (scripts / "test_child.py").write_text(
                 "import subprocess\nsubprocess.run('cd docs && cat policy.md', shell=True)\n", encoding="utf-8")
             self.assertTrue(ci_changes.classify_paths(["docs/policy.md"], repo=repo)["native"])
+
+    def test_inline_python_reads_route_relative_to_the_child(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            (repo / "scripts").mkdir()
+            (repo / "docs/how-to").mkdir(parents=True)
+            (repo / "tests/docs").mkdir(parents=True)
+            consumer = repo / "scripts/driver.py"
+            consumer.write_text(textwrap.dedent("""\
+                import subprocess, sys
+                DOC_INPUTS = ('docs/other.md',)
+                code = "from pathlib import Path; Path('docs/how-to/policy.md').read_text()"
+                subprocess.run([sys.executable, '-c', code], check=True)
+                subprocess.run([sys.executable, '-X', 'dev', '-W', 'ignore', '-c',
+                                "from pathlib import Path; Path('docs/options.md').read_text()"], check=True)
+                subprocess.run([sys.executable, '-c', "open('../docs/input.md').read(); open('docs/local.md').read()"],
+                               cwd='tests', check=True)
+                subprocess.run([sys.executable, '-c', "print('docs/label.md')", "open('docs/argument.md')"], check=True)
+            """), encoding="utf-8")
+            for path in ("docs/how-to/policy.md", "docs/input.md", "docs/options.md", "tests/docs/local.md"):
+                (repo / path).write_text("content", encoding="utf-8")
+            subprocess.run([sys.executable, consumer], cwd=repo, check=True, capture_output=True)
+            (repo / "docs/how-to/policy.md").unlink()
+            failed = subprocess.run([sys.executable, consumer], cwd=repo, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            for name in ("how-to/policy", "input", "options", "local", "label", "argument", "ordinary"):
+                plan = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)
+                self.assertEqual(plan["native"], name in ("how-to/policy", "input", "options"), name)
 
     def test_child_cwd_only_rebases_relative_document_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -694,6 +746,85 @@ class ChangesRoutingTest(unittest.TestCase):
             test.write_text("from pathlib import Path\n(Path.cwd() / 'docs' / name).is_file()\n", encoding="utf-8")
             with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
                 ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
+
+    def test_showcase_setup_attributes_route_file_and_directory_presence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            (repo / "scripts").mkdir()
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            directory = repo / "docs/guide-dir"
+            directory.mkdir(parents=True)
+            guide = repo / "docs/guide.md"
+            guide.write_text("guide", encoding="utf-8")
+            (repo / "docs/class.md").write_text("class", encoding="utf-8")
+            alias = repo / "docs/alias.md"
+            alias.write_text("alias", encoding="utf-8")
+            only = directory / "only.md"
+            only.touch()
+            test = checks / "test_setup.py"
+            test.write_text(textwrap.dedent("""\
+                import tempfile
+                from pathlib import Path
+                import unittest
+                DOC_INPUTS = ('docs/other.md',)
+                class SetupTests(unittest.TestCase):
+                    @classmethod
+                    def setUpClass(cls):
+                        cls.docs = Path.cwd() / 'docs'
+                        cls.class_guide = cls.docs / 'class.md'
+                    def setUp(self):
+                        self.temporary = tempfile.TemporaryDirectory()
+                        self.addCleanup(self.temporary.cleanup)
+                        docs = Path.cwd() / 'docs'
+                        guide = docs / 'guide.md'
+                        self.guide = guide
+                        self.source = docs / 'alias.md'
+                        alias = self.source
+                        self.alias = alias
+                        self.folder = self.docs / 'guide-dir'
+                        self.fixture = Path(self.temporary.name) / 'docs' / 'fixture.md'
+                        self.plain = docs / 'ordinary.md'
+                        self.unread = docs / 'unread.md'
+                    def test_presence(self):
+                        self.assertTrue(self.guide.is_file())
+                        self.assertTrue(self.alias.is_file())
+                        self.assertTrue(self.class_guide.is_file())
+                        self.assertTrue(self.folder.is_dir())
+                        self.assertFalse(self.fixture.exists())
+                        print(self.plain)
+                class Other(unittest.TestCase):
+                    def test_isolated(self):
+                        if hasattr(self, 'unread'):
+                            self.assertFalse(self.unread.exists())
+                        self.assertFalse(hasattr(self, 'guide'))
+                if __name__ == '__main__':
+                    unittest.main()
+            """), encoding="utf-8")
+            passed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True, check=True)
+            self.assertEqual(suite.positive_unittest_counts(passed.stderr), [2])
+            guide.unlink()
+            failed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True)
+            self.assertIn("AssertionError", failed.stderr)
+            guide.write_text("guide", encoding="utf-8")
+            alias.unlink()
+            failed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True)
+            self.assertIn("AssertionError", failed.stderr)
+            for path, required in (("docs/guide.md", True), ("docs/class.md", True), ("docs/alias.md", True),
+                                   ("docs/guide-dir/only.md", True), ("docs/guide-dir/removed.md", True),
+                                   ("docs/guide-directory/other.md", False), ("docs/fixture.md", False),
+                                   ("docs/ordinary.md", False), ("docs/unread.md", False),
+                                   ("docs/other.md", True)):
+                with self.subTest(path=path):
+                    result = ci_changes.classify_paths([path], repo=repo)
+                    self.assertEqual(result["jobSet"]["linux-acceptance"], required, path)
+            alias.write_text("alias", encoding="utf-8")
+            only.unlink()
+            directory.rmdir()
+            failed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True)
+            self.assertIn("AssertionError", failed.stderr)
+            self.assertTrue(ci_changes.classify_paths(
+                ["docs/guide-dir/only.md"], repo=repo)["jobSet"]["linux-acceptance"])
 
     def test_helper_reads_route_the_actual_argument(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4199,6 +4330,53 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     two.value = {2 if changed else 1}
                     """, changed)
 
+    def test_collection_preserves_temporary_fixture_identity(self) -> None:
+        for selected in ("first", "second", "child"):
+            with self.subTest(selected=selected):
+                path = self.write("scripts/test_paths.py", f"""\
+                    import tempfile, unittest
+                    from pathlib import Path
+                    class Suite(unittest.TestCase):
+                        def test_path(self):
+                            self.assertEqual(self.directory, self.expected, "wrong directory")
+                    def load_tests(loader, tests, pattern):
+                        case = Suite('test_path')
+                        first = Path(case.enterContext(tempfile.TemporaryDirectory(prefix="case-")))
+                        second = Path(case.enterContext(tempfile.TemporaryDirectory(prefix="case-")))
+                        child = first / 'child'
+                        case.expected = first
+                        case.directory = first if __name__ == '__main__' else {selected}
+                        case.spelling = str(case.directory)
+                        return unittest.TestSuite([case])
+                    if __name__ == '__main__': unittest.main()
+                    """)
+                direct = subprocess.run([sys.executable, path], cwd=self.root, capture_output=True, text=True)
+                discovery = subprocess.run([sys.executable, "-m", "unittest", "scripts.test_paths"],
+                                           cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(discovery.returncode, int(selected != "first"), discovery.stderr)
+                result = self.suite_guard()
+                self.assertEqual(result.returncode, discovery.returncode, result.stderr)
+                if selected != "first":
+                    self.assertIn("wrong directory", discovery.stderr)
+                    self.assertIn("direct unittest collection omitted Suite.test_path", result.stderr)
+
+        if os.name == "posix":
+            (self.root / "alias").symlink_to(self.root, target_is_directory=True)
+            self.write("scripts/test_paths.py", """\
+                import tempfile, unittest
+                from pathlib import Path
+                class Suite(unittest.TestCase):
+                    def test_path(self): self.assertEqual(self.directory.parent.name, 'alias')
+                def load_tests(loader, tests, pattern):
+                    case = Suite('test_path')
+                    path = Path(case.enterContext(tempfile.TemporaryDirectory(dir='alias')))
+                    case.directory = path if __name__ == '__main__' else path.resolve()
+                    return unittest.TestSuite([case])
+                if __name__ == '__main__': unittest.main()
+                """)
+            self.assertIn("direct unittest collection omitted Suite.test_path", self.suite_guard().stderr)
+
     def test_same_id_cannot_hide_a_replacement_test_method(self) -> None:
         before = textwrap.dedent("""\
             import unittest
@@ -4900,7 +5078,10 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             inputs += ("docs/cmd.md",)
         elif shutil.which("bash"):
             inputs += ("docs/bash.md",)
-        names = (*inputs, "docs/fixture.md", "docs/message.md")
+        inline = "docs/inline.md"
+        option_path = "docs/script-option.md"
+        self.write("read_option.py", "import sys\nprint(open(sys.argv[2]).read())\n")
+        names = (*inputs, inline, option_path, "docs/fixture.md", "docs/message.md")
         for name in names:
             self.write(name, "repository")
         self.write("input.txt", "\n".join(names))
@@ -4910,7 +5091,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
 
             class Child(unittest.TestCase):
                 def test_inputs(self):
-                    plain, option, absolute, *shell, fixture, message = Path('input.txt').read_text().splitlines()
+                    plain, option, absolute, *shell, inline, script, fixture, message = Path('input.txt').read_text().splitlines()
+                    command = [sys.executable, 'read_option.py', '-c', script]
+                    self.assertEqual(subprocess.check_output(command, text=True).strip(), 'repository')
+                    child = f"print(open({inline!r}).read())"
+                    self.assertEqual(subprocess.check_output([sys.executable, '-c', child], text=True).strip(),
+                                     'repository')
                     def read(arg, cwd=None):
                         code = "import sys; print(open(sys.argv[1].removeprefix('--input=')).read())"
                         return subprocess.check_output([sys.executable, '-c', code, arg], cwd=cwd, text=True).strip()
@@ -4926,7 +5112,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                         command = 'cat < ' + shlex.quote(shell[0])
                     self.assertEqual(subprocess.check_output(command, shell=True), b'repository')
                     if os.name == 'posix' and len(shell) > 1:
-                        args = ['bash', '--noprofile', '--norc', '-c', 'cat ' + shlex.quote(shell[1])]
+                        body = '# comment \\x5c\\ncat \\x5c\\n' + shlex.quote(shell[1])
+                        args = ['bash', '--noprofile', '--norc', '-c', body]
                         self.assertEqual(subprocess.check_output(args), b'repository')
                     with tempfile.TemporaryDirectory() as temporary:
                         local = Path(temporary) / fixture
@@ -4945,9 +5132,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
                 missed = self.suite_guard(*command)
                 self.assertEqual(missed.returncode, 1, missed.stderr)
-                for name in inputs:
+                for name in (*inputs, inline, option_path):
                     self.assertIn(f"{name}: missing Linux acceptance", missed.stderr)
-                inventory.write_text(f"DOC_INPUTS = {inputs!r}", encoding="utf-8")
+                inventory.write_text(f"DOC_INPUTS = {(*inputs, inline, option_path)!r}", encoding="utf-8")
                 covered = self.suite_guard(*command)
                 self.assertEqual(covered.returncode, 0, covered.stderr)
 
@@ -5238,7 +5425,13 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "module_attribute": "self.assertIsNotNone(unittest.TestCase)",
             "separate": "left = int('1'); right = 1; self.assertEqual(left, right)",
             "reassigned": "value = 0; value = int('1'); self.assertEqual(value, 1)",
-            "repeated_call": "self.assertEqual(int('1'), int('1'))",
+            "repeated_call": "values = iter([1, 1]); self.assertEqual(next(values), next(values))",
+            "shadowed": "int = iter([1, 1]).__next__; self.assertEqual(int(), int())",
+            "module_shadow": "self.assertEqual(int('1'), int('1'))",
+            "global_shadow": "global int; int = iter([1, 1]).__next__; self.assertEqual(int(), int())",
+            "global_input": "global READY; READY = bool(int('1')); self.assertTrue(READY)",
+            "conditional": "result = bool(int('1')); self.assertTrue(result or False)",
+            "imported": "self.assertTrue(__name__ != '__main__' and int('1'))",
             "helper": "self.compare(int('42'))",
             "call": "self.assertFalse(bool(0))",
         }
@@ -5251,11 +5444,17 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "inactive_and": "self.assertFalse(False and self.fail())",
             "inactive_named": "ready = True; self.assertTrue(ready or self.fail())",
             "inactive_choice": "self.assertEqual(1 if READY else self.fail(), 1)",
+            "guaranteed_true": "result = bool(0); self.assertTrue(result or True)",
+            "guaranteed_false": "result = bool(1); self.assertFalse(result and False)",
+            "guaranteed_nested": "result = bool(0); self.assertFalse(not (result or READY))",
             "module_bare": "assert READY, str(self)",
             "module_message": "self.assertEqual(READY, True, msg=str(self))",
             "named_pair": "value = 1; self.assertEqual(value, value)",
             "named_inputs": "result = int('1'); self.assertEqual(result, result, str(self))",
             "named_identity": "value = object(); self.assertIs(value, value)",
+            "repeated_conversion": "self.assertEqual(int('1'), int('1'))",
+            "repeated_bare": "assert sum([1, 2]) == sum([1, 2])",
+            "repeated_nested": "self.assertTrue(str(int('1')) == str(int('1')))",
             "named_truth": "result = int('1'); self.assertTrue(result == result)",
             "named_bare": "value = int('1'); assert value == value",
             "equal": "self.assertEqual(42, 42)",
@@ -5273,8 +5472,11 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         # Keep identical test bodies at the same location across distinct modules.
         declarations = {
             "module_input": "READY = bool(int('1'))",
+            "global_input": "READY = False",
+            "repeated_conversion": "N = int('1')",
             "module_reassigned": "READY = False; READY = bool(int('1'))",
             "module_attribute": "TestCase = None",
+            "module_shadow": "values = iter([1, 1])\ndef int(value): return next(values)",
         }
 
         def write_case(folder, name, body):

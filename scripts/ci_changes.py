@@ -219,26 +219,139 @@ _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
 
 
+_SHELLS = ("sh", "bash", "dash", "zsh")
+_COMMAND_OPTION = re.compile(r"-[a-zA-Z]*c[a-zA-Z]*")
+_PYTHON = re.compile(r"python(?:\d+(?:\.\d+)?)?(?:\.exe)?", re.I)
+
+
+def _shell_commands(command: str) -> Iterator[str]:
+    # Join continuations before shlex drops quoting, but never in a comment
+    # or a single-quoted argument (which may itself be another shell's code).
+    quote = ""
+    word_start = True
+    start = i = 0
+    parts: list[str] = []
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            if command.startswith("\\\n", i):
+                parts.append(command[start:i])
+                start = i + 2
+            else:
+                word_start = False
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+            word_start = False
+        elif char in "();&|\n" or (char == "#" and word_start):
+            parts.append(command[start:i])
+            yield "".join(parts)
+            parts.clear()
+            if char == "#":
+                i = command.find("\n", i)
+                if i < 0:
+                    return
+            start = i + 1
+            word_start = True
+        else:
+            word_start = char in " \t<>"
+        i += 1
+    parts.append(command[start:])
+    yield "".join(parts)
+
+
 def _shell_words(command: str, *, cmd: bool = False) -> Iterator[str]:
-    words = shlex.shlex(command, posix=True, punctuation_chars=True)
-    words.whitespace_split = True
     if cmd:
+        words = shlex.shlex(command, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
         words.quotes = '"'
         words.escape = "^"
         words.commenters = ""
-    yield from words
+        yield from words
+        return
+    # Only a shell's command string is another program. Keep positional
+    # arguments, quoted filenames and other tools' arguments intact.
+    for part in _shell_commands(command):
+        yield from _shell_command_words(part)
 
 
-def _process_paths(arguments: _Strings, shell: bool) -> _Strings:
+def _shell_command_words(part: str) -> Iterator[str]:
+    words = shlex.shlex(part, posix=True, punctuation_chars=True)
+    words.whitespace_split = True
+    words.commenters = ""
+    for word in words:
+        yield word
+        if "=" in word or word in ("!", "if", "then", "elif", "else", "do", "command", "exec", "env", "/usr/bin/env"):
+            continue
+        yield from _command_arguments(posixpath.basename(word), words)
+        break
+
+
+def _python_arguments(args: Iterator[str]) -> Iterator[tuple[str, bool]]:
+    # A script name ends interpreter options. A later -c belongs to the script.
+    for option in args:
+        yield option, False
+        if not option.startswith("-") or option in ("-", "--", "-m"):
+            break
+        if option in ("-c", "-X", "-W", "--check-hash-based-pycs"):
+            value = next(args, None)
+            if value is None:
+                return
+            yield value, option == "-c"
+            if option == "-c":
+                break
+    for arg in args:
+        yield arg, False
+
+
+def _command_arguments(program: str, args: Iterator[str]) -> Iterator[str]:
+    if _PYTHON.fullmatch(program):
+        for arg, command in _python_arguments(args):
+            if command:
+                yield from _inline_python_inputs(arg)
+            else:
+                yield arg
+        return
+    if program in _SHELLS:
+        for option in args:
+            if _COMMAND_OPTION.fullmatch(option):
+                body = next(args, "")
+                yield from _shell_words(next(args, "") if body == "--" else body)
+                break
+            yield option
+            if not option.startswith("-") or option in ("-", "--"):
+                break
+    yield from args
+
+
+def _process_paths(argv: ast.expr, names: dict[str, _Strings], shell: bool) -> _Strings:
+    arguments = _path_literals(argv, names)
     # Only a shell interprets whitespace, quotes and redirections. Never
     # execute an argument or split ordinary file names containing spaces.
-    shell = shell or (any(posixpath.basename(arg) in ("sh", "bash", "dash", "zsh") for arg in arguments)
-                      and any(arg.startswith("-") and arg.endswith("c") for arg in arguments))
+    shell = shell or (any(posixpath.basename(arg) in _SHELLS for arg in arguments)
+                      and any(_COMMAND_OPTION.fullmatch(arg) for arg in arguments))
     def operand(word: str) -> str:
         # --input=path is one token, but only its value is relative to cwd.
         return word.partition("=")[2] if word.startswith("-") and "=" in word else word
 
     paths = set()
+    if not shell and "-c" in arguments and isinstance(argv, (ast.List, ast.Tuple)) and argv.elts:
+        program, *args = argv.elts
+        if (ast.unparse(program) == "sys.executable" or
+                any(_PYTHON.fullmatch(posixpath.basename(p)) for p in _path_literals(program, names))):
+            # Only the command operand is code. Treat subsequent arguments
+            # as ordinary files even if they happen to look like Python.
+            options = (arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else ""
+                       for arg in args)
+            for arg, (_, command) in zip(args, _python_arguments(options)):
+                if command:
+                    for body in _path_literals(arg, names):
+                        paths.update(_inline_python_inputs(body))
+                    break
     for argument in arguments:
         value = operand(argument)
         # sh -c also accepts positional file arguments. They are already
@@ -553,6 +666,10 @@ class _DocumentPaths(ast.NodeVisitor):
                 bind(pattern, item.body)
                 bind(pattern, item.orelse)
                 return
+            if isinstance(pattern, ast.Attribute):
+                key = ast.unparse(pattern)
+                updates[key] = updates.get(key, frozenset()) | _path_literals(item, self.names)
+                return
             if isinstance(pattern, (ast.Name, ast.MatchAs, ast.MatchStar)):
                 name = pattern.id if isinstance(pattern, ast.Name) else pattern.name
                 if name:
@@ -705,6 +822,10 @@ class _DocumentPaths(ast.NodeVisitor):
             if key.isidentifier() and values != outer.get(key):
                 for prefix in ("self", "cls", node.name):
                     self.names[f"{prefix}.{key}"] = values
+        # Test methods see completed setup, regardless of their order in the file.
+        for method in ("setUpClass", "setUp", "asyncSetUp"):
+            if setup := self.functions.get(f"{node.name}.{method}"):
+                self._visit_function(setup, {}, setup_class=node.name)
         self.generic_visit(node)
         for key, values in self.names.items():
             if key.startswith(node.name + "."):
@@ -719,7 +840,7 @@ class _DocumentPaths(ast.NodeVisitor):
                                        for value in _path_literals(node.value, self.names))
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef,
-                        passed: dict[str, _Strings]) -> _Strings:
+                        passed: dict[str, _Strings], *, setup_class: str = "") -> _Strings:
         # A zero-argument helper can still read a different global on each
         # invocation, for example when called from a module-level loop.
         call = (node, tuple(sorted(passed.items())), self.global_revision)
@@ -758,6 +879,13 @@ class _DocumentPaths(ast.NodeVisitor):
             self.visit(statement)
         self.active_functions.remove(node)
         self.functions = functions
+        if setup_class and positional:
+            receiver = positional[0].arg + "."
+            targets = ("self", "cls", setup_class) if node.name == "setUpClass" else ("self",)
+            for key, values in self.names.items():
+                if key.startswith(receiver):
+                    for target in targets:
+                        outer[target + "." + key[len(receiver):]] = values
         self.names, self.module_scope = outer, module_scope
         self.calls[call], self.returned = self.returned or _UNKNOWN, previous
         return self.calls[call]
@@ -985,7 +1113,7 @@ class _DocumentPaths(ast.NodeVisitor):
                 argv = node.args[0] if node.args else keywords.get("args")
                 if argv is not None:
                     shell = keywords.get("shell")
-                    paths = _process_paths(_path_literals(argv, self.names), shell is not None and not (
+                    paths = _process_paths(argv, self.names, shell is not None and not (
                         isinstance(shell, ast.Constant) and not shell.value))
                     if "cwd" in keywords:
                         base = _path_literals(keywords["cwd"], self.names)
@@ -1079,6 +1207,21 @@ class _DocumentPaths(ast.NodeVisitor):
             self.visit_Call(node)
         else:
             self.generic_visit(node)
+
+
+class _InlinePythonInputs(_DocumentPaths):
+    def _record_paths(self, node: ast.Call | ast.BinOp, paths: _Strings, name: str | None = None) -> None:
+        # Rebase against the child's cwd in the caller, not the parent checkout.
+        if name or self._checkout_read(node):
+            self.paths.update(value.removeprefix(_CHECKOUT + "/") for value in paths if "docs" in value)
+
+
+def _inline_python_inputs(source: str) -> set[str]:
+    if "docs" not in source:
+        return set()
+    visitor = _InlinePythonInputs({}, "__main__", {})
+    visitor.visit(_script_tree(source, "<python -c>"))
+    return visitor.paths
 
 
 @lru_cache(maxsize=512)
@@ -1178,18 +1321,18 @@ def _shell_inputs(scripts: Path) -> Iterator[str]:
     # Shell stages run from the checkout. Read literal operands and assignments
     # without sourcing the scripts; an unknown file under docs/ must fail closed.
     for script in scripts.rglob("*.sh"):
-        source = script.read_text(encoding="utf-8").replace("\\\n", "")
-        if "docs" not in source:
+        source = script.read_text(encoding="utf-8")
+        if "docs" not in source and "\\\n" not in source:
             continue
         # Keep all possible directory bindings across branches. Do not expand
         # commands or read the checkout: the changed input may have been deleted.
         directories: dict[str, set[str]] = {}
-        for line in source.splitlines():
+        for line in _shell_commands(source):
             if "docs" not in line and not any(name in line for name in directories):
                 continue
             try:
                 directory_operand = False
-                for word in _shell_words(line):
+                for word in _shell_command_words(line):
                     if word in ("cd", "pushd", "find"):
                         directory_operand = True
                         continue
