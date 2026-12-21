@@ -2479,6 +2479,14 @@ def _monitor_document_probes(root: Path, record: Callable, run: Callable[[], int
         if type(function) is MethodType:
             first, function = function.__self__, function.__func__
         if (name := probes.get(id(function))) and isinstance(first, (str, bytes, Path)):
+            if name == "lstat" and code.co_name == "verify_directory_chain":
+                # The safety walk checks every ancestor, but only its requested
+                # directory is an input. Verifying docs/schema does not read docs/.
+                frame = sys._getframe(1)
+                if (frame.f_globals.get("__name__") in ("safe_output_root", "scripts.safe_output_root")
+                        and frame.f_globals["verify_directory_chain"].__code__ is code
+                        and first != frame.f_locals["path"]):
+                    return
             record(os.fsdecode(first), directory=name in ci_changes._DIRECTORY_PROBES,
                    presence=name in ci_changes._PRESENCE)
 

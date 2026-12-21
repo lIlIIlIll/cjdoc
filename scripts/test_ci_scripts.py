@@ -5326,6 +5326,30 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 selected.write_text("docs/policy.md", encoding="utf-8")
                 policy.unlink()
 
+    def test_verifying_schema_directory_does_not_consume_all_manuals(self) -> None:
+        (self.root / "docs/schema").mkdir(parents=True)
+        (self.root / "docs/reference").mkdir()
+        self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        shutil.copyfile(Path(suite.__file__).with_name("safe_output_root.py"),
+                        self.root / "scripts/safe_output_root.py")
+        selected = self.write("directory.txt", "docs/schema")
+        self.write("scripts/check_input.py", """\
+            from pathlib import Path
+            from safe_output_root import verify_directory_chain
+            verify_directory_chain(Path(Path('directory.txt').read_text()))
+            """)
+        command = ("--run-driver", "scripts/check_input.py")
+        schema = self.suite_guard(*command)
+        self.assertEqual(schema.returncode, 0, schema.stderr)
+        selected.write_text("docs/reference", encoding="utf-8")
+        guide = self.suite_guard(*command)
+        self.assertEqual(guide.returncode, 1, guide.stderr)
+        self.assertIn("docs/reference/: missing Linux acceptance", guide.stderr)
+        selected.write_text("docs", encoding="utf-8")
+        root = self.suite_guard(*command)
+        self.assertEqual(root.returncode, 1, root.stderr)
+        self.assertIn("docs/: missing Linux acceptance", root.stderr)
+
     def test_configured_document_metadata_requires_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
         self.write("docs/policy.md", "required")
