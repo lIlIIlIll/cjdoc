@@ -2233,16 +2233,20 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     docs = root / "docs"
     reads: set[str] = set()
 
-    def document(raw: str) -> Path | None:
+    def record_document(raw: str, *, child: bool = False) -> None:
+        # An alias can point directly at a guide or its directory, with no
+        # literal docs component. Keep both the Git spelling and its referent.
         absolute = os.path.abspath(raw)
-        if f"{os.sep}docs{os.sep}" not in os.path.normcase(absolute):
-            return None
-        path = Path(absolute)
-        # The launcher's cwd can use a Windows short name or directory alias.
-        # Preserve the actual checkout spelling when it already matches.
-        if not path.is_relative_to(docs):
-            path = Path(os.path.realpath(absolute))
-        return path if path.is_relative_to(docs) else None
+        resolved = os.path.realpath(raw)
+        for candidate in (absolute, resolved) if resolved != absolute else (absolute,):
+            normalized = os.path.normcase(candidate)
+            if f"{os.sep}docs{os.sep}" not in normalized and not (child and normalized.endswith(os.sep + "docs")):
+                continue
+            path = Path(candidate)
+            if path.is_relative_to(docs):
+                directory = path.is_dir()
+                if child or not directory:
+                    reads.add(path.relative_to(root).as_posix() + ("/" if directory else ""))
 
     def operands(argv) -> Iterator[str]:
         arguments = iter(map(os.fsdecode, _windows_argv(argv) if isinstance(argv, str) else argv))
@@ -2273,24 +2277,24 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
             for argument in operands(argv):
                 if argument.startswith("-") and "=" in argument:
                     argument = argument.partition("=")[2]
-                path = document(os.path.join(base, argument))
-                if path is not None and path.is_file():
-                    reads.add(path.relative_to(root).as_posix())
+                path = os.path.join(base, argument)
+                if os.path.exists(path):
+                    record_document(path, child=True)
             return
         if event != "open":
             return
         path, _, flags = args
         if isinstance(path, int) or flags & os.O_WRONLY:
             return
-        path = document(os.fsdecode(path))
-        if path is not None and not path.is_dir():
-            # Whole-worktree verification hashes every tracked blob, including
-            # unrelated prose. Don't exempt any subsequent read of that file.
+        # Whole-worktree verification hashes every tracked blob, including
+        # unrelated prose. Don't exempt any subsequent read of that file.
+        caller = sys._getframe(1)
+        if caller.f_code.co_name == "hash_regular_blob":
             identity = sys.modules.get("worktree_identity")
-            if (identity and sys._getframe(1).f_code is identity.hash_regular_blob.__code__
-                    and sys._getframe(2).f_code is identity.verify_working_files.__code__):
+            if (identity and caller.f_code is identity.hash_regular_blob.__code__
+                    and caller.f_back.f_code is identity.verify_working_files.__code__):
                 return
-            reads.add(path.relative_to(root).as_posix())
+        record_document(os.fsdecode(path))
 
     # Audit hooks live for the process lifetime. Install only in this one-shot
     # CLI, before the suite or driver imports any modules, not in library callers.

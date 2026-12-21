@@ -1306,7 +1306,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             self.write_site(root)
             page = root / "index.html"
             original = page.read_text(encoding="utf-8")
-            for tag in ("textarea", "title", "xmp"):
+            for tag in ("textarea", "title", "xmp", "noscript"):
                 for present in (False, True):
                     text = f"<{tag}><h1>Example</h1><h4>Text</h4></{tag}>"
                     if present:
@@ -1321,9 +1321,37 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                         self.assertEqual(result.returncode, int(not present), result.stderr)
                         if not present:
                             self.assertIn(diagnostic, result.stderr)
-            page.write_text(original.replace("</main>", "<textarea>&#47;tmp/build.cj</textarea></main>"),
-                            encoding="utf-8")
-            self.assertIn("absolute filesystem path leaked", self.validate(root).stderr)
+            for markup in ("<textarea>&#47;tmp/build.cj</textarea>",
+                           '<noscript><span title="&#47;tmp/build.cj">Fallback</span></noscript>'):
+                page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
+                self.assertIn("absolute filesystem path leaked", self.validate(root).stderr)
+            failures = []
+            check_headings("index.html", "<template><h1>Unused</h1></template><h1>Page</h1>", failures)
+            self.assertEqual(failures, [])
+
+    def test_inactive_headings_cannot_supply_or_interrupt_the_outline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = root / "index.html"
+            original = page.read_text(encoding="utf-8")
+            for body, diagnostic in (
+                ("<h1 hidden>Page</h1>", "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><h2 hidden>Hidden</h2><h3>Detail</h3>", "heading level skips from h1 to h3"),
+                ('<h1>Page</h1><div aria-hidden="TRUE"><span><h2>Hidden</h2></span></div><h3>Detail</h3>',
+                 "heading level skips from h1 to h3"),
+                ('<section inert><h4>Hidden</h4></section><input hidden><h1>Page</h1><h2>Detail</h2>', ""),
+                ('<h1>Page</h1><div aria-hidden="false"><h2>Section</h2></div><h3>Detail</h3>', ""),
+            ):
+                with self.subTest(body=body):
+                    failures = []
+                    check_headings("index.html", body, failures)
+                    self.assertEqual(failures, [f"index.html: {diagnostic}"] if diagnostic else [])
+                    page.write_text(original.replace("<h1>Fixture</h1>", body), encoding="utf-8")
+                    result = self.validate(root)
+                    self.assertEqual(result.returncode, int(bool(diagnostic)), result.stderr)
+                    if diagnostic:
+                        self.assertIn(f"index.html: {diagnostic}", result.stderr)
 
     def test_enforces_page_heading_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1343,6 +1371,8 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("", "expected exactly one h1, found 0"),
                 ("<h1>Fixture</h1><h1>Second title</h1>", "expected exactly one h1, found 2"),
                 ("<h1>Fixture</h1><h3>Detail</h3>", "heading level skips from h1 to h3"),
+                ("<h1>Fixture</h1><noscript><h2>Fallback</h2></noscript><h3>Detail</h3>",
+                 "heading level skips from h1 to h3"),
                 ("<h2>Section</h2><h1>Fixture</h1>", "heading level skips from page start to h2"),
             ):
                 with self.subTest(headings=headings):

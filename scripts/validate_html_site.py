@@ -416,8 +416,18 @@ class HeadingParser(HTMLParser):
         self.errors: list[str] = []
         self.heading_level = 0
         self.h1_count = 0
+        self.inert_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # Count only the active document, but still inspect fallback markup
+        # for unsafe attributes and local paths in the full page validator.
+        if self.inert_depth or tag in ("noscript", "template", "datalist") or any(
+            name in ("hidden", "inert") or name == "aria-hidden" and (value or "").strip().lower() == "true"
+            for name, value in attrs
+        ):
+            if tag not in VOID_ELEMENTS:
+                self.inert_depth += 1
+            return
         if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
             level = int(tag[1])
             if level > self.heading_level + 1:
@@ -426,6 +436,10 @@ class HeadingParser(HTMLParser):
             self.heading_level = level
             if level == 1:
                 self.h1_count += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.inert_depth and tag not in VOID_ELEMENTS:
+            self.inert_depth -= 1
 
     def close(self) -> None:
         super().close()
@@ -857,6 +871,7 @@ class PageParser(HeadingParser):
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
+        super().handle_endtag(tag)
         lowered = tag.lower()
         if lowered in PATH_TEXT_BREAKS:
             self.finish_path_text(visible_boundary=self.hidden_depth is None)

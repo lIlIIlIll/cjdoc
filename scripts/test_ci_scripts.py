@@ -137,8 +137,7 @@ class ChangesRoutingTest(unittest.TestCase):
 
     def test_the_tool_input_inventory_is_not_a_second_list(self) -> None:
         """Growth happens in the synchronizers, so the classifier must follow them."""
-        # Imported the way `ci_changes` itself imports them: by package when the repo
-        # root is on sys.path, by sibling module when the file is run directly.
+        # Compare the actual maintainers' inventories to the independent static scan.
         try:
             from scripts.showcase_inputs import source_inputs
             from scripts.sync_api_comment_skill import SOURCES
@@ -151,6 +150,27 @@ class ChangesRoutingTest(unittest.TestCase):
         for path in ("docs/release-notes.md", "docs/reference/artifacts.md"):
             self.assertIn(path, ci_changes.tool_inputs(),
                           f"{path} is asserted against source truth but not routed to it")
+
+    def test_inventory_comes_from_the_supplied_checkout_without_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            skill = scripts / "sync_api_comment_skill.py"
+            showcase = scripts / "showcase_inputs.py"
+            for name in ("first", "other"):
+                skill.write_text(f"SOURCES = {{'docs/' + '{name}-skill.md': {{}}}}\n"
+                                 "raise RuntimeError('do not import')\n", encoding="utf-8")
+                showcase.write_text(f"def source_inputs(): return ['docs/{name}-site.md']\n"
+                                    "raise RuntimeError('do not import')\n", encoding="utf-8")
+                for path in (f"docs/{name}-skill.md", f"docs/{name}-site.md"):
+                    self.assertTrue(ci_changes.classify_paths([path], repo=repo)["jobSet"]["linux-acceptance"])
+                for path in ("README.md", "docs/reference/doc-comments.md", "docs/ordinary.md"):
+                    self.assertFalse(ci_changes.classify_paths([path], repo=repo)["native"])
+            self.assertFalse(ci_changes.classify_paths(["docs/first-site.md"], repo=repo)["native"])
+            showcase.write_text("def source_inputs(): return read_config()\n", encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "showcase_inputs.py"):
+                ci_changes.classify_paths(["docs/other-site.md"], repo=repo)
 
     def test_the_page_a_stage_executes_is_not_documentation_only(self) -> None:
         """`smoke` parses the OOM page and runs the command it finds there.
@@ -582,6 +602,46 @@ class ChangesRoutingTest(unittest.TestCase):
                         for result in (ci_changes.classify_paths([path], repo=repo), plan):
                             self.assertEqual(result["jobSet"]["linux-acceptance"], missing)
                             self.assertEqual(result["native"], missing)
+
+    def test_unregistered_presence_checks_cannot_miss_deleted_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            (repo / "scripts").mkdir()
+            checks = repo / "tests/showcase_contract"
+            checks.mkdir(parents=True)
+            (repo / "docs").mkdir()
+            policy = repo / "docs/policy.md"
+            policy.write_text("required", encoding="utf-8")
+            test = checks / "test_policy.py"
+            test.write_text(textwrap.dedent("""\
+                import os
+                from os.path import isfile as present
+                from pathlib import Path
+                DOC_INPUTS = ('docs/other.md',)
+                DOC_FILE_TARGETS = ('docs/link.md', 'docs/bytes.md')
+                root = Path.cwd()
+                assert (root / 'docs' / 'policy.md').is_file()
+                assert not (root / 'docs/absent.md').exists()
+                assert not os.path.exists('docs/exists.md')
+                assert not present('docs/alias.md')
+                probe = Path('docs/bound.md').is_file
+                assert not probe()
+                assert Path('docs/link.md').is_file()
+                assert Path('docs/bytes.md').stat().st_size > 0
+            """), encoding="utf-8")
+            for name in ("link", "bytes"):
+                (repo / f"docs/{name}.md").write_text(name, encoding="utf-8")
+            subprocess.run([sys.executable, str(test)], cwd=repo, check=True)
+            policy.unlink()
+            failed = subprocess.run([sys.executable, str(test)], cwd=repo, capture_output=True, text=True)
+            self.assertIn("AssertionError", failed.stderr)
+            for name in ("policy", "absent", "exists", "alias", "bound", "link", "bytes", "ordinary"):
+                with self.subTest(name=name):
+                    job = ci_changes.classify_paths([f"docs/{name}.md"], repo=repo)["jobSet"]
+                    self.assertEqual(job["linux-acceptance"], name not in ("link", "ordinary"))
+            test.write_text("from pathlib import Path\n(Path.cwd() / 'docs' / name).is_file()\n", encoding="utf-8")
+            with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+                ci_changes.classify_paths(["docs/deleted.md"], repo=repo)
 
     def test_helper_reads_route_the_actual_argument(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4839,6 +4899,37 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 covered = self.suite_guard(*command)
                 self.assertEqual(covered.returncode, 0, covered.stderr)
 
+    def test_child_directory_reads_cover_deleted_and_configured_files(self) -> None:
+        (self.root / "docs/guides").mkdir(parents=True)
+        page = self.write("docs/guides/policy.md", "required")
+        self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        self.write("input.txt", "docs/guides")
+        driver = self.write("scripts/read.py", """\
+            from pathlib import Path
+            import subprocess, sys
+            selected = Path('input.txt').read_text()
+            code = "from pathlib import Path; import sys; print(*(p.read_text() for p in Path(sys.argv[1]).rglob('*.md')))"
+            print(subprocess.check_output([sys.executable, '-c', code, selected], text=True).strip())
+            """)
+        missed = self.suite_guard("--run-driver", "scripts/read.py")
+        self.assertEqual(missed.stdout.strip(), "required")
+        self.assertEqual(missed.returncode, 1, missed.stderr)
+        self.assertIn("docs/guides/: missing Linux acceptance", missed.stderr)
+        source = driver.read_text(encoding="utf-8")
+        for directory in ("docs/guides", "docs"):
+            with self.subTest(directory=directory):
+                driver.write_text(source.replace("Path('input.txt').read_text()", repr(directory)), encoding="utf-8")
+                covered = self.suite_guard("--run-driver", "scripts/read.py")
+                self.assertEqual(covered.returncode, 0, covered.stderr)
+                self.assertEqual(covered.stdout.strip(), "required")
+                page.unlink()
+                for target in ci_changes.tool_inputs(repo=self.root):
+                    self.assertTrue(ci_changes.classify_paths([target], repo=self.root)["native"], target)
+                self.assertTrue(ci_changes.classify_paths(["docs/guides/policy.md"], repo=self.root)["native"])
+                self.assertEqual(ci_changes.classify_paths(["docs/elsewhere.md"], repo=self.root)["native"],
+                                 directory == "docs")
+                page.write_text("required", encoding="utf-8")
+
     def test_registered_document_reads_require_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
         self.write("docs/policy.md", "required")
@@ -4846,6 +4937,8 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         selected = self.write("input.txt", "docs/policy.md")
         if os.name == "posix":
             (self.root / "alias").symlink_to(self.root, target_is_directory=True)
+            (self.root / "guides").symlink_to(self.root / "docs", target_is_directory=True)
+            (self.root / "manual").symlink_to(self.root / "docs/policy.md")
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
             with self.subTest(group=group):
                 policy = self.write(f"{folder}/test_policy.py", """\
@@ -4869,14 +4962,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertIn("docs/policy.md: missing Linux acceptance", missed.stderr)
                 self.assertNotIn("docs/other.md: missing", missed.stderr)
                 if os.name == "posix":
-                    selected.write_text("alias/docs/policy.md", encoding="utf-8")
-                    aliased = self.suite_guard("--run-registered", group)
-                    self.assertEqual(aliased.returncode, 1, aliased.stderr)
-                    self.assertIn("docs/policy.md: missing Linux acceptance", aliased.stderr)
-                    selected.write_text("docs/policy.md", encoding="utf-8")
+                    for spelling in ("alias/docs/policy.md", "guides/policy.md", "manual"):
+                        selected.write_text(spelling, encoding="utf-8")
+                        aliased = self.suite_guard("--run-registered", group)
+                        self.assertEqual(aliased.returncode, 1, aliased.stderr)
+                        self.assertIn("docs/policy.md: missing Linux acceptance", aliased.stderr)
                 inventory.write_text("DOC_INPUTS = ('docs/other.md', 'docs/policy.md')", encoding="utf-8")
                 covered = self.suite_guard("--run-registered", group)
                 self.assertEqual(covered.returncode, 0, covered.stderr)
+                selected.write_text("docs/policy.md", encoding="utf-8")
                 policy.unlink()
 
     def test_gate_driver_checks_configured_reads_without_changing_its_command(self) -> None:
