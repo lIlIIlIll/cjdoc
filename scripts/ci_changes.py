@@ -63,11 +63,23 @@ _UNKNOWN = frozenset({_DYNAMIC})
 
 # A child cwd rebases relative arguments, never paths rooted in the checkout.
 _CHECKOUT = "/__cjdoc_checkout__"
+# Current working directory of a statically scanned consumer, rooted at the
+# checkout unless a literal chdir moved it elsewhere.
+_CWD_KEY = "\0cwd"
+_CHECKOUT_CWD = frozenset({_CHECKOUT})
 
 
 def _absolute_paths(paths: _Strings) -> _Strings:
     return frozenset(path if path.startswith((_DYNAMIC, "<temporary>")) else posixpath.join(_CHECKOUT, path)
                      for path in paths)
+
+
+def _with_cwd(paths: _Strings, names: dict[str, _Strings]) -> _Strings:
+    cwd = names.get(_CWD_KEY, _CHECKOUT_CWD)
+    if cwd == _CHECKOUT_CWD:
+        return paths
+    fixed = frozenset(path for path in paths if path.startswith((_DYNAMIC, "<temporary>", "/")))
+    return fixed | _combine(cwd, paths - fixed, "/")
 
 
 def _combine(left: _Strings, right: _Strings, separator: str = "") -> _Strings:
@@ -203,7 +215,7 @@ def _call_name(node: ast.Call, names: dict[str, _Strings]) -> str | None:
         if module == "ast" and node.func.attr == "walk":
             return "ast.walk"
         qualified = module + "." + node.func.attr
-        if qualified in _ENUMERATIONS or qualified in _COPIES or qualified in _PROCESSES:
+        if qualified in _ENUMERATIONS or qualified in _COPIES or qualified in _PROCESSES or qualified in _CHDIRS:
             return qualified
     return getattr(node.func, "attr", None)
 
@@ -217,6 +229,7 @@ _METADATA = (*_FILE_METADATA, *_DIRECTORY_PROBES)
 _COPIES = ("shutil.copyfile", "shutil.copy", "shutil.copy2", "shutil.copytree")
 _PROCESSES = ("subprocess.run", "subprocess.Popen", "subprocess.call",
               "subprocess.check_call", "subprocess.check_output")
+_CHDIRS = ("os.chdir", "contextlib.chdir")
 
 
 _SHELLS = ("sh", "bash", "dash", "zsh")
@@ -414,16 +427,20 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
         name = _call_name(node, names)
         # check.sh starts both registered suites in the checkout root.
         if not node.args and name in ("cwd", "getcwd"):
-            return frozenset({_CHECKOUT})
+            return names.get(_CWD_KEY, _CHECKOUT_CWD)
         if not node.args and name in ("Path", "PurePath", "PurePosixPath"):
             return frozenset({"."})
+        if (name in ("mkdtemp", "gettempdir") and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "tempfile"
+                and not node.args and not node.keywords):
+            return frozenset({"<temporary>"})
         if isinstance(node.func, ast.Attribute) and name in ("get", "keys", "values", "items"):
             values = _path_literals(node.func.value, names)
             if name == "get" and len(node.args) > 1:
                 values |= _path_literals(node.args[1], names)
             return values
         if isinstance(node.func, ast.Attribute) and name in ("resolve", "absolute"):
-            return _absolute_paths(_path_literals(node.func.value, names))
+            return _absolute_paths(_with_cwd(_path_literals(node.func.value, names), names))
         if (isinstance(node.func, ast.Attribute) and not node.args and not node.keywords
                 and name in ("expanduser", "as_posix", "__fspath__", "__str__", "encode", "decode")):
             return _path_literals(node.func.value, names)
@@ -472,7 +489,9 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
                 (kw.value for kw in node.keywords if kw.arg in ("path", "filename")), None)
             if path is not None:
                 paths = _path_literals(path, names)
-                return _absolute_paths(paths) if name in ("abspath", "realpath") else paths
+                if name in ("abspath", "realpath"):
+                    return _absolute_paths(_with_cwd(paths, names))
+                return paths
         if isinstance(node.func, ast.Name) and name in ("str", "sorted", "list", "tuple", "set") and node.args:
             return _path_literals(node.args[0], names)
         # At the call site record the input path. Its contents or returned
@@ -521,7 +540,8 @@ class _DocumentPaths(ast.NodeVisitor):
         self.module = module
         self.imports: dict[str, set[str]] = {}
         self.path_calls: set[ast.Call] = set()
-        self.names: dict[str, _Strings] = {}
+        # A branch or loop that never changes cwd still reads from the checkout.
+        self.names: dict[str, _Strings] = {_CWD_KEY: _CHECKOUT_CWD}
         self.checkout = checkout
         if checkout is not None:
             self.names["__file__"] = frozenset({_CHECKOUT + "/" + checkout[module].as_posix()})
@@ -573,11 +593,11 @@ class _DocumentPaths(ast.NodeVisitor):
             self.file_targets = _declared_paths(node, "DOC_FILE_TARGETS")
         self.names.update(_imported_paths(node, package, self.exports))
         for local, source in _imports(node, package):
-            if source in ("os", "glob", "ast", "io", "builtins", "shutil", "subprocess"):
+            if source in ("os", "glob", "ast", "io", "builtins", "shutil", "subprocess", "contextlib"):
                 self.names["module:" + local] = frozenset({source})
             elif source.startswith("os.") and source.rpartition(".")[2] in _METADATA:
                 self.names["import:" + local] = frozenset({source.rpartition(".")[2]})
-            elif source in _COPIES or source in _PROCESSES or source in _ENUMERATIONS and "." in source:
+            elif source in _CHDIRS or source in _COPIES or source in _PROCESSES or source in _ENUMERATIONS and "." in source:
                 self.names["import:" + local] = frozenset({source})
             if source in self.sources or source.rpartition(".")[0] in self.sources:
                 self.imports.setdefault(local, set()).add(source)
@@ -952,11 +972,23 @@ class _DocumentPaths(ast.NodeVisitor):
                 and _call_name(node.context_expr, self.names) == "TemporaryDirectory"):
             self.names[node.optional_vars.id] = frozenset({"<temporary>"})
 
+    def visit_With(self, node: ast.With) -> None:
+        previous = self.names[_CWD_KEY]
+        self.generic_visit(node)
+        if any(isinstance(item.context_expr, ast.Call)
+               and _call_name(item.context_expr, self.names) == "contextlib.chdir"
+               for item in node.items):
+            self.names[_CWD_KEY] = previous
+
+    visit_AsyncWith = visit_With
+
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        if node.module in ("pathlib", "os", "os.path", "builtins", "io"):
+        if node.module in ("pathlib", "os", "os.path", "builtins", "io", "contextlib"):
             for item in node.names:
-                # _prepare keeps directory iterators qualified (e.g. os.walk).
-                if item.asname and f"{node.module}.{item.name}" not in _ENUMERATIONS:
+                qualified = f"{node.module}.{item.name}"
+                if qualified in _CHDIRS:
+                    self.names["import:" + (item.asname or item.name)] = frozenset({qualified})
+                elif item.asname and qualified not in _ENUMERATIONS:
                     self.names["import:" + item.asname] = frozenset({item.name})
 
     def _visit_loop(self, node: ast.For | ast.While) -> None:
@@ -1106,6 +1138,14 @@ class _DocumentPaths(ast.NodeVisitor):
                         self.paths.update(owner.paths)
                 if returned:
                     self.names[f"{_call_name(node, self.names)}:{node.lineno}:{node.col_offset}"] = returned
+            if (mover := _call_name(node, self.names)) in _CHDIRS:
+                operand = node.args[0] if node.args else next(
+                    (kw.value for kw in node.keywords if kw.arg in ("path", "target")), None)
+                if operand is not None:
+                    targets = _path_literals(operand, self.names)
+                    self._record_paths(node, targets, mover)
+                    self.names[_CWD_KEY] = _absolute_paths(_with_cwd(targets, self.names))
+                return
             if (process := _call_name(node, self.names)) in _PROCESSES:
                 # A tool may read any file argument, even if it no longer exists.
                 # Its environment and the strings printed by the test are not argv.
@@ -1157,7 +1197,8 @@ class _DocumentPaths(ast.NodeVisitor):
     def _record_paths(self, node: ast.Call | ast.BinOp, paths: _Strings, name: str | None = None) -> None:
         tree = name == "shutil.copytree"
         # Git reports the child, not the directory, when its last file is removed.
-        subtree = name in _PROCESSES or name in _DIRECTORY_PROBES
+        subtree = name in _PROCESSES or name in _DIRECTORY_PROBES or name in _CHDIRS
+        paths = _with_cwd(paths, self.names)
         for value in paths:
             if "docs/" not in value and not tree and not (subtree and "docs" in value.split("/")):
                 continue
@@ -1213,7 +1254,13 @@ class _InlinePythonInputs(_DocumentPaths):
     def _record_paths(self, node: ast.Call | ast.BinOp, paths: _Strings, name: str | None = None) -> None:
         # Rebase against the child's cwd in the caller, not the parent checkout.
         if name or self._checkout_read(node):
-            self.paths.update(value.removeprefix(_CHECKOUT + "/") for value in paths if "docs" in value)
+            for value in _with_cwd(paths, self.names):
+                if "docs" not in value:
+                    continue
+                value = value.removeprefix(_CHECKOUT + "/")
+                self.paths.add(value)
+                if name in _CHDIRS:
+                    self.paths.add(posixpath.normpath(value) + "/")
 
 
 def _inline_python_inputs(source: str) -> set[str]:
@@ -1317,10 +1364,21 @@ def _imported_paths(tree: ast.Module, package: str,
     return names
 
 
+_SCAN_SKIP = frozenset({"node_modules", "target", "__pycache__", ".git", "build-script-cache"})
+
+
+def _tool_files(root: Path, suffix: str) -> Iterator[Path]:
+    for directory, children, files in root.walk():
+        children[:] = sorted(name for name in children if name not in _SCAN_SKIP)
+        for name in sorted(files):
+            if name.endswith(suffix):
+                yield directory / name
+
+
 def _shell_inputs(scripts: Path) -> Iterator[str]:
     # Shell stages run from the checkout. Read literal operands and assignments
     # without sourcing the scripts; an unknown file under docs/ must fail closed.
-    for script in scripts.rglob("*.sh"):
+    for script in _tool_files(scripts, ".sh"):
         source = script.read_text(encoding="utf-8")
         if "docs" not in source and "\\\n" not in source:
             continue
@@ -1369,26 +1427,34 @@ def _shell_inputs(scripts: Path) -> Iterator[str]:
 def declared_tool_inputs(scripts: Path | None = None, *, repo: Path | None = None) -> frozenset[str]:
     """Paths the checked-in tools declare as inputs, read from their own sources.
 
-    Gate tools in `scripts/` and `tests/showcase_contract/` declare `DOC_INPUTS` collections of
+    Gate tools in `scripts/`, `tools/` and `tests/showcase_contract/` declare `DOC_INPUTS` collections of
     repository-relative POSIX paths. Parse declarations without importing the
     tools; classification runs before their dependencies are available. Direct
     path literals are a backstop. Iterate DOC_INPUTS for variable paths; an
     independent dynamic read cannot be proved covered by a literal inventory.
     """
+    return _document_inventory(scripts, repo)[0]
+
+
+def _document_inventory(scripts: Path | None, repo: Path | None) -> tuple[_Strings, _Strings]:
     root = scripts or (repo / "scripts" if repo is not None else Path(__file__).resolve().parent)
     repo = repo or root.parent
     try:
         snapshot = tuple((path.relative_to(root), path.read_text(encoding="utf-8"))
                          for path in sorted(root.rglob("*.py")))
+        tools = tuple((path.relative_to(repo), path.read_text(encoding="utf-8"))
+                      for path in _tool_files(repo / "tools", ".py"))
         showcase = tuple((path.relative_to(repo), path.read_text(encoding="utf-8"))
                          for path in sorted((repo / "tests/showcase_contract").rglob("*.py")))
-        declared, literals, _ = _scan_inputs(snapshot)
+        declared, literals, _ = _scan_inputs(snapshot + tools)
         registered, reads, targets = _scan_inputs(showcase, tools=snapshot)
         if not declared and not registered:
             raise LookupError("no gate documentation inputs declared")
         # File presence can change without any Python source changing.
         missing = (path for path in targets if not (repo / path).is_file())
-        return declared.union(literals, registered, reads, missing, _shell_inputs(root))
+        inputs = declared.union(literals, registered, reads, missing,
+                                _shell_inputs(root), _shell_inputs(repo / "tools"))
+        return inputs, targets
     except (OSError, UnicodeError) as error:
         raise LookupError(f"cannot read DOC_INPUTS: {error}") from error
 
@@ -1516,11 +1582,12 @@ def tool_inputs(*, repo: Path | None = None) -> frozenset[str]:
     return frozenset(map(_repository_input, declared_tool_inputs(repo=repo)))
 
 
-def unrouted_test_documents(reads: set[str], repo: Path) -> Iterator[str]:
-    # Scan the toolkit once, but check each path independently: a single
-    # registered input would otherwise turn the entire batch native.
-    inputs = tool_inputs(repo=repo)
-    for path in sorted(reads):
+def unrouted_test_documents(reads: set[str], repo: Path, presence: set[str]) -> Iterator[str]:
+    # Presence-only navigation targets already route on deletion. Opening the
+    # same page or inspecting its size still makes edits to its content relevant.
+    declared, targets = _document_inventory(None, repo)
+    inputs = frozenset(map(_repository_input, declared))
+    for path in sorted(reads | (presence - targets)):
         if not _classify_paths([path], inputs)["jobSet"]["linux-acceptance"]:
             yield path
 

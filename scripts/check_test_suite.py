@@ -1573,22 +1573,31 @@ def _call_guards(filename: str) -> dict[tuple[int, int], list[tuple[ast.expr, bo
     return guards
 
 
-def _has_check_input(node: ast.AST, literals: _Bindings) -> bool:
+def _has_check_input(node: ast.AST, literals: _Bindings, caller: CodeType) -> bool:
     if isinstance(node, ast.Name):
-        return node.id not in literals
+        origin = _local_origins(caller, caller.co_filename).get(node.id, node.id)
+        return origin is not None and origin not in literals
     if isinstance(node, ast.Call):
-        return True
+        # A conversion cannot introduce an input. A shadowed builtin can.
+        if not isinstance(node.func, ast.Name) or not _fixed_builtin(node.func.id, caller):
+            return True
+        return (any(_has_check_input(value, literals, caller) for value in node.args)
+                or any(_has_check_input(kw.value, literals, caller) for kw in node.keywords))
+    if (isinstance(node, ast.Compare) and len(node.ops) == 1
+            and isinstance(node.ops[0], (ast.Eq, ast.Is, ast.IsNot))
+            and _same_input(node.left, node.comparators[0], caller)):
+        return False
     if isinstance(node, ast.BoolOp):
         for operand in node.values:
-            if _has_check_input(operand, literals):
+            if _has_check_input(operand, literals, caller):
                 return True
             if not _may_evaluate(operand, isinstance(node.op, ast.And), literals):
                 break
         return False
     if isinstance(node, ast.IfExp):
-        return _has_check_input(node.test, literals) or any(
-            _has_check_input(arm, literals) for arm in _selected_expressions(node, literals))
-    return any(_has_check_input(child, literals) for child in ast.iter_child_nodes(node))
+        return _has_check_input(node.test, literals, caller) or any(
+            _has_check_input(arm, literals, caller) for arm in _selected_expressions(node, literals))
+    return any(_has_check_input(child, literals, caller) for child in ast.iter_child_nodes(node))
 
 
 _FIXED_BUILTINS = frozenset({
@@ -1605,21 +1614,57 @@ def _module_stores(filename: str) -> frozenset[str]:
                      if s.is_assigned() or s.is_imported() or s.is_declared_global())
 
 
+def _fixed_builtin(name: str, caller: CodeType) -> bool:
+    return (name in _FIXED_BUILTINS and name not in caller.co_varnames and name not in caller.co_freevars
+            and name not in caller.co_cellvars and name not in _module_stores(caller.co_filename))
+
+
+@cache
+def _direct_assignments(filename: str) -> dict[int, list[ast.Assign | ast.AnnAssign]]:
+    tree = ast.parse("".join(linecache.getlines(filename)), filename)
+    return {(node.decorator_list[0] if node.decorator_list else node).lineno:
+            [s for s in _module_statements(node.body) if isinstance(s, (ast.Assign, ast.AnnAssign))]
+            for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+@cache
+def _local_origins(caller: CodeType, filename: str) -> dict[str, str | None]:
+    # A direct copy preserves its origin only if neither side can be rebound.
+    # Count stores in the actual function, including fused instructions on 3.14.
+    stores = Counter(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
+    for op in get_instructions(caller):
+        if op.opname in ("STORE_FAST", "DELETE_FAST"):
+            stores[op.argval] += 1
+        elif op.opname == "STORE_FAST_LOAD_FAST":
+            stores[op.argval[0]] += 1
+        elif op.opname == "STORE_FAST_STORE_FAST":
+            stores.update(op.argval)
+    origins: dict[str, str | None] = {}
+    for statement in _direct_assignments(filename).get(caller.co_firstlineno, ()):
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        names = [t.id for t in targets if isinstance(t, ast.Name) and stores[t.id] == 1]
+        if not names or statement.value is None:
+            continue
+        value = statement.value
+        origin: str | None = names[0]
+        if isinstance(value, ast.Name) and stores[value.id] == 1:
+            origin = origins.get(value.id, value.id)
+        elif (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+              and value.func.id in ("bool", "bytes", "float", "int", "str", "len", "sum", "ord", "chr")
+              and all((not isinstance(n, ast.Name) or _fixed_builtin(n.id, caller))
+                      and (not isinstance(n, ast.Call) or isinstance(n.func, ast.Name)) for n in ast.walk(value))):
+            # Only immutable results: a list or dict may have changed by assertion time.
+            origin = None
+        for name in names:
+            origins[name] = origin
+    return origins
+
+
 def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
-    if isinstance(left, ast.Name):
-        return isinstance(right, ast.Name) and left.id == right.id
-    # Two identical conversions of literals provide no independent expectation.
-    # Calls that read state, including shadowed builtins, can return different values.
-    if not isinstance(left, ast.Call) or not isinstance(right, ast.Call) or ast.dump(left) != ast.dump(right):
+    if not isinstance(left, ast.Name) or not isinstance(right, ast.Name):
         return False
-    for node in ast.walk(left):
-        if isinstance(node, ast.Call) and not isinstance(node.func, ast.Name):
-            return False
-        if isinstance(node, ast.Name) and (
-                node.id not in _FIXED_BUILTINS or node.id in caller.co_varnames or node.id in caller.co_freevars
-                or node.id in caller.co_cellvars or node.id in _module_stores(caller.co_filename)):
-            return False
-    return True
+    origins = _local_origins(caller, caller.co_filename)
+    return origins.get(left.id, left.id) == origins.get(right.id, right.id)
 
 
 def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
@@ -1655,19 +1700,17 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
         except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
             return False
         operands = tuple(value for name, value in args.arguments.items() if name not in ("self", "msg"))
-        if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__):
+        if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__,
+                    unittest.TestCase.assertIsNot.__code__):
             if _same_input(*operands, caller):
                 return True
-    if len(operands) == 1 and isinstance(test := operands[0], ast.Compare) and len(test.ops) == 1:
-        if isinstance(test.ops[0], (ast.Eq, ast.Is)) and _same_input(test.left, test.comparators[0], caller):
-            return True
     literals = _literal_locals(caller, filename)
     if code in (None, unittest.TestCase.assertTrue.__code__, unittest.TestCase.assertFalse.__code__):
         test = operands[0]
         if isinstance(test, (ast.BoolOp, ast.IfExp, ast.UnaryOp)) and not all(
                 _can_take_branch(test, direct=None, when_true=truth, bindings=literals) for truth in (True, False)):
             return True
-    return not any(_has_check_input(value, literals) for value in operands)
+    return not any(_has_check_input(value, literals, caller) for value in operands)
 
 
 @cache
@@ -1718,6 +1761,11 @@ def _check_branches(
     jumps = []
     edges = {}
     guarded_assert = False
+
+    def fallthrough(jump_index: int) -> int:
+        # 3.14 inserts a NOT_TAKEN marker before the fall-through arm.
+        return jump_index + (2 if instructions[jump_index + 1].opname == "NOT_TAKEN" else 1)
+
     for index, op in enumerate(instructions):
         if op.opname.startswith("POP_JUMP_IF"):
             jumps.append(index)
@@ -1741,7 +1789,7 @@ def _check_branches(
             guarded_assert = False
         elif op.opname == "RAISE_VARARGS" and op.arg and jumps:
             jump = instructions[jumps[-1]]
-            first = instructions[jumps[-1] + 1]
+            first = instructions[fallthrough(jumps[-1])]
             # The failure arm must start with this raise, not some earlier operation.
             if (jump.argval > op.offset and first.opname == "LOAD_GLOBAL"
                     and first.positions.lineno == op.positions.lineno
@@ -1752,8 +1800,9 @@ def _check_branches(
                     failures[index] = True
         elif (jumps and op.opname in {"CALL", "CALL_KW", "CALL_FUNCTION_EX"}
               and instructions[index + 1].opname == "POP_TOP"):
-            start = jumps[-1]
-            jump, first, member = instructions[start], instructions[start + 1], instructions[start + 2]
+            jump = instructions[jumps[-1]]
+            start = fallthrough(jumps[-1])
+            first, member = instructions[start], instructions[start + 1]
             # The arm must start with the fail call itself, not a print or outer guard.
             if (jump.argval > op.offset and (first.opname.startswith("LOAD_FAST") or first.opname == "LOAD_DEREF")
                     and member.opname in {"LOAD_ATTR", "LOAD_METHOD"} and member.argval == "fail"
@@ -2393,6 +2442,61 @@ def _windows_argv(command: str) -> list[str]:
         ctypes.windll.kernel32.LocalFree(argv)
 
 
+def _monitor_document_probes(root: Path, record: Callable, run: Callable[[], int]) -> int:
+    # Python has no stat audit event. Watch calls from gate code only, without
+    # replacing filesystem functions or changing the child process environment.
+    import ci_changes
+
+    probes = {id(method): name for owner in (Path, os, os.path) for name in ci_changes._METADATA
+              if (method := getattr(owner, name, None)) is not None}
+    monitor = sys.monitoring
+    tool = next((i for i in (3, 4, 5, 2, 1, 0) if monitor.get_tool(i) is None), None)
+    if tool is None:
+        raise SystemExit("no free Python monitoring tool for document checks")
+    watched: dict[int, CodeType] = {}
+    directories = tuple(str(root / directory) + os.sep for directory in (*MODULE_DIRS, "tools"))
+    cwd = os.getcwd()
+
+    @cache
+    def gate_source(filename: str) -> bool:
+        if filename.startswith("<"):
+            return False
+        source = os.path.realpath(os.path.join(cwd, filename))
+        return source.startswith(directories) and source != __file__
+
+    def start(code, offset):
+        if gate_source(code.co_filename):
+            # The identity walk stats every tracked file, not just gate inputs.
+            if code.co_name == "verify_working_files":
+                identity = sys.modules.get("worktree_identity")
+                if identity and code is identity.verify_working_files.__code__:
+                    return monitor.DISABLE
+            watched[id(code)] = code
+            monitor.set_local_events(tool, code, monitor.events.CALL)
+        return monitor.DISABLE
+
+    def called(code, offset, function, first):
+        if type(function) is MethodType:
+            first, function = function.__self__, function.__func__
+        if (name := probes.get(id(function))) and isinstance(first, (str, bytes, Path)):
+            record(os.fsdecode(first), directory=name in ci_changes._DIRECTORY_PROBES,
+                   presence=name in ci_changes._PRESENCE)
+
+    monitor.use_tool_id(tool, "document metadata checks")
+    try:
+        monitor.register_callback(tool, monitor.events.PY_START, start)
+        monitor.register_callback(tool, monitor.events.CALL, called)
+        monitor.set_events(tool, monitor.events.PY_START)
+        return run()
+    finally:
+        monitor.set_events(tool, 0)
+        for code in watched.values():
+            monitor.set_local_events(tool, code, 0)
+        monitor.register_callback(tool, monitor.events.CALL, None)
+        monitor.register_callback(tool, monitor.events.PY_START, None)
+        monitor.free_tool_id(tool)
+
+
 def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     """Check runtime reads and child file operands the classifier cannot infer."""
     import ci_changes
@@ -2400,21 +2504,23 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     root = root.resolve()
     docs = root / "docs"
     reads: set[str] = set()
+    presence_checks: set[str] = set()
 
-    def record_document(raw: str, *, child: bool = False) -> None:
+    def record_document(raw: str, *, directory: bool = False, presence: bool = False) -> None:
         # An alias can point directly at a guide or its directory, with no
         # literal docs component. Keep both the Git spelling and its referent.
         absolute = os.path.abspath(raw)
         resolved = os.path.realpath(raw)
         for candidate in (absolute, resolved) if resolved != absolute else (absolute,):
             normalized = os.path.normcase(candidate)
-            if f"{os.sep}docs{os.sep}" not in normalized and not (child and normalized.endswith(os.sep + "docs")):
+            if f"{os.sep}docs{os.sep}" not in normalized and not (directory and normalized.endswith(os.sep + "docs")):
                 continue
             path = Path(candidate)
             if path.is_relative_to(docs):
-                directory = path.is_dir()
-                if child or not directory:
-                    reads.add(path.relative_to(root).as_posix() + ("/" if directory else ""))
+                is_dir = path.is_dir()
+                if directory or not is_dir:
+                    observed = presence_checks if presence and not is_dir else reads
+                    observed.add(path.relative_to(root).as_posix() + ("/" if is_dir else ""))
 
     def operands(argv) -> Iterator[str]:
         arguments = iter(map(os.fsdecode, _windows_argv(argv) if isinstance(argv, str) else argv))
@@ -2432,6 +2538,11 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
         yield from ci_changes._command_arguments(executable, arguments)
 
     def observe(event, args):
+        if event == "os.chdir":
+            # Relative presence checks in the new cwd do not emit open events.
+            if not isinstance(args[0], int):
+                record_document(os.fsdecode(args[0]), directory=True)
+            return
         if event == "subprocess.Popen":
             _, argv, cwd, _ = args
             base = os.fsdecode(cwd) if cwd is not None else ""
@@ -2440,7 +2551,7 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
                     argument = argument.partition("=")[2]
                 path = os.path.join(base, argument)
                 if os.path.exists(path):
-                    record_document(path, child=True)
+                    record_document(path, directory=True)
             return
         if event != "open":
             return
@@ -2460,11 +2571,11 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     # Audit hooks live for the process lifetime. Install only in this one-shot
     # CLI, before the suite or driver imports any modules, not in library callers.
     sys.addaudithook(observe)
-    status = run()
-    if status or not reads:
+    status = _monitor_document_probes(root, record_document, run)
+    if status or not (reads or presence_checks):
         return status
 
-    for path in ci_changes.unrouted_test_documents(reads, root):
+    for path in ci_changes.unrouted_test_documents(reads, root, presence_checks):
         print(f"{path}: missing Linux acceptance for a test input; declare it in DOC_INPUTS", file=sys.stderr)
         status = 1
     return status

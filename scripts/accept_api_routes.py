@@ -341,8 +341,7 @@ API_LINK = re.compile(r'<a\b[^>]*\bhref="([^"]+)"[^>]*\bdata-cjdoc-api-link(?=[ 
 
 def check_headings(page: str, text: str, failures: list[str]) -> None:
     parser = HeadingParser()
-    parser.feed(text)
-    parser.close()
+    parser.parse_page(text)
     failures.extend(f"{page}: {error}" for error in parser.errors)
 
 

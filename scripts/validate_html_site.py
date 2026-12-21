@@ -12,6 +12,7 @@ from html import unescape
 from html.parser import HTMLParser
 from operator import itemgetter
 from pathlib import Path
+from typing import Self
 from urllib.parse import unquote, unquote_plus, urlsplit
 
 try:
@@ -411,13 +412,28 @@ class HeadingParser(HTMLParser):
     if not hasattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS"):
         CDATA_CONTENT_ELEMENTS = ("script", "style", "xmp", "iframe", "noembed", "noframes", "title", "textarea")
 
-    def __init__(self) -> None:
+    def __init__(self, *, scripting: bool = True) -> None:
         super().__init__(convert_charrefs=True)
+        self.scripts_enabled = scripting
+        self.has_noscript = False
         self.errors: list[str] = []
         self.heading_level = 0
         self.h1_count = 0
         self.inert_depth = 0
         self.foreign_depth = 0
+
+    def parse_page(self, text: str) -> Self | None:
+        self.feed(text)
+        self.close()
+        if not self.has_noscript or not self.scripts_enabled:
+            return None
+        # The fallback must neither fill gaps in the active outline nor create its own.
+        fallback = type(self)(scripting=False)
+        fallback.feed(text)
+        fallback.close()
+        if not self.errors:
+            self.errors.extend(fallback.errors)
+        return fallback
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # HTML ignores the closing slash on non-void elements, unlike SVG and MathML.
@@ -430,9 +446,9 @@ class HeadingParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("svg", "math"):
             self.foreign_depth += 1
-        # Count only the active document, but still inspect fallback markup
-        # for unsafe attributes and local paths in the full page validator.
-        if self.inert_depth or tag in ("noscript", "template", "datalist") or any(
+        if tag == "noscript":
+            self.has_noscript = True
+        if self.inert_depth or tag in ("template", "datalist") or (tag == "noscript" and self.scripts_enabled) or any(
             name in ("hidden", "inert") or name == "aria-hidden" and (value or "").strip().lower() == "true"
             for name, value in attrs
         ):
@@ -674,6 +690,11 @@ class _PathText:
                         or (origin and text[origin - 1] == "=")
                         or not _prose_directory(text, origin, boundary)):
                     continue
+                # Emphasis can start at the slash inside a relative filename.
+                # A separate code token or link still starts its own path.
+                if (boundary not in self.token_starts and (boundary, boundary) not in self.uri_spans
+                        and PROSE_FILE.match(text, boundary, end)):
+                    continue
                 index = bisect_right(self.uri_spans, boundary, key=itemgetter(0)) - 1
                 if index < 0 or not (self.uri_spans[index][0] < boundary < self.uri_spans[index][1]):
                     return True
@@ -696,9 +717,7 @@ class _PathText:
 
 class PageParser(HeadingParser):
     def __init__(self, *, scripting: bool = True) -> None:
-        super().__init__()
-        self.scripts_enabled = scripting
-        self.has_noscript = False
+        super().__init__(scripting=scripting)
         self.ids: set[str] = set()
         self.links: list[str] = []
         self.script_depth = 0
@@ -750,8 +769,6 @@ class PageParser(HeadingParser):
         attribute_names = [name.lower() for name, _ in attrs]
         # HTMLParser has already decoded the values, including URL schemes.
         values = {name.lower(): value for name, value in attrs}
-        if lowered_tag == "noscript":
-            self.has_noscript = True
         starts_hidden = ("hidden" in values or lowered_tag in ("datalist", "template", "noembed", "noframes")
                          or lowered_tag == "noscript" and self.scripts_enabled)
         hidden = starts_hidden or self.hidden_depth is not None
@@ -1283,15 +1300,8 @@ def main() -> int:
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
         parser = PageParser()
-        parser.feed(page_text)
-        parser.close()
-        if parser.has_noscript and not parser.has_local_path:
-            # A hidden span can split a path inside the script-disabled fallback.
-            fallback = PageParser(scripting=False)
-            fallback.feed(page_text)
-            fallback.close()
-            parser.has_local_path = fallback.has_local_path
-        if parser.has_local_path:
+        fallback = parser.parse_page(page_text)
+        if parser.has_local_path or (fallback is not None and fallback.has_local_path):
             raise ValueError(f"absolute filesystem path leaked into {page.relative_to(publication_root)}")
         if parser.errors:
             raise ValueError(f"{page.relative_to(publication_root)}: {'; '.join(parser.errors)}")

@@ -979,6 +979,12 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 ("<p><code>clang -isystem/tmp/headers demo.c</code></p>", True),
                 ("<p>See project-src/api/v1.2+extra/var/guide.html.</p>", False),
                 ("<p>See <em>docs</em>/var/guide.html.</p>", False),
+                ("<p>docs<em>&#47;home/guide.html</em></p>", False),
+                ("<p>Read api/v1<strong>/var/guide</strong>.md here.</p>", False),
+                ("<p>资料<span>/root/v1/guide.txt</span></p>", False),
+                ("<p>See<code>/home/guide.html</code></p>", True),
+                ('<p>See<a href="#top">/var/guide.html</a></p>', True),
+                ("<p>位于<em>/home/guide.html</em></p>", True),
                 ("<p>See ../..<em>/var/guide.txt</em></p>", False),
                 ("<p>See .<strong>/root/guide.txt</strong></p>", False),
                 ("<p>See ./docs<code>/home/guide.txt</code></p>", False),
@@ -1316,7 +1322,7 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             self.write_site(root)
             page = root / "index.html"
             original = page.read_text(encoding="utf-8")
-            for tag in ("textarea", "title", "xmp", "noscript"):
+            for tag in ("textarea", "title", "xmp"):
                 for present in (False, True):
                     text = f"<{tag}><h1>Example</h1><h4>Text</h4></{tag}>"
                     if present:
@@ -1347,6 +1353,11 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             original = page.read_text(encoding="utf-8")
             for body, diagnostic in (
                 ("<h1 hidden>Page</h1>", "expected exactly one h1, found 0"),
+                ("<noscript><h1>Fallback only</h1></noscript>", "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><noscript><h1>Fallback</h1></noscript>", "expected exactly one h1, found 2"),
+                ("<h1>Page</h1><noscript><h3>Fallback</h3></noscript>", "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><noscript><h2>Fallback</h2><h3>Detail</h3></noscript>", ""),
+                ("<h1>Page</h1><noscript hidden><h4>Hidden</h4></noscript><h2>Detail</h2>", ""),
                 ("<div hidden/><h1>Only</h1>", "non-void HTML element <div> cannot self-close"),
                 ("<textarea/><h1>Only</h1></textarea>", "non-void HTML element <textarea> cannot self-close"),
                 ("<h1>Page</h1><section inert/><h2>Hidden</h2><h3>Detail</h3>",

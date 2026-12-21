@@ -1,7 +1,6 @@
 package cjdoc.render
 
 import cjdoc.render.foundation.RenderArtifact
-import cjdoc.render.routes.symbolAnchor
 import cjdoc.render.codec.{decodeDocIr, encodeDocIr}
 import cjdoc.model.*
 import std.unittest.*
@@ -61,16 +60,29 @@ private func pageBindingContent(values: Array<RenderArtifact>, path: String): St
     throw IllegalArgumentException("missing page binding artifact")
 }
 
+// Keep published Markdown links stable even if the writer and the link builder change together.
+private func pageBindingDestination(id: String): (String, String) {
+    let anchor = "symbol-636a646f633a76323a636a646f632533416d6f64756c65253341763125334170" +
+        "6167652d62696e64696e673a3a666978747572653a3a"
+    let box = "symbols/symbol-636a646f633a76323a636a646f632533416d6f64756c65253341763125334170--1982258020-183842903.md"
+    if (id == PAGE_BINDING_RUN) {
+        return ("packages/package-32383a636a646f633a6d6f64756c653a76313a706167652d62696e64696e6766697874757265.md",
+            anchor + "66756e6374696f6e3a72756e2367302829")
+    }
+    if (id == PAGE_BINDING_BOX) { return (box, anchor + "636c6173733a426f782367302829") }
+    if (id == PAGE_BINDING_MEMBER) { return (box, anchor + "426f783a3a66756e6374696f6e3a6d656d6265722367302829") }
+    throw IllegalArgumentException("unexpected page binding target ${id}")
+}
+
 private func verifyPageBindingTarget(values: Array<RenderArtifact>, root: String, guide: String,
     prefix: String, symbol: SymbolDoc): Unit {
-    let anchor = symbolAnchor(symbol)
-    var destination = ""
-    for (value in values where value.path.startsWith(root) && value.content.contains("<a id=\"" + anchor + "\"></a>")) {
-        @Expect(destination.isEmpty())
-        destination = value.path.removePrefix(root)
+    let (destination, anchor) = pageBindingDestination(symbol.id)
+    let marker = "<a id=\"${anchor}\"></a>"
+    @Expect(pageBindingContent(values, root + destination).contains(marker))
+    for (value in values where value.path.startsWith(root) && value.path != root + destination) {
+        @Expect(!value.content.contains(marker))
     }
-    @Expect(!destination.isEmpty())
-    @Expect(guide.contains("](" + prefix + destination + "#" + anchor + ")"))
+    @Expect(guide.contains("[`${symbol.qualifiedName}`](${prefix}${destination}#${anchor})"))
 }
 
 internal func renderTestDeclaration(document: DocumentationSet, id: String): SymbolDoc {
@@ -114,7 +126,9 @@ class DocumentationPageBindingsTest {
         let guide = pageBindingContent(selected, "markdown/concepts/zh.md")
         @Expect(guide.contains("Linked"))
         @Expect(guide.contains("Content language: zh-CN"))
-        verifyPageBindingTarget(selected, "markdown/", guide, "../", renderTestDeclaration(fallback, PAGE_BINDING_RUN))
+        for (id in [PAGE_BINDING_RUN, PAGE_BINDING_BOX, PAGE_BINDING_MEMBER]) {
+            verifyPageBindingTarget(selected, "markdown/", guide, "../", renderTestDeclaration(fallback, id))
+        }
     }
 
     @TestCase
