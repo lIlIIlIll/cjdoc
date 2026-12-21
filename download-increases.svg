@@ -12,28 +12,34 @@
 <text x="75" y="122.25" text-anchor="end" font-size="12" fill="#a9b7c6">6</text>
 <path d="M83 67.0h765" stroke="#344451" fill="none"/>
 <text x="75" y="71.0" text-anchor="end" font-size="12" fill="#a9b7c6">8</text>
-<circle cx="813.62" cy="92.62" r="2" fill="#7aa2f7"/>
-<path d="M813.62 92.62L822.21 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="805.02" cy="92.62" r="2" fill="#7aa2f7"/>
+<path d="M805.02 92.62L813.62 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="813.62" cy="220.75" r="2" fill="#7aa2f7"/>
+<path d="M813.62 220.75L822.21 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
 <circle cx="822.21" cy="220.75" r="2" fill="#7aa2f7"/>
 <path d="M822.21 220.75L830.81 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
 <circle cx="830.81" cy="220.75" r="2" fill="#7aa2f7"/>
-<path d="M830.81 220.75L839.40 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
-<circle cx="839.40" cy="220.75" r="2" fill="#7aa2f7"/>
-<path d="M839.40 220.75L848.00 195.12" fill="none" stroke="#7aa2f7" stroke-width="2"/>
-<circle cx="848.00" cy="195.12" r="2" fill="#7aa2f7"/>
+<path d="M830.81 220.75L839.40 195.12" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="839.40" cy="195.12" r="2" fill="#7aa2f7"/>
+<path d="M839.40 195.12L848.00 220.75" fill="none" stroke="#7aa2f7" stroke-width="2"/>
+<circle cx="848.00" cy="220.75" r="2" fill="#7aa2f7"/>
 <circle cx="83" cy="51" r="4" fill="#7aa2f7"/>
 <text x="95" y="55" font-size="13" fill="#c8d2dd">Stable</text>
-<circle cx="813.62" cy="143.88" r="2" fill="#4fd1b5"/>
-<path d="M813.62 143.88L822.21 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="805.02" cy="143.88" r="2" fill="#4fd1b5"/>
+<path d="M805.02 143.88L813.62 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="813.62" cy="169.50" r="2" fill="#4fd1b5"/>
+<path d="M813.62 169.50L822.21 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
 <circle cx="822.21" cy="169.50" r="2" fill="#4fd1b5"/>
-<path d="M822.21 169.50L830.81 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
-<circle cx="830.81" cy="169.50" r="2" fill="#4fd1b5"/>
-<path d="M830.81 169.50L839.40 195.12" fill="none" stroke="#4fd1b5" stroke-width="2"/>
-<circle cx="839.40" cy="195.12" r="2" fill="#4fd1b5"/>
-<path d="M839.40 195.12L848.00 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
-<circle cx="848.00" cy="169.50" r="2" fill="#4fd1b5"/>
+<path d="M822.21 169.50L830.81 195.12" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="830.81" cy="195.12" r="2" fill="#4fd1b5"/>
+<path d="M830.81 195.12L839.40 169.50" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="839.40" cy="169.50" r="2" fill="#4fd1b5"/>
+<path d="M839.40 169.50L848.00 195.12" fill="none" stroke="#4fd1b5" stroke-width="2"/>
+<circle cx="848.00" cy="195.12" r="2" fill="#4fd1b5"/>
 <circle cx="303" cy="51" r="4" fill="#4fd1b5"/>
 <text x="315" y="55" font-size="13" fill="#c8d2dd">Nightly</text>
+<circle cx="805.02" cy="272.00" r="2" fill="#e0af68"/>
+<path d="M805.02 272.00L813.62 272.00" fill="none" stroke="#e0af68" stroke-width="2"/>
 <circle cx="813.62" cy="272.00" r="2" fill="#e0af68"/>
 <path d="M813.62 272.00L822.21 272.00" fill="none" stroke="#e0af68" stroke-width="2"/>
 <circle cx="822.21" cy="272.00" r="2" fill="#e0af68"/>
@@ -45,8 +51,8 @@
 <circle cx="848.00" cy="272.00" r="2" fill="#e0af68"/>
 <circle cx="523" cy="51" r="4" fill="#e0af68"/>
 <text x="535" y="55" font-size="13" fill="#c8d2dd">Other prerelease</text>
-<text x="83.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">09-22</text>
-<text x="332.27" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">10-21</text>
-<text x="590.13" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">11-20</text>
-<text x="848.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">12-20</text>
+<text x="83.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">09-23</text>
+<text x="332.27" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">10-22</text>
+<text x="590.13" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">11-21</text>
+<text x="848.00" y="295" text-anchor="middle" font-size="12" fill="#a9b7c6">12-21</text>
 </svg>
