@@ -5285,6 +5285,63 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 covered = self.suite_guard(*command)
                 self.assertEqual(covered.returncode, 0, covered.stderr)
 
+    def test_optional_child_inputs_require_routing_before_creation(self) -> None:
+        (self.root / "docs").mkdir()
+        inputs = ("docs/optional.md", "docs/from env.md", "docs/inherited.md", "docs/from outside.md")
+        explicit = inputs[1]
+        if os.name == "posix":
+            (self.root / "guides").symlink_to(self.root / "docs", target_is_directory=True)
+            (self.root / "tests/link").symlink_to(self.root / "tests", target_is_directory=True)
+            explicit = "guides/from env.md"
+        self.write("input.txt", "\n".join((inputs[0], explicit, *inputs[2:])))
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        self.write("scripts/test_optional.py", """\
+            import os, subprocess, sys, tempfile, unittest
+            from pathlib import Path
+            from unittest.mock import patch
+
+            class Optional(unittest.TestCase):
+                def test_document(self):
+                    path, explicit, inherited, external = Path('input.txt').read_text().splitlines()
+                    def check(source, *args, **kwargs):
+                        code = "import os,sys; from pathlib import Path; print(Path(" + source + ").is_file())"
+                        return subprocess.check_output([sys.executable, '-c', code, *args], text=True,
+                                                       **kwargs).strip()
+                    direct = check('sys.argv[1]', path)
+                    print(direct)
+                    key = "os.environ['CHECK_GUIDE']"
+                    env = dict(os.environ, CHECK_GUIDE='../' + explicit)
+                    cwd = 'tests/link' if os.name == 'posix' else 'tests'
+                    self.assertEqual(check(key, cwd=cwd, env=env), direct)
+                    with patch.dict(os.environ, CHECK_GUIDE=inherited):
+                        self.assertEqual(check(key), direct)
+                    with tempfile.TemporaryDirectory(dir=Path.cwd().parent) as temporary:
+                        operand = os.path.relpath(external, temporary)
+                        self.assertEqual(check(key, env=dict(os.environ, CHECK_GUIDE=operand), cwd=temporary), direct)
+                        self.assertEqual(check(key, env=dict(os.environ, CHECK_GUIDE='docs/local.md'),
+                                               cwd=temporary), 'False')
+            if __name__ == '__main__':
+                unittest.main()
+            """)
+        for command in (("--run-driver", "scripts/test_optional.py"), ("--run-registered", "scripts")):
+            for present in (False, True):
+                with self.subTest(command=command, present=present):
+                    if present:
+                        for name in inputs:
+                            self.write(name, "required")
+                    inventory.write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+                    missed = self.suite_guard(*command)
+                    self.assertEqual(missed.stdout.strip(), str(present))
+                    self.assertEqual(missed.returncode, 1, missed.stderr)
+                    for name in inputs:
+                        self.assertIn(f"{name}: missing Linux acceptance", missed.stderr)
+                    inventory.write_text(f"DOC_INPUTS = {inputs!r}", encoding="utf-8")
+                    covered = self.suite_guard(*command)
+                    self.assertEqual(covered.returncode, 0, covered.stderr)
+                    self.assertFalse(ci_changes.classify_paths(["docs/local.md"], repo=self.root)["native"])
+            for name in inputs:
+                (self.root / name).unlink()
+
     def test_child_directory_reads_cover_deleted_and_configured_files(self) -> None:
         (self.root / "docs/guides").mkdir(parents=True)
         page = self.write("docs/guides/policy.md", "required")
@@ -5736,6 +5793,19 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "distinct_slots": "data = [self.countTestCases(), 1]; self.assertEqual(data[0], data[1])",
             "actual_slot": "data = {'status': self.countTestCases()}; self.assertEqual(data['status'], 1)",
             "changing_item": "data = Reader(); self.assertEqual(data[0], data[0])",
+            "member_input": "x = self.countTestCases(); self.assertIn(x, (1, 2))",
+            "member_rebound": "x = object(); seen = [x]; x = object(); self.assertNotIn(x, seen)",
+            "member_cell": "seen = [sample]; sample = lambda: sample; self.assertNotIn(sample, seen)",
+            "member_nonlocal": ("\n        def change():\n            nonlocal sample\n            sample = object()"
+                                "\n        seen = [sample]; change(); self.assertNotIn(sample, seen)"),
+            "member_loop": ("\n        for i in range(2):\n            x = object()"
+                            "\n            if not i: seen = [x]\n        self.assertNotIn(x, seen)"),
+            "cell_loop": ("\n        for i in range(2):\n            x = lambda: x"
+                          "\n            if not i: seen = [x]\n        self.assertNotIn(x, seen)"),
+            "revisited_member": ("\n        x = object(); seen = [x]\n        for i in range(2):"
+                                 "\n            if i: self.assertNotIn(x, seen)\n            x = object()"),
+            "member_value": "x = self.countTestCases(); self.assertIn(x, {1: x})",
+            "child_status": "result = subprocess.run(command); self.assertEqual(result.returncode, 13)",
             "repeated_call": "values = iter([1, 1]); self.assertEqual(next(values), next(values))",
             "shadowed": "int = iter([1, 1]).__next__; self.assertEqual(int(), int())",
             "module_shadow": "self.assertEqual(int('1'), int('1'))",
@@ -5783,6 +5853,15 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "immutable_alias": "x = (1,); y = x; self.assertEqual(y + y, (1, 1))",
             "same_item": "data = {'status': self.countTestCases()}; self.assertEqual(data['status'], data['status'])",
             "same_index": "data = [self.countTestCases()]; assert data[0] == data[0]",
+            "self_member": "x = self.countTestCases(); self.assertIn(x, (x,))",
+            "alias_member": "x = self.countTestCases(); y = x; choices = [0, y]; assert x in choices",
+            "current_member": "x = None; x = object(); seen = [x]; self.assertIn(x, seen)",
+            "current_cell": "sample = lambda: sample; seen = [sample]; self.assertIn(sample, seen)",
+            "after_loop": "\n        for _ in range(2): x = object()\n        seen = [x]; self.assertIn(x, seen)",
+            "after_check": "x = object(); seen = [x]; self.assertIn(x, seen); x = None",
+            "self_key": "x = self.countTestCases(); self.assertFalse(x not in {x: True})",
+            "self_field": "result = subprocess.run(command); self.assertEqual(result.returncode, result.returncode)",
+            "alias_field": "result = subprocess.run(command); other = result; assert other.stdout == result.stdout",
             "repeated_conversion": "self.assertEqual(int('1'), int('1'))",
             "repeated_bare": "assert sum([1, 2]) == sum([1, 2])",
             "repeated_nested": "self.assertTrue(str(int('1')) == str(int('1')))",
@@ -5801,7 +5880,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         }
 
         # Keep identical test bodies at the same location across distinct modules.
+        child = "import subprocess, sys\ncommand = [sys.executable, '-c', 'raise SystemExit(13)']"
         declarations = {
+            "child_status": child, "self_field": child, "alias_field": child,
             "module_input": "READY = bool(unittest.TestLoader().testMethodPrefix)",
             "global_input": "READY = False",
             "non_reflexive": "def parse(): return float('nan')",
@@ -5818,7 +5899,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                        f"import unittest\n{declarations.get(name, 'READY = True')}\n"
                        "class Example(unittest.TestCase):\n"
                        "    def compare(self, value): self.assertEqual(value, 1)\n"
-                       f"    def test_one(self): {body}\n")
+                       f"    def test_one(self, sample=None): {body}\n")
 
         for folder, group in (("scripts", "scripts"), ("tests/showcase_contract", "showcase")):
             with self.subTest(group=group):

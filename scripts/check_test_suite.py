@@ -1585,10 +1585,13 @@ def _has_check_input(node: ast.AST, literals: _Bindings, caller: CodeType) -> bo
             return True
         return (any(_has_check_input(value, literals, caller) for value in node.args)
                 or any(_has_check_input(kw.value, literals, caller) for kw in node.keywords))
-    if (isinstance(node, ast.Compare) and len(node.ops) == 1
-            and isinstance(node.ops[0], (ast.Eq, ast.Is, ast.IsNot))
-            and _same_input(node.left, node.comparators[0], caller)):
-        return False
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        if isinstance(node.ops[0], (ast.Eq, ast.Is, ast.IsNot)) and _same_input(
+                node.left, node.comparators[0], caller):
+            return False
+        if isinstance(node.ops[0], (ast.In, ast.NotIn)) and _contains_input(
+                node.left, node.comparators[0], caller):
+            return False
     if isinstance(node, ast.BoolOp):
         for operand in node.values:
             if _has_check_input(operand, literals, caller):
@@ -1629,6 +1632,24 @@ def _direct_assignments(filename: str) -> dict[int, list[ast.Assign | ast.AnnAss
             for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
+def _stored_locals(op) -> tuple[str, ...]:
+    if op.opname == "STORE_FAST_STORE_FAST":
+        return op.argval
+    if op.opname == "STORE_FAST_LOAD_FAST":
+        return (op.argval[0],)
+    if op.opname in ("STORE_FAST", "DELETE_FAST"):
+        return (op.argval,)
+    return ()
+
+
+def _loaded_locals(op) -> tuple[str, ...]:
+    if op.opname == "STORE_FAST_LOAD_FAST":
+        return (op.argval[1],)
+    if op.opname.startswith("LOAD_FAST"):
+        return op.argval if isinstance(op.argval, tuple) else (op.argval,)
+    return ()
+
+
 @cache
 def _local_origins(caller: CodeType, filename: str) -> dict[str, str | ast.expr | None]:
     # A direct copy preserves its origin only if neither side can be rebound.
@@ -1636,15 +1657,10 @@ def _local_origins(caller: CodeType, filename: str) -> dict[str, str | ast.expr 
     stores = Counter(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
     loads: Counter[str] = Counter()
     for op in get_instructions(caller):
-        if op.opname in ("STORE_FAST", "DELETE_FAST"):
-            stores[op.argval] += 1
-        elif op.opname == "STORE_FAST_LOAD_FAST":
-            stores[op.argval[0]] += 1
-            loads[op.argval[1]] += 1
-        elif op.opname == "STORE_FAST_STORE_FAST":
-            stores.update(op.argval)
-        elif op.opname.startswith("LOAD_FAST"):
-            loads.update(op.argval if isinstance(op.argval, tuple) else (op.argval,))
+        for name in _stored_locals(op):
+            stores[name] += 1
+        for name in _loaded_locals(op):
+            loads[name] += 1
     origins: dict[str, str | ast.expr | None] = {}
     for statement in _direct_assignments(filename).get(caller.co_firstlineno, ()):
         targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
@@ -1678,6 +1694,17 @@ def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
     if isinstance(left, ast.Name) and isinstance(right, ast.Name):
         origins = _local_origins(caller, caller.co_filename)
         return origins.get(left.id, left.id) == origins.get(right.id, right.id)
+    if (isinstance(left, ast.Attribute) and isinstance(right, ast.Attribute)
+            and left.attr == right.attr and isinstance(left.value, ast.Name)
+            and _same_input(left.value, right.value, caller)):
+        # Repeated property reads can be independent. CompletedProcess stores
+        # the observed status and streams as plain fields, not descriptors.
+        name = _local_origins(caller, caller.co_filename).get(left.value.id)
+        return isinstance(name, str) and any(
+            isinstance(s, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in s.targets)
+            and isinstance(s.value, ast.Call) and ast.unparse(s.value.func) in (
+                "subprocess.run", "subprocess.CompletedProcess")
+            for s in _direct_assignments(caller.co_filename).get(caller.co_firstlineno, ()))
     if (isinstance(left, ast.Subscript) and isinstance(right, ast.Subscript)
             and isinstance(left.value, ast.Name) and isinstance(right.value, ast.Name)
             and left.value.id == right.value.id and isinstance(left.slice, ast.Constant)
@@ -1692,20 +1719,76 @@ def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
     return False
 
 
-def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.expr], dict[str, ast.expr]] | None:
-    def unpack(value: ast.expr) -> ast.expr:
-        if isinstance(value, ast.Name):
-            source = _local_origins(caller, caller.co_filename).get(value.id)
-            if isinstance(source, ast.expr):
-                return source
-        return value
+def _literal_source(value: ast.expr, caller: CodeType) -> ast.expr:
+    if isinstance(value, ast.Name):
+        source = _local_origins(caller, caller.co_filename).get(value.id)
+        if isinstance(source, ast.expr):
+            return source
+    return value
 
+
+def _writes_cell(op, name: str) -> bool:
+    return op.opname in ("STORE_DEREF", "DELETE_DEREF") and op.argval == name
+
+
+def _nested_cell_write(caller: CodeType, name: str) -> bool:
+    for child in caller.co_consts:
+        if isinstance(child, CodeType) and name in child.co_freevars:
+            if any(_writes_cell(op, name) for op in get_instructions(child)) or _nested_cell_write(child, name):
+                return True
+    return False
+
+
+def _keeps_member(caller: CodeType, name: str, source: ast.expr, container: str) -> bool:
+    if name in caller.co_cellvars:
+        if _nested_cell_write(caller, name):
+            return False
+    elif name not in caller.co_varnames:
+        return False
+    captured = False
+    use = None
+    last_write = -1
+    for op in get_instructions(caller):
+        if name in _stored_locals(op) or _writes_cell(op, name):
+            if captured and use is None:
+                return False
+            last_write = op.offset
+        if (op.positions.lineno, op.positions.col_offset) == (source.lineno, source.col_offset):
+            captured = True
+        if not captured:
+            continue
+        if container in _loaded_locals(op):
+            use = op.offset
+        # A back edge can revisit either the capture or the assertion.
+        # A store after the assertion matters only if the assertion can run again.
+        if (op.opname.startswith("JUMP_BACKWARD") and op.argval <= last_write
+                and (use is None or op.argval <= use)):
+            return False
+    return use is not None
+
+
+def _contains_input(member: ast.expr, container: ast.expr, caller: CodeType) -> bool:
+    if isinstance(container, ast.Name):
+        source = _literal_source(container, caller)
+        if (isinstance(source, ast.Name) or not isinstance(member, ast.Name)
+                or not _keeps_member(caller, member.id, source, container.id)):
+            return False
+        container = source
+    if isinstance(container, ast.Dict):
+        return any(key is not None and _same_input(member, key, caller) for key in container.keys)
+    if isinstance(container, (ast.Tuple, ast.List, ast.Set)):
+        return any(item is not None and _same_input(member, item, caller)
+                   for item in _literal_positionals(container.elts))
+    return False
+
+
+def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.expr], dict[str, ast.expr]] | None:
     positional = []
     for arg in call.args:
         if not isinstance(arg, ast.Starred):
             positional.append(arg)
             continue
-        source = unpack(arg.value)
+        source = _literal_source(arg.value, caller)
         if not isinstance(source, (ast.List, ast.Tuple)):
             return None
         for value in _literal_positionals(source.elts):
@@ -1717,7 +1800,7 @@ def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.exp
         if item.arg is not None:
             keywords[item.arg] = item.value
         else:
-            for key, value in _literal_keywords(unpack(item.value)).items():
+            for key, value in _literal_keywords(_literal_source(item.value, caller)).items():
                 if key is None:
                     return None
                 keywords[key] = value
@@ -1764,6 +1847,9 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
         if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__,
                     unittest.TestCase.assertIsNot.__code__):
             if _same_input(*operands, caller):
+                return True
+        if code in (unittest.TestCase.assertIn.__code__, unittest.TestCase.assertNotIn.__code__):
+            if _contains_input(*operands, caller):
                 return True
     literals = _literal_locals(caller, filename)
     if code in (None, unittest.TestCase.assertTrue.__code__, unittest.TestCase.assertFalse.__code__):
@@ -2592,6 +2678,7 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     docs = root / "docs"
     reads: set[str] = set()
     presence_checks: set[str] = set()
+    changed_environment: dict[str, str] = {}
 
     def record_document(raw: str, *, directory: bool = False, subtree: bool = False, presence: bool = False) -> None:
         # An alias can point directly at a guide or its directory, with no
@@ -2625,7 +2712,24 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
                 return
         yield from ci_changes._command_arguments(executable, arguments)
 
+    def child_environment(env) -> Iterator[str]:
+        # A supplied environment replaces (rather than extends) the inherited one.
+        if env is None:
+            yield from changed_environment.values()
+            return
+        for key, value in env.items():
+            key, value = os.fsdecode(key), os.fsdecode(value)
+            if key in changed_environment or value != os.environ.get(key):
+                yield value
+
     def observe(event, args):
+        if event in ("os.putenv", "os.unsetenv"):
+            key = os.fsdecode(args[0])
+            if event == "os.putenv":
+                changed_environment[key] = os.fsdecode(args[1])
+            else:
+                changed_environment.pop(key, None)
+            return
         if event in ("os.chdir", "os.listdir", "os.scandir", "pathlib.Path.glob", "pathlib.Path.rglob"):
             path = args[0]
             if path is None or isinstance(path, int):
@@ -2646,16 +2750,19 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
             record_document(os.fsdecode(path), subtree=True)
             return
         if event == "subprocess.Popen":
-            _, argv, cwd, _ = args
+            _, argv, cwd, env = args
             base = os.fsdecode(cwd) if cwd is not None else ""
             if base:
                 record_document(base, subtree=True)
+            # A child may check an optional input before the file is added.
             for argument in operands(argv):
                 if argument.startswith("-") and "=" in argument:
                     argument = argument.partition("=")[2]
-                path = os.path.join(base, argument)
-                if os.path.exists(path):
-                    record_document(path, directory=True)
+                record_document(os.path.join(base, argument), directory=True)
+            for value in child_environment(env):
+                if value:
+                    # As for argv, resolve links and .. before testing checkout containment.
+                    record_document(os.path.join(base, value), directory=True)
             return
         if event != "open":
             return
