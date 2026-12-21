@@ -39,6 +39,17 @@ class HeapGuideTest(unittest.TestCase):
         alternate = self.guide.replace("cjHeapSize=2GB", "cjHeapSize=2048MB")
         self.assertEqual(read_remedy(alternate)[0], "2048MB")
 
+    def test_remedy_preserves_bash_command_boundaries(self) -> None:
+        command = read_remedy(self.guide)
+        for split in ("\n", " \n  ", " ; ", " \\\n\n", " \\ \n"):
+            with self.subTest(split=split), self.assertRaisesRegex(ValueError, "Bash command"):
+                read_remedy(self.guide.replace(" --output ", split + "--output "))
+        for shell_word in ("target/$USER", "target/*", "target/$(pwd)", "target/out;true"):
+            with self.subTest(shell_word=shell_word), self.assertRaisesRegex(ValueError, "Bash command"):
+                read_remedy(self.guide.replace("target/doc-retry", shell_word))
+        continued = self.guide.replace(" --output target/doc-retry", " \\\n  --output 'target/doc-retry'")
+        self.assertEqual(read_remedy(continued), command)
+
     def test_other_guide_sections_can_contain_source_counts(self) -> None:
         read_remedy(self.guide + "\n## 示例项目\n\n示例项目有 500 个仓颉源文件。\n")
 

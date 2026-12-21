@@ -1231,6 +1231,12 @@ class _DocumentPaths(ast.NodeVisitor):
                     # Even a nonempty DOC_INPUTS in this tool says nothing
                     # about the values substituted into an unrelated read.
                     name = name or _call_name(node, self.names)
+                    # Installing the Linux read monitor enumerates directories,
+                    # not the contents the monitored tests actually consume.
+                    if (self.module == "check_test_suite" and self.functions.get("_document_opens") in self.active_functions
+                            and name == "walk" and isinstance(node.func, ast.Attribute)
+                            and isinstance(node.func.value, ast.Name) and node.func.value.id == "docs"):
+                        continue
                     # Pages publishes all manuals and rewrites the staged copies.
                     # Those traversals are not python-tools inventory checks.
                     if self.checkout is None and self.module == "showcase_build.integration":

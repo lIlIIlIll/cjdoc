@@ -5285,6 +5285,50 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 covered = self.suite_guard(*command)
                 self.assertEqual(covered.returncode, 0, covered.stderr)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux acceptance input observation")
+    def test_child_reads_need_routing_even_without_launch_operands(self) -> None:
+        inputs = ("docs/from config.md", "docs/from stdin.md", "docs/from script.md")
+        (self.root / "docs").mkdir()
+        for name in (*inputs, "docs/unread.md"):
+            self.write(name, "required")
+        self.write("selection", "\n".join(inputs))
+        self.write("scripts/read.py", """\
+            from pathlib import Path
+            import sys
+            selected = sys.stdin.read() or Path('selection').read_text().splitlines()[0]
+            print(Path(selected).read_text())
+            """)
+        self.write("scripts/test_child.py", """\
+            import shutil, subprocess, sys, unittest
+            from pathlib import Path
+
+            class Child(unittest.TestCase):
+                def test_reads(self):
+                    _, page, script_page = Path('selection').read_text().splitlines()
+                    for payload in ('', page):
+                        result = subprocess.run([sys.executable, 'scripts/read.py'], input=payload,
+                                                capture_output=True, text=True, check=True)
+                        self.assertEqual(result.stdout.strip(), 'required')
+                    if shutil.which('node'):
+                        program = f"console.log(require('node:fs').readFileSync({script_page!r}, 'utf8'))"
+                        result = subprocess.run(['node'], input=program, text=True, capture_output=True, check=True)
+                        self.assertEqual(result.stdout.strip(), 'required')
+            if __name__ == '__main__':
+                unittest.main()
+            """)
+        expected = inputs if shutil.which("node") else inputs[:2]
+        for command in (("--run-driver", "scripts/test_child.py"), ("--run-registered", "scripts")):
+            with self.subTest(command=command):
+                inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+                missed = self.suite_guard(*command)
+                self.assertEqual(missed.returncode, 1, missed.stderr)
+                for name in expected:
+                    self.assertIn(f"{name}: missing Linux acceptance", missed.stderr)
+                inventory.write_text(f"DOC_INPUTS = {expected!r}", encoding="utf-8")
+                covered = self.suite_guard(*command)
+                self.assertEqual(covered.returncode, 0, covered.stderr)
+                self.assertFalse(ci_changes.classify_paths(["docs/unread.md"], repo=self.root)["native"])
+
     def test_optional_child_inputs_require_routing_before_creation(self) -> None:
         (self.root / "docs").mkdir()
         inputs = ("docs/optional.md", "docs/from env.md", "docs/inherited.md", "docs/from outside.md")
@@ -5784,6 +5828,12 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "alias_rebound": "x = object(); y = x; x = object(); self.assertIsNot(x, y)",
             "non_reflexive": "x = parse(); self.assertNotEqual(x, x)",
             "non_reflexive_bare": "x = parse(); assert x != x",
+            "non_reflexive_order": "x = parse(); self.assertFalse(x <= x)",
+            "non_reflexive_negated": "x = parse(); assert not (x >= x)",
+            "non_reflexive_result": "x = parse(); self.assertEqual(x <= x, False)",
+            "non_reflexive_bool": "x = parse(); self.assertEqual(bool(x <= x), False)",
+            "non_reflexive_int": "x = parse(); self.assertEqual(int(x >= x), 0)",
+            "negative_pair": "x = parse(); self.assertTrue(False == bool(x <= x))",
             "independent": "x = self.countTestCases(); y = self.countTestCases(); self.assertEqual(x, y)",
             "builtin_input": "self.assertEqual(sum([self.countTestCases(), 1]), 2)",
             "packed_input": "self.assertEqual(*(self.countTestCases(), 1))",
@@ -5806,6 +5856,9 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                                  "\n            if i: self.assertNotIn(x, seen)\n            x = object()"),
             "member_value": "x = self.countTestCases(); self.assertIn(x, {1: x})",
             "child_status": "result = subprocess.run(command); self.assertEqual(result.returncode, 13)",
+            "child_order": "status = subprocess.run(command).returncode; self.assertGreaterEqual(status, 1)",
+            "child_length": "result = subprocess.run(command, capture_output=True); self.assertEqual(len(result.stdout), 0)",
+            "global_pair_input": "self.assertEqual(*ARGS)",
             "repeated_call": "values = iter([1, 1]); self.assertEqual(next(values), next(values))",
             "shadowed": "int = iter([1, 1]).__next__; self.assertEqual(int(), int())",
             "module_shadow": "self.assertEqual(int('1'), int('1'))",
@@ -5861,6 +5914,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "after_check": "x = object(); seen = [x]; self.assertIn(x, seen); x = None",
             "self_key": "x = self.countTestCases(); self.assertFalse(x not in {x: True})",
             "self_field": "result = subprocess.run(command); self.assertEqual(result.returncode, result.returncode)",
+            "self_order": "status = subprocess.run(command).returncode; self.assertGreaterEqual(status, status)",
+            "self_order_bare": "x = self.countTestCases(); assert x <= x",
+            "self_order_result": "x = self.countTestCases(); self.assertEqual(x <= x, True)",
+            "self_order_negative": "x = self.countTestCases(); self.assertFalse(not (x >= x))",
+            "self_order_bool": "x = self.countTestCases(); self.assertEqual(bool(x >= x), True)",
+            "self_order_pair": "x = self.countTestCases(); self.assertTrue(bool(x <= x) == True)",
+            "self_order_int": "x = self.countTestCases(); assert 0 != int(x >= x)",
+            "self_length": ("result = subprocess.run(command, capture_output=True); "
+                            "self.assertEqual(len(result.stdout), len(result.stdout))"),
+            "global_pair": "self.assertEqual(*ARGS)",
             "alias_field": "result = subprocess.run(command); other = result; assert other.stdout == result.stdout",
             "repeated_conversion": "self.assertEqual(int('1'), int('1'))",
             "repeated_bare": "assert sum([1, 2]) == sum([1, 2])",
@@ -5883,10 +5946,19 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         child = "import subprocess, sys\ncommand = [sys.executable, '-c', 'raise SystemExit(13)']"
         declarations = {
             "child_status": child, "self_field": child, "alias_field": child,
+            "child_order": child, "self_order": child, "child_length": child, "self_length": child,
+            "global_pair": "ARGS = (42, 42)",
+            "global_pair_input": "ARGS = (unittest.TestCase().countTestCases(), 1)",
             "module_input": "READY = bool(unittest.TestLoader().testMethodPrefix)",
             "global_input": "READY = False",
             "non_reflexive": "def parse(): return float('nan')",
             "non_reflexive_bare": "def parse(): return float('nan')",
+            "non_reflexive_order": "def parse(): return float('nan')",
+            "non_reflexive_negated": "def parse(): return float('nan')",
+            "non_reflexive_result": "def parse(): return float('nan')",
+            "non_reflexive_bool": "def parse(): return float('nan')",
+            "non_reflexive_int": "def parse(): return float('nan')",
+            "negative_pair": "def parse(): return float('nan')",
             "changing_item": "class Reader:\n    values = iter([1, 1])\n    def __getitem__(self, key): return next(self.values)",
             "repeated_conversion": "N = int('1')",
             "module_reassigned": "READY = False; READY = bool(unittest.TestLoader().testMethodPrefix)",

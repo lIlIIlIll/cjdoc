@@ -66,7 +66,12 @@ def read_remedy(guide: str) -> tuple[str, list[str], PurePosixPath]:
     blocks = bash_fence.findall(section)
     if len(blocks) != 1:
         raise ValueError("Out of memory guide must provide one runnable Bash remedy")
-    words = shlex.split(blocks[0])
+    # The smoke runs argv, not a shell. Accept only a single literal Bash
+    # invocation so a command boundary or expansion cannot disappear in shlex.
+    command = blocks[0].strip(" \t")
+    if not re.fullmatch(r"cjHeapSize=[\w./=-]+(?:[ \t]+(?:\\\n[ \t]*)?(?:[\w./=-]+|'[\w./= -]+'|\"[\w./= -]+\"))+", command):
+        raise ValueError("Out of memory guide must provide one literal Bash command")
+    words = shlex.split(command.replace("\\\n", ""))
     if len(words) != 9 or words[1:3] != ["cjdoc", "generate"]:
         raise ValueError("Out of memory remedy must run cjdoc generate from the project root")
     # The small smoke fixture can also run at the failing heap. Require the

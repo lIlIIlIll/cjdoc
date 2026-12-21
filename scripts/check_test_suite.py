@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures.thread import _WorkItem
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass
 from dis import get_instructions, opmap, stack_effect
 from functools import cache, partial
@@ -1694,6 +1694,13 @@ def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
     if isinstance(left, ast.Name) and isinstance(right, ast.Name):
         origins = _local_origins(caller, caller.co_filename)
         return origins.get(left.id, left.id) == origins.get(right.id, right.id)
+    if (isinstance(left, ast.Call) and isinstance(right, ast.Call)
+            and isinstance(left.func, ast.Name) and isinstance(right.func, ast.Name)
+            and left.func.id == right.func.id == "len" and _fixed_builtin("len", caller)
+            and len(left.args) == len(right.args) == 1 and not left.keywords and not right.keywords):
+        # The streams on a completed process are snapshots, unlike a user-defined __len__.
+        return (isinstance(left.args[0], ast.Attribute) and left.args[0].attr in ("stdout", "stderr")
+                and _same_input(left.args[0], right.args[0], caller))
     if (isinstance(left, ast.Attribute) and isinstance(right, ast.Attribute)
             and left.attr == right.attr and isinstance(left.value, ast.Name)
             and _same_input(left.value, right.value, caller)):
@@ -1789,6 +1796,15 @@ def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.exp
             positional.append(arg)
             continue
         source = _literal_source(arg.value, caller)
+        if isinstance(source, ast.Name):
+            # A constant tuple can be loaded directly from the module's code
+            # object. Do not import the module again or freeze mutable globals.
+            values = _literal_locals(caller, caller.co_filename).get(source.id, ())
+            if len(values) == 1:
+                value = next(iter(values))
+                if isinstance(value, _Literal) and isinstance(value.value, tuple):
+                    positional.extend(ast.Constant(item) for item in value.value)
+                    continue
         if not isinstance(source, (ast.List, ast.Tuple)):
             return None
         for value in _literal_positionals(source.elts):
@@ -1805,6 +1821,36 @@ def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.exp
                     return None
                 keywords[key] = value
     return positional, keywords
+
+
+def _boolean_pair(left: ast.expr, right: ast.expr) -> tuple[ast.expr, bool] | None:
+    if isinstance(right, ast.Constant) and right.value in (True, False):
+        return left, bool(right.value)
+    if isinstance(left, ast.Constant) and left.value in (True, False):
+        return right, bool(left.value)
+    return None
+
+
+def _positive_self_order(test: ast.expr, expected: bool, caller: CodeType) -> bool:
+    # Only discard a comparison known to be asserted true. A false result
+    # can be the behavior under test, notably for NaN.
+    while True:
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            test, expected = test.operand, not expected
+        elif (isinstance(test, ast.Call) and isinstance(test.func, ast.Name)
+              and test.func.id in ("bool", "int", "float") and _fixed_builtin(test.func.id, caller)
+              and len(test.args) == 1 and not test.keywords):
+            test = test.args[0]
+        elif (isinstance(test, ast.Compare) and len(test.ops) == 1
+              and isinstance(test.ops[0], (ast.Eq, ast.NotEq, ast.Is, ast.IsNot))
+              and (pair := _boolean_pair(test.left, test.comparators[0])) is not None):
+            equal = isinstance(test.ops[0], (ast.Eq, ast.Is))
+            test, expected = pair[0], pair[1] if expected == equal else not pair[1]
+        else:
+            break
+    return (expected and isinstance(test, ast.Compare) and len(test.ops) == 1
+            and isinstance(test.ops[0], (ast.LtE, ast.GtE))
+            and _same_input(test.left, test.comparators[0], caller))
 
 
 def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
@@ -1845,7 +1891,8 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
             return False
         operands = tuple(value for name, value in args.arguments.items() if name not in ("self", "msg"))
         if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__,
-                    unittest.TestCase.assertIsNot.__code__):
+                    unittest.TestCase.assertIsNot.__code__, unittest.TestCase.assertLessEqual.__code__,
+                    unittest.TestCase.assertGreaterEqual.__code__):
             if _same_input(*operands, caller):
                 return True
         if code in (unittest.TestCase.assertIn.__code__, unittest.TestCase.assertNotIn.__code__):
@@ -1856,6 +1903,11 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
         test = operands[0]
         if isinstance(test, (ast.BoolOp, ast.IfExp, ast.UnaryOp)) and not all(
                 _can_take_branch(test, direct=None, when_true=truth, bindings=literals) for truth in (True, False)):
+            return True
+        if _positive_self_order(test, code is not unittest.TestCase.assertFalse.__code__, caller):
+            return True
+    if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__):
+        if (pair := _boolean_pair(*operands)) and _positive_self_order(*pair, caller):
             return True
     return not any(_has_check_input(value, literals, caller) for value in operands)
 
@@ -2670,6 +2722,54 @@ def _monitor_document_probes(root: Path, record: Callable, run: Callable[[], int
         monitor.free_tool_id(tool)
 
 
+@contextmanager
+def _document_opens(docs: Path) -> Iterator[Counter[Path]]:
+    """Observe files opened in the isolated Linux checkout, including by descendants."""
+    counts: Counter[Path] = Counter()
+    if not sys.platform.startswith("linux") or not docs.is_dir():
+        yield counts
+        return
+
+    import ctypes
+    import struct
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "cannot monitor documentation inputs")
+    try:
+        opened, closed_read, directory = 0x20, 0x10, 0x40000000
+        watches = {}
+        def failed(error: OSError) -> None:
+            raise error
+
+        for folder, _, _ in docs.walk(on_error=failed):
+            # IN_OPEN separates consecutive IN_CLOSE_NOWRITE events on the same file.
+            wd = libc.inotify_add_watch(fd, os.fsencode(folder), opened | closed_read)
+            if wd < 0:
+                raise OSError(ctypes.get_errno(), "cannot watch documentation directory", folder)
+            watches[wd] = folder
+        yield counts
+        event = struct.Struct("iIII")
+        while True:
+            try:
+                data = os.read(fd, 65536)
+            except BlockingIOError:
+                break
+            offset = 0
+            while offset < len(data):
+                wd, mask, _, size = event.unpack_from(data, offset)
+                offset += event.size
+                if wd not in watches or mask & (0x4000 | 0x8000):  # queue overflow or removed watch
+                    raise ValueError("incomplete documentation input observation")
+                if mask & closed_read and not mask & directory and size:
+                    name = os.fsdecode(data[offset:offset + size].split(b"\0", 1)[0])
+                    counts[watches[wd] / name] += 1
+                offset += size
+    finally:
+        os.close(fd)
+
+
 def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     """Check runtime reads and child file operands the classifier cannot infer."""
     import ci_changes
@@ -2776,15 +2876,23 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
             identity = sys.modules.get("worktree_identity")
             if (identity and caller.f_code is identity.hash_regular_blob.__code__
                     and caller.f_back.f_code is identity.verify_working_files.__code__):
+                # Exempt this one descriptor only, not another read by a child.
+                file = Path(os.fsdecode(path))
+                if file.is_relative_to(docs):
+                    observed[file] -= 1
                 return
         record_document(os.fsdecode(path))
 
     # Audit hooks live for the process lifetime. Install only in this one-shot
     # CLI, before the suite or driver imports any modules, not in library callers.
-    sys.addaudithook(observe)
-    status = _monitor_document_probes(root, record_document, run)
-    if status or not (reads or presence_checks):
+    with _document_opens(docs) as observed:
+        sys.addaudithook(observe)
+        status = _monitor_document_probes(root, record_document, run)
+    if status:
         return status
+    reads.update(path.relative_to(root).as_posix() for path, count in observed.items() if count > 0)
+    if not (reads or presence_checks):
+        return 0
 
     for path in ci_changes.unrouted_test_documents(reads, root, presence_checks):
         print(f"{path}: missing Linux acceptance for a test input; declare it in DOC_INPUTS", file=sys.stderr)
