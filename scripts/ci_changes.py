@@ -392,7 +392,12 @@ def _path_literals(node: ast.expr, names: dict[str, _Strings], *, enumeration: b
         if node.attr == "parent":
             return frozenset(str(path.parent) if _DYNAMIC not in path.name else str(path)
                              for path in map(PurePosixPath, _path_literals(node.value, names)))
-        return names.get(ast.unparse(node), _UNKNOWN)
+        key = ast.unparse(node)
+        # The interpreter path is absolute even when argv was built before
+        # the subprocess call. Do not rebase it against the child's cwd.
+        if key == "sys.executable" and key not in names:
+            return frozenset({"/" + _DYNAMIC})
+        return names.get(key, _UNKNOWN)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         # A spread inside argv supplies separate arguments, not path components.
         return frozenset().union(*(_path_literals(item.value if isinstance(item, ast.Starred) else item, names)
@@ -1157,6 +1162,8 @@ class _DocumentPaths(ast.NodeVisitor):
                         isinstance(shell, ast.Constant) and not shell.value))
                     if "cwd" in keywords:
                         base = _path_literals(keywords["cwd"], self.names)
+                        # A child can enumerate its cwd or read relative names not present in argv.
+                        self._record_paths(node, base, process)
                         paths = _combine(base, paths, "/")
                     self._record_paths(node, paths, process)
                 return
@@ -1606,7 +1613,7 @@ def _classify_paths(paths: list[str], inputs: frozenset[str]) -> dict[str, bool]
                 rule = frozenset({"native"})
             else:
                 raise LookupError(path)
-        if path in inputs or path.startswith(trees):
+        if path in inputs or path.startswith(trees) or path + "/" in inputs:
             rule = rule | {"native"}
         native = native or "native" in rule
         site = site or "site" in rule

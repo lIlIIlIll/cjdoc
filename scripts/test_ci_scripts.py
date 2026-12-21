@@ -5129,6 +5129,39 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                     if not both:
                         self.assertIn("guide.test_other: unittest ran no tests", result.stderr)
 
+    def test_only_checked_successful_subtests_contribute(self) -> None:
+        checked = "self.assertEqual(self.countTestCases(), 1)"
+        skip = "self.skipTest('optional')"
+        for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
+            for first, second, active in ((checked, skip, True), (skip, checked, True),
+                                          (skip, skip, False), (checked + "; " + skip, "pass", False)):
+                with self.subTest(group=group, first=first, second=second):
+                    self.write(f"{folder}/test_cases.py", f"""\
+                        import unittest
+                        class Mixed(unittest.TestCase):
+                            def test_cases(self):
+                                with self.subTest(case=1): {first}
+                                with self.subTest(case=2): {second}
+                        """)
+                    result = self.suite_guard("--run-registered", group)
+                    self.assertEqual(result.returncode, int(not active), result.stderr)
+                    self.assertEqual(suite.positive_unittest_counts(result.stderr), [1])
+                    self.assertIn("skipped=", result.stderr)
+                    if not active:
+                        self.assertIn("test_cases: unittest ran no tests", result.stderr)
+            self.write(f"{folder}/test_cases.py", """\
+                import unittest
+                class Mixed(unittest.TestCase):
+                    def test_cases(self):
+                        with self.subTest(outer=True):
+                            self.assertEqual(self.countTestCases(), 1)
+                            with self.subTest(inner=True): pass
+                            self.skipTest('outer skipped')
+                """)
+            nested = self.suite_guard("--run-registered", group)
+            self.assertEqual(nested.returncode, 1, nested.stderr)
+            self.assertIn("test_cases: unittest ran no tests", nested.stderr)
+
     def test_skipped_cases_do_not_make_an_idle_module_pass(self) -> None:
         real = "class Real(unittest.TestCase):\n    def test_answer(self): self.assertEqual(self.countTestCases(), 1)\n"
         for group, folder in (("scripts", "scripts"), ("showcase", "tests/showcase_contract")):
@@ -5283,6 +5316,67 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                                  directory == "docs")
                 page.write_text("required", encoding="utf-8")
 
+    def test_configured_directory_enumeration_and_child_cwd_require_routing(self) -> None:
+        (self.root / "docs/guides").mkdir(parents=True)
+        page = self.write("docs/guides/policy.md", "required")
+        self.write("input.txt", "docs/guides")
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        command = ("--run-driver", "scripts/read.py")
+        for read in (
+            "print(*os.listdir(selected))",
+            "print(*(p.name for p in os.scandir(selected)))",
+            "print(*(p.name for p in Path(selected).glob('*.md')))",
+            """subprocess.run([sys.executable, '-c', "print(open('policy.md').name)"], cwd=selected, check=True)""",
+        ):
+            with self.subTest(read=read):
+                driver = self.write("scripts/read.py", "from pathlib import Path\nimport os, subprocess, sys\n"
+                                    "selected = Path('input.txt').read_text()\n" + read)
+                inventory.write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+                missed = self.suite_guard(*command)
+                self.assertEqual(missed.stdout.strip(), "policy.md")
+                self.assertEqual(missed.returncode, 1, missed.stderr)
+                self.assertIn("docs/guides/: missing Linux acceptance", missed.stderr)
+                inventory.write_text("DOC_INPUTS = ('docs/guides/',)", encoding="utf-8")
+                covered = self.suite_guard(*command)
+                self.assertEqual(covered.returncode, 0, covered.stderr)
+                self.assertEqual(covered.stdout.strip(), "policy.md")
+        inventory.write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+        driver.write_text(driver.read_text().replace("Path('input.txt').read_text()", "'docs/guides'"),
+                          encoding="utf-8")
+        covered = self.suite_guard(*command)
+        self.assertEqual(covered.returncode, 0, covered.stderr)
+        driver.write_text("import subprocess, sys\n"
+                          "args = [sys.executable, '-c', \"print(open('policy.md').read())\"]\n"
+                          "subprocess.run(args, cwd='docs/guides', check=True)\n", encoding="utf-8")
+        aliased = self.suite_guard(*command)
+        self.assertEqual(aliased.returncode, 0, aliased.stderr)
+        self.assertEqual(aliased.stdout.strip(), "required")
+        page.unlink()
+        self.assertTrue(ci_changes.classify_paths(["docs/guides/policy.md"], repo=self.root)["native"])
+        self.assertFalse(ci_changes.classify_paths(["docs/guides-extra/policy.md"], repo=self.root)["native"])
+        self.write("operand.txt", "../policy.md")
+        driver.write_text("import subprocess, sys\nfrom pathlib import Path\n"
+                          "operand = Path('operand.txt').read_text()\n"
+                          "code = 'import sys; from pathlib import Path; print(Path(sys.argv[1]).exists())'\n"
+                          "subprocess.run([sys.executable, '-c', code, operand], cwd='docs/guides', check=True)\n",
+                          encoding="utf-8")
+        self.assertEqual(subprocess.check_output([sys.executable, driver], cwd=self.root, text=True).strip(), "False")
+        self.write("docs/policy.md", "new input")
+        self.assertEqual(subprocess.check_output([sys.executable, driver], cwd=self.root, text=True).strip(), "True")
+        with self.assertRaisesRegex(LookupError, "dynamic documentation read"):
+            ci_changes.classify_paths(["docs/policy.md"], repo=self.root)
+        page.parent.rmdir()
+        inventory.write_text("DOC_INPUTS = ('docs/guides',)", encoding="utf-8")
+        driver.write_text("from pathlib import Path\n"
+                          "print(list(Path(Path('input.txt').read_text()).glob('*.md')))\n", encoding="utf-8")
+        absent = self.suite_guard(*command)
+        self.assertEqual(absent.stdout.strip(), "[]")
+        self.assertEqual(absent.returncode, 1, absent.stderr)
+        self.assertIn("docs/guides/: missing Linux acceptance", absent.stderr)
+        inventory.write_text("DOC_INPUTS = ('docs/guides/',)", encoding="utf-8")
+        covered = self.suite_guard(*command)
+        self.assertEqual(covered.returncode, 0, covered.stderr)
+
     def test_registered_document_reads_require_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
         self.write("docs/policy.md", "required")
@@ -5349,6 +5443,21 @@ class SuiteLayoutGuardTest(unittest.TestCase):
         root = self.suite_guard(*command)
         self.assertEqual(root.returncode, 1, root.stderr)
         self.assertIn("docs/: missing Linux acceptance", root.stderr)
+        selected.write_text("docs/optional", encoding="utf-8")
+        self.write("scripts/check_input.py", """\
+            from pathlib import Path
+            from safe_output_root import verify_directory_chain
+            verify_directory_chain(Path(Path('directory.txt').read_text()), allow_missing=True)
+            """)
+        self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/optional',)")
+        missing = self.suite_guard(*command)
+        self.assertEqual(missing.returncode, 1, missing.stderr)
+        self.assertIn("docs/optional/: missing Linux acceptance", missing.stderr)
+        self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/optional/',)")
+        optional = self.suite_guard(*command)
+        self.assertEqual(optional.returncode, 0, optional.stderr)
+        self.assertTrue(ci_changes.classify_paths(["docs/optional/policy.md"], repo=self.root)["native"])
+        self.assertFalse(ci_changes.classify_paths(["docs/optional-extra"], repo=self.root)["native"])
 
     def test_configured_document_metadata_requires_linux_acceptance(self) -> None:
         (self.root / "docs").mkdir()
@@ -5620,6 +5729,13 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "non_reflexive_bare": "x = parse(); assert x != x",
             "independent": "x = self.countTestCases(); y = self.countTestCases(); self.assertEqual(x, y)",
             "builtin_input": "self.assertEqual(sum([self.countTestCases(), 1]), 2)",
+            "packed_input": "self.assertEqual(*(self.countTestCases(), 1))",
+            "keyword_input": "self.assertEqual(**{'first': self.countTestCases(), 'second': 1})",
+            "changed_dict": "data = {'ok': False}; data.update(ok=bool(self.countTestCases())); self.assertTrue(data['ok'])",
+            "changed_alias": "x = []; y = x; y.append(self.countTestCases()); self.assertTrue(y)",
+            "distinct_slots": "data = [self.countTestCases(), 1]; self.assertEqual(data[0], data[1])",
+            "actual_slot": "data = {'status': self.countTestCases()}; self.assertEqual(data['status'], 1)",
+            "changing_item": "data = Reader(); self.assertEqual(data[0], data[0])",
             "repeated_call": "values = iter([1, 1]); self.assertEqual(next(values), next(values))",
             "shadowed": "int = iter([1, 1]).__next__; self.assertEqual(int(), int())",
             "module_shadow": "self.assertEqual(int('1'), int('1'))",
@@ -5657,6 +5773,16 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "fixed_conversion": "self.assertFalse(bool(0))",
             "fixed_nested": "self.assertEqual(int('2a', 16), 42)",
             "fixed_bare": "assert sum([1, 2]) == 3",
+            "packed": "self.assertEqual(*(42, 42))",
+            "packed_list": "self.assertEqual(42, *[42, str(self)])",
+            "packed_named": "args = (42, 42); self.assertEqual(*args)",
+            "packed_keywords": "self.assertEqual(**{'first': 42, 'second': 42, 'msg': str(self)})",
+            "packed_mapping": "args = {'first': 42, 'second': 42}; self.assertEqual(**args)",
+            "assigned_dict": "actual = {'ok': True}; self.assertEqual(actual, {'ok': True})",
+            "assigned_list": "actual = [True]; self.assertTrue(actual[0])",
+            "immutable_alias": "x = (1,); y = x; self.assertEqual(y + y, (1, 1))",
+            "same_item": "data = {'status': self.countTestCases()}; self.assertEqual(data['status'], data['status'])",
+            "same_index": "data = [self.countTestCases()]; assert data[0] == data[0]",
             "repeated_conversion": "self.assertEqual(int('1'), int('1'))",
             "repeated_bare": "assert sum([1, 2]) == sum([1, 2])",
             "repeated_nested": "self.assertTrue(str(int('1')) == str(int('1')))",
@@ -5680,6 +5806,7 @@ class SuiteLayoutGuardTest(unittest.TestCase):
             "global_input": "READY = False",
             "non_reflexive": "def parse(): return float('nan')",
             "non_reflexive_bare": "def parse(): return float('nan')",
+            "changing_item": "class Reader:\n    values = iter([1, 1])\n    def __getitem__(self, key): return next(self.values)",
             "repeated_conversion": "N = int('1')",
             "module_reassigned": "READY = False; READY = bool(unittest.TestLoader().testMethodPrefix)",
             "module_attribute": "TestCase = None",

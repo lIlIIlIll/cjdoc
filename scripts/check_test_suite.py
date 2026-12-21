@@ -1576,6 +1576,8 @@ def _call_guards(filename: str) -> dict[tuple[int, int], list[tuple[ast.expr, bo
 def _has_check_input(node: ast.AST, literals: _Bindings, caller: CodeType) -> bool:
     if isinstance(node, ast.Name):
         origin = _local_origins(caller, caller.co_filename).get(node.id, node.id)
+        if isinstance(origin, ast.expr):
+            return _has_check_input(origin, literals, caller)
         return origin is not None and origin not in literals
     if isinstance(node, ast.Call):
         # A conversion cannot introduce an input. A shadowed builtin can.
@@ -1628,27 +1630,39 @@ def _direct_assignments(filename: str) -> dict[int, list[ast.Assign | ast.AnnAss
 
 
 @cache
-def _local_origins(caller: CodeType, filename: str) -> dict[str, str | None]:
+def _local_origins(caller: CodeType, filename: str) -> dict[str, str | ast.expr | None]:
     # A direct copy preserves its origin only if neither side can be rebound.
     # Count stores in the actual function, including fused instructions on 3.14.
     stores = Counter(caller.co_varnames[:caller.co_argcount + caller.co_kwonlyargcount])
+    loads: Counter[str] = Counter()
     for op in get_instructions(caller):
         if op.opname in ("STORE_FAST", "DELETE_FAST"):
             stores[op.argval] += 1
         elif op.opname == "STORE_FAST_LOAD_FAST":
             stores[op.argval[0]] += 1
+            loads[op.argval[1]] += 1
         elif op.opname == "STORE_FAST_STORE_FAST":
             stores.update(op.argval)
-    origins: dict[str, str | None] = {}
+        elif op.opname.startswith("LOAD_FAST"):
+            loads.update(op.argval if isinstance(op.argval, tuple) else (op.argval,))
+    origins: dict[str, str | ast.expr | None] = {}
     for statement in _direct_assignments(filename).get(caller.co_firstlineno, ()):
         targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
         names = [t.id for t in targets if isinstance(t, ast.Name) and stores[t.id] == 1]
         if not names or statement.value is None:
             continue
         value = statement.value
-        origin: str | None = names[0]
+        origin: str | ast.expr | None = names[0]
         if isinstance(value, ast.Name) and stores[value.id] == 1:
-            origin = origins.get(value.id, value.id)
+            source = origins.get(value.id, value.id)
+            if (not isinstance(source, ast.expr) or (len(targets) == 1 and loads[names[0]] == 1)
+                    or value.id in _literal_locals(caller, filename)):
+                origin = source
+        elif (isinstance(value, (ast.Tuple, ast.List, ast.Dict, ast.Set)) and len(targets) == 1
+              and loads[names[0]] == 1 and not any(isinstance(n, ast.Name) and n.id == names[0]
+                                                  for n in ast.walk(value))):
+            # A single use cannot have mutated or shared this literal before the assertion.
+            origin = value
         elif (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
               and value.func.id in ("bool", "bytes", "float", "int", "str", "len", "sum", "ord", "chr")
               and all((not isinstance(n, ast.Name) or _fixed_builtin(n.id, caller))
@@ -1661,10 +1675,53 @@ def _local_origins(caller: CodeType, filename: str) -> dict[str, str | None]:
 
 
 def _same_input(left: ast.expr, right: ast.expr, caller: CodeType) -> bool:
-    if not isinstance(left, ast.Name) or not isinstance(right, ast.Name):
-        return False
-    origins = _local_origins(caller, caller.co_filename)
-    return origins.get(left.id, left.id) == origins.get(right.id, right.id)
+    if isinstance(left, ast.Name) and isinstance(right, ast.Name):
+        origins = _local_origins(caller, caller.co_filename)
+        return origins.get(left.id, left.id) == origins.get(right.id, right.id)
+    if (isinstance(left, ast.Subscript) and isinstance(right, ast.Subscript)
+            and isinstance(left.value, ast.Name) and isinstance(right.value, ast.Name)
+            and left.value.id == right.value.id and isinstance(left.slice, ast.Constant)
+            and isinstance(right.slice, ast.Constant) and left.slice.value == right.slice.value):
+        # User-defined subscriptions may consume data. Only an ordinary literal
+        # container with a single binding guarantees the same slot on both sides.
+        name = left.value.id
+        if name in _local_origins(caller, caller.co_filename):
+            return any(isinstance(s, ast.Assign) and isinstance(s.value, (ast.Dict, ast.List, ast.Tuple))
+                       and any(isinstance(t, ast.Name) and t.id == name for t in s.targets)
+                       for s in _direct_assignments(caller.co_filename).get(caller.co_firstlineno, ()))
+    return False
+
+
+def _assertion_arguments(call: ast.Call, caller: CodeType) -> tuple[list[ast.expr], dict[str, ast.expr]] | None:
+    def unpack(value: ast.expr) -> ast.expr:
+        if isinstance(value, ast.Name):
+            source = _local_origins(caller, caller.co_filename).get(value.id)
+            if isinstance(source, ast.expr):
+                return source
+        return value
+
+    positional = []
+    for arg in call.args:
+        if not isinstance(arg, ast.Starred):
+            positional.append(arg)
+            continue
+        source = unpack(arg.value)
+        if not isinstance(source, (ast.List, ast.Tuple)):
+            return None
+        for value in _literal_positionals(source.elts):
+            if value is None:
+                return None
+            positional.append(value)
+    keywords = {}
+    for item in call.keywords:
+        if item.arg is not None:
+            keywords[item.arg] = item.value
+        else:
+            for key, value in _literal_keywords(unpack(item.value)).items():
+                if key is None:
+                    return None
+                keywords[key] = value
+    return positional, keywords
 
 
 def _literal_assertion(code: CodeType | None, caller: CodeType, positions: tuple) -> bool:
@@ -1695,9 +1752,13 @@ def _literal_operands(code: CodeType | None, caller: CodeType, positions: tuple,
     else:
         if not isinstance(statement, ast.Expr) or not isinstance(call := statement.value, ast.Call):
             return False
+        arguments = _assertion_arguments(call, caller)
+        if arguments is None:
+            return False
+        positional, keywords = arguments
         try:
-            args = _VALUE_ASSERTIONS[code].bind(None, *call.args, **{kw.arg: kw.value for kw in call.keywords})
-        except TypeError:  # Unpacked or partially bound arguments aren't direct operands.
+            args = _VALUE_ASSERTIONS[code].bind(None, *positional, **keywords)
+        except TypeError:  # A partial may already have bound some operands.
             return False
         operands = tuple(value for name, value in args.arguments.items() if name not in ("self", "msg"))
         if code in (unittest.TestCase.assertEqual.__code__, unittest.TestCase.assertIs.__code__,
@@ -1966,7 +2027,7 @@ def _declares_check(case: unittest.TestCase) -> bool:
                                                 namespace, bindings):
                             return True
                     elif (isinstance(function, FunctionType) and after == "POP_TOP"
-                          and op.arg == _CONTEXT_ARGS.get(function)):
+                          and function in _CONTEXT_ARGS and op.arg == _CONTEXT_ARGS[function]):
                         continue
                     elif (isinstance(function, FunctionType) and function.__code__ in _VALUE_ASSERTIONS
                           and _literal_assertion(function.__code__, code, op.positions)):
@@ -1990,6 +2051,8 @@ class _CheckMonitor:
     def __init__(self, root: Path) -> None:
         self.root = str(root) + os.sep
         self.checked = False
+        self.case: unittest.TestCase | None = None
+        self.checked_subtest: unittest.TestCase | None = None
         self.thread = get_ident()
         self.submitted: WeakSet[Future] = WeakSet()
         self.worker_checks: WeakSet[Future] = WeakSet()
@@ -2018,9 +2081,14 @@ class _CheckMonitor:
             frame = frame.f_back
         return False
 
+    def _already_checked(self):
+        return self.checked and self.checked_subtest is getattr(self.case, "_subtest", None)
+
     def _check(self):
         if get_ident() == self.thread:
-            self.checked = not self._in_fixture()
+            if not self._in_fixture():
+                self.checked = True
+                self.checked_subtest = getattr(self.case, "_subtest", None)
             return
         # Work can finish before submit returns. Match by future, not by pool thread.
         frame = sys._getframe(2)
@@ -2034,7 +2102,7 @@ class _CheckMonitor:
 
     def _branch(self, code, offset, target):
         edges = self.branches[id(code)][1]
-        if self.checked or (offset, target) not in edges:
+        if (offset, target) not in edges or self._already_checked():
             return
         if (name := edges[offset, target]) is not None:
             receiver = sys._getframe(1).f_locals.get(name)
@@ -2074,7 +2142,7 @@ class _CheckMonitor:
         return failures.get(index, False)
 
     def _returned(self, code, offset, value):
-        if self.checked:
+        if self._already_checked():
             return
         if code is _SUBMIT:
             if get_ident() == self.thread and not self._in_fixture():
@@ -2152,13 +2220,17 @@ class _RegisteredResult(unittest.TextTestResult):
 
     def startTest(self, test: unittest.TestCase) -> None:
         super().startTest(test)
+        self.monitor.case = test
         self.monitor.checked = False
+        self.monitor.checked_subtest = None
+        self.credited = False
         self.monitor.submitted.clear()
         self.monitor.worker_checks.clear()
 
     def _credit(self, test: unittest.TestCase) -> None:
-        if not self.monitor.checked:
+        if self.credited or not self.monitor.checked:
             return
+        self.credited = True
         # A hook may delegate to another test module. Both registrations
         # contributed the case, but an incidental import did not.
         owner = type(test).__module__
@@ -2171,6 +2243,12 @@ class _RegisteredResult(unittest.TextTestResult):
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
         self._credit(test)
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        # A skipped sibling prevents unittest from reporting parent success.
+        if err is None and self.monitor.checked_subtest is subtest:
+            self._credit(test)
 
     def addExpectedFailure(self, test: unittest.TestCase, err) -> None:
         # unittest trims assertion frames when formatting the expected failure.
@@ -2484,11 +2562,12 @@ def _monitor_document_probes(root: Path, record: Callable, run: Callable[[], int
                 # directory is an input. Verifying docs/schema does not read docs/.
                 frame = sys._getframe(1)
                 if (frame.f_globals.get("__name__") in ("safe_output_root", "scripts.safe_output_root")
-                        and frame.f_globals["verify_directory_chain"].__code__ is code
-                        and first != frame.f_locals["path"]):
+                        and frame.f_globals["verify_directory_chain"].__code__ is code):
+                    if first == frame.f_locals["path"]:
+                        record(os.fsdecode(first), subtree=True)
                     return
             record(os.fsdecode(first), directory=name in ci_changes._DIRECTORY_PROBES,
-                   presence=name in ci_changes._PRESENCE)
+                   subtree=name in ("is_dir", "isdir"), presence=name in ci_changes._PRESENCE)
 
     monitor.use_tool_id(tool, "document metadata checks")
     try:
@@ -2514,19 +2593,20 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     reads: set[str] = set()
     presence_checks: set[str] = set()
 
-    def record_document(raw: str, *, directory: bool = False, presence: bool = False) -> None:
+    def record_document(raw: str, *, directory: bool = False, subtree: bool = False, presence: bool = False) -> None:
         # An alias can point directly at a guide or its directory, with no
         # literal docs component. Keep both the Git spelling and its referent.
         absolute = os.path.abspath(raw)
         resolved = os.path.realpath(raw)
         for candidate in (absolute, resolved) if resolved != absolute else (absolute,):
             normalized = os.path.normcase(candidate)
-            if f"{os.sep}docs{os.sep}" not in normalized and not (directory and normalized.endswith(os.sep + "docs")):
+            if f"{os.sep}docs{os.sep}" not in normalized and not (
+                    (directory or subtree) and normalized.endswith(os.sep + "docs")):
                 continue
             path = Path(candidate)
             if path.is_relative_to(docs):
-                is_dir = path.is_dir()
-                if directory or not is_dir:
+                is_dir = subtree or path.is_dir()
+                if directory or subtree or not is_dir:
                     observed = presence_checks if presence and not is_dir else reads
                     observed.add(path.relative_to(root).as_posix() + ("/" if is_dir else ""))
 
@@ -2546,14 +2626,30 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
         yield from ci_changes._command_arguments(executable, arguments)
 
     def observe(event, args):
-        if event == "os.chdir":
-            # Relative presence checks in the new cwd do not emit open events.
-            if not isinstance(args[0], int):
-                record_document(os.fsdecode(args[0]), directory=True)
+        if event in ("os.chdir", "os.listdir", "os.scandir", "pathlib.Path.glob", "pathlib.Path.rglob"):
+            path = args[0]
+            if path is None or isinstance(path, int):
+                return
+            # 3.12 doesn't call scandir for an absent glob root. For existing
+            # roots, observe the actual directory after any fixed path prefix.
+            if event.startswith("pathlib.") and os.path.isdir(path):
+                return
+            if event != "os.chdir":
+                # The same identity walk that hashes all blobs enumerates their parents.
+                identity = sys.modules.get("worktree_identity")
+                if identity and hasattr(identity, "verify_working_files"):
+                    frame = sys._getframe(1)
+                    while frame:
+                        if frame.f_code is identity.verify_working_files.__code__:
+                            return
+                        frame = frame.f_back
+            record_document(os.fsdecode(path), subtree=True)
             return
         if event == "subprocess.Popen":
             _, argv, cwd, _ = args
             base = os.fsdecode(cwd) if cwd is not None else ""
+            if base:
+                record_document(base, subtree=True)
             for argument in operands(argv):
                 if argument.startswith("-") and "=" in argument:
                     argument = argument.partition("=")[2]
