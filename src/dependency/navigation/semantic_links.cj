@@ -173,7 +173,10 @@ protected class PendingSemanticLinks {
         // Localized comments can project the same reference into both collections.
         let reported = if (comment.localizedTexts.isEmpty()) { None<HashSet<String>> } else { Some(HashSet<String>()) }
         let report = { subject: String, localState: String, hasLocalTarget: Bool, navigation: public_model.TypeNavigation =>
-            if (subject.isEmpty() || !needsSeeLint(navigation, hasLocalTarget) || !binder.reportsFor(owner)) { return }
+            // Without a catalog the binder resolves manual indexes but emits no diagnostics.
+            let manualConflict = !deferExternal && navigation.state == "ambiguous"
+            if (subject.isEmpty() || (!manualConflict && !needsSeeLint(navigation, hasLocalTarget)) ||
+                !binder.reportsFor(owner)) { return }
             if (reported.isSome() && !reported.getOrThrow().add(subject)) { return }
             // A qualified lookup miss does not disprove multiple simple-name matches.
             let ambiguous = navigation.state == "ambiguous" ||

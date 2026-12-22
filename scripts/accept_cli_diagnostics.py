@@ -621,6 +621,37 @@ public class Use {}
                 assert navigation[0] == state, see
 
 
+def legacy_see_lint(runner: Runner) -> None:
+    project = runner.project("legacy-see", """package cli_diagnostics
+/** Related type.
+ * @see outside.Type
+ */
+public class Use {}
+""")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    indexes = "".join(f'[external-docs.{name}]\nindex = "{name}.json"\n'
+                      'base-url = "https://docs.example.test/api"\n' for name in ("left", "right"))
+
+    def index(name: str, href: str) -> None:
+        (project / f"{name}.json").write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1",
+            "symbols": [{"name": "outside.Type", "href": href}]}), encoding="utf-8")
+
+    index("left", "one.html")
+    index("right", "two.html")
+    for level in ("off", "warning", "error"):
+        (project / "cjdoc.toml").write_text(
+            indexes + '[lint]\nseverity = "off"\nunresolved-type-link = "error"\n'
+            f'ambiguous-link = "{level}"\n', encoding="utf-8")
+        for extra, code in (((), "CJDOC3008"), (("--doc-source", str(catalog)), "CJDOC2311")):
+            result = runner.check(project, *extra, expected=int(level == "error"))
+            expected = [] if level == "off" else [(level, code)]
+            assert [(s, c) for s, c, _ in diagnostics(result)] == expected, result.stderr
+
+    index("right", "one.html")
+    assert not diagnostics(runner.check(project, "--deny-warnings"))
+
+
 def deprecation_link_lint(runner: Runner) -> None:
     project = runner.project("deprecation-link-lint", """package cli_diagnostics
 /** Old API.
@@ -1522,6 +1553,7 @@ def main() -> None:
     localized_reference_lint(runner)
     workspace_see_lint(runner)
     imported_link_lint(runner)
+    legacy_see_lint(runner)
     deprecation_link_lint(runner)
     catalog_link_lint(runner)
     check_lint_snapshot(runner)
