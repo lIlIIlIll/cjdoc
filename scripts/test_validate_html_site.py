@@ -1341,9 +1341,21 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                            '<noscript><span title="&#47;tmp/build.cj">Fallback</span></noscript>'):
                 page.write_text(original.replace("</main>", markup + "</main>"), encoding="utf-8")
                 self.assertIn("absolute filesystem path leaked", self.validate(root).stderr)
+            for markup in (
+                "<template><h1>Unused</h1></template><h1>Page</h1>",
+                "<h1>Page</h1><template><p><em hidden><section>x</section></em></p></template>",
+                "<form hidden><template><form><form></form></form><h1>x</h1></template></form><h1>Page</h1>",
+            ):
+                failures = []
+                check_headings("index.html", markup, failures)
+                self.assertEqual(failures, [], markup)
             failures = []
-            check_headings("index.html", "<template><h1>Unused</h1></template><h1>Page</h1>", failures)
-            self.assertEqual(failures, [])
+            check_headings(
+                "index.html",
+                "<h1>Page</h1><form><template><form></form></template><form hidden><h1>x</h1></form></form>",
+                failures,
+            )
+            self.assertEqual(failures, ["index.html: expected exactly one h1, found 2"])
 
     def test_inactive_headings_cannot_supply_or_interrupt_the_outline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1364,6 +1376,62 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                  "non-void HTML element <section> cannot self-close"),
                 ('<svg aria-hidden="true"><path d="M0 0"/></svg><br/><h1>Page</h1>', ""),
                 ("<h1>Page</h1><h2 hidden>Hidden</h2><h3>Detail</h3>", "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><p hidden>Note<h3>Details</h3></p>",
+                 "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><p inert><em><section><h3>Details</h3></section></em></p>",
+                 "heading level skips from h1 to h3"),
+                ('<h1>Page</h1><h2 aria-hidden="true"><h3>Details</h3></h2>',
+                 "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><p><em hidden><section>x<h2>Section</h2></section></em></p><h3>Detail</h3>",
+                 "<section> implicitly closes <p> across inert <em>"),
+                ("<h1>Page</h1><div hidden><p><em hidden><section>x</section></em></p></div>", ""),
+                ("<h1>Page</h1><p><em><section><h2>Section</h2></section></em></p><h3>Detail</h3>", ""),
+                ("<h1>Page</h1><p><em hidden>Note</em></p><h2>Section</h2>", ""),
+                ("<h1>Page</h1><p hidden><h1>Extra</h1></p>",
+                 "expected exactly one h1, found 2"),
+                ("<h1>Page</h1><p hidden><em>Note</em></p><h2>Details</h2>", ""),
+                ("<h1>Page</h1><p><blockquote cite='./root/guide.html'>Relative</blockquote></p>", ""),
+                ("<h1>Page</h1><div hidden><p>Note</p><h3>Details</h3></div><h2>More</h2>", ""),
+                ("<h1>Page</h1><div hidden><p>Note<h3>Details</h3></p></div><h2>More</h2>", ""),
+                ("<h1>Page</h1><p hidden><button><h3>Details</h3></button></p>", ""),
+                ("<form><p hidden><form><button><h1>Hidden</h1></button></form></p></form>",
+                 "expected exactly one h1, found 0"),
+                ("<form><button hidden><form></form><h1>Hidden</h1></button></form>",
+                 "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><form><button hidden><form></form><h2>Hidden</h2></button></form><h3>Detail</h3>",
+                 "heading level skips from h1 to h3"),
+                ("<form><button><form></form><form hidden><h1>Hidden</h1></form></button></form>",
+                 "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><form><button><form></form><form hidden><h2>Hidden</h2></form></button></form><h3>Detail</h3>",
+                 "heading level skips from h1 to h3"),
+                ("<form hidden><div><form></form></div><h1>A</h1></form><p hidden><h1>B</h1></p>",
+                 "expected exactly one h1, found 2"),
+                ("<h1>Page</h1><form hidden><button><form></form><h1>X</h1></button><h1>Y</h1></form>",
+                 "expected exactly one h1, found 2"),
+                ("<h1>Page</h1><form hidden><marquee><form></form></marquee><h1>X</h1></form>", ""),
+                ("<form hidden><table><td><form></form></td></table><h1>X</h1></form>",
+                 "expected exactly one h1, found 0"),
+                ("<form hidden><noscript><form></form></noscript><h1>X</h1></form>",
+                 "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><form hidden><noscript><form></form></noscript><h3>Skip</h3></form>",
+                 "heading level skips from h1 to h3"),
+                ("<form hidden><form><marquee><form></form></marquee></form><h1>X</h1></form>",
+                 "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><form hidden><form><marquee><form></form></marquee></form><h1>X</h1></form>", ""),
+                ("<table><form hidden></form><tr><td><h1>B</h1></td></tr></table>", ""),
+                ("<h1>A</h1><table><form hidden><tr><td><form></form></td></tr></form><tr><td><h1>B</h1></td></tr></table>",
+                 "expected exactly one h1, found 2"),
+                ("<table><caption><form hidden><h1>B</h1></form></caption><tr><td><h1>C</h1></td></tr></table>", ""),
+                ("<h1>Page</h1><form><p hidden><form><button></button></form><h2>Section</h2></p></form>", ""),
+                ("<p hidden><marquee><h1>Extra</h1></marquee></p>", "expected exactly one h1, found 0"),
+                ("<h1>Page</h1><p hidden><applet><h2>Hidden</h2></applet></p><h3>Detail</h3>",
+                 "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><p hidden><datalist><h1>A</h1></datalist><h1>B</h1></p>",
+                 "expected exactly one h1, found 3"),
+                ('<h1>Page</h1><h2 aria-hidden="true"><span><h3>Details</h3></span></h2>', ""),
+                ("<h1>Page</h1><em hidden><p><em><hr></em></p><h2>Hidden</h2></em><h3>Detail</h3>",
+                 "heading level skips from h1 to h3"),
+                ("<h1>Page</h1><em hidden><p><em><hr></em></p><h2>Hidden</h2></em><h2>Section</h2>", ""),
                 ('<h1>Page</h1><div aria-hidden="TRUE"><span><h2>Hidden</h2></span></div><h3>Detail</h3>',
                  "heading level skips from h1 to h3"),
                 ('<section inert><h4>Hidden</h4></section><input hidden><h1>Page</h1><h2>Detail</h2>', ""),
@@ -1612,6 +1680,19 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             result = self.validate(root)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("dangling aria-labelledby reference absent", result.stderr)
+
+    def test_rejects_broken_local_link_inside_noscript(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            page = (root / "index.html").read_text(encoding="utf-8")
+            (root / "index.html").write_text(
+                page.replace("</body>", '<noscript><a href="missing.html">Fallback</a></noscript></body>'),
+                encoding="utf-8",
+            )
+            result = self.validate(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("broken local link", result.stderr)
 
     def test_rejects_mismatched_real_tags(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

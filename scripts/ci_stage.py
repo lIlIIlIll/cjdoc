@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 
 try:
     from .sts_compile_override import PRODUCT_OPTIONS, PRODUCT_REASON, UNIT_OPTIONS, UNIT_REASON
@@ -154,6 +155,69 @@ def _crlf_checkout(top: Path, tree: str, name: str, expected: str, actual: str, 
             and _blob_id(data.replace(b"\n", b"\r\n"), algorithm) == actual)
 
 
+def _case_insensitive_fs(top: Path) -> bool:
+    if os.name == "nt":
+        return True
+    marker = top / ".git"
+    swapped = top / ".GIT"
+    try:
+        return marker.exists() and not swapped.is_symlink() and os.path.samefile(marker, swapped)
+    except OSError:
+        return False
+
+
+def _source_key(path: Path, *, case_insensitive: bool) -> str:
+    raw = path.as_posix()
+    return raw.lower() if case_insensitive else raw
+
+
+def _source_input(path: Path, *, case_insensitive: bool = False) -> bool:
+    name = path.name.lower() if case_insensitive else path.name
+    return name.endswith(".cj") or name in ("cjpm.toml", "cjpm.lock", "cjdoc.toml")
+
+
+def _manifest_source_dir(manifest_path: Path, data: bytes, top: Path) -> Path | None:
+    try:
+        package = tomllib.loads(data.decode("utf-8")).get("package")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    raw = package.get("src-dir") if isinstance(package, dict) else None
+    if not isinstance(raw, str) or not raw or Path(raw).is_absolute():
+        return None
+    candidate = Path(os.path.normpath(manifest_path.parent / raw))
+    try:
+        relative = candidate.relative_to(top)
+    except ValueError:
+        return None
+    if relative.parts and relative.parts[0] == "..":
+        return None
+    return candidate
+
+
+def _read_verified_blob(path: Path, info: os.stat_result, top: Path, tree: str,
+                        relative: str, expected: str, algorithm: str) -> bytes | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_dev != info.st_dev
+                or opened.st_ino != info.st_ino or opened.st_size != info.st_size):
+            return None
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read()
+    finally:
+        os.close(descriptor)
+    if len(data) != info.st_size:
+        return None
+    actual = _blob_id(data, algorithm)
+    if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
+        return None
+    return data
+
+
 def _checkout_matches(repo: Path, tree: str) -> bool:
     # The index may be missing, stale or staged differently from the files Pages reads.
     paths = _checkout_git(repo, "ls-tree", "-rz", "--full-tree", tree)
@@ -162,7 +226,13 @@ def _checkout_matches(repo: Path, tree: str) -> bool:
         return False
     # Whitespace in the directory name is significant; strip only Git's LF.
     top = Path(os.fsdecode(root.removesuffix(b"\n")))
+    case_insensitive = _case_insensitive_fs(top)
     checked: set[Path] = set()
+    source_dirs = [top]
+    seen_dirs = {_source_key(top, case_insensitive=case_insensitive)}
+    source_roots: set[str] = set()
+    tracked: set[str] = set()
+    manifests: list[tuple[Path, bytes]] = []
     algorithm = "sha256" if len(tree) == 64 else "sha1"
     for entry in paths.split(b"\0"):
         if not entry:
@@ -172,6 +242,14 @@ def _checkout_matches(repo: Path, tree: str) -> bool:
             return False
         relative = os.fsdecode(name)
         path = top / relative
+        is_manifest = False
+        if _source_input(path, case_insensitive=case_insensitive):
+            tracked.add(_source_key(path, case_insensitive=case_insensitive))
+            parent_key = _source_key(path.parent, case_insensitive=case_insensitive)
+            if parent_key not in seen_dirs:
+                seen_dirs.add(parent_key)
+                source_dirs.append(path.parent)
+            is_manifest = (path.name.lower() if case_insensitive else path.name) == "cjpm.toml"
         try:
             mode, kind, expected = metadata.decode("ascii").split()
             if kind != "blob":
@@ -188,11 +266,67 @@ def _checkout_matches(repo: Path, tree: str) -> bool:
                 return False
             if os.name != "nt" and bool(info.st_mode & stat.S_IXUSR) != (mode == "100755"):
                 return False
-            actual, _ = hash_regular_blob(path, info, algorithm=algorithm)
-            if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
-                return False
+            if is_manifest:
+                data = _read_verified_blob(path, info, top, tree, relative, expected, algorithm)
+                if data is None:
+                    return False
+                manifests.append((path, data))
+            else:
+                actual, _ = hash_regular_blob(path, info, algorithm=algorithm)
+                if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
+                    return False
         except (OSError, ValueError):
             return False
+
+    # Discovery reads additional source and project files even when Git ignores
+    # them. Compare with the pinned tree, not a possibly staged or absent index.
+    try:
+        for manifest_path, manifest_bytes in manifests:
+            configured = _manifest_source_dir(manifest_path, manifest_bytes, top) or (manifest_path.parent / "src")
+            configured_key = _source_key(configured, case_insensitive=case_insensitive)
+            source_roots.add(configured_key)
+            if configured.is_symlink() or (os.name == "nt" and configured.is_junction()):
+                return False
+            if configured.is_dir() and configured_key not in seen_dirs:
+                verify_directory_chain(configured)
+                seen_dirs.add(configured_key)
+                source_dirs.append(configured)
+        pending = list(source_dirs)
+        while pending:
+            folder = pending.pop()
+            in_source = False
+            probe = folder
+            while True:
+                if _source_key(probe, case_insensitive=case_insensitive) in source_roots or (
+                        probe != top and (probe.name.lower() if case_insensitive else probe.name) == "src"):
+                    in_source = True
+                    break
+                if probe == top:
+                    break
+                probe = probe.parent
+            for path in folder.iterdir():
+                is_dir = path.is_dir()
+                key = _source_key(path, case_insensitive=case_insensitive)
+                if is_dir:
+                    if path.name.startswith(".") or (
+                            not in_source and path.name in ("target", "build-script-cache", "node_modules")):
+                        continue
+                    if path.is_symlink() or (os.name == "nt" and path.is_junction()):
+                        if in_source or key in source_roots or (
+                                path.name.lower() if case_insensitive else path.name) == "src":
+                            return False
+                        continue
+                    if key not in seen_dirs and (
+                            in_source or key in source_roots or (
+                                path.name.lower() if case_insensitive else path.name) == "src"):
+                        source_roots.add(key)
+                        seen_dirs.add(key)
+                        pending.append(path)
+                    continue
+                if _source_input(path, case_insensitive=case_insensitive) and key not in tracked:
+                    return False
+    except (OSError, ValueError):
+        return False
     return True
 
 

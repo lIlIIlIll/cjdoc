@@ -121,6 +121,7 @@ export CJDOC_HIGHLIGHT_EXPECT_TYPE_LINKS=2
 # Preserve independent traces/reports for each configuration. The reference and
 # highlight specs use a real clipboard, so do not overlap their browser runs.
 mkdir "${out}/reports"
+guard="${PWD}/scripts/check_test_suite.py"
 status=0
 for suite in playwright i18n admonition highlight package-overview; do
     report="${out}/reports/${suite}"
@@ -129,7 +130,7 @@ for suite in playwright i18n admonition highlight package-overview; do
         cd "${harness}"
         PLAYWRIGHT_JSON_OUTPUT_FILE="${report}/results.json" \
         PLAYWRIGHT_HTML_OUTPUT_DIR="${report}/html" PLAYWRIGHT_HTML_OPEN=never \
-            "${node_path}" "${playwright}" test --config "${suite}.config.mjs" \
+            "${python_cmd}" "${guard}" --run-command "${node_path}" "${playwright}" test --config "${suite}.config.mjs" \
                 --retries=0 --workers=1 --forbid-only --reporter=list,json,html \
                 --output "${report}/artifacts"
     ) || status=1

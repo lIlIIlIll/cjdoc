@@ -285,6 +285,12 @@ def lint_matrix(runner: Runner) -> None:
     per_rule_off = runner.check(project, "--lint-profile", "standard", expected=0)
     codes = [code for _, code, _ in diagnostics(per_rule_off)]
     assert "CJDOC3048" not in codes and "CJDOC3047" in codes and "CJDOC3049" in codes, codes
+    for rule, disabled_code in TRIVIAL_RULES.items():
+        (project / "cjdoc.toml").write_text(f'[lint]\n{rule} = "off"\n', encoding="utf-8")
+        report = coverage(f"quality-without-{rule}")
+        assert sorted(item["code"] for item in report["findings"]) == sorted(
+            code for code in TRIVIAL_RULES.values() if code != disabled_code), (rule, report)
+        assert report["symbols"] == disabled["symbols"], rule
 
     # Enable all the usual warnings except the three named rules. This
     # project must pass even if the caller does not turn off the lint profile.
@@ -650,6 +656,28 @@ public class Use {}
 
     index("right", "one.html")
     assert not diagnostics(runner.check(project, "--deny-warnings"))
+
+
+def legacy_inline_lint(runner: Runner) -> None:
+    project = runner.project("legacy-inline", """package cli_diagnostics
+/** See {@link Token}. */
+public class Use {}
+""")
+    catalog = project / "sources.json"
+    catalog.write_text('{"schemaVersion":"cjdoc.doc-sources/1","documents":[]}', encoding="utf-8")
+    config = ('[external-docs.partner]\nindex = "index.json"\nbase-url = "https://docs.example.test/api"\n'
+              '[lint]\nseverity = "off"\n')
+    # Raw lookup finds one URL. Binding also considers the package-qualified name.
+    for href in ("one.html", "two.html"):
+        (project / "index.json").write_text(json.dumps({"schemaVersion": "cjdoc.symbol-index/1", "symbols": [
+            {"name": "Token", "href": "one.html"}, {"name": "cli_diagnostics.Token", "href": href},
+        ]}), encoding="utf-8")
+        for rule in ("ambiguous-link", "unresolved-type-link"):
+            (project / "cjdoc.toml").write_text(config + f'{rule} = "error"\n', encoding="utf-8")
+            conflict = href == "two.html" and rule == "ambiguous-link"
+            for extra, code in (((), "CJDOC2030"), (("--doc-source", str(catalog)), "CJDOC2311")):
+                result = runner.check(project, *extra, "--deny-warnings", expected=int(conflict))
+                assert [(s, c) for s, c, _ in diagnostics(result)] == [("error", code)] * conflict, result.stderr
 
 
 def deprecation_link_lint(runner: Runner) -> None:
@@ -1554,6 +1582,7 @@ def main() -> None:
     workspace_see_lint(runner)
     imported_link_lint(runner)
     legacy_see_lint(runner)
+    legacy_inline_lint(runner)
     deprecation_link_lint(runner)
     catalog_link_lint(runner)
     check_lint_snapshot(runner)

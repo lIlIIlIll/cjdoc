@@ -2798,9 +2798,42 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
                     observed = presence_checks if presence and not is_dir else reads
                     observed.add(path.relative_to(root).as_posix() + ("/" if is_dir else ""))
 
-    def operands(argv) -> Iterator[str]:
+    def operands(argv, base: str) -> Iterator[tuple[str, str]]:
         arguments = iter(map(os.fsdecode, _windows_argv(argv) if isinstance(argv, str) else argv))
-        executable = Path(next(arguments)).stem.lower()
+        initial_base = base
+        first = next(arguments, "")
+        executable = Path(first).stem.lower()
+        if executable == "env":
+            skip_next = options_ended = False
+            for token in arguments:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if not options_ended and token == "--":
+                    options_ended = True
+                    continue
+                if not options_ended and token in ("-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"):
+                    if token in ("-C", "--chdir"):
+                        target = next(arguments, "")
+                        if target:
+                            base = os.path.join(base, target)
+                        continue
+                    skip_next = True
+                    continue
+                if not options_ended and token.startswith("-"):
+                    if token.startswith(("--chdir=", "-C")):
+                        target = token.partition("=")[2] if "=" in token else token[2:]
+                        if target:
+                            base = os.path.join(base, target)
+                    continue
+                if "=" in token:
+                    yield base, token.partition("=")[2]
+                    continue
+                first = token
+                executable = Path(first).stem.lower()
+                break
+            if base and base != initial_base:
+                record_document(base, subtree=True)
         if executable == "cmd" and isinstance(argv, str):
             # Popen wraps the entire /c payload in quotes, including any inner
             # filename quotes. Recover it before splitting the command itself.
@@ -2809,9 +2842,63 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
                 payload = command[1].strip()
                 if payload.startswith('"') and payload.endswith('"'):
                     payload = payload[1:-1]
-                yield from ci_changes._shell_words(payload, cmd=True)
+                for item in ci_changes._shell_words(payload, cmd=True):
+                    yield base, item
                 return
-        yield from ci_changes._command_arguments(executable, arguments)
+        if executable in ci_changes._SHELLS:
+            # File tests in a helper do not open the selected file. The
+            # launcher must expose configured paths as arguments instead.
+            shell_skip = saw_c = False
+            for option in arguments:
+                if shell_skip:
+                    shell_skip = False
+                    yield base, option
+                    continue
+                if option in ("-o", "+o"):
+                    shell_skip = True
+                    yield base, option
+                    continue
+                if option == "--":
+                    yield base, option
+                    target = next(arguments, "")
+                    if saw_c:
+                        ci_changes._check_shell_probes(target)
+                        for item in ci_changes._shell_words(target):
+                            yield base, item
+                    elif target:
+                        yield base, target
+                        script = Path(base or os.getcwd(), target).resolve()
+                        if script.is_relative_to(root) and script.is_file():
+                            ci_changes._check_shell_probes(script.read_text(encoding="utf-8"))
+                    break
+                if ci_changes._COMMAND_OPTION.fullmatch(option):
+                    saw_c = True
+                    yield base, option
+                    continue
+                if not option.startswith(("-", "+")) or option == "-":
+                    if saw_c:
+                        ci_changes._check_shell_probes(option)
+                        for item in ci_changes._shell_words(option):
+                            yield base, item
+                    else:
+                        yield base, option
+                        script = Path(base or os.getcwd(), option).resolve()
+                        if script.is_relative_to(root) and script.is_file():
+                            ci_changes._check_shell_probes(script.read_text(encoding="utf-8"))
+                    break
+                yield base, option
+            for item in arguments:
+                yield base, item
+            return
+        script = Path(base or os.getcwd(), first).resolve()
+        if script.is_relative_to(root) and script.is_file():
+            with script.open("rb") as stream:
+                header = stream.read(128).splitlines()[0] if script.stat().st_size else b""
+            if script.suffix == ".sh" or re.match(
+                    rb"^#!\s*(?:/usr/bin/env(?:\s+-[^\s]+)*\s+|\S*/)(?:sh|bash|dash|zsh)\b", header):
+                ci_changes._check_shell_probes(script.read_text(encoding="utf-8"))
+        for item in ci_changes._command_arguments(executable, arguments):
+            yield base, item
 
     def child_environment(env) -> Iterator[str]:
         # A supplied environment replaces (rather than extends) the inherited one.
@@ -2860,10 +2947,10 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
             if base:
                 record_document(base, subtree=True)
             # A child may check an optional input before the file is added.
-            for argument in operands(argv):
+            for work_base, argument in operands(argv, base):
                 if argument.startswith("-") and "=" in argument:
                     argument = argument.partition("=")[2]
-                record_document(os.path.join(base, argument), directory=True)
+                record_document(os.path.join(work_base, argument), directory=True)
             for value in child_environment(env):
                 if value:
                     # As for argv, resolve links and .. before testing checkout containment.
@@ -2913,6 +3000,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the actual script and showcase suites, refusing empty modules")
     parser.add_argument("--run-driver", nargs=argparse.REMAINDER,
                         help="run a Python acceptance script and check its documentation inputs")
+    parser.add_argument("--run-command", nargs=argparse.REMAINDER,
+                        help="check documentation inputs of a non-Python acceptance command")
     parser.add_argument("--verify-cli-suites", nargs="*",
                         help="check the CLI stage's completed drivers against the deferred suites")
     parser.add_argument("--verify-direct-collection", action="store_true",
@@ -2936,6 +3025,10 @@ def main(argv: list[str] | None = None) -> int:
         if missing:
             parser.exit(1, f"CLI stage did not run: {', '.join(sorted(missing))}\n")
         return 0
+    if args.run_command is not None:
+        if not args.run_command:
+            parser.error("--run-command requires a command")
+        return _run_with_document_checks(args.repo, partial(subprocess.call, args.run_command))
     if args.run_driver is not None:
         if not args.run_driver:
             parser.error("--run-driver requires a script")

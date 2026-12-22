@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -597,6 +598,36 @@ class WorktreeIdentityTest(unittest.TestCase):
         (empty / source.name).write_bytes(original)
         verify(True, repo=empty)
         verify(True)
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text("src/\n", encoding="utf-8")
+        for directory in ("target", "node_modules/unrelated"):
+            generated = self.repo / directory / "src/generated.cj"
+            generated.parent.mkdir(parents=True)
+            generated.write_text("package generated\n", encoding="utf-8")
+        verify(True)
+        def check_extra(relative: str, *, rejected: bool) -> None:
+            extra = self.repo / relative
+            missing = [parent for parent in reversed(extra.relative_to(self.repo).parents[:-1])
+                       if not (self.repo / parent).exists()]
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text("package fixture\n", encoding="utf-8")
+            try:
+                code, _ = self.run_gate(manifest, self.repo)
+                self.assertEqual(code, int(rejected), relative)
+            finally:
+                extra.unlink(missing_ok=True)
+                for parent in reversed(missing):
+                    (self.repo / parent).rmdir()
+
+        for relative in ("src/local_api.cj", "src/nested/extra.cj", "src/target/extra.cj",
+                         "cjpm.toml", "cjpm.lock", "cjdoc.toml"):
+            with self.subTest(extra=relative):
+                check_extra(relative, rejected=True)
+        with mock.patch.object(ci_stage, "_case_insensitive_fs", return_value=True):
+            for relative, rejected in (("CJDOC.TOML", True), ("SRC/Extra.CJ", True), ("README.MD", False)):
+                with self.subTest(case_insensitive=relative):
+                    check_extra(relative, rejected=rejected)
+        verify(True)
         source.write_bytes(b"modified tree\n")
         verify(False)
         verify(False, pages=False)
@@ -635,11 +666,60 @@ class WorktreeIdentityTest(unittest.TestCase):
 
     def test_another_checkout_cannot_supply_a_missing_source_directory(self) -> None:
         source = self.repo / "src"
-        source.mkdir()
+        (source / "folder.cj").mkdir(parents=True)
         (source / "api.cj").write_text("package fixture\n", encoding="utf-8")
-        self.git("add", "-f", "--", "src/api.cj")
+        (source / "folder.cj/nested.cj").write_text("package fixture.folder\n", encoding="utf-8")
+        self.git("add", "-f", "--", "src/api.cj", "src/folder.cj/nested.cj")
         self.git("commit", "-qm", "test: source under a directory")
         manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+        extra = source / "more/local_api.cj"
+        extra.parent.mkdir()
+        extra.write_text("package fixture.more\npublic class Extra {}\n", encoding="utf-8")
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 1)
+        extra.unlink()
+        extra.parent.rmdir()
+        custom = self.repo / "custom"
+        (custom / "lib").mkdir(parents=True)
+        (custom / "cjpm.toml").write_text('[package]\nname = "custom"\nsrc-dir = "lib"\n', encoding="utf-8")
+        (custom / "lib/api.cj").write_text("package custom\n", encoding="utf-8")
+        self.git("add", "-f", "--", "custom/cjpm.toml", "custom/lib/api.cj")
+        self.git("commit", "-qm", "test: configured source directory")
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        original_read_text = Path.read_text
+
+        def read_non_manifest(path: Path, *args, **kwargs):
+            if path.name.lower() == "cjpm.toml":
+                raise AssertionError(f"unexpected manifest reread: {path}")
+            return original_read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=read_non_manifest):
+            self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+        (custom / "lib/sub").mkdir()
+        (custom / "lib/sub/api.cj").write_text("package custom.sub\n", encoding="utf-8")
+        self.git("add", "-f", "--", "custom/lib/sub/api.cj")
+        self.git("commit", "-qm", "test: nested configured source directory")
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+        deep_lib = custom / "lib/sub/deep/extra.cj"
+        deep_lib.parent.mkdir()
+        deep_lib.write_text("package custom.sub.deep\n", encoding="utf-8")
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 1)
+        deep_lib.unlink()
+        deep_lib.parent.rmdir()
+        root_src = self.repo / "root-dot"
+        root_src.mkdir()
+        (root_src / "cjpm.toml").write_text('[package]\nname = "rootdot"\nsrc-dir = "."\n', encoding="utf-8")
+        self.git("add", "-f", "--", "root-dot/cjpm.toml")
+        self.git("commit", "-qm", "test: package src-dir dot")
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+        dot_extra = root_src / "sub/extra.cj"
+        dot_extra.parent.mkdir()
+        dot_extra.write_text("package rootdot.sub\n", encoding="utf-8")
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 1)
+        dot_extra.unlink()
+        dot_extra.parent.rmdir()
         copy = self.root / "copy"
         shutil.copytree(self.repo, copy, ignore=shutil.ignore_patterns("src"))
         link = copy / "src"
@@ -653,6 +733,28 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("cannot read worktree identity", output)
         self.assertNotIn("ci build identity verified", output)
+        self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
+        aliased = self.repo / "aliased"
+        (aliased / "real/lib").mkdir(parents=True)
+        (aliased / "cjpm.toml").write_text('[package]\nname = "aliased"\nsrc-dir = "alias/lib"\n',
+                                           encoding="utf-8")
+        (aliased / "real/lib/api.cj").write_text("package aliased\n", encoding="utf-8")
+        link_parent = aliased / "alias"
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link_parent), str(aliased / "real")],
+                           check=True, capture_output=True, timeout=10)
+        else:
+            link_parent.symlink_to(aliased / "real", target_is_directory=True)
+        self.git("add", "-f", "--", "aliased/cjpm.toml", "aliased/real/lib/api.cj")
+        self.git("commit", "-qm", "test: symlink ancestor in src-dir")
+        manifest = self.manifest(commit=self.git("rev-parse", "HEAD"), tree=self.git("rev-parse", "HEAD^{tree}"))
+        code, output = self.run_gate(manifest, self.repo)
+        self.assertEqual(code, 1, output)
+        self.assertIn("cannot read worktree identity", output)
+        if os.name == "nt":
+            link_parent.rmdir()
+        else:
+            link_parent.unlink()
         self.assertEqual(self.run_gate(manifest, self.repo)[0], 0)
 
     @unittest.skipUnless(os.name == "posix", "trailing whitespace in a directory name")

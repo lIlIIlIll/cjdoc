@@ -5329,6 +5329,170 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(covered.returncode, 0, covered.stderr)
                 self.assertFalse(ci_changes.classify_paths(["docs/unread.md"], repo=self.root)["native"])
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("node"), "Linux browser input audit")
+    def test_browser_command_checks_the_checkout_not_the_staged_harness(self) -> None:
+        (self.root / "docs").mkdir()
+        self.write("docs/guide.md", "required")
+        self.write("selection", "docs/guide.md")
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        with tempfile.TemporaryDirectory() as temporary:
+            harness = Path(temporary)
+            (harness / "read.mjs").write_text("""
+                import {readFileSync} from 'node:fs';
+                import {resolve} from 'node:path';
+                const project = process.argv[2];
+                const guide = readFileSync(resolve(project, 'selection'), 'utf8');
+                console.log(readFileSync(resolve(project, guide), 'utf8'));
+            """, encoding="utf-8")
+            command = [sys.executable, suite.__file__, "--repo", str(self.root), "--run-command",
+                       "node", "read.mjs", str(self.root)]
+            missed = subprocess.run(command, cwd=harness, capture_output=True, text=True, timeout=20)
+            self.assertEqual(missed.stdout.strip(), "required")
+            self.assertEqual(missed.returncode, 1, missed.stderr)
+            self.assertIn("docs/guide.md: missing Linux acceptance", missed.stderr)
+            inventory.write_text("DOC_INPUTS = ('docs/guide.md',)", encoding="utf-8")
+            covered = subprocess.run(command, cwd=harness, capture_output=True, text=True, timeout=20)
+            self.assertEqual(covered.returncode, 0, covered.stderr)
+            self.assertEqual(covered.stdout.strip(), "required")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX shell file tests")
+    def test_configured_shell_predicates_must_expose_their_operand(self) -> None:
+        (self.root / "docs").mkdir()
+        self.write("docs/guide.md", "required")
+        self.write("selection", "docs/guide.md\n")
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        helper = self.write("scripts/probe.sh", 'read -r page < selection\ntest -f "$page"\n')
+        helper.chmod(0o700)
+        command = ("--run-registered", "scripts")
+        cases = [
+            ('read -r page < selection\ntest -f "$page"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\ntest -f "./$page"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\ntest -f "./""$page"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\ntest -f "$pa\\\nge"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\n[ ! -a "$page" ] || :\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('sh -c \'test -f \'\'\'"$(cat selection)"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('sh -c \'test -f \'"$(cat selection)"\' && :\'\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\ntest -f ./$page\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('page="$(cat selection)"\ntest -f "$page"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('test -f "$(cat selection)"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('test -f "`cat selection`"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('test -f \\\n"$(cat selection)"\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('sh -c \'test -f "$(cat selection)"\'\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('if sh -c \'test -f "$(cat selection)"\'; then :; fi\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('sh -c -- \'test -f "$(cat selection)"\'\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('eval \'test -f "$(cat selection)"\'\n', ["sh", "scripts/probe.sh"], "sh"),
+            ('read -r page < selection\ntest -f "$page"\n',
+             ["sh", "-c", 'test -f "$(cat selection)"'], "sh"),
+            ('#!/bin/sh\nread -r page < selection\ntest -f "$page"\n', ["scripts/probe.sh"], "sh"),
+            ('read -r page < selection\n[ -n "$page" -a -f "$page" ]\n', ["sh", "scripts/probe.sh"], "sh"),
+        ]
+        if shutil.which("env"):
+            cases.append(('read -r page < selection\ntest -f "$page"\n',
+                          ["env", "-u", "UNUSED", "--", "X=1", "sh", "scripts/probe.sh"], "sh"))
+        if bash := shutil.which("bash"):
+            cases.append(('read -r page < selection\n[[ -n "$page" && -f "$page" ]]\n',
+                          [bash, "scripts/probe.sh"], bash))
+            cases.append(('read -r page < selection\n[[ -n "$page" &&\n-f "$page" ]]\n',
+                          [bash, "scripts/probe.sh"], bash))
+            cases.append(('bash -lc \'test -f "$(cat selection)"\'\n', [bash, "scripts/probe.sh"], bash))
+            cases.append(('read -r page < selection\ntest -f "$page"\n',
+                          [bash, "-o", "pipefail", "-c", 'test -f "$(cat selection)"'], bash))
+            cases.append(('read -r page < selection\ntest -f "$page"\n',
+                          [bash, "-c", "-o", "pipefail", 'test -f "$(cat selection)"'], bash))
+            cases.append(('bash -c -o pipefail \'test -f "$(cat selection)"\'\n',
+                          [bash, "scripts/probe.sh"], bash))
+            cases.append(('read -r page < selection\ntest -f "$page"\n',
+                          [bash, "+o", "errexit", "-c", 'test -f "$(cat selection)"'], bash))
+        for body, caller, shell in cases:
+            with self.subTest(caller=caller, body=body):
+                self.write("scripts/test_probe.py", f"""\
+                    import subprocess, unittest
+
+                    class Probe(unittest.TestCase):
+                        def test_page(self):
+                            self.assertEqual(subprocess.call({caller!r}), 0)
+                    """)
+                helper.write_text(body, encoding="utf-8")
+                subprocess.run([shell, "scripts/probe.sh"], cwd=self.root, check=True)
+                missed = self.suite_guard(*command)
+                self.assertNotEqual(missed.returncode, 0)
+                self.assertIn("unobservable shell file test", missed.stderr)
+        helper.write_text('read -r page < selection\n# test -f "$(cat selection)"\n'
+                          'echo \'示例: test -f "$(cat selection)"\'\n'
+                          'echo "example; test -f $page"\n'
+                          'echo "if test -f $page"\n'
+                          'msg="if test -f $page"\n'
+                          "msg='if test -f $page'\n"
+                          '[ -n "$page" -a "$page" = ok ]\n'
+                          'echo sh -c \'test -f "$(cat selection)"\'\n'
+                          'sh helper.sh -c \'test -f "$(cat selection)"\'\nexit 0\n', encoding="utf-8")
+        self.write("helper.sh", "exit 0\n")
+        self.write("scripts/test_probe.py", """\
+            import subprocess, unittest
+
+            class Probe(unittest.TestCase):
+                def test_page(self):
+                    self.assertEqual(subprocess.call(["sh", "scripts/probe.sh"]), 0)
+            """)
+        self.assertEqual(self.suite_guard(*command).returncode, 0)
+        helper.write_text('#!/bin/sh\nwork="$(mktemp -d)"\n'
+                          'trap \'rm -f "$work/file"; rmdir "$work"\' EXIT\n'
+                          'touch "$work/file"\ntest -f "$work/file" && test -f "$1"\n', encoding="utf-8")
+        probe_caller = '["env", "-C", "tests", "../scripts/probe.sh", "../" + page]' if shutil.which("env") \
+            else '["scripts/probe.sh", page]'
+        self.write("scripts/test_probe.py", f"""\
+            import subprocess, unittest
+            from pathlib import Path
+
+            class Probe(unittest.TestCase):
+                def test_page(self):
+                    page = Path("selection").read_text().strip()
+                    self.assertEqual(subprocess.call({probe_caller}), 0)
+            """)
+        self.assertIn("docs/guide.md: missing Linux acceptance", self.suite_guard(*command).stderr)
+        inventory.write_text("DOC_INPUTS = ('docs/guide.md',)", encoding="utf-8")
+        covered = self.suite_guard(*command)
+        self.assertEqual(covered.returncode, 0, covered.stderr)
+        if shutil.which("env"):
+            (self.root / "docs/reference").mkdir(exist_ok=True)
+            self.write("docs/reference/guide.md", "required")
+            self.write("directory.txt", "docs/reference")
+            helper.write_text("#!/bin/sh\ntest -f guide.md\n", encoding="utf-8")
+            self.write("scripts/test_probe.py", """\
+                import subprocess, unittest
+                from pathlib import Path
+
+                class Probe(unittest.TestCase):
+                    def test_page(self):
+                        folder = Path("directory.txt").read_text().strip()
+                        self.assertEqual(subprocess.call(["env", "-C", folder, "../../scripts/probe.sh"]), 0)
+                """)
+            inventory.write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+            no_args = self.suite_guard(*command)
+            self.assertEqual(no_args.returncode, 1, no_args.stderr)
+            self.assertIn("docs/reference/: missing Linux acceptance", no_args.stderr)
+            inventory.write_text("DOC_INPUTS = ('docs/reference/',)", encoding="utf-8")
+            self.assertEqual(self.suite_guard(*command).returncode, 0)
+            self.write("selection", "../docs/guide.md")
+            self.write("scripts/test_probe.py", """\
+                import subprocess, unittest
+                from pathlib import Path
+
+                class Probe(unittest.TestCase):
+                    def test_page(self):
+                        page = Path("selection").read_text().strip()
+                        self.assertEqual(
+                            subprocess.call(["env", "-C", "tests", f"PAGE={page}", "sh", "-c", 'test -f "$PAGE"']),
+                            0,
+                        )
+                """)
+            inventory.write_text("DOC_INPUTS = ('docs/other.md',)", encoding="utf-8")
+            env_miss = self.suite_guard(*command)
+            self.assertEqual(env_miss.returncode, 1, env_miss.stderr)
+            self.assertIn("docs/guide.md: missing Linux acceptance", env_miss.stderr)
+            inventory.write_text("DOC_INPUTS = ('docs/guide.md',)", encoding="utf-8")
+            self.assertEqual(self.suite_guard(*command).returncode, 0)
+
     def test_restored_environment_is_not_a_child_input(self) -> None:
         (self.root / "docs").mkdir()
         self.write("docs/active.md", "required")

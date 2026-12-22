@@ -217,7 +217,8 @@ protected class PendingSemanticLinks {
     }
 
     func add(metadata: public_model.MarkdownNodeMetadata, owner: public_model.SymbolDoc, language: String): Unit {
-        if (!deferExternal && config.isSome() && metadata.semanticState != Some("resolved")) {
+        // A unique raw spelling may conflict with a qualified name during binding.
+        if (!deferExternal && config.isSome()) {
             links.add((metadata, owner, language))
         }
     }

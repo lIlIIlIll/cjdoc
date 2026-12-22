@@ -407,6 +407,25 @@ def valid_classification_title(value: object) -> bool:
     )
 
 
+# A browser closes the paragraph before these starts, even through inline
+# wrappers. Literal descendants can then escape an inert <p> ancestor.
+CLOSES_PARAGRAPH = {
+    "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir", "div",
+    "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "hr",
+    "li", "listing", "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary",
+    "table", "ul", "xmp",
+}
+P_SCOPE_BOUNDARIES = {
+    "html", "template", "object", "button", "td", "th", "caption", "table",
+    "marquee", "applet", "svg", "math",
+}
+FORM_SCOPE_BOUNDARIES = P_SCOPE_BOUNDARIES - {"button"}
+TABLE_FORM_PARENTS = {"table", "tbody", "tfoot", "thead", "colgroup", "tr"}
+FORMATTING_ELEMENTS = {"a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u"}
+IMPLIED_END_TAGS = {"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+
 class HeadingParser(HTMLParser):
     # Older 3.12 parsers tokenize apparent tags in title/textarea as elements.
     if not hasattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS"):
@@ -421,6 +440,19 @@ class HeadingParser(HTMLParser):
         self.h1_count = 0
         self.inert_depth = 0
         self.foreign_depth = 0
+        self._form_open = False
+        self._next_uid = 0
+        self._literal_tags: list[tuple[str, int]] = []
+        self._outline_stack: list[tuple[str, bool, int]] = []
+
+    def _scope_boundary(self, tag: str) -> bool:
+        return tag in P_SCOPE_BOUNDARIES or (self.scripts_enabled and tag == "noscript")
+
+    def _pop_outline_to(self, target: int) -> None:
+        while len(self._outline_stack) > target:
+            _, own_inert, _ = self._outline_stack.pop()
+            if own_inert:
+                self.inert_depth -= 1
 
     def parse_page(self, text: str) -> Self | None:
         self.feed(text)
@@ -437,25 +469,67 @@ class HeadingParser(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # HTML ignores the closing slash on non-void elements, unlike SVG and MathML.
+        in_raw_noscript = (
+            self.scripts_enabled and not self.foreign_depth
+            and any(item[0] == "noscript" for item in self._outline_stack)
+        )
         self.handle_starttag(tag, attrs)
         if tag not in VOID_ELEMENTS:
-            if not self.foreign_depth:
+            if not self.foreign_depth and not in_raw_noscript:
                 self.errors.append(f"non-void HTML element <{tag}> cannot self-close")
             self.handle_endtag(tag)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if self.scripts_enabled and not self.foreign_depth and any(item[0] == "noscript" for item in self._outline_stack):
+            return
         if tag in ("svg", "math"):
             self.foreign_depth += 1
         if tag == "noscript":
             self.has_noscript = True
-        if self.inert_depth or tag in ("template", "datalist") or (tag == "noscript" and self.scripts_enabled) or any(
-            name in ("hidden", "inert") or name == "aria-hidden" and (value or "").strip().lower() == "true"
-            for name, value in attrs
-        ):
-            if tag not in VOID_ELEMENTS:
+        if not self.foreign_depth and tag == "form":
+            if not any(item[0] == "template" for item in self._outline_stack):
+                if self._form_open:
+                    return
+                self._form_open = True
+                if self._outline_stack and self._outline_stack[-1][0] in TABLE_FORM_PARENTS:
+                    return
+        if not self.foreign_depth:
+            if tag in HEADINGS or tag in CLOSES_PARAGRAPH:
+                for index in range(len(self._outline_stack) - 1, -1, -1):
+                    ancestor, _, _ = self._outline_stack[index]
+                    if ancestor == "p":
+                        if not any(outer_inert for _, outer_inert, _ in self._outline_stack[:index]):
+                            for closed_tag, closed_inert, _ in self._outline_stack[index + 1:]:
+                                if closed_inert and closed_tag in FORMATTING_ELEMENTS:
+                                    self.errors.append(
+                                        f"<{tag}> implicitly closes <p> across inert <{closed_tag}>"
+                                    )
+                                    break
+                        self._pop_outline_to(index)
+                        break
+                    if self._scope_boundary(ancestor):
+                        break
+            if tag in HEADINGS and self._outline_stack and self._outline_stack[-1][0] in HEADINGS:
+                self._pop_outline_to(len(self._outline_stack) - 1)
+        own_inert = (
+            tag in ("template", "datalist")
+            or (tag == "noscript" and self.scripts_enabled)
+            or any(
+                name in ("hidden", "inert") or name == "aria-hidden" and (value or "").strip().lower() == "true"
+                for name, value in attrs
+            )
+        )
+        if tag not in VOID_ELEMENTS:
+            uid = self._next_uid
+            self._next_uid += 1
+            self._literal_tags.append((tag, uid))
+            self._outline_stack.append((tag, own_inert, uid))
+            if own_inert:
                 self.inert_depth += 1
+        if self.inert_depth or own_inert:
             return
-        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+        if tag in HEADINGS:
             level = int(tag[1])
             if level > self.heading_level + 1:
                 prior = f"h{self.heading_level}" if self.heading_level else "page start"
@@ -465,10 +539,57 @@ class HeadingParser(HTMLParser):
                 self.h1_count += 1
 
     def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if self.scripts_enabled and not self.foreign_depth and any(item[0] == "noscript" for item in self._outline_stack):
+            if tag != "noscript":
+                return
         if self.foreign_depth and tag in ("svg", "math"):
             self.foreign_depth -= 1
-        if self.inert_depth and tag not in VOID_ELEMENTS:
-            self.inert_depth -= 1
+        if tag == "form" and not self.foreign_depth:
+            if not any(item[0] == "template" for item in self._outline_stack):
+                if not self._form_open:
+                    return
+                self._form_open = False
+                for index in range(len(self._outline_stack) - 1, -1, -1):
+                    stack_tag, form_inert, form_uid = self._outline_stack[index]
+                    if stack_tag == "form":
+                        while len(self._outline_stack) > index + 1 and self._outline_stack[-1][0] in IMPLIED_END_TAGS:
+                            _, closed_inert, _ = self._outline_stack.pop()
+                            if closed_inert:
+                                self.inert_depth -= 1
+                        if len(self._outline_stack) == index + 1:
+                            self._pop_outline_to(index)
+                        else:
+                            del self._outline_stack[index]
+                            if form_inert:
+                                child_tag, child_inert, child_uid = self._outline_stack[index]
+                                if child_inert:
+                                    self.inert_depth -= 1
+                                else:
+                                    self._outline_stack[index] = (child_tag, True, child_uid)
+                        for lit_index in range(len(self._literal_tags) - 1, -1, -1):
+                            if self._literal_tags[lit_index][1] == form_uid:
+                                del self._literal_tags[lit_index]
+                                break
+                        return
+                    if stack_tag in FORM_SCOPE_BOUNDARIES:
+                        return
+                return
+        if tag not in VOID_ELEMENTS:
+            uid = None
+            for index in range(len(self._literal_tags) - 1, -1, -1):
+                open_tag, tag_uid = self._literal_tags[index]
+                if open_tag == tag:
+                    uid = tag_uid
+                    del self._literal_tags[index:]
+                    break
+                if self._scope_boundary(open_tag):
+                    break
+            if uid is not None:
+                for index in range(len(self._outline_stack) - 1, -1, -1):
+                    if self._outline_stack[index][2] == uid:
+                        self._pop_outline_to(index)
+                        break
 
     def close(self) -> None:
         super().close()
@@ -900,7 +1021,6 @@ class PageParser(HeadingParser):
                     self.idrefs.append((lowered, token))
 
     def handle_endtag(self, tag: str) -> None:
-        super().handle_endtag(tag)
         lowered = tag.lower()
         if lowered in PATH_TEXT_BREAKS:
             self.finish_path_text(visible_boundary=self.hidden_depth is None)
@@ -918,6 +1038,7 @@ class PageParser(HeadingParser):
             if self.visible_path_text is not None and self.hidden_depth is None:
                 self.visible_path_text.close_label()
         self.stack.pop()
+        super().handle_endtag(lowered)
         self.starts_element = False
         if self.hidden_depth is not None and len(self.stack) < self.hidden_depth:
             if self.hidden_path_text is not None and not self.has_local_path:

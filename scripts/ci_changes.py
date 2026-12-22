@@ -330,14 +330,32 @@ def _command_arguments(program: str, args: Iterator[str]) -> Iterator[str]:
                 yield arg
         return
     if program in _SHELLS:
+        shell_skip = saw_c = False
         for option in args:
+            if shell_skip:
+                shell_skip = False
+                yield option
+                continue
+            if option in ("-o", "+o"):
+                shell_skip = True
+                yield option
+                continue
+            if option == "--":
+                yield option
+                if saw_c:
+                    yield from _shell_words(next(args, ""))
+                break
             if _COMMAND_OPTION.fullmatch(option):
-                body = next(args, "")
-                yield from _shell_words(next(args, "") if body == "--" else body)
+                saw_c = True
+                yield option
+                continue
+            if not option.startswith(("-", "+")) or option == "-":
+                if saw_c:
+                    yield from _shell_words(option)
+                else:
+                    yield option
                 break
             yield option
-            if not option.startswith("-") or option in ("-", "--"):
-                break
     yield from args
 
 
@@ -348,13 +366,17 @@ def _process_paths(argv: ast.expr, names: dict[str, _Strings], shell: bool) -> _
     shell = shell or (any(posixpath.basename(arg) in _SHELLS for arg in arguments)
                       and any(_COMMAND_OPTION.fullmatch(arg) for arg in arguments))
     def operand(word: str) -> str:
-        # --input=path is one token, but only its value is relative to cwd.
-        return word.partition("=")[2] if word.startswith("-") and "=" in word else word
+        # --input=path and KEY=path are single tokens; only their value is relative to cwd.
+        if "=" in word and (word.startswith("-") or word.partition("=")[0].isidentifier()):
+            return word.partition("=")[2]
+        return word
 
     paths = set()
-    if not shell and "-c" in arguments and isinstance(argv, (ast.List, ast.Tuple)) and argv.elts:
+    env_bases: set[str] = set()
+    if isinstance(argv, (ast.List, ast.Tuple)) and argv.elts:
         program, *args = argv.elts
-        if (ast.unparse(program) == "sys.executable" or
+        if not shell and "-c" in arguments and (
+                ast.unparse(program) == "sys.executable" or
                 any(_PYTHON.fullmatch(posixpath.basename(p)) for p in _path_literals(program, names))):
             # Only the command operand is code. Treat subsequent arguments
             # as ordinary files even if they happen to look like Python.
@@ -365,6 +387,20 @@ def _process_paths(argv: ast.expr, names: dict[str, _Strings], shell: bool) -> _
                     for body in _path_literals(arg, names):
                         paths.update(_inline_python_inputs(body))
                     break
+        if any(posixpath.basename(p) == "env" for p in _path_literals(program, names)):
+            pending_chdir = False
+            for arg in args:
+                literals = _path_literals(arg, names)
+                if pending_chdir:
+                    env_bases.update(literals)
+                    pending_chdir = False
+                    continue
+                if literals <= {"-C", "--chdir"}:
+                    pending_chdir = True
+                    continue
+                for literal in literals:
+                    if literal.startswith(("--chdir=", "-C")):
+                        env_bases.add(literal.partition("=")[2] if "=" in literal else literal[2:])
     for argument in arguments:
         value = operand(argument)
         # sh -c also accepts positional file arguments. They are already
@@ -377,6 +413,9 @@ def _process_paths(argv: ast.expr, names: dict[str, _Strings], shell: bool) -> _
             if "docs/" in path and any(char in path for char in "$`*?["):
                 raise ValueError("dynamic documentation read in shell command")
             paths.add(path)
+    if env_bases:
+        paths.update(env_bases)
+        paths.update(_combine(frozenset(env_bases), frozenset(paths), "/"))
     return frozenset(paths)
 
 
@@ -1386,6 +1425,155 @@ def _tool_files(root: Path, suffix: str) -> Iterator[Path]:
         for name in sorted(files):
             if name.endswith(suffix):
                 yield directory / name
+
+
+# A shell file predicate only stats its operand: the Linux open monitor
+# cannot see it. Keep configuration selection in the audited launcher.
+_SHELL_CONFIG = r"(?:\$\(|`)\s*(?:cat\b|<)"
+_SHELL_SELECTION = re.compile(
+    rf'''(?:\bread\b[^\n;]*?\s([A-Za-z_]\w*)\s*<(?!<)|\b([A-Za-z_]\w*)="?{_SHELL_CONFIG})'''
+)
+_SHELL_CLAUSE = re.compile(
+    r"""(?:^|[;\n&|()]|\b(?:then|do|else|elif|if|while|until))\s*(?:\[\[\s*((?:[^\]$]|\$\([^)]*\)|\$)*)\s*\]\]|\[\s*((?:[^\]$]|\$\([^)]*\)|\$)*)\s*\]|test\s+((?:[^;&|\n()$]|\$\([^)]*\)|\$)+))""",
+    re.DOTALL,
+)
+_SHELL_WORD = re.compile(r'''(?:"[^"\n]*"|\$\([^)\n]*\)|`[^`\n]*`|\S)+''')
+_SHELL_FILE_FLAGS = frozenset({"-a", "-e", "-f", "-d", "-r", "-s", "-L"})
+_UNARY_BEFORE_TEST = frozenset({"!", "(", "&&", "||", "-a", "-o"})
+_SHELL_PROBE_REF = re.compile(rf'''{_SHELL_CONFIG}|\$\{{?\w+''')
+_DOUBLE_QUOTED_EXPANSION = re.compile(
+    r"""(`(?:\\.|[^`])*`|\$\((?:[^()\\]|\\.|\([^)]*\))*\)|\$\{[^}]*\}|\$[A-Za-z_]\w*)|(?:\\.|[^\\`$]+|\$)"""
+)
+
+
+def _shell_command_body(preceding: str) -> bool:
+    words = re.split(r"[;\n&|()]+", preceding)[-1].strip().split()
+    skip_operand = False
+    for index, word in enumerate(words):
+        if skip_operand:
+            skip_operand = False
+            continue
+        if word in ("!", "command", "exec", "if", "then", "elif", "else",
+                    "while", "until", "do") or posixpath.basename(word) == "env":
+            continue
+        if word in ("-u", "--unset", "-C", "--chdir", "-P", "-S", "--split-string"):
+            skip_operand = True
+            continue
+        if word.startswith("-") or "=" in word:
+            continue
+        command_name = posixpath.basename(word)
+        if command_name == "eval":
+            return index == len(words) - 1
+        if command_name not in _SHELLS:
+            return False
+        shell_skip = saw_c = False
+        for option_index, option in enumerate(words[index + 1:], start=index + 1):
+            if shell_skip:
+                shell_skip = False
+                continue
+            if option in ("-o", "+o"):
+                shell_skip = True
+                continue
+            if option == "--":
+                return saw_c and option_index == len(words) - 1
+            if _COMMAND_OPTION.fullmatch(option):
+                saw_c = True
+                continue
+            if not option.startswith(("-", "+")) or option == "-":
+                return False
+        return saw_c and not shell_skip
+    return False
+
+
+def _neutralize_double_quoted_literal(text: str) -> str:
+    # Keep $var, ${...}, $(...), and `...` probes intact while blanking literal text.
+    return _DOUBLE_QUOTED_EXPANSION.sub(
+        lambda match: match.group(1) if match.group(1) else " " * len(match.group(0)),
+        text,
+    )
+
+
+def _shell_executable_text(source: str) -> str:
+    # Strip comments, literal quotes, and continuations without splitting [[ ... && ... ]].
+    quote = ""
+    word_start = True
+    cmd_word = False
+    start = i = 0
+    quoted: list[str] | None = None
+    parts: list[str] = []
+    while i < len(source):
+        char = source[i]
+        if char == "\\" and quote != "'":
+            if source.startswith("\\\n", i):
+                if quoted is not None:
+                    quoted.append(source[start:i])
+                else:
+                    parts.append(source[start:i])
+                start = i + 2
+            else:
+                word_start = False
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                if quoted is not None:
+                    inner = "".join(quoted) + source[start:i]
+                    if cmd_word or _shell_command_body("".join(parts)):
+                        unwrapped = inner.replace('\\"', '"') if quote == '"' else inner
+                        prefix = "" if cmd_word else " ; "
+                        parts.append(prefix + unwrapped)
+                        cmd_word = True
+                    elif quote == "'":
+                        parts.append("''")
+                    else:
+                        parts.append('"' + _neutralize_double_quoted_literal(inner) + '"')
+                    start = i + 1
+                    quoted = None
+                quote = ""
+        elif char in "'\"":
+            parts.append(source[start:i])
+            start = i + 1
+            quote = char
+            quoted = []
+            word_start = False
+        elif char == "#" and word_start:
+            if cmd_word:
+                parts.append(source[start:i] + " ; ")
+                cmd_word = False
+            else:
+                parts.append(source[start:i])
+            i = source.find("\n", i)
+            if i < 0:
+                return "".join(parts)
+            start = i
+            word_start = True
+        else:
+            word_start = char in " \t<>;()&|\n"
+            if cmd_word and word_start:
+                parts.append(source[start:i] + " ; ")
+                start = i
+                cmd_word = False
+        i += 1
+    if quoted is not None:
+        parts.append(quote + "".join(quoted))
+    parts.append(source[start:])
+    if cmd_word:
+        parts.append(" ; ")
+    return "".join(parts)
+
+
+def _check_shell_probes(source: str) -> None:
+    executable = _shell_executable_text(source)
+    selected = {read or assigned for read, assigned in _SHELL_SELECTION.findall(executable)}
+    for groups in _SHELL_CLAUSE.findall(executable):
+        clause = next((part for part in groups if part), "")
+        tokens = _SHELL_WORD.findall(clause)
+        for index, token in enumerate(tokens[:-1]):
+            if token in _SHELL_FILE_FLAGS and (
+                    token != "-a" or index == 0 or tokens[index - 1] in _UNARY_BEFORE_TEST):
+                for probe in _SHELL_PROBE_REF.findall(tokens[index + 1]):
+                    if probe.startswith(("$(", "`")) or probe.lstrip("${") in selected:
+                        raise ValueError("unobservable shell file test: pass the configured path as an audited argument")
 
 
 def _shell_inputs(scripts: Path) -> Iterator[str]:
