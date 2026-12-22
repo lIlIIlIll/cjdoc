@@ -2778,6 +2778,7 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     docs = root / "docs"
     reads: set[str] = set()
     presence_checks: set[str] = set()
+    initial_environment = os.environ.copy()
     changed_environment: dict[str, str] = {}
 
     def record_document(raw: str, *, directory: bool = False, subtree: bool = False, presence: bool = False) -> None:
@@ -2815,7 +2816,7 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
     def child_environment(env) -> Iterator[str]:
         # A supplied environment replaces (rather than extends) the inherited one.
         if env is None:
-            yield from changed_environment.values()
+            yield from tuple(changed_environment.values())
             return
         for key, value in env.items():
             key, value = os.fsdecode(key), os.fsdecode(value)
@@ -2824,9 +2825,13 @@ def _run_with_document_checks(root: Path, run: Callable[[], int]) -> int:
 
     def observe(event, args):
         if event in ("os.putenv", "os.unsetenv"):
+            # patch.dict restores every ambient key. Don't resolve all those
+            # values as file operands on every subsequent child launch.
             key = os.fsdecode(args[0])
-            if event == "os.putenv":
-                changed_environment[key] = os.fsdecode(args[1])
+            if os.name == "nt":
+                key = key.upper()
+            if event == "os.putenv" and (value := os.fsdecode(args[1])) != initial_environment.get(key):
+                changed_environment[key] = value
             else:
                 changed_environment.pop(key, None)
             return

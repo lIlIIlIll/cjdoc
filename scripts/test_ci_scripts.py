@@ -5329,6 +5329,33 @@ class SuiteLayoutGuardTest(unittest.TestCase):
                 self.assertEqual(covered.returncode, 0, covered.stderr)
                 self.assertFalse(ci_changes.classify_paths(["docs/unread.md"], repo=self.root)["native"])
 
+    def test_restored_environment_is_not_a_child_input(self) -> None:
+        (self.root / "docs").mkdir()
+        self.write("docs/active.md", "required")
+        self.write("docs/ambient.md", "unrelated")
+        self.write("selection", "docs/active.md")
+        inventory = self.write("scripts/inventory.py", "DOC_INPUTS = ('docs/other.md',)")
+        self.write("scripts/driver.py", """\
+            import os, subprocess, sys
+            from pathlib import Path
+            from unittest.mock import patch
+
+            with patch.dict(os.environ, GUIDE=Path("selection").read_text()):
+                code = "import os; print(open(os.environ['GUIDE']).read())"
+                subprocess.run([sys.executable, "-c", code], check=True)
+            for env in (None, dict(os.environ)):
+                subprocess.run([sys.executable, "-c", "pass"], env=env, check=True)
+            """)
+        with mock.patch.dict(os.environ, GUIDE="docs/ambient.md"):
+            missed = self.suite_guard("--run-driver", "scripts/driver.py")
+            self.assertEqual(missed.stdout.strip(), "required")
+            self.assertEqual(missed.returncode, 1, missed.stderr)
+            self.assertIn("docs/active.md: missing Linux acceptance", missed.stderr)
+            self.assertNotIn("docs/ambient.md", missed.stderr)
+            inventory.write_text("DOC_INPUTS = ('docs/active.md',)", encoding="utf-8")
+            covered = self.suite_guard("--run-driver", "scripts/driver.py")
+            self.assertEqual(covered.returncode, 0, covered.stderr)
+
     def test_optional_child_inputs_require_routing_before_creation(self) -> None:
         (self.root / "docs").mkdir()
         inputs = ("docs/optional.md", "docs/from env.md", "docs/inherited.md", "docs/from outside.md")
