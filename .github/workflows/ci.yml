@@ -54,6 +54,21 @@ jobs:
             --ref "${{ github.ref }}" \
             --out "${GITHUB_OUTPUT}"
 
+      # Fail at ~15s before starting any platform SDK or compiler job when tracked
+      # schemas/goldens/vendor manifests or workflow graphs are broken.
+      - name: Verify tracked inputs and workflow contracts
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          python scripts/verify_repository_inputs.py --require-tracked
+          python -m unittest \
+            scripts.test_install_cangjie_sdk \
+            scripts.test_with_stdx \
+            scripts.test_ci_wallclock_wiring
+
   # The Linux candidate is built once by the reusable workflow, so CI and Pages
   # share one definition of the pinned toolchain and the pinned -O2 --fno-chir-function-inlining build options.
   candidate-linux:
@@ -99,23 +114,59 @@ jobs:
           name: ${{ needs.candidate-linux.outputs.artifact_name }}
           path: ${{ runner.temp }}/cjdoc-candidate
 
+      # The Doc IR identity half of the performance gate. It is machine-independent,
+      # so unlike the elapsed/RSS ceilings it can run on every push: a change that
+      # alters the generator's output without refreshing tests/perf/baseline.json
+      # then fails here — immediately after unpacking the verified candidate and
+      # before Node, Chromium or the 40-minute acceptance chain — instead of at the
+      # tail of the job or only at release time under a tag. Fast exported-schema
+      # and `basic` golden checks run first (~1s) in a fresh stage-private
+      # RUNNER_TEMP root so schema/golden drift fails before the ~98s `self`
+      # profile without touching or destructively deleting shared worktree paths.
+      - name: Verify the performance Doc IR identities
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          # Match the real-repository smoke heap for the checksum-only self
+          # profile. Keep the job-wide heap and release ceilings unchanged.
+          cjHeapSize: "2GB"
+        run: |
+          set -euo pipefail
+          tar -C . -xf "${RUNNER_TEMP}/cjdoc-candidate/cjdoc-linux-candidate.tar"
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          python scripts/ci_stage.py verify-identity \
+            --manifest target/ci-build/build-manifest.json \
+            --repo . \
+            --main-binary target/release/bin/main
+          fast_wire="${RUNNER_TEMP}/cjdoc-stage-fast-wire"
+          if [[ -e "${fast_wire}" || -L "${fast_wire}" ]]; then
+            echo "fast-wire workdir already exists; refusing reuse: ${fast_wire}" >&2
+            exit 1
+          fi
+          install -d -m 0700 "${fast_wire}"
+          python scripts/check_schemas.py --repo . --binary target/release/bin/main \
+            --output "${fast_wire}/schemas"
+          source scripts/check_cli.sh
+          run_cli_golden target/release/bin/main "${fast_wire}" \
+            basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
+          python scripts/perf_gate.py identities \
+            --binary target/release/bin/main \
+            --evidence target/ci-evidence/perf-identities.json
+
       - name: Set up the shared search and highlight runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.11.1'
           package-manager-cache: false
 
-      # Issue #115: the package index responsive/semantic/accessibility matrix
-      # drives a real Chromium, so the browser is provisioned here and the stage
-      # is mandatory once installed. It is a separate step from the ordinary
-      # stages because only this Linux job has a browser.
-      - name: Install browser acceptance dependencies
+      - name: Install native and Python tool dependencies
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check \
-            -r scripts/requirements-python-tools.txt -r scripts/requirements-showcase.txt
-          python -m playwright install --with-deps chromium
+            -r scripts/requirements-python-tools.txt
           highlight="${RUNNER_TEMP}/cjdoc-native-highlight"
           mkdir "${highlight}"
           git archive HEAD tools/highlight | tar -x -C "${highlight}"
@@ -143,7 +194,6 @@ jobs:
           CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
-          tar -C . -xf "${RUNNER_TEMP}/cjdoc-candidate/cjdoc-linux-candidate.tar"
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           . scripts/with_sts_cjpm.sh
           identity=target/ci-build/build-manifest.json
@@ -159,6 +209,36 @@ jobs:
             --worker-binary target/release/bin/chir-worker-main \
             --output-root "${RUNNER_TEMP}/cjdoc-stage-cli"
           bash scripts/check.sh provider --repo . --identity "${identity}"
+
+      - name: Restore Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('scripts/requirements-showcase.txt') }}
+
+      # Issue #115: the package index responsive/semantic/accessibility matrix
+      # drives a real Chromium, so the browser is provisioned only after the core
+      # non-browser stages pass and the stage is mandatory once installed.
+      - name: Install browser acceptance dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            -r scripts/requirements-showcase.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run browser and real-repository acceptance stages
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }},playwright=${{ steps.playwright-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          identity=target/ci-build/build-manifest.json
           bash scripts/check.sh html-a11y --repo . --identity "${identity}" \
             --main-binary target/release/bin/main \
             --output-root "${RUNNER_TEMP}/cjdoc-stage-html-a11y"
@@ -168,27 +248,6 @@ jobs:
           bash scripts/check.sh smoke --repo . --identity "${identity}" \
             --main-binary target/release/bin/main \
             --output-root "${RUNNER_TEMP}/cjdoc-stage-smoke"
-
-      # The Doc IR identity half of the performance gate. It is machine-independent,
-      # so unlike the elapsed/RSS ceilings it can run on every push: a change that
-      # alters the generator's output without refreshing tests/perf/baseline.json
-      # then fails here instead of only at release time under a tag, which is how
-      # main previously sat in an unreleasable state while CI stayed green.
-      - name: Verify the performance Doc IR identities
-        shell: bash
-        env:
-          GITHUB_WORKSPACE: ${{ github.workspace }}
-          RUNNER_TEMP: ${{ runner.temp }}
-          # Match the real-repository smoke heap for the checksum-only self
-          # profile. Keep the job-wide heap and release ceilings unchanged.
-          cjHeapSize: "2GB"
-        run: |
-          set -euo pipefail
-          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
-          . scripts/with_sts_cjpm.sh
-          python scripts/perf_gate.py identities \
-            --binary target/release/bin/main \
-            --evidence target/ci-evidence/perf-identities.json
 
       - name: Verify the real optional highlight worker
         id: highlight_worker
@@ -225,6 +284,7 @@ jobs:
             --repo . \
             --target target/acceptance \
             --target target/ci-evidence \
+            --target "${RUNNER_TEMP}/cjdoc-stage-fast-wire" \
             --target "${RUNNER_TEMP}/cjdoc-stage-cli" \
             --out "${RUNNER_TEMP}/ci-diagnostics"
 
