@@ -116,8 +116,12 @@ class CommentConfigTest {
         for (text in [
             "[comments.aliases]\nparam = \"see\"\n",
             "[comments.aliases]\nnote = \"see\"\n",
+            "[comments.aliases]\nrequires = \"see\"\n",
+            "[comments.aliases]\nguarantees = \"see\"\n",
             "[[comments.fields]]\nid = \"summary\"\ntitle = \"Summary\"\n",
             "[[comments.fields]]\nid = \"note\"\ntitle = \"Note\"\n",
+            "[[comments.fields]]\nid = \"requires\"\ntitle = \"Requirements\"\n",
+            "[[comments.fields]]\nid = \"guarantees\"\ntitle = \"Guarantees\"\n",
             OWNER_FIELD + "[comments.aliases]\nowner = \"see\"\n"])
         {
             let error = expectCommentSpecError(text)

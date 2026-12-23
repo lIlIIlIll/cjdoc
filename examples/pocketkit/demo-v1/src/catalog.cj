@@ -44,8 +44,8 @@ public class TextCatalog {
      * @summary[lang=en] Append one string.
      * @param value 原样保存的条目，允许空字符串。
      * @param[lang=en] value The text to store unchanged; empty strings are allowed.
-     * @postcondition size 比调用前增加一。
-     * @postcondition[lang=en] size increases by one.
+     * @guarantees size 比调用前增加一。
+     * @guarantees[lang=en] size increases by one.
      * @example 追加后按位置读取
      * ```cj
      * let catalog = TextCatalog()
@@ -58,7 +58,7 @@ public class TextCatalog {
     /**
      * 将整数转换为十进制文本后追加。
      * @param value 要格式化的整数。
-     * @postcondition 新条目与 value.toString() 相同。
+     * @guarantees 新条目与 value.toString() 相同。
      */
     public func add(value: Int64): Unit { values.add(value.toString()) }
 
@@ -94,8 +94,8 @@ public class TextCatalog {
      * @return[lang=en] The text stored at that position.
      * @throws[id=index-range] IllegalArgumentException `index` 小于 0 或大于等于 `size`。
      * @throws[lang=en,id=index-range] IllegalArgumentException `index` is negative or is not smaller than `size`.
-     * @precondition 0 <= index < size。
-     * @precondition[lang=en] 0 <= index < size.
+     * @requires 0 <= index < size。
+     * @requires[lang=en] 0 <= index < size.
      */
     public func at(index: Int64): String {
         if (index < 0 || index >= values.size) { throw IllegalArgumentException("index outside catalogue") }

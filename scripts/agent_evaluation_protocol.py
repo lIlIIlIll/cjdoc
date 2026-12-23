@@ -89,7 +89,7 @@ REWIND_BODY = _lines(
 READER_CLOSE_CONTRACT = _lines(
     "    /**",
     "     * 幂等关闭内存阅读会话；不会关闭操作系统资源。",
-    "     * @postcondition closed 为 true；再次 close 不抛异常。",
+    "     * @guarantees closed 为 true；再次 close 不抛异常。",
     "     */",
     "    public func close(): Unit { isClosed = true }",
 )

@@ -285,7 +285,7 @@ class SymbolPageHeadingTiersTest {
     private func headingClassComment(): DocComment {
         DocComment("raw", "A box.", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A box.")])]),
-            tags: [DocTag("precondition", "", "Start with an empty box."),
+            tags: [DocTag("requires", "", "Start with an empty box."),
                 headingField("deprecated", "", "Class migration"),
                 headingExample("Class usage", "Class setup", "Create an empty box.", "let box = Box()")])
     }
@@ -309,8 +309,8 @@ class SymbolPageHeadingTiersTest {
                         headingField("param", "stride", "Step units", level: 2),
                         headingField("return", "", "Return units"),
                         headingField("throws", "IllegalArgumentException", "Invalid inputs"),
-                        headingField("precondition", "", "Input range"),
-                        headingField("postcondition", "", "Result range"),
+                        headingField("requires", "", "Input range"),
+                        headingField("guarantees", "", "Result range"),
                         headingField("see", "fixture.Box", "Related usage"),
                         headingField("since", "", "Version notes"),
                         headingField("deprecated", "", "Member migration"),
@@ -363,7 +363,7 @@ class SymbolPageHeadingTiersTest {
         @Expect(headingRankOf(populated, ">Class setup<"), memberKindRank + 2)
         // The class notice is a sibling of its contract section, not its
         // subsection. An inline member notice still belongs to the member.
-        @Expect(headingRankOf(populated, ">Precondition<"), 2)
+        @Expect(headingRankOf(populated, ">Requirements<"), 2)
         @Expect(headingRankOf(populated, ">Class migration<"), 2)
         @Expect(headingRankOf(populated, ">Member migration<"), memberKindRank + 1)
         let standalone = memberPage.getOrThrow()
@@ -372,7 +372,7 @@ class SymbolPageHeadingTiersTest {
         for ((section, field) in [
             ("Parameters", "Input units"), ("Parameters", "Step units"),
             ("Returns", "Return units"), ("Throws", "Invalid inputs"),
-            ("Behavioral constraints", "Input range"), ("Behavioral constraints", "Result range"),
+            ("Behavior", "Input range"), ("Behavior", "Result range"),
             ("See also", "Related usage"), ("Since", "Version notes")
         ]) {
             @Expect(headingRankOf(populated, ">${section}<"), 3)

@@ -34,7 +34,7 @@ private func overloadLayoutDocumentation(replacement!: ?String = None): Document
         moduleId, "public", source, "public class Catalog", SemanticInfo("partial", "ast"))
     let intTags = ArrayList<DocTag>([
         DocTag("throws", "IllegalArgumentException", "radix must equal 10"),
-        DocTag("postcondition", "", "new entry matches value.toString()")
+        DocTag("guarantees", "", "new entry matches value.toString()")
     ])
     if (let Some(subject) <- replacement) {
         intTags.add(DocTag("deprecated", "", ""))
@@ -176,8 +176,8 @@ class HtmlOverloadContractLayoutTest {
         // page has no custom group, so the chain is kind H2 -> overload H3 ->
         // detail H4: the contract inside an overload family is one level below
         // the overload title instead of tying with it.
-        @Expect(html.contains(">Postcondition</h4>"), true)
-        @Expect(html.contains(">Postcondition</h3>"), false)
+        @Expect(html.contains(">Guarantees</h4>"), true)
+        @Expect(html.contains(">Guarantees</h3>"), false)
         @Expect(html.contains("new entry matches value.toString()"), true)
         @Expect(!html.contains(">Behavior contracts</h3>"), true)
         @Expect(!html.contains(">Behavior contracts</h4>"), true)

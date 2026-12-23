@@ -47,13 +47,13 @@ The pages for `at` and `contains` show one contract with its own heading; the in
 `TextReader` list several contracts separately.
 
 ```text
-@precondition 0 <= index < size。
-@precondition[lang=en] 0 <= index < size.
+@requires 0 <= index < size。
+@requires[lang=en] 0 <= index < size.
 ```
 
-**Result**: see `at` under [Parameters, returns and links](#parameters-returns-and-links) for the precondition.
-The string overload uses `@postcondition size 比调用前增加一。` and
-`@postcondition[lang=en] size increases by one.`; find it under [Provide translations](#provide-translations).
+**Result**: see `at` under [Parameters, returns and links](#parameters-returns-and-links) for the requirement.
+The string overload uses `@guarantees size 比调用前增加一。` and
+`@guarantees[lang=en] size increases by one.`; find it under [Provide translations](#provide-translations).
 
 ```text
 @performance 最多检查 `size` 个条目。

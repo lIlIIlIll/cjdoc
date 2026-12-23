@@ -4,7 +4,7 @@ import cjdoc.model as public_model
 import std.collection.*
 
 protected let LOCALIZED_TAG_NAMES = ["summary", "description", "param", "return", "throws", "see",
-    "deprecated", "example", "precondition", "postcondition", "invariant", "performance", "state",
+    "deprecated", "example", "requires", "guarantees", "invariant", "performance", "state",
     "concurrency", "platform", "compatibility", "error", "since", "version", "author", "group",
     "tag", "replacement"]
 
