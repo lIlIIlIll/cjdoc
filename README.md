@@ -1,29 +1,29 @@
 # cjdoc · Repository metrics
 
-Last successful observation: 2026-12-22T14:21:54Z (UTC)
+Last successful observation: 2026-12-23T14:02:22Z (UTC)
 
 | Metric | Value |
 | :--- | ---: |
-| Clones — GitHub rolling 14 days | 3,231 |
-| Unique cloners — GitHub rolling 14 days | 524 |
-| Clones — sum of archived daily observations | 4,709 |
-| Archived dates | 22 |
-| Downloads — current stable release assets | 408 |
+| Clones — GitHub rolling 14 days | 3,215 |
+| Unique cloners — GitHub rolling 14 days | 530 |
+| Clones — sum of archived daily observations | 4,824 |
+| Archived dates | 23 |
+| Downloads — current stable release assets | 410 |
 | Downloads — current prerelease assets | 253 |
-| Downloads — all current public release assets | 661 |
+| Downloads — all current public release assets | 663 |
 
 ## Clone activity
 
 ![Daily clone count and daily unique cloners over the last 90 days](clones.svg)
 
-Archived dates: 2026-11-30 through 2026-12-21. The current UTC day is excluded from the daily archive.
+Archived dates: 2026-11-30 through 2026-12-22. The current UTC day is excluded from the daily archive.
 Missing dates are not inferred. Unique cloners are deduplicated by GitHub within each reporting period, not across days. CI and other automation may be included.
 
 | Completed UTC window | Observed clones | Coverage | Change vs prior window |
 | :--- | ---: | ---: | ---: |
-| 7 days | 1,502 | 7/7 | -13.1% |
-| 30 days | 4,709 | 22/30 | n/a |
-| 90 days | 4,709 | 22/90 | n/a |
+| 7 days | 1,367 | 7/7 | -26.0% |
+| 30 days | 4,824 | 23/30 | n/a |
+| 90 days | 4,824 | 23/90 | n/a |
 
 Window totals cover observed dates only; comparison requires both windows to be complete and a nonzero prior total.
 
@@ -37,8 +37,8 @@ Counts include only published releases and their current assets, not source arch
 
 | Metric | Downloads |
 | :--- | ---: |
-| Installable archives — total | 316 |
-| Stable archives | 222 |
+| Installable archives — total | 318 |
+| Stable archives | 224 |
 | Nightly archives | 83 |
 | Other prerelease archives | 11 |
 | Standalone executables (not included above) | 75 |
@@ -48,7 +48,7 @@ Counts include only published releases and their current assets, not source arch
 
 | Platform | Archives | Standalone executables |
 | :--- | ---: | ---: |
-| linux-x64 | 230 | 25 |
+| linux-x64 | 232 | 25 |
 | macos-arm64 | 41 | 21 |
 | windows-x64 | 45 | 29 |
 
@@ -58,7 +58,7 @@ Counts include only published releases and their current assets, not source arch
 
 Intervals use observation times, not midnight boundaries. A missing day is not zero; multi-day intervals are retained in JSON but not plotted as daily values. New assets are counted only if created after the previous observation; deleted, reclassified or reset counters can cause undercounting.
 
-Latest interval: 2026-12-21T15:47:51Z → 2026-12-22T14:21:54Z (UTC)
+Latest interval: 2026-12-22T14:21:54Z → 2026-12-23T14:02:22Z (UTC)
 
 Stable: 2 · Nightly: 0 · Other prerelease: 0. New assets: 0; unmatched/reset: 0; removed: 0.
 
@@ -68,7 +68,7 @@ Stable: 2 · Nightly: 0 · Other prerelease: 0. New assets: 0; unmatched/reset: 
 
 | Version | Archives | Standalone executables |
 | :--- | ---: | ---: |
-| <code>v0.7.8</code> | 128 | 6 |
+| <code>v0.7.8</code> | 130 | 6 |
 | <code>v0.7.7</code> | 44 | 7 |
 | <code>v0.7.9</code> | 18 | 10 |
 | <code>v0.7.4</code> | 8 | 8 |
