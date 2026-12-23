@@ -275,6 +275,10 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
                 out.append("${headingPrefix} ")
                 appendEscapedMarkdownText(out, behaviorContractLabel(tag.name, locale))
                 out.append("\n\n")
+                if (!tag.subject.isEmpty()) {
+                    appendMarkdownCodeSpan(out, tag.subject)
+                    out.append("\n\n")
+                }
                 if (tag.description.trimAscii().isEmpty()) {
                     out.append("**incomplete**")
                 } else {

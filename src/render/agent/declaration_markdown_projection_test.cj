@@ -153,6 +153,24 @@ class DeclarationMarkdownProjectionTest {
     }
 
     @TestCase
+    func singleBehaviorContractKeepsItsSubjectInMarkdown(): Unit {
+        for ((description, body) in [
+            ("radix is rejected", "`IllegalArgumentException`\n\nradix is rejected"),
+            ("", "`IllegalArgumentException`\n\n**incomplete**")
+        ]) {
+            let comment = DocComment("", "", "", MarkdownNode("document"), tags: [
+                DocTag("error", "IllegalArgumentException", description)
+            ])
+            let documentation = projectionDocumentation(addComment: Some(comment))
+            let add = projectionDeclaration(documentation, PROJECTION_ADD)
+            let markdown = projectionProjection(documentation, "en")
+                .renderSelected(add, "agent/symbols/symbol-add.md", ["contracts"])
+            @Expect(markdown.contains("## Error behavior\n"), true)
+            @Expect(markdown.contains(body), true)
+        }
+    }
+
+    @TestCase
     func signatureAndExamplesKeepTheirExactSourceStructure(): Unit {
         let documentation = projectionDocumentation()
         let add = projectionDeclaration(documentation, PROJECTION_ADD)

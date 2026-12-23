@@ -751,7 +751,7 @@ def tag_lint_severity(runner: Runner) -> None:
  *
  * @param missing a selector not declared as a parameter
  * @return mentions a result despite a Unit declaration
- * @precondition
+ * @requires
  */
 public func startOperation(): Unit {}
 """)
