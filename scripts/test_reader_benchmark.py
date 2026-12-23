@@ -20,7 +20,7 @@ from unittest.mock import patch
 from reader_benchmark import file_digest, run, scrub, verify_corpus
 from reader_compare import (EvidenceError, FONT_INVENTORY_FAMILIES, check_font_usage, check_native_ir,
                             check_search_transition, check_visuals, compare_browser, p95)
-from reader_baseline_compat import profiles_compatible, supports_canonical_tags
+from reader_baseline_compat import profiles_compatible, supports_canonical_tags, write_not_comparable
 from reader_contract_review import (GUIDE_TASKS, copy_sources, extract_guide_programs,
                                     validate_guide_result)
 from reader_corpus import digest, generate_corpus
@@ -919,6 +919,12 @@ class ReaderTransitionEvidenceTests(unittest.TestCase):
             binary.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "exit code 7"):
                 supports_canonical_tags(binary, work)
+            output = root / "comparison.json"
+            write_not_comparable(output, ["baseline refresh required"])
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "not-comparable")
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["reasons"], ["baseline refresh required"])
 
     def test_registration_freezes_release_version_before_after_capture(self):
         before, after = ir_transition_pair()

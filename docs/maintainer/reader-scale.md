@@ -195,7 +195,7 @@ python3 scripts/reader_compare.py \
 
 上述登记只在 baseline 后、after 前写入新预算。`reader_compare.py` 只接收已冻结的 `--budgets`，不提供 after-time 豁免；没有登记时仍使用严格比较。这些是允许的窄差异，不是运行通过的证据。
 
-当前工作流固定的 `67faf0b244544a750543f049370c59479769eff4`（Doc IR/17）baseline 不识别 `@requires` / `@guarantees`，本迁移的已登记 ARIA、presentation 与 API-route 证据也冻结在迁移前语料上。因此迁移后的基线 pin、语料快照重新采集与登记放在合入后的单独基线刷新 PR 中完成；在此之前不得把本工作流的 1k 比较当作本次标签迁移的验收证据，也不得手工改写 profile 摘要。工作流会在 baseline 捕获前运行 `reader_baseline_compat.py`：baseline 不能识别 canonical 标签或冻结 profile 的 corpus 摘要不匹配时，只输出 defer notice/summary 并跳过 baseline/after 捕获、登记和比较；兼容性探针本身失败或返回非预期状态仍使 workflow 失败，不能当作 defer。
+当前工作流固定的 `67faf0b244544a750543f049370c59479769eff4`（Doc IR/17）baseline 不识别 `@requires` / `@guarantees`，本迁移的已登记 ARIA、presentation 与 API-route 证据也冻结在迁移前语料上。因此迁移后的基线 pin、语料快照重新采集与登记放在合入后的单独基线刷新 PR 中完成；在此之前不得把本工作流的 1k 比较当作本次标签迁移的验收证据，也不得手工改写 profile 摘要。工作流会在 baseline 捕获后运行 `reader_baseline_compat.py`：baseline 不能识别 canonical 标签或冻结 profile 的 corpus 摘要不匹配时，仍保留 baseline/after 捕获与 discovery 检查，跳过登记与比较，写入显式的 `not-comparable` comparison 结果并输出 notice/summary；兼容性探针本身失败或返回非预期状态仍使 workflow 失败，不能当作 defer。
 
 若是新机器，应重新采集其 baseline 并绑定**同一份事先登记的数值模板**，不能把本地毫秒数与 runner 直接相减，也不能看完 after 再修改模板。单个比较器通过只证明已登记的检查，不代替 issue 的质量人工复核、人类可用性或全部已有验收。
 

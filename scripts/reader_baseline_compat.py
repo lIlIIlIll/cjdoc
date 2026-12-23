@@ -78,12 +78,20 @@ def profiles_compatible(repo: Path, manifest_file: Path) -> tuple[bool, str]:
     return True, ""
 
 
+def write_not_comparable(output: Path, reasons: list[str]) -> None:
+    result = {"schemaVersion": "cjdoc.reader-comparison/1", "status": "not-comparable", "pass": False,
+              "reasons": reasons,
+              "semantics": "baseline refresh required after canonical contract tag migration; comparison was not run"}
+    output.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=REPO)
     parser.add_argument("--baseline-binary", required=True, type=Path)
     parser.add_argument("--corpus", choices=("1000", "10000", "50000", "external"), default="1000")
     parser.add_argument("--workdir", required=True, type=Path)
+    parser.add_argument("--comparison-output", type=Path)
     args = parser.parse_args()
     args.workdir.mkdir(parents=True, exist_ok=True)
     reasons = []
@@ -97,6 +105,8 @@ def main() -> int:
             compatible, reason = profiles_compatible(args.repo, destination / "reader-corpus.json")
             if not compatible:
                 reasons.append(reason)
+    if reasons and args.comparison_output is not None:
+        write_not_comparable(args.comparison_output, reasons)
     print(json.dumps({"compatible": not reasons, "reasons": reasons}, ensure_ascii=False))
     return 0 if not reasons else 3
 
