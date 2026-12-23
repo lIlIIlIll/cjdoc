@@ -66,6 +66,7 @@ private class CfgExpressionParser {
     let profile: CfgProfile
     var offset: Int64 = 0
     var valid = true
+    var unsupportedOperand = false
     let missing = ArrayList<String>()
 
     init(expression: String, profile: CfgProfile) {
@@ -85,8 +86,9 @@ private class CfgExpressionParser {
 
     // A short-circuited subexpression cannot contribute an unresolved cause
     // to its parent. Preserve causes from siblings outside this parse span.
-    func discardResolvedCauses(from: Int64, value: ?Bool): Unit {
+    func discardResolvedCauses(from: Int64, hadUnsupportedOperand: Bool, value: ?Bool): Unit {
         if (value.isNone()) { return }
+        unsupportedOperand = hadUnsupportedOperand
         while (missing.size > from) { missing.remove(at: missing.size - 1) }
     }
 
@@ -109,8 +111,8 @@ private class CfgExpressionParser {
         let start = offset
         while (offset < bytes.size) {
             let byte = bytes[offset]
-            if ((byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') ||
-                (byte >= b'0' && byte <= b'9') || byte == b'_' || byte == b'.' || byte == b'-') {
+            let startsName = (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || byte == b'_'
+            if (startsName || (offset > start && byte >= b'0' && byte <= b'9')) {
                 offset++
             } else {
                 break
@@ -123,10 +125,11 @@ private class CfgExpressionParser {
         String.fromUtf8(bytes[start..offset])
     }
 
-    func expectedValue(): ?String {
+    func expectedValue(requiresStringLiteral: Bool, requiresBooleanLiteral!: Bool): ?String {
         skipSpaces()
         if (offset >= bytes.size) { return None }
         if (bytes[offset] == b'"' || bytes[offset] == b'\'') {
+            if (requiresBooleanLiteral) { return None }
             let delimiter = bytes[offset]
             offset++
             let value = ArrayList<UInt8>()
@@ -144,6 +147,7 @@ private class CfgExpressionParser {
             offset++
             return Some(String.fromUtf8(value.toArray()))
         }
+        if (requiresStringLiteral) { return None }
         let value = identifier()
         if (value == "true" || value == "false") { Some(value) } else { None }
     }
@@ -163,6 +167,7 @@ private class CfgExpressionParser {
         }
         let name = identifier()
         if (!valid) { return None }
+        let isPlatformSelector = name == "os" || name == "arch"
         var equals = true
         let hasComparison = if (consume(b'=', b'=')) {
             true
@@ -175,7 +180,7 @@ private class CfgExpressionParser {
         if (!hasComparison) {
             // These compiler selectors are strings; supplying a value cannot
             // make one a Boolean condition. `debug` remains a Boolean flag.
-            if (name == "os" || name == "arch") {
+            if (isPlatformSelector) {
                 valid = false
                 return None
             }
@@ -183,6 +188,7 @@ private class CfgExpressionParser {
                 case Some(value) => if (value == "true") { Some(true) } else if (value == "false") {
                     Some(false)
                 } else {
+                    unsupportedOperand = true
                     None
                 }
                 case None =>
@@ -190,7 +196,7 @@ private class CfgExpressionParser {
                     None
             }
         }
-        let expected = expectedValue()
+        let expected = expectedValue(isPlatformSelector, requiresBooleanLiteral: name == "debug")
         if (expected.isNone()) {
             valid = false
             return None
@@ -220,17 +226,19 @@ private class CfgExpressionParser {
 
     func parseAnd(): ?Bool {
         let start = missing.size
+        let hadUnsupportedOperand = unsupportedOperand
         var value = unary()
         while (consume(b'&', b'&')) { value = cfgAnd(value, unary()) }
-        discardResolvedCauses(start, value)
+        discardResolvedCauses(start, hadUnsupportedOperand, value)
         value
     }
 
     func parseOr(): ?Bool {
         let start = missing.size
+        let hadUnsupportedOperand = unsupportedOperand
         var value = parseAnd()
         while (consume(b'|', b'|')) { value = cfgOr(value, parseAnd()) }
-        discardResolvedCauses(start, value)
+        discardResolvedCauses(start, hadUnsupportedOperand, value)
         value
     }
 
@@ -309,11 +317,9 @@ protected func diagnoseCfgSelection(annotations: ArrayList<String>,
                 malformed = true
                 continue
             }
+            unsupported = unsupported || parser.unsupportedOperand
             let conditions = parser.missingConditions()
-            if (conditions.isEmpty()) {
-                unsupported = true
-                continue
-            }
+            if (conditions.isEmpty()) { continue }
             let names = missing.getOrDefault({ => ArrayList<String>() })
             for (name in conditions where !names.contains(name)) { names.add(name) }
             missing = Some(names)

@@ -11,6 +11,10 @@ protected func portableCanonicalUnicode(value: String): String {
     key.finish()
 }
 
+internal func portableIdentifierMark(rune: Rune): Bool {
+    unicodeKeyRecord(PORTABLE_UNICODE_MARKS, 6, UInt32(rune)) >= 0
+}
+
 private class PortableCanonicalKey {
     private let out: StringBuilder
     private let marks = ArrayList<(UInt32, UInt32, Int64)>()

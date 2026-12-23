@@ -8,7 +8,7 @@ import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
-private func exampleReviewDocumentation(examples: String): api_model.DocumentationSet {
+private func exampleReviewDocumentation(examples: String, lintProfile!: String = "off"): api_model.DocumentationSet {
     let root = Directory.createTemp(getTempDirectory())
     try {
         Directory.create(root.join("src"))
@@ -16,7 +16,7 @@ private func exampleReviewDocumentation(examples: String): api_model.Documentati
             "[package]\nname = \"example_review\"\nversion = \"0.1.0\"\ncjc-version = \"1.1.0\"\noutput-type = \"static\"\n".toArray())
         File.writeTo(root.join("src/api.cj"), ("package example_review\n/**\n * Main docs.\n" +
             examples + "\n */\npublic func api(): Unit {}\npublic class SomeType {}\n").toArray())
-        DocumentationEngine().generate(GenerationRequest(root.toString(), lintProfile: "off",
+        DocumentationEngine().generate(GenerationRequest(root.toString(), lintProfile: lintProfile,
             astPreflightExecutable: PUBLIC_TEST_AST_PREFLIGHT))
     } finally {
         let _ = removeIfExists(root, recursive: true)
@@ -121,8 +121,8 @@ class ExampleMarkdownReviewTest {
 
     @TestCase
     func exampleSemanticLinksUseNormalResolutionAndDiagnostics(): Unit {
-        let documentation = exampleReviewDocumentation(
-            " * @example Links\n * {@link SomeType} and {@link MissingType}\n *\n * ```cj\n * let n = 1\n * ```")
+        let example = " * @example Links\n * {@link SomeType} and {@link MissingType}\n *\n * ```cj\n * let n = 1\n * ```"
+        let documentation = exampleReviewDocumentation(example)
         let nodes = ArrayList<api_model.MarkdownNode>()
         for (tag in exampleReviewSymbol(documentation).documentation.getOrThrow().tags) {
             if (let Some(tree) <- tag.exampleMarkdown) { exampleReviewSemanticNodes(tree, nodes) }
@@ -131,7 +131,8 @@ class ExampleMarkdownReviewTest {
         @Expect(nodes[0].metadata.getOrThrow().semanticState, Some("resolved"))
         @Expect(nodes[0].metadata.getOrThrow().semanticTargetSymbolId.isSome())
         @Expect(nodes[1].metadata.getOrThrow().semanticState, Some("unresolved"))
-        @Expect(publicHasDiagnostic(documentation, "CJDOC2032"))
+        @Expect(!publicHasDiagnostic(documentation, "CJDOC2032"))
+        @Expect(publicHasDiagnostic(exampleReviewDocumentation(example, lintProfile: "standard"), "CJDOC2032"))
         let html = renderedContent(api_render.HtmlDocumentationRenderer().render(documentation))
         @Expect(html.contains(">SomeType</a>"))
         @Expect(html.contains("MissingType"))
@@ -142,7 +143,7 @@ class ExampleMarkdownReviewTest {
         for (prompt in ["", " * @note Authored note.\n"]) {
             let documentation = exampleReviewDocumentation(" *\n * {@link MissingBody}.\n *\n" + prompt +
                 " * @example Retained\n * **Formatted example** with {@link SomeType} and {@link MissingType}.\n" +
-                " *\n * ```cangjie\n * let n = 1\n * ```")
+                " *\n * ```cangjie\n * let n = 1\n * ```", lintProfile: "standard")
             let comment = exampleReviewSymbol(documentation).documentation.getOrThrow()
             @Expect(comment.localizationScope, if (prompt.isEmpty()) { "all" } else { "admonitions" })
             var examples: Int64 = 0

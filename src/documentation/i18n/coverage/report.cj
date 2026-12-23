@@ -1,6 +1,6 @@
 protected package cjdoc.documentation.i18n.coverage
 
-import cjdoc.documentation.loadDocumentationQualityConfig
+import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.model as public_model
 import cjdoc.model.comparePublicDiagnostic
 import cjdoc.render as public_render
@@ -8,9 +8,9 @@ import std.collection.*
 import std.sort.*
 
 protected func withTranslationDiagnostics(value: public_model.DocumentationSet,
-    projectRoot: String, requiredLanguages: ReadOnlyList<String>): public_model.DocumentationSet {
+    config: DocumentationQualityConfig, requiredLanguages: ReadOnlyList<String>): public_model.DocumentationSet {
     let diagnostics = ArrayList<public_model.Diagnostic>(value.diagnostics.toArray())
-    let thresholds = loadDocumentationQualityConfig(projectRoot).translationThresholds
+    let thresholds = HashMap<String, Int64>(config.translationThresholds)
     for (language in requiredLanguages) { thresholds[language] = 100 }
     let languages = HashSet<String>()
     if (let Some(options) <- value.languageOptions) {

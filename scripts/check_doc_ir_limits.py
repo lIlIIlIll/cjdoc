@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise documented Doc IR size limits through the installed CLI."""
+"""Exercise current-only Doc IR input and its documented size limits through the installed CLI."""
 from __future__ import annotations
 
 import argparse
@@ -33,6 +33,22 @@ def check(binary: Path, workdir: Path) -> None:
     generate = ("generate", "--project", str(project), "--format", "json", "--stdout",
                 "--no-cache", "--lint-profile", "off")
     sample = run(*generate).stdout.encode("utf-8")
+    current = workdir / "current.json"
+    current.write_bytes(sample)
+    current_site = workdir / "current-site"
+    run("render", "--input", str(current), "--format", "html", "--output", str(current_site))
+    assert (current_site / "html/index.html").is_file()
+    previous = workdir / "previous.json"
+    document = json.loads(sample)
+    assert document["schemaVersion"] == "cjdoc.doc-ir/20"
+    document["schemaVersion"] = "cjdoc.doc-ir/19"
+    previous.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    previous_site = workdir / "previous-site"
+    refused = run("render", "--input", str(previous), "--format", "html", "--output", str(previous_site),
+                  expected=2)
+    assert "invalid Doc IR at $.schemaVersion: expected 'cjdoc.doc-ir/20'" in refused.stderr
+    assert not previous_site.exists()
+
     padded = workdir / "padded.json"
     with padded.open("wb") as stream:
         stream.write(sample)

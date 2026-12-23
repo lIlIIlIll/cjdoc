@@ -181,6 +181,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     index: HashMap<String, SymbolDoc>, entry: HtmlMemberEntry,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     rootPrefix: String, locale: String, sectionHeadingLevel!: Int64 = 3): Unit {
+    let enclosingHeadingRanks = w.enterHeadingScope(sectionHeadingLevel)
     let member = entry.symbol
     let anchor = symbolAnchor(member)
     let deprecations = projection.deprecations()
@@ -206,8 +207,8 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     w.close("summary")
     w.open("div", attrs: [htmlClass("cj-member__body")])
     if (deprecated) {
-        appendApiDeprecationNote(w, projection, member, explanation, sourceMessage,
-            None<DeprecationAction>, rootPrefix, locale, assetLookup)
+        appendApiDeprecationNote(w, projection, explanation, sourceMessage,
+            None<DeprecationAction>, rootPrefix, locale, assetLookup, headingBase: sectionHeadingLevel)
     }
     appendMemberOriginContext(w, projection, entry, rootPrefix, locale)
     appendDocumentationHtml(w, index, member, rootPrefix, assetLookup, typeLinkIndex,
@@ -228,6 +229,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     appendInlineMemberActions(w, projection, member, rootPrefix, locale)
     w.close("div")
     w.newline()
+    w.leaveHeadingScope(enclosingHeadingRanks)
 }
 
 protected func memberSectionTitle(symbol: SymbolDoc): String {
@@ -544,13 +546,12 @@ private func appendSymbolOverview(w: HtmlWriter, symbol: SymbolDoc,
     }
     // A type or extension page is a document with sections below its title, so
     // its introduction and contracts are h2 regardless of the member area.
-    appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 2, locale)
-    if (hasIntroduction) { w.close("div") }
-    match (symbol.documentation) {
-        case Some(comment) =>
-            appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol),
-                headingLevel: 2)
-        case None => ()
+    if (let Some(comment) <- symbol.documentation) {
+        let context = markdownHtmlContext(comment, symbol, 2, locale: locale)
+        appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, 2, locale, context: Some(context))
+        if (hasIntroduction) { w.close("div") }
+        appendDocumentationContractsHtml(w, comment, locale, symbolAnchor(symbol),
+            assetLookup: assetLookup, rootPrefix: rootPrefix, markdownContext: context, headingLevel: 2)
     }
 }
 
@@ -714,11 +715,8 @@ private func appendSymbolPageBody(w: HtmlWriter, documentation: DocumentationSet
     projection: RenderProjection, index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     hasMemberPage: Bool, assetLookup: HashMap<String, String>,
     typeLinkIndex: HtmlTypeLinkIndex, rootPrefix: String, locale: String): Unit {
-    // A declaration's own sections sit directly below its h1 on every page
-    // shape. The member area of a type page is not their parent: its kind
-    // headings are h2 and a member body is h3, so a class-level "Examples"
-    // emitted at h3 would read as a child of "Methods". The same body base
-    // applies to standalone member and ownerless declaration pages.
+    // A declaration's own sections are peers of the owning context and member browser.
+    w.startPageSections()
     appendDocumentationHtml(w, index, symbol, rootPrefix, assetLookup,
         typeLinkIndex, headingBase: 2, locale: locale, includeContracts: !hasMemberPage,
         includeIntroduction: !hasMemberPage, projection: projection,
@@ -777,8 +775,8 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
     appendSymbolMetadata(w, index, symbol, rootPrefix, assetLookup, typeLinkIndex,
         locale: locale, includeSummary: false, pagePresentation: true)
     if (deprecated) {
-        appendApiDeprecationNote(w, projection, symbol, explanation, sourceMessage, action,
-            rootPrefix, locale, assetLookup)
+        appendApiDeprecationNote(w, projection, explanation, sourceMessage, action,
+            rootPrefix, locale, assetLookup, headingBase: 2)
     }
     appendTypeGuideEntry(w, documentation, projection, symbol, rootPrefix, locale)
     w.close("header")

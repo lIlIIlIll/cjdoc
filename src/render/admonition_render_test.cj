@@ -141,7 +141,7 @@ class AdmonitionRenderTest {
         let artifacts = renderDocumentationFormatsWithOptions(documentation, ["html", "markdown"],
             locale: "en")
         let ownerHtml = admonitionArtifact(artifacts, "html/" + RenderProjection(documentation,
-            buildApiRoutes: true).symbolFileHref(documentation.declarations[0].id))
+            buildApiRoutes: true).symbolFileHref(ADMONITION_RENDER_OWNER))
         @Expect(ownerHtml.contains("data-admonition-level=\"note\" aria-label=\"Note\""), true)
         let summary = admonitionMemberSummary(ownerHtml, ADMONITION_RENDER_MEMBER)
         @Expect(summary.contains("<span class=\"cj-risks\">"), true)

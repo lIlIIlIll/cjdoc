@@ -3,8 +3,22 @@ protected package cjdoc.query
 import cjdoc.render.agent as agent_render
 
 import cjdoc.render as query_render
+import cjdoc.render.routes.ApiHtmlRoutes
 import std.collection.*
 import yjson.*
+
+// Select a reproduced producer layout without trusting captured paths.
+// The entire inventory and representation graph are still checked below.
+internal func packagedSymbolRoutesMatch(representations: JsonArray, routes: ApiHtmlRoutes): Bool {
+    for (index in 0..representations.size()) {
+        let row = representations[index].asObject()
+        if (queryString(row, "kind") == "symbol" &&
+            routes.filePath(queryString(row, "id")) != Some(queryString(row, "html"))) {
+            return false
+        }
+    }
+    true
+}
 
 // A hash-valid package must also describe exactly the captured publication's
 // representation graph. Arbitrary or missing routes cannot become citations.

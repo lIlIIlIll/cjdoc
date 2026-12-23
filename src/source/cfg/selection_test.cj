@@ -40,6 +40,24 @@ class CfgSelectionDiagnosisTest {
         let malformed = diagnosis(["@When[os == ]"])
         @Expect(malformed.reason.contains("unsupported or malformed"), true)
         @Expect(malformed.reason.contains("undefined condition"), false)
+        for (condition in ["debug == \"true\"", "debug != \"false\""]) {
+            for (profile in [profileOf([]), profileOf([("debug", "true")])]) {
+                let result = diagnoseCfgSelection(ArrayList<String>(["@When[${condition}]"]), profile)
+                @Expect(result.selected, None<Bool>)
+                @Expect(result.reason, "its @When expression is unsupported or malformed")
+            }
+        }
+        for (condition in ["123", "1feature", "feature.name", "feature-name"]) {
+            let profiles: Array<Array<(String, String)>> = [[], [(condition, "true")]]
+            for (values in profiles) {
+                let result = diagnosis(["@When[${condition}]"], values: values)
+                @Expect(result.selected, None<Bool>)
+                @Expect(result.reason, "its @When expression is unsupported or malformed")
+            }
+        }
+        let legalName = diagnosis(["@When[_feature2 == \"extra\"]"], values: [("_feature2", "extra")])
+        @Expect(legalName.selected, Some(true))
+        @Expect(legalName.reason, "")
     }
 
     @TestCase
@@ -54,6 +72,9 @@ class CfgSelectionDiagnosisTest {
         let debug = diagnosis(["@When[debug]"], values: [("debug", "true")])
         @Expect(debug.selected, Some(true))
         @Expect(debug.reason, "")
+        let explicitDebug = diagnosis(["@When[debug == true]"], values: [("debug", "true")])
+        @Expect(explicitDebug.selected, Some(true))
+        @Expect(explicitDebug.reason, "")
     }
 
     @TestCase

@@ -18,23 +18,22 @@ internal func tagHeading(name: String): String {
 
 internal func appendSummaryHtml(w: HtmlWriter, comment: DocComment,
     symbol: SymbolDoc, assetLookup: HashMap<String, String>, rootPrefix: String,
-    locale!: String = "en", fieldAnchorNamespace!: String = ""): Unit {
+    locale!: String = "en", context!: ?HtmlMarkdownContext = None): Unit {
     if (comment.localizationScope != "admonitions" && !comment.localizedTexts.isEmpty()) {
         if (let Some(tag) <- findTag(comment, "summary")) {
             w.open("div", attrs: [htmlClass("cj-summary")])
+            // An owner summary belongs to the same section as its contracts.
             appendDocumentationTagHtml(w, tag, locale, assetLookup, rootPrefix,
-                markdownHtmlContext(comment, symbol, 2, locale: locale,
-                    fieldAnchorNamespace: fieldAnchorNamespace))
+                context.getOrDefault({ => HtmlMarkdownContext(2, locale: locale) }))
             w.close("div")
         }
         return
     }
     match (summaryParagraph(comment)) {
         case Some(paragraph) =>
-            let context = markdownHtmlContext(comment, symbol, 2, locale: locale,
-                fieldAnchorNamespace: fieldAnchorNamespace)
+            let markdownContext = context.getOrDefault({ => markdownHtmlContext(comment, symbol, 2, locale: locale) })
             w.open("div", attrs: [htmlClass("cj-summary")])
-            appendMarkdownNodeHtml(w, paragraph, assetLookup, rootPrefix, context)
+            appendMarkdownNodeHtml(w, paragraph, assetLookup, rootPrefix, markdownContext)
             w.close("div")
             w.newline()
         case None =>
@@ -371,6 +370,9 @@ internal func appendDocumentationHtml(w: HtmlWriter,
                 appendDocumentationIntroductionHtml(w, symbol, rootPrefix, assetLookup, headingBase, locale,
                     context: Some(markdownContext))
             }
+            // Unlike the declaration introduction, the structured field
+            // bodies are nested inside the sections that introduce them.
+            markdownContext.headingBase = min(6, sectionHeadingLevel + 1)
             appendParameterDocumentationHtml(w, symbol, Some(comment), typeLinkIndex,
                 rootPrefix, locale, blockHeading, assetLookup, Some(markdownContext))
             appendReturnDocumentationHtml(w, symbol, Some(comment), typeLinkIndex,

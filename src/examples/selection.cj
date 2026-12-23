@@ -44,6 +44,7 @@ internal class ExampleCompilationTarget {
     let title: String
     let code: String
     let pinned: Bool
+    let requiresSuccess: Bool
     let expectsFailure: Bool
     let failureContains: ?String
     let compilerOptions: Array<String>
@@ -52,13 +53,14 @@ internal class ExampleCompilationTarget {
     let expectedOutput: ?String
 
     init(symbol: SymbolDoc, title: String, code: String, pinned!: Bool = false,
-        expectsFailure!: Bool = false, failureContains!: ?String = None,
+        requiresSuccess!: Bool = false, expectsFailure!: Bool = false, failureContains!: ?String = None,
         compilerOptions!: Array<String> = [], imports!: Array<String> = [],
         execute!: Bool = false, expectedOutput!: ?String = None) {
         this.symbol = symbol
         this.title = title
         this.code = code
         this.pinned = pinned
+        this.requiresSuccess = requiresSuccess
         this.expectsFailure = expectsFailure
         this.failureContains = failureContains
         this.compilerOptions = compilerOptions
@@ -422,6 +424,7 @@ private func collectExampleForTag(documentation: DocumentationSet, state: Exampl
             value
     }
     unit.targets.add(ExampleCompilationTarget(symbol, tag.subject, code, pinned: pinned,
+        requiresSuccess: directives.mustPass || directives.execute,
         expectsFailure: directives.expectsFailure, failureContains: directives.failureContains,
         compilerOptions: compilerOptions, imports: imports,
         execute: directives.execute, expectedOutput: expectedOutput))
@@ -435,7 +438,7 @@ private func collectExampleTargets(documentation: DocumentationSet,
         if (!renderableIds.contains(symbol.id)) { continue }
         match (symbol.documentation) {
             case Some(comment) =>
-                if (comment.languageItems.isEmpty()) {
+                if (comment.usesOrdinaryTags) {
                     for (tag in comment.examples) { collectExampleForTag(documentation, state, symbol, tag) }
                 } else {
                     for (item in comment.languageItems) {

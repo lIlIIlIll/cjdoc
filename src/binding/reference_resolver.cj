@@ -126,7 +126,7 @@ protected func resolveDocumentationReferences(documentation: DocumentationSet): 
     for (symbol in documentation.symbols) {
         if (let Some(comment) <- symbol.documentation) {
             resolveReplacementReference(comment, symbol, index)
-            if (comment.languageItems.isEmpty()) {
+            if (comment.usesOrdinaryTags) {
                 resolveDocTagReferences(comment.see, symbol, index)
                 resolveDocTagReferences(comment.throwsTags, symbol, index)
             }

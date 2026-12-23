@@ -3,6 +3,8 @@ protected package cjdoc.dependency.navigation
 import cjdoc.dependency.graph.DependencyGraphIndex
 
 import cjdoc.filesystem.readTextBounded
+import cjdoc.filesystem.safeSourceRepositoryPath
+import cjdoc.manifest.decodeTomlString
 import std.collection.*
 import std.fs.*
 import yjson.*
@@ -20,7 +22,7 @@ protected class ExternalDocInventoryBudget {
     private var inventories: Int64 = 0
     private var documentSets: Int64 = 0
     private var dependencyEdges: Int64 = 0
-    private var retainedInvalidHrefs: Int64 = 0
+    private var invalidHrefBatches: Int64 = 0
 
     protected func reserveInventories(count: Int64): Unit {
         if (count < 0 || count > 256 - inventories || count > 256 - documentSets) {
@@ -44,10 +46,10 @@ protected class ExternalDocInventoryBudget {
         dependencyEdges += count
     }
 
-    func retainInvalidHref(): Bool {
-        // One warning slot is reserved for an explicit truncation diagnostic.
-        if (retainedInvalidHrefs >= EXTERNAL_DOC_WARNING_LIMIT - 1) { return false }
-        retainedInvalidHrefs++
+    func reserveHrefBatch(): Bool {
+        // The binder folds overflow positions into the last warning for the index.
+        if (invalidHrefBatches >= EXTERNAL_DOC_WARNING_LIMIT) { return false }
+        invalidHrefBatches++
         true
     }
 
@@ -72,6 +74,54 @@ internal class ExternalDocInventory {
     }
 }
 
+// A warning can carry several short record names within the same 512-byte
+// label budget. Keep names separate until we know whether batching is needed.
+internal class InvalidHrefBatch {
+    let names = ArrayList<String>()
+    private var bytes: Int64 = 0
+
+    func append(name: String): Bool {
+        let cost = name.size + if (names.isEmpty()) { 0 } else { 4 }
+        if (bytes + cost > 512) { return false }
+        bytes += cost
+        names.add(name)
+        true
+    }
+}
+
+// Bound warnings, not record coverage. Compact safe names from this index
+// into one buffer; anonymous rows only cost a range, never a user label.
+internal class InvalidHrefOverflow {
+    private let names = StringBuilder()
+    private let ranges = StringBuilder()
+    private var first: Int64 = 0
+    private var last: Int64 = 0
+
+    func add(position: Int64, label: String): Unit {
+        if (!label.isEmpty()) {
+            if (names.size > 0) { names.append("', '") }
+            names.append(label)
+        }
+        if (first == 0 || position != last + 1) {
+            if (first != 0) {
+                ranges.append(current())
+                ranges.append(", ")
+            }
+            first = position
+        }
+        last = position
+    }
+
+    private func current(): String {
+        if (first == last) { "record #${first}" } else { "records #${first}-#${last}" }
+    }
+
+    func appendTo(tail: ArrayList<String>): Unit {
+        if (names.size > 0) { tail.add(names.toString()) }
+        tail.add(ranges.toString() + current())
+    }
+}
+
 protected class ExternalDocResolver {
     protected let name: String
     protected let baseUrl: String
@@ -92,7 +142,8 @@ protected class ExternalDocResolver {
     let entryKeys = HashSet<String>()
     protected var priority: Int64 = 0
     protected let compatibilityMappings = HashMap<String, String>()
-    let invalidHrefRecords = ArrayList<String>()
+    let invalidHrefRecords = ArrayList<InvalidHrefBatch>()
+    var invalidHrefOverflow: ?InvalidHrefOverflow = None
     var invalidHrefCount: Int64 = 0
 
     protected init(name: String, baseUrl: String, state!: String = "available", reason!: String = "",
@@ -100,7 +151,9 @@ protected class ExternalDocResolver {
         this.name = name
         this.baseUrl = baseUrl
         this.version = version
-        this.indexPath = indexPath
+        // Only ExternalDocInventory needs the host path. The resolver label
+        // is shared by diagnostics and published references, even on failure.
+        this.indexPath = externalIndexLabel(indexPath)
         this.fingerprint = fingerprint
         this.format = format
         this.state = state
@@ -116,6 +169,9 @@ protected class ExternalDocResolver {
     }
 
     protected func matchTarget(target: String): (String, Bool) {
+        // Parsing can record diagnostics before a later entry invalidates the
+        // inventory. Its partially read URLs are not available for navigation.
+        if (state != "available") { return ("", false) }
         match (targets.get(target)) {
             case Some(url) => (url, url.isEmpty())
             case None => ("", false)
@@ -123,8 +179,18 @@ protected class ExternalDocResolver {
     }
 }
 
-private func externalTomlValue(value: String): String {
+private func externalTomlValue(value: String, isIndex: Bool): String {
     var cleaned = value.trimAscii()
+    if (isIndex && (cleaned.startsWith("\"") || cleaned.startsWith("'"))) {
+        let decoded = decodeTomlString(cleaned, 0)
+        if (!decoded.invalid) {
+            let tail = cleaned[decoded.nextOffset..].trimAscii()
+            if (tail.isEmpty() || tail.startsWith("#")) {
+                return decoded.value.getOrDefault({ => "" })
+            }
+        }
+    }
+    // Keep legacy unquoted values and old index spellings that use a raw backslash.
     match (cleaned.indexOf("#")) {
         case Some(index) => cleaned = cleaned[..index].trimAscii()
         case None => ()
@@ -144,15 +210,6 @@ internal func safeExternalHref(baseUrl: String, href: String): ?String {
     safeDependencyExternalHref(baseUrl, href)
 }
 
-private func externalIndexLabel(value: String): String {
-    if (value.startsWith("/") || value.startsWith("\\") || value.contains(":")) {
-        let name = Path(value).fileName
-        if (name.size <= 512 && safeLocalExternalPath(name)) { return name }
-        return "configured index"
-    }
-    value
-}
-
 private func externalDocFingerprint(value: String): String {
     contractFingerprint(value)
 }
@@ -169,26 +226,36 @@ private func jsonStringField(object: JsonObject, key: String): ?String {
 }
 
 // Never publish the rejected URL or let a record name split a diagnostic line.
-private func externalRecordLabel(object: JsonObject): String {
+private func externalRecordLabel(object: JsonObject, index: Int64): String {
+    var prefix = ""
     for (field in ["qualifiedName", "name", "id", "canonicalId"]) {
         if (let Some(value) <- jsonStringField(object, field)) {
-            if (!value.isEmpty() && value.size <= 512 && !value.contains("/") &&
-                !value.contains("\\") && !hasExternalDiagnosticControl(value)) { return value }
+            if (value.isEmpty() || value.contains("/") || value.contains("\\") ||
+                hasExternalDiagnosticControl(value)) { continue }
+            if (value.size <= 512) { return value }
+            if (prefix.isEmpty()) {
+                // Leave room for the array position without splitting a UTF-8 rune.
+                var end = 480
+                while ((value[end] & 0xC0) == 0x80) { end-- }
+                prefix = value[..end] + "... "
+            }
         }
     }
-    "(unnamed record)"
+    if (prefix.isEmpty()) { "" } else { "${prefix}(record #${index + 1})" }
 }
 
 private func hasExternalDiagnosticControl(value: String): Bool {
-    for (index in 0..value.size) {
-        if (value[index] < 0x20 || value[index] == 0x7f) { return true }
+    for (rune in value.runes()) {
+        let code = UInt32(rune)
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+            code == 0x2028 || code == 0x2029) { return true }
     }
     false
 }
 
 internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: JsonObject,
-    field: ?JsonNode, budget: ExternalDocInventoryBudget): ?String {
-    let href: ?String = match (field) {
+    index: Int64, budget: ExternalDocInventoryBudget): ?String {
+    let href: ?String = match (jsonObjectField(object, "href")) {
         case Some(node) => try { Some(node.asString()) } catch (_: Exception) { None }
         case None => None
     }
@@ -198,25 +265,59 @@ internal func checkedExternalEntryHref(resolver: ExternalDocResolver, object: Js
     }
     if (url.isNone()) {
         resolver.invalidHrefCount++
-        if (budget.retainInvalidHref()) {
-            resolver.invalidHrefRecords.add(externalRecordLabel(object))
+        let name = externalRecordLabel(object, index)
+        if (let Some(overflow) <- resolver.invalidHrefOverflow) {
+            overflow.add(index + 1, name)
+            return None
+        }
+        let batches = resolver.invalidHrefRecords
+        let label = if (name.isEmpty()) { "(record #${index + 1})" } else { name }
+        if (!batches.isEmpty() && batches[batches.size - 1].append(label)) { return None }
+        if (budget.reserveHrefBatch()) {
+            let batch = InvalidHrefBatch()
+            let _ = batch.append(label)
+            batches.add(batch)
+        } else {
+            let overflow = InvalidHrefOverflow()
+            overflow.add(index + 1, name)
+            resolver.invalidHrefOverflow = Some(overflow)
         }
     }
     url
 }
 
-internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
-    let path = resolver.indexPath
-    if (path.size <= 512 && safeLocalExternalPath(path)) { return path }
+private func safeExternalDiagnosticPath(path: String): Bool {
+    // This label is text, not an href: filenames can contain spaces or Unicode.
+    path.size <= 512 && !path.contains(":") && safeSourceRepositoryPath(path) &&
+        !hasExternalDiagnosticControl(path)
+}
+
+private func externalDiagnosticDriveLabel(name: String): Bool {
+    if (name.size < 2 || name[1] != b':') { return false }
+    let initial = name[0]
+    (initial >= b'A' && initial <= b'Z') || (initial >= b'a' && initial <= b'z')
+}
+
+private func externalIndexLabel(value: String): String {
+    if (value.isEmpty() || safeExternalDiagnosticPath(value.removePrefix("./"))) { return value }
+    let name = Path(value).fileName
+    // On POSIX a backslash can be part of a real leaf, but a whole Windows
+    // drive or rooted path can also survive fileName unchanged.
+    if (!name.isEmpty() && name.size <= 512 && name != "." && name != ".." &&
+        !name.startsWith("\\") && !name.contains("/") && !externalDiagnosticDriveLabel(name) &&
+        !hasExternalDiagnosticControl(name)) { return name }
     "configured index"
+}
+
+internal func externalDiagnosticIndexLabel(resolver: ExternalDocResolver): String {
+    if (resolver.indexPath.isEmpty()) { return "configured index" }
+    resolver.indexPath.removePrefix("./")
 }
 
 
 private func addExternalEntry(resolver: ExternalDocResolver, object: JsonObject,
-    budget: ExternalDocInventoryBudget): Unit {
-    let field = jsonObjectField(object, "href")
-    if (field.isNone()) { return }
-    let url = match (checkedExternalEntryHref(resolver, object, field, budget)) {
+    index: Int64, budget: ExternalDocInventoryBudget): Unit {
+    let url = match (checkedExternalEntryHref(resolver, object, index, budget)) {
         case Some(value) => value
         case None => return
     }
@@ -264,10 +365,27 @@ private func parseExternalIndex(resolver: ExternalDocResolver, indexText: String
         case None => object.get("entries").getOrThrow().asArray()
     }
     if (entries.size() > 32768) { throw IllegalArgumentException("external index entry budget exceeded") }
+    let structured = schemaVersion == "cjdoc.symbol-index/2"
+    var malformed = false
     for (index in 0..entries.size()) {
-        let entry = entries.get(index).getOrThrow().asObject()
-        if (schemaVersion == "cjdoc.symbol-index/2") { addDependencyExternalEntry(resolver, entry, budget) }
-        else { addExternalEntry(resolver, entry, budget) }
+        let entry = entries.get(index).getOrThrow()
+        if (entry.kind() != JsonKind.Object) {
+            malformed = true
+            continue
+        }
+        if (structured) {
+            // One malformed row invalidates admission, not the diagnostics for later rows.
+            try {
+                addDependencyExternalEntry(resolver, entry.asObject(), index, budget)
+            } catch (_: Exception) {
+                malformed = true
+            }
+        } else {
+            addExternalEntry(resolver, entry.asObject(), index, budget)
+        }
+    }
+    if (malformed || (structured && resolver.invalidHrefCount > 0)) {
+        throw IllegalArgumentException("invalid external inventory entry")
     }
 }
 
@@ -302,7 +420,7 @@ internal func loadExternalInventories(inventories: ArrayList<ExternalDocInventor
 private func appendExternalInventory(result: ArrayList<ExternalDocInventory>, projectRoot: String,
     name: String, indexPath: String, baseUrl: String, version: ?String): Unit {
     if (name.isEmpty() || result.size > 256) { return }
-    let resolver = ExternalDocResolver(name, baseUrl, version: version, indexPath: externalIndexLabel(indexPath))
+    let resolver = ExternalDocResolver(name, baseUrl, version: version, indexPath: indexPath)
     resolver.legacyReference = true
     if (result.size == 256) {
         resolver.state = "unavailable"
@@ -314,7 +432,7 @@ private func appendExternalInventory(result: ArrayList<ExternalDocInventory>, pr
         resolver.state = "unavailable"
         resolver.reason = "external documentation base URL is unsafe"
     }
-    let path = if (indexPath.startsWith("/") || indexPath.contains(":")) { Path(indexPath) }
+    let path = if (Path(indexPath).isAbsolute()) { Path(indexPath) }
         else { Path(projectRoot).join(indexPath) }
     result.add(ExternalDocInventory(resolver, path))
 }
@@ -349,7 +467,7 @@ internal func configuredExternalInventories(projectRoot: String,
         let parts = line.split("=", 2)
         if (parts.size != 2) { continue }
         let key = parts[0].trimAscii()
-        let value = externalTomlValue(parts[1])
+        let value = externalTomlValue(parts[1], key == "index")
         match (key) {
             case "index" => indexPath = value
             case "base-url" => baseUrl = if (value.endsWith("/")) { value[..value.size - 1] } else { value }

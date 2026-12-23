@@ -2,7 +2,6 @@ package cjdoc.render
 
 import cjdoc.render.foundation.RenderArtifact
 import cjdoc.render.publication.projectDocumentationLanguage
-import cjdoc.render.routes.pageRootPrefix
 import cjdoc.render.codec.{decodeDocIr, encodeDocIr}
 import cjdoc.model.*
 import std.unittest.*
@@ -57,7 +56,8 @@ private func verifySubjectReferenceProvenance(documentation: DocumentationSet, s
     let selected = projectDocumentationLanguage(documentation, "en")
     let selectedIr = encodeDocIr(selected)
     var selectedReference = false
-    for (tag in selected.declarations[0].documentation.getOrThrow().tags where tag.name == "see") {
+    let subject = renderTestDeclaration(selected, SUBJECT_REFERENCE_ID)
+    for (tag in subject.documentation.getOrThrow().tags where tag.name == "see") {
         @Expect(tag.description.isEmpty())
         @Expect(tag.translationState, state)
         @Expect(tag.referenceState, "resolved")
@@ -68,9 +68,9 @@ private func verifySubjectReferenceProvenance(documentation: DocumentationSet, s
     let site = renderDocumentationFormatsWithOptions(selected, ["html", "markdown"], locale: "en")
     for (values in [site, HtmlDocumentationRenderer().render(selected)]) {
         let page = subjectReferenceHtmlPage(values)
-        let pagePath = page.path.removePrefix("html/")
+        @Expect(page.path, "html/fixture/api/index.html")
         let row = page.content.split("cj-see-also__title\">See also</h2>", 2)[1].split("</ul>", 2)[0]
-        @Expect(row.contains("href=\"" + pageRootPrefix(pagePath) + pagePath + "\""))
+        @Expect(row.contains("href=\"../../fixture/api/index.html\""))
         @Expect(row.contains("<code>fixture.api</code>"))
         if (!state.isEmpty()) {
             @Expect(row.contains("data-translation-state=\"" + state + "\""))

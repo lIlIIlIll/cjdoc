@@ -29,6 +29,24 @@ private func unwrappedSignature(html: String): String {
     result.replace("</span>", "")
 }
 
+private let SIGNATURE_TEST_TOKEN_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::class:Token#g0()"
+private let SIGNATURE_TEST_ACCEPT_ID =
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::function:accept#g0(String,Token)"
+
+private func signatureTestConstraintId(kind: String): String {
+    "cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::${kind}:accept#g2()"
+}
+
+private func signatureTestSubject(documentation: DocumentationSet): SymbolDoc {
+    htmlTestDeclaration(documentation, SIGNATURE_TEST_ACCEPT_ID)
+}
+
+private func signatureTestConstraintSubject(documentation: DocumentationSet,
+    kind!: String = "function"): SymbolDoc {
+    htmlTestDeclaration(documentation, signatureTestConstraintId(kind))
+}
+
 private func signatureTestTokens(): Array<String> {
     let values: Array<(String, String)> = [
         ("PUBLIC", "public"), ("FUNC", "func"), ("IDENTIFIER", "accept"), ("LPAREN", "("),
@@ -52,8 +70,8 @@ private func signatureTestHighlight(raw: String): CodeHighlight {
 private func signatureTestDocument(raw: String,
     tokens!: Array<String> = signatureTestTokens(), highlight!: ?CodeHighlight = None): DocumentationSet {
     let moduleId = "cjdoc:module:v1:signature-test"
-    let tokenId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::class:Token#g0()"
-    let functionId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::function:accept#g0(String,Token)"
+    let tokenId = SIGNATURE_TEST_TOKEN_ID
+    let functionId = SIGNATURE_TEST_ACCEPT_ID
     let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0),
         SourcePosition(1, raw.size + 1, raw.size))
     let tokenType = TypeRef("named", "Token",
@@ -78,7 +96,7 @@ private func signatureTestDocument(raw: String,
 private func constraintSignatureDocument(raw: String, values: Array<String>,
     relationships: Array<TypeRelationship>, kind!: String = "function"): DocumentationSet {
     let base = signatureTestDocument(raw)
-    let token = base.declarations[0]
+    let token = htmlTestDeclaration(base, SIGNATURE_TEST_TOKEN_ID)
     let encoded = ArrayList<String>()
     for (value in values) {
         let tokenKind = match (value) {
@@ -101,8 +119,8 @@ private func constraintSignatureDocument(raw: String, values: Array<String>,
         }
         encoded.add("${tokenKind}:${value.size}:${value}")
     }
-    let subject = SymbolDoc("cjdoc:v2:cjdoc%3Amodule%3Av1%3Asignature-test::fixture::" +
-        kind + ":accept#g2()", kind, "accept", "fixture.accept", "fixture", token.moduleId,
+    let subjectId = signatureTestConstraintId(kind)
+    let subject = SymbolDoc(subjectId, kind, "accept", "fixture.accept", "fixture", token.moduleId,
         "public", token.source, raw, SemanticInfo("partial", "ast"),
         genericParameters: ["T", "U"], typeRelationships: relationships,
         sourceApiSignature: SourceApiSignature("available", tokens: encoded.toArray()))
@@ -123,7 +141,8 @@ class HtmlSignatureMappingTest {
             [TypeRelationship("genericConstraint", token), TypeRelationship("genericConstraint", token),
                 TypeRelationship("genericConstraint", token), TypeRelationship("superType", token)], kind: "class")
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(
+            signatureTestConstraintSubject(documentation, kind: "class"), links)
         @Assert(spans.size, 4)
         @Expect(spans[0].start, raw.indexOf("<: Token").getOrThrow() + "<: ".size)
         @Expect(spans[1].start, raw.indexOf("where T <: Token").getOrThrow() + "where T <: ".size)
@@ -142,21 +161,22 @@ class HtmlSignatureMappingTest {
                 "\"Token\"", ")", ":", "T", "where", "T", "<:", "Token", "<", "Token", ">", ",", "U", "<:", "Token"],
             [TypeRelationship("genericConstraint", nested), TypeRelationship("genericConstraint", token)])
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(signatureTestConstraintSubject(documentation), links)
         @Assert(spans.size, 3)
         let boundsStart = raw.indexOf("where").getOrThrow()
         for (span in spans) {
             @Expect(span.start > boundsStart, true)
             @Expect(raw[span.start..span.end], "Token")
         }
-        let out = signatureHtml({ w => appendLinkedSignatureHtml(w, documentation.declarations[1], links, "../") })
+        let out = signatureHtml({ w => appendLinkedSignatureHtml(w,
+            signatureTestConstraintSubject(documentation), links, "../") })
         @Expect(out.contains("&quot;<a"), false)
         @Expect(out.contains("class=\"cj-type-link\""), true)
 
         let body = constraintSignatureDocument("public func accept<T>() { where T <: Token }",
             ["public", "func", "accept", "<", "T", ">", "(", ")", "{", "where", "T", "<:", "Token", "}"],
             [TypeRelationship("genericConstraint", token)])
-        @Expect(linkedSignatureSpans(body.declarations[1],
+        @Expect(linkedSignatureSpans(signatureTestConstraintSubject(body),
             HtmlTypeLinkIndex(body, RenderProjection(body, buildApiRoutes: true))).isEmpty(), true)
     }
 
@@ -181,7 +201,7 @@ class HtmlSignatureMappingTest {
         var originalLinked = ""
         for ((highlight, expected) in cases) {
             let document = signatureTestDocument(raw, highlight: highlight)
-            let subject = document.declarations[1]
+            let subject = signatureTestSubject(document)
             let out = signatureHtml({ w => appendSignatureTextHtml(w, subject) })
             @Expect(out, expected)
             let links = HtmlTypeLinkIndex(document, RenderProjection(document, buildApiRoutes: true))
@@ -217,13 +237,15 @@ class HtmlSignatureMappingTest {
                 CodeSpan(literalStart, literalStart + 7, "string")])
         let document = signatureTestDocument(raw, highlight: Some(prepared))
         let links = HtmlTypeLinkIndex(document, RenderProjection(document, buildApiRoutes: true))
-        let html = signatureHtml({ w => appendLinkedSignatureHtml(w, document.declarations[1], links, "../") })
+        let html = signatureHtml({ w => appendLinkedSignatureHtml(w,
+            signatureTestSubject(document), links, "../") })
         @Expect(html.contains("<span class=\"cj-tok-string\">&quot;Token&quot;</span>"), true)
         @Expect(html.contains("class=\"cj-type-link\""), true)
         @Expect(!html.contains("&quot;<a"), true)
         @Expect(unwrappedSignature(html).contains("&quot;Token&quot;"), true)
         let staleDocument = signatureTestDocument(raw + " ", highlight: Some(prepared))
-        let stale = signatureHtml({ w => appendSignatureTextHtml(w, staleDocument.declarations[1]) })
+        let stale = signatureHtml({ w => appendSignatureTextHtml(w,
+            signatureTestSubject(staleDocument)) })
         @Expect(stale, signatureEscaped(raw + " "))
     }
 
@@ -236,7 +258,7 @@ class HtmlSignatureMappingTest {
             "cjdoc-cangjie-lexer", "2", "complete", None,
             [CodeSpan(0, 6, "keyword"), CodeSpan(commentStart, commentEnd, "comment")])
         let document = signatureTestDocument(raw, highlight: Some(prepared))
-        let out = signatureHtml({ w => appendSignatureTextHtml(w, document.declarations[1]) })
+        let out = signatureHtml({ w => appendSignatureTextHtml(w, signatureTestSubject(document)) })
         @Expect(unwrappedSignature(out), signatureEscaped(raw))
         @Expect(out.contains("<span class=\"cj-tok-comment\">/* nested /* inner */ end */</span>"), true)
     }
@@ -246,13 +268,14 @@ class HtmlSignatureMappingTest {
         let raw = "public func accept(label!: String = \"Token\", item!: Token): Token"
         let documentation = signatureTestDocument(raw, highlight: Some(signatureTestHighlight(raw)))
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(signatureTestSubject(documentation), links)
         @Expect(spans.size, 2)
         @Expect(raw[spans[0].start..spans[0].end], "Token")
         @Expect(spans[0].start,
             raw.indexOf("item!: Token").getOrThrow() + "item!: ".size)
         @Expect(spans[1].end, raw.size)
-        let out = signatureHtml({ w => appendLinkedSignatureHtml(w, documentation.declarations[1], links, "../") })
+        let out = signatureHtml({ w => appendLinkedSignatureHtml(w,
+            signatureTestSubject(documentation), links, "../") })
         @Expect(out.contains("&quot;Token&quot;"), true)
         @Expect(out.contains("&quot;<a"), false)
         @Expect(out.contains("<span class=\"cj-tok-keyword\">func</span>"), true)
@@ -266,7 +289,7 @@ class HtmlSignatureMappingTest {
             "/* item!: Token */ item! : Token): Token // Token"
         let documentation = signatureTestDocument(raw)
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(signatureTestSubject(documentation), links)
         @Expect(spans.size, 2)
         @Expect(spans[0].start,
             raw.indexOf("item! : Token").getOrThrow() + "item! : ".size)
@@ -280,10 +303,11 @@ class HtmlSignatureMappingTest {
         let documentation = signatureTestDocument(raw, tokens: tokens.toArray(),
             highlight: Some(signatureTestHighlight(raw)))
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(signatureTestSubject(documentation), links)
         @Expect(spans.size, 2)
         @Expect(raw[spans[0].start..spans[0].end], "Token")
-        let out = signatureHtml({ w => appendLinkedSignatureHtml(w, documentation.declarations[1], links, "../") })
+        let out = signatureHtml({ w => appendLinkedSignatureHtml(w,
+            signatureTestSubject(documentation), links, "../") })
         let html = out
         @Expect(html.contains("<span class=\"cj-tok-keyword\">public</span>"), true)
         @Expect(html.contains("<span class=\"cj-tok-keyword\">func</span>"), true)
@@ -300,7 +324,8 @@ class HtmlSignatureMappingTest {
         let documentation = signatureTestDocument(raw, tokens: tokens.toArray(),
             highlight: Some(signatureTestHighlight(raw)))
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let out = signatureHtml({ w => appendLinkedSignatureHtml(w, documentation.declarations[1], links, "../") })
+        let out = signatureHtml({ w => appendLinkedSignatureHtml(w,
+            signatureTestSubject(documentation), links, "../") })
         let html = out
         @Expect(html.contains("<img"), false)
         @Expect(html.contains("&lt;img src=x onerror=alert(1)&gt;"), true)
@@ -311,7 +336,7 @@ class HtmlSignatureMappingTest {
     func staleTokenWitnessFailsClosed(): Unit {
         let raw = "public func accept(label!: String = \"different\", item!: Token): Token"
         let documentation = signatureTestDocument(raw)
-        let subject = documentation.declarations[1]
+        let subject = signatureTestSubject(documentation)
         @Expect(alignedSignatureTokens(subject).isEmpty(), true)
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
         @Expect(linkedSignatureSpans(subject, links).isEmpty(), true)
@@ -328,7 +353,7 @@ class HtmlSignatureMappingTest {
         tokens[9] = "STRING_LITERAL:${literal.size}:${literal}"
         let documentation = signatureTestDocument(raw, tokens: tokens.toArray())
         let links = HtmlTypeLinkIndex(documentation, RenderProjection(documentation, buildApiRoutes: true))
-        let spans = linkedSignatureSpans(documentation.declarations[1], links)
+        let spans = linkedSignatureSpans(signatureTestSubject(documentation), links)
         @Expect(spans.size, 2)
         @Expect(spans[0].start,
             raw.indexOf("item!: Token").getOrThrow() + "item!: ".size)

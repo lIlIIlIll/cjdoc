@@ -102,7 +102,7 @@ cache-dir = "target/cjdoc-cache"
 
 - `cache-dir` 与 `no-cache = true` 互斥，同时出现是配置错误 `[analysis] cache-dir and no-cache are mutually exclusive`；命令行里 `--cache-dir`、`--no-cache`、`--cache` 按最后出现的那个生效，所以配置关闭缓存后仍可用 `--cache` 在单次命令中重新打开。
 - `cfg` 与 `dependency-sources` 按名称合并：CLI 给出同名项时使用 CLI 的值，其余配置项继续生效。`dependency-sources` 的路径同样按项目根解析，同名项在配置内重复是错误。
-- `cfg` 只影响文档的条件选择，不会自动补上 `os`、`arch`、`debug` 的宿主值；内建选择器写非宿主值时文档照常生成，但同一次 `--check-examples` 会因与真实编译目标不一致而失败。见[选择输入与依赖](../how-to/select-inputs.md)。
+- `cfg` 只影响文档的条件选择，不会自动补上 `os`、`arch`、`debug` 的宿主值。用非宿主值可以生成其它平台的文档，但同一次 `--check-examples` 如果需要编译示例，会因条件值与真实编译目标不一致而失败。见[选择输入与依赖](../how-to/select-inputs.md)。
 - `dependency-sources` 是对依赖源码的显式选取；`include-path-dependencies` 只控制其余 manifest 路径依赖的自动收集。`--no-include-path-dependencies` 不移除已显式选取的依赖，需要替换路径时用同名 `--dependency-source`。
 - `cjpm-cache` 只在 `include-cached-dependencies` 打开时才被采用；关闭缓存依赖读取后这个缓存根没有用途，配置里写了也不会报错，只是不生效。`--cjpm-cache` 仍要求同一命令里打开缓存依赖，否则报 `--cjpm-cache requires --include-cached-dependencies`。
 - `cache-dir` 不能落在输出目录内，否则冲突检查直接失败。
@@ -334,6 +334,10 @@ missing-translation = "warn"
 | `severity` | `off`、`warning`、`error` | `warning` |
 | 任一下列规则名 | `off`、`warning`、`error` | 跟随 `severity`，`example-not-compiling` 例外默认为 `error` |
 
+显式设置 `severity = "off"` 也关闭 `example-not-compiling`；单规则设置优先。此规则只控制普通示例的编译失败。启用 `--check-examples` 后，写了 `must-pass` 或 `run` 的示例必须编译通过，否则仍报 `error[CJDOC3030]`。
+
+使用 `--doc-source` 或 `--build-context` 时，类型和文档引用的导航诊断（`CJDOC2310`、`CJDOC2311`）也遵循 `unresolved-type-link` 和 `ambiguous-link`。未设置严重级别时，它们在 `standard` 下为 warning，在 `strict` 下为 error。`--lint-profile off` 仍记录解析结果，但不报告这两项诊断。索引本身损坏或地址无效的告警（`CJDOC2312`、`CJDOC2313`）不受 lint 开关影响。
+
 未知键报 `unknown [lint] setting '<键>'`，非法严重级别报 `lint severity must be off, warning, or error`，同名规则重复报 `duplicate quality configuration setting 'lint:<键>'`。三条模板规则（`trivial-*`）与其它规则同源控制：`severity = "off"` 时一并关闭，也可按规则名单独设为 `off`、`warning` 或 `error`。
 
 | 规则 | 检查内容 |
@@ -342,10 +346,13 @@ missing-translation = "warn"
 | `missing-symbol-doc` | 可见符号完全没有注释 |
 | `missing-param` | 参数缺少对应 `@param` |
 | `missing-return` | 有非 `Unit` 返回值的声明缺 `@return` |
+| `unknown-param` | `@param` 写了声明中不存在的参数或位置（`CJDOC3001`） |
+| `unexpected-return` | 没有值返回的声明写了 `@return`（`CJDOC3023`） |
 | `missing-throws` | `@throws` 没有说明 |
+| `incomplete-contract` | `@precondition` 等行为契约标签缺少说明（`CJDOC3043`） |
 | `missing-example` | 符号缺少 `@example` |
 | `empty-description` | 有摘要但没有详细说明 |
-| `broken-link` | `@see` 引用目标不存在 |
+| `broken-link` | `@see` 缺少目标或目标不存在。对找不到的非空目标，显式设置此项优先于 `unresolved-type-link`，包括使用 `--doc-source` 或 `--build-context` 时。未设置时沿用后者的级别。 |
 | `ambiguous-link` | 引用目标无法唯一解析 |
 | `unresolved-type-link` | 类型或语义引用无法解析 |
 | `invalid-since-version` | `@since` 不是 2–4 段数字 |
@@ -354,9 +361,9 @@ missing-translation = "warn"
 | `duplicate-return` | 有多个 `@return` |
 | `duplicate-throws` | 同一异常有多个 `@throws` |
 | `example-not-compiling` | 示例编译失败 |
-| `trivial-summary` | 摘要整句只重复声明名（`CJDOC3047`） |
-| `trivial-param-description` | `@param` 说明整句只重复参数名（`CJDOC3048`） |
-| `trivial-return-description` | `@return` 说明整句只重复返回类型（`CJDOC3049`） |
+| `trivial-summary` | 摘要只重复声明名，或只在声明名前加 `API`、`公开 API`（可再加项目名）。例如摘要 `API echo`（`CJDOC3047`）。 |
+| `trivial-param-description` | `@param` 说明只重复参数名，或只在参数名前加 `参数`、`parameter`、`param`。例如参数 `value` 的说明 `parameter value`（`CJDOC3048`）。本规则跳过名称以 `_` 开头的参数，例如 `_0`。 |
+| `trivial-return-description` | `@return` 说明只重复返回类型，或只在类型前加 `返回`、`return`、`returns`。例如 `@return 返回 Int64`（`CJDOC3049`）。 |
 
 ```toml
 [lint]

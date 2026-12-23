@@ -8,10 +8,12 @@ import cjdoc.model.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
+private let EXTERNAL_MARKDOWN_ID = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acodec::codec::function:f#g0()"
+
 private func externalMarkdownFixture(audience!: String = "external",
     invalidUrl!: Bool = false): DocumentationSet {
     let moduleId = "cjdoc:module:v1:codec"
-    let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acodec::codec::function:f#g0()"
+    let symbolId = EXTERNAL_MARKDOWN_ID
     let hiddenId = symbolId.replace("function:f", "function:hidden")
     let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
     let semantic = SemanticInfo("partial", "ast")
@@ -77,7 +79,7 @@ class ExternalDocumentationMarkdownTest {
     func externalMetadataAcceptsTheContainingDeclarationHeadingDepth(): Unit {
         let documentation = externalMarkdownFixture()
         let out = RenderTextBuffer()
-        appendExternalDocumentationMarkdown(out, documentation, documentation.declarations[0],
+        appendExternalDocumentationMarkdown(out, documentation, renderTestDeclaration(documentation, EXTERNAL_MARKDOWN_ID),
             "zh-CN", "packages/package-codec.md", headingPrefix: "#####")
         @Expect(out.toString().startsWith("##### 外部文档\n\n"))
         expectExternalMarkdownRoutes(out.toString(), "../")

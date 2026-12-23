@@ -393,7 +393,7 @@ jobs:
           python scripts/ci_stage.py verify-identity \
             --manifest "${sealed}/ci-build/build-manifest.json" \
             --main-binary "${sealed}/release/bin/main" \
-            --worker-binary "${sealed}/release/bin/chir-worker-main"
+            --worker-binary "${sealed}/release/bin/chir-worker-main" --repo .
           mkdir -p target
           python scripts/ci_stage.py run --id source-reproduction --kind source-reproduction \
             --evidence "${CJDOC_CI_EVIDENCE}" -- \

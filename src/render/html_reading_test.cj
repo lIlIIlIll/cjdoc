@@ -100,7 +100,7 @@ private func readingDocumentationWithPages(pages: Array<DocumentationPage>,
     let other = SymbolDoc(READING_OTHER_SYMBOL, "function", "other", "example.other",
         "example", READING_MODULE, "public", source, "public func other(): Unit",
         SemanticInfo("partial", "ast"))
-    let declarations = if (includeOther) { [base.declarations[0], other] }
+    let declarations = if (includeOther) { [renderTestDeclaration(base, READING_SYMBOL), other] }
         else { base.declarations.toArray() }
     let symbolIds = if (includeOther) { [READING_SYMBOL, READING_OTHER_SYMBOL] }
         else { [READING_SYMBOL] }

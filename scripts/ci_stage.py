@@ -13,7 +13,7 @@ CLI use:
     python scripts/ci_stage.py run --id cli --kind cli --evidence DIR -- <command...>
     python scripts/ci_stage.py summarize --evidence DIR --output SUMMARY.md
     python scripts/ci_stage.py wallclock --run RUN_ID --attempt 1
-    python scripts/ci_stage.py verify-identity --manifest PATH [--main-binary PATH]
+    python scripts/ci_stage.py verify-identity --manifest PATH --repo PATH [--main-binary PATH]
 """
 
 from __future__ import annotations
@@ -28,21 +28,27 @@ from pathlib import Path
 import platform as machine
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
+import tomllib
 
 try:
     from .sts_compile_override import PRODUCT_OPTIONS, PRODUCT_REASON, UNIT_OPTIONS, UNIT_REASON
     from .compiler_failure_evidence import compiler_failure_evidence
     from .native_compiler_capture import NativeCompilerCapture
     from .ci_wallclock import classify_wallclock
+    from .safe_output_root import verify_directory_chain
+    from .worktree_identity import hash_regular_blob
 except ImportError:
     from sts_compile_override import PRODUCT_OPTIONS, PRODUCT_REASON, UNIT_OPTIONS, UNIT_REASON
     from compiler_failure_evidence import compiler_failure_evidence
     from native_compiler_capture import NativeCompilerCapture
     from ci_wallclock import classify_wallclock
+    from safe_output_root import verify_directory_chain
+    from worktree_identity import hash_regular_blob
 STAGE_SCHEMA = "cjdoc.ci-stage/1"
 BUILD_MANIFEST_SCHEMA = "cjdoc.ci-build-manifest/1"
 STAGE_KINDS = frozenset({
@@ -69,6 +75,14 @@ REPORTABLE_IDENTITY = frozenset({"browserVersion", "browserIdentity", "fontSetDi
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _RECORDS: list[dict] = []
 _COMPILE_OPTIONS = ("--jobs 1", *PRODUCT_OPTIONS)
+# These process-local overrides can redirect Git metadata, refs or objects
+# away from the checkout that the CI stage was asked to identify.
+_GIT_IDENTITY_OVERRIDES = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+})
 
 
 def utc_now() -> str:
@@ -83,6 +97,17 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _checkout_git(repo: Path, *args: str) -> bytes | None:
+    environment = {name: value for name, value in os.environ.items()
+                   if name not in _GIT_IDENTITY_OVERRIDES}
+    try:
+        completed = subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+                                   env=environment, capture_output=True)
+    except OSError:
+        return None
+    return completed.stdout if completed.returncode == 0 else None
+
+
 def git_value(repo: Path, *args: str) -> str | None:
     """The value `git` prints, or `None` when it could not answer at all.
 
@@ -91,15 +116,218 @@ def git_value(repo: Path, *args: str) -> str | None:
     non-repository `--repo` printed `ci build identity verified` without ever
     comparing the manifest to a worktree. `None` keeps the two apart.
     """
+    raw = _checkout_git(repo, *args)
+    return (os.fsdecode(raw).strip() or None) if raw is not None else None
+
+
+def _blob_id(data: bytes, algorithm: str) -> str:
+    digest = hashlib.new(algorithm, usedforsecurity=False)
+    digest.update(f"blob {len(data)}\0".encode("ascii"))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _crlf_checkout(top: Path, tree: str, name: str, expected: str, actual: str, algorithm: str) -> bool:
+    # Only allow Git's LF -> CRLF checkout conversion, never arbitrary clean filters.
+    arguments = ("-z", "text", "eol", "--", name)
+    attributes = _checkout_git(top, "check-attr", f"--source={tree}", *arguments)
+    if attributes is None:
+        # Git before 2.42 has no --source. Trust cached attributes only
+        # when every applicable attributes file matches the pinned tree.
+        if _checkout_git(top, "diff-index", "--cached", "--quiet", tree, "--",
+                         ".gitattributes", ":(glob)**/.gitattributes") != b"":
+            return False
+        attributes = _checkout_git(top, "check-attr", "--cached", *arguments)
+    if not attributes:
+        return False
+    text, eol = attributes.split(b"\0")[2::3]
+    if text == b"unset" or eol == b"lf":
+        return False
+    if eol != b"crlf":
+        auto = git_value(top, "config", "--get", "core.autocrlf")
+        if auto != "true":
+            ending = git_value(top, "config", "--get", "core.eol") or "native"
+            if auto == "input" or text == b"unspecified" or not (
+                    ending == "crlf" or (ending == "native" and os.name == "nt")):
+                return False
+    data = _checkout_git(top, "cat-file", "blob", expected)
+    return (data is not None and b"\0" not in data and b"\r" not in data
+            and _blob_id(data.replace(b"\n", b"\r\n"), algorithm) == actual)
+
+
+def _case_insensitive_fs(top: Path) -> bool:
+    if os.name == "nt":
+        return True
+    marker = top / ".git"
+    swapped = top / ".GIT"
     try:
-        completed = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        return marker.exists() and not swapped.is_symlink() and os.path.samefile(marker, swapped)
     except OSError:
-        # A missing `git` executable is the same condition, not a crash.
+        return False
+
+
+def _source_key(path: Path, *, case_insensitive: bool) -> str:
+    raw = path.as_posix()
+    return raw.lower() if case_insensitive else raw
+
+
+def _source_input(path: Path, *, case_insensitive: bool = False) -> bool:
+    name = path.name.lower() if case_insensitive else path.name
+    return name.endswith(".cj") or name in ("cjpm.toml", "cjpm.lock", "cjdoc.toml")
+
+
+def _manifest_source_dir(manifest_path: Path, data: bytes, top: Path) -> Path | None:
+    try:
+        package = tomllib.loads(data.decode("utf-8")).get("package")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
-    if completed.returncode != 0:
+    raw = package.get("src-dir") if isinstance(package, dict) else None
+    if not isinstance(raw, str) or not raw or Path(raw).is_absolute():
         return None
-    value = completed.stdout.strip()
-    return value or None
+    candidate = Path(os.path.normpath(manifest_path.parent / raw))
+    try:
+        relative = candidate.relative_to(top)
+    except ValueError:
+        return None
+    if relative.parts and relative.parts[0] == "..":
+        return None
+    return candidate
+
+
+def _read_verified_blob(path: Path, info: os.stat_result, top: Path, tree: str,
+                        relative: str, expected: str, algorithm: str) -> bytes | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_dev != info.st_dev
+                or opened.st_ino != info.st_ino or opened.st_size != info.st_size):
+            return None
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read()
+    finally:
+        os.close(descriptor)
+    if len(data) != info.st_size:
+        return None
+    actual = _blob_id(data, algorithm)
+    if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
+        return None
+    return data
+
+
+def _checkout_matches(repo: Path, tree: str) -> bool:
+    # The index may be missing, stale or staged differently from the files Pages reads.
+    paths = _checkout_git(repo, "ls-tree", "-rz", "--full-tree", tree)
+    root = _checkout_git(repo, "rev-parse", "--show-toplevel")
+    if paths is None or not root:
+        return False
+    # Whitespace in the directory name is significant; strip only Git's LF.
+    top = Path(os.fsdecode(root.removesuffix(b"\n")))
+    case_insensitive = _case_insensitive_fs(top)
+    checked: set[Path] = set()
+    source_dirs = [top]
+    seen_dirs = {_source_key(top, case_insensitive=case_insensitive)}
+    source_roots: set[str] = set()
+    tracked: set[str] = set()
+    manifests: list[tuple[Path, bytes]] = []
+    algorithm = "sha256" if len(tree) == 64 else "sha1"
+    for entry in paths.split(b"\0"):
+        if not entry:
+            continue
+        metadata, separator, name = entry.partition(b"\t")
+        if not separator or not name:
+            return False
+        relative = os.fsdecode(name)
+        path = top / relative
+        is_manifest = False
+        if _source_input(path, case_insensitive=case_insensitive):
+            tracked.add(_source_key(path, case_insensitive=case_insensitive))
+            parent_key = _source_key(path.parent, case_insensitive=case_insensitive)
+            if parent_key not in seen_dirs:
+                seen_dirs.add(parent_key)
+                source_dirs.append(path.parent)
+            is_manifest = (path.name.lower() if case_insensitive else path.name) == "cjpm.toml"
+        try:
+            mode, kind, expected = metadata.decode("ascii").split()
+            if kind != "blob":
+                return False
+            if path.parent not in checked:
+                verify_directory_chain(path.parent)
+                checked.add(path.parent)
+            info = path.lstat()
+            if mode == "120000":
+                if not stat.S_ISLNK(info.st_mode) or _blob_id(os.fsencode(os.readlink(path)), algorithm) != expected:
+                    return False
+                continue
+            if mode not in ("100644", "100755") or not stat.S_ISREG(info.st_mode):
+                return False
+            if os.name != "nt" and bool(info.st_mode & stat.S_IXUSR) != (mode == "100755"):
+                return False
+            if is_manifest:
+                data = _read_verified_blob(path, info, top, tree, relative, expected, algorithm)
+                if data is None:
+                    return False
+                manifests.append((path, data))
+            else:
+                actual, _ = hash_regular_blob(path, info, algorithm=algorithm)
+                if actual != expected and not _crlf_checkout(top, tree, relative, expected, actual, algorithm):
+                    return False
+        except (OSError, ValueError):
+            return False
+
+    # Discovery reads additional source and project files even when Git ignores
+    # them. Compare with the pinned tree, not a possibly staged or absent index.
+    try:
+        for manifest_path, manifest_bytes in manifests:
+            configured = _manifest_source_dir(manifest_path, manifest_bytes, top) or (manifest_path.parent / "src")
+            configured_key = _source_key(configured, case_insensitive=case_insensitive)
+            source_roots.add(configured_key)
+            if configured.is_symlink() or (os.name == "nt" and configured.is_junction()):
+                return False
+            if configured.is_dir() and configured_key not in seen_dirs:
+                verify_directory_chain(configured)
+                seen_dirs.add(configured_key)
+                source_dirs.append(configured)
+        pending = list(source_dirs)
+        while pending:
+            folder = pending.pop()
+            in_source = False
+            probe = folder
+            while True:
+                if _source_key(probe, case_insensitive=case_insensitive) in source_roots or (
+                        probe != top and (probe.name.lower() if case_insensitive else probe.name) == "src"):
+                    in_source = True
+                    break
+                if probe == top:
+                    break
+                probe = probe.parent
+            for path in folder.iterdir():
+                is_dir = path.is_dir()
+                key = _source_key(path, case_insensitive=case_insensitive)
+                if is_dir:
+                    if path.name.startswith(".") or (
+                            not in_source and path.name in ("target", "build-script-cache", "node_modules")):
+                        continue
+                    if path.is_symlink() or (os.name == "nt" and path.is_junction()):
+                        if in_source or key in source_roots or (
+                                path.name.lower() if case_insensitive else path.name) == "src":
+                            return False
+                        continue
+                    if key not in seen_dirs and (
+                            in_source or key in source_roots or (
+                                path.name.lower() if case_insensitive else path.name) == "src"):
+                        source_roots.add(key)
+                        seen_dirs.add(key)
+                        pending.append(path)
+                    continue
+                if _source_input(path, case_insensitive=case_insensitive) and key not in tracked:
+                    return False
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def runtime_platform() -> tuple[str, str]:
@@ -186,9 +414,10 @@ def stage_environment(repo: Path | None = None, *, kind: str | None = None) -> d
     if wrapped and kind == "native":
         compile_options = ["--jobs 1", *UNIT_OPTIONS]
         compile_reason = UNIT_REASON
+    checkout = git_value(repo, "rev-parse", "HEAD")
     return {
-        "checkoutCommit": os.environ.get("GITHUB_SHA") or git_value(repo, "rev-parse", "HEAD") or "",
-        "checkoutTree": git_value(repo, "rev-parse", "HEAD^{tree}") or "",
+        "checkoutCommit": os.environ.get("GITHUB_SHA") or checkout or "",
+        "checkoutTree": (git_value(repo, "rev-parse", f"{checkout}^{{tree}}") or "") if checkout else "",
         "platform": platform_id,
         "os": os_name,
         "architecture": machine.machine(),
@@ -623,6 +852,21 @@ def wallclock(run_id: str, attempt: int, repository: str) -> dict[str, object]:
     return document
 
 
+def _main_version_problem(path: Path, expected: str) -> str | None:
+    # Path("./main") has no directory component left. Never search PATH for
+    # a namesake instead of running the file we just measured.
+    try:
+        completed = subprocess.run([path.absolute(), "--version"], capture_output=True, text=True)
+    except OSError as error:
+        return f"binary could not be executed: {error}"
+    actual = completed.stdout.strip()
+    if completed.returncode != 0 or not actual:
+        return f"binary could not run here (exit {completed.returncode}): {completed.stderr.strip()[:160]}"
+    if actual != expected:
+        return f"manifest {expected!r} != actual {actual!r}"
+    return None
+
+
 def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary: Path | None,
                     repo: Path | None, require_runnable: bool = True,
                     require_worktree: bool = True) -> int:
@@ -632,30 +876,40 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
     meaningful where the binary can actually start: the Cangjie executable is
     dynamically linked, so a job without the toolchain runtime (for example the
     Pages site assembly job, which only needs the bytes) cannot execute it. Set
-    `require_runnable=False` there; the digest still binds the artifact.
+    `require_runnable=False` there to check the bytes without launching a process.
 
-    The worktree comparison is the manifest's promise that the bytes were built from
-    this checkout. It used to be skipped whenever `git` could not answer, which
-    turned an unreadable `--repo` into a reported success; `--repo` given but
-    unreadable is now a problem, and a caller that genuinely has no worktree passes
-    an explicit `--no-worktree-identity` (`require_worktree=False`) instead.
+    By default the manifest must bind to a real checkout. Jobs with no checkout
+    must explicitly opt out and still bind at least one supplied binary.
     """
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if manifest.get("schemaVersion") != BUILD_MANIFEST_SCHEMA:
         raise SystemExit(f"ci_stage.py: unexpected build manifest schema: {manifest.get('schemaVersion')}")
     problems: list[str] = []
-    if repo is not None:
-        if not require_worktree:
-            print("identity note: worktree identity is not compared for this job; "
-                  "the digest and size still bind the artifact")
-        else:
-            for key, args in (("checkoutCommit", ("rev-parse", "HEAD")),
-                              ("checkoutTree", ("rev-parse", "HEAD^{tree}"))):
-                actual = git_value(Path(repo), *args)
-                if actual is None:
-                    problems.append(f"{key}: cannot read worktree identity from {repo}")
-                elif actual != manifest.get(key):
-                    problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
+    if require_worktree:
+        if repo is None:
+            print("identity mismatch: cannot read worktree identity without --repo; "
+                  "use --no-worktree-identity for binary-only verification", file=sys.stderr)
+            return 1
+        if git_value(repo, "rev-parse", "--is-inside-work-tree") != "true":
+            print(f"identity mismatch: cannot read worktree identity from {repo}; "
+                  "use --no-worktree-identity for binary-only verification", file=sys.stderr)
+            return 1
+        checkout = git_value(repo, "rev-parse", "HEAD")
+        tree = git_value(repo, "rev-parse", f"{checkout}^{{tree}}") if checkout else None
+        for key, actual in (("checkoutCommit", checkout), ("checkoutTree", tree)):
+            if actual is None:
+                problems.append(f"{key}: cannot read worktree identity from {repo}")
+            elif actual != manifest.get(key):
+                problems.append(f"{key}: manifest {manifest.get(key)} != worktree {actual}")
+        if not problems and not _checkout_matches(repo, tree):
+            problems.append(f"checkoutTree: cannot read worktree identity from {repo}: checkout differs from tree")
+    else:
+        if main_binary is None and worker_binary is None:
+            print("identity mismatch: --no-worktree-identity requires --main-binary or --worker-binary",
+                  file=sys.stderr)
+            return 1
+        print("identity note: worktree identity is not compared for this job; "
+              "the digest and size still bind the artifact")
     for key, path in (("mainBinary", main_binary), ("workerBinary", worker_binary)):
         if path is None:
             continue
@@ -669,35 +923,15 @@ def verify_identity(manifest_path: Path, main_binary: Path | None, worker_binary
             problems.append(f"{key}.sha256: manifest {recorded.get('sha256')} != actual {digest}")
         if recorded.get("size") != size:
             problems.append(f"{key}.size: manifest {recorded.get('size')} != actual {size}")
-        if key != "mainBinary":
-            continue
-        recorded_version = recorded.get("versionOutput")
-        if not recorded_version:
-            problems.append(f"{key}.versionOutput: manifest does not record the binary version")
-            continue
-        try:
-            completed = subprocess.run([str(path), "--version"], capture_output=True, text=True)
-        except OSError as error:
-            # A file that cannot be executed here (wrong platform, missing
-            # interpreter, not a program) is a reported condition, not a crash.
-            if require_runnable:
-                problems.append(f"{key}.versionOutput: binary could not be executed: {error}")
-            else:
-                print(f"identity note: {key} cannot be executed in this job ({error}); "
-                      "the digest and size still bind the artifact")
-            continue
-        actual_version = completed.stdout.strip()
-        if actual_version != recorded_version:
-            if actual_version:
-                problems.append(
-                    f"{key}.versionOutput: manifest {recorded_version!r} != actual {actual_version!r}")
-            elif require_runnable:
-                problems.append(
-                    f"{key}.versionOutput: binary could not run here (exit {completed.returncode}): "
-                    f"{completed.stderr.strip()[:160]}")
-            else:
-                print(f"identity note: {key} --version is unavailable in this job; "
-                      "the digest and size still bind the artifact")
+        if key == "mainBinary" and not recorded.get("versionOutput"):
+            problems.append("mainBinary.versionOutput: manifest does not record the binary version")
+
+    # The checkout and both supplied artifacts must agree before running any
+    # candidate code. Pages defers execution to a separate job with a runtime.
+    if not problems and require_runnable and main_binary is not None:
+        problem = _main_version_problem(main_binary, manifest["mainBinary"]["versionOutput"])
+        if problem:
+            problems.append(f"mainBinary.versionOutput: {problem}")
     if problems:
         for problem in problems:
             print(f"identity mismatch: {problem}", file=sys.stderr)
@@ -730,14 +964,13 @@ def main(argv: list[str] | None = None) -> int:
     identity_parser.add_argument("--manifest", type=Path, required=True)
     identity_parser.add_argument("--main-binary", type=Path)
     identity_parser.add_argument("--worker-binary", type=Path)
-    identity_parser.add_argument("--repo", type=Path)
+    identity_parser.add_argument("--repo", type=Path, help="required unless --no-worktree-identity is set")
     identity_parser.add_argument(
         "--skip-version-check", action="store_true",
-        help="the binary cannot run here; digest and size still bind the artifact")
+        help="do not launch the binary; digest and size still bind the artifact")
     identity_parser.add_argument(
         "--no-worktree-identity", action="store_true",
-        help="this job has no worktree to compare; say so instead of reading an "
-             "unreadable `--repo` as a match")
+        help="compare supplied binary identities only; requires --main-binary or --worker-binary")
     args = parser.parse_args(argv)
 
     if args.command == "run":
