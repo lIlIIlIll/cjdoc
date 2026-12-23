@@ -20,6 +20,7 @@ from unittest.mock import patch
 from reader_benchmark import file_digest, run, scrub, verify_corpus
 from reader_compare import (EvidenceError, FONT_INVENTORY_FAMILIES, check_font_usage, check_native_ir,
                             check_search_transition, check_visuals, compare_browser, p95)
+from reader_baseline_compat import profiles_compatible, supports_canonical_tags
 from reader_contract_review import (GUIDE_TASKS, copy_sources, extract_guide_programs,
                                     validate_guide_result)
 from reader_corpus import digest, generate_corpus
@@ -876,6 +877,49 @@ class EvidenceIntegrityTests(unittest.TestCase):
 
 
 class ReaderTransitionEvidenceTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX executable probe fixture")
+    def test_reader_baseline_compatibility_probe_and_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "reader-corpus.json"
+            manifest.write_text(json.dumps({"recipe": "fixture", "sourceSha256": "a" * 64}),
+                                encoding="utf-8")
+            maintainer = root / "docs/maintainer"
+            maintainer.mkdir(parents=True)
+            profiles = (
+                "reader-scale-docs-173-177.json",
+                "reader-scale-presentation-readable-api.json",
+                "reader-scale-readable-api.json",
+            )
+            for name in profiles:
+                (maintainer / name).write_text(
+                    json.dumps({"recipe": "fixture", "sourceSha256": "a" * 64,
+                                "taskManifestSha256": file_digest(manifest)}), encoding="utf-8")
+            self.assertEqual(profiles_compatible(root, manifest), (True, ""))
+            (maintainer / profiles[0]).write_text(
+                json.dumps({"recipe": "fixture", "sourceSha256": "b" * 64,
+                            "taskManifestSha256": file_digest(manifest)}), encoding="utf-8")
+            compatible, reason = profiles_compatible(root, manifest)
+            self.assertFalse(compatible)
+            self.assertIn("sourceSha256", reason)
+
+            binary = root / "probe"
+            binary.write_text("#!/bin/sh\nprintf '%s' '{\"declarations\": [{\"name\": \"probe\", "
+                              "\"documentation\": {\"tags\": [{\"name\": \"requires\"}, {\"name\": \"guarantees\"}]}}]}'\n",
+                              encoding="utf-8")
+            binary.chmod(0o700)
+            work = root / "work"
+            work.mkdir()
+            self.assertEqual(supports_canonical_tags(binary, work), (True, ""))
+            binary.write_text("#!/bin/sh\nprintf '%s' '{\"declarations\": [{\"name\": \"probe\", "
+                              "\"documentation\": {\"tags\": []}}]}'\n", encoding="utf-8")
+            compatible, reason = supports_canonical_tags(binary, work)
+            self.assertFalse(compatible)
+            self.assertIn("@requires/@guarantees", reason)
+            binary.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "exit code 7"):
+                supports_canonical_tags(binary, work)
+
     def test_registration_freezes_release_version_before_after_capture(self):
         before, after = ir_transition_pair()
         before["generator"]["version"] = "0.7.7"

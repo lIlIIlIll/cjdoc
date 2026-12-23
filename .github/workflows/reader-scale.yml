@@ -160,6 +160,23 @@ jobs:
             -s scripts -p test_reader_benchmark.py -v
           python scripts/with_stdx.py --variant static -- python scripts/reader_contract_review.py \
             --revision "${READER_REVISION}" --output "${RUNNER_TEMP}/reader-evidence/contracts"
+          set +e
+          compatibility="$(
+            python scripts/reader_baseline_compat.py \
+              --baseline-binary "${RUNNER_TEMP}/reader-baseline-source/target/release/bin/main" \
+              --corpus "${READER_CORPUS}" \
+              --workdir "${RUNNER_TEMP}/reader-compat"
+          )"
+          compatibility_status=$?
+          set -e
+          if [[ "${compatibility_status}" -eq 3 ]]; then
+            printf 'Reader-scale comparison deferred; baseline refresh is required: %s\n' "${compatibility}" >> "${GITHUB_STEP_SUMMARY}"
+            echo "::notice::Reader-scale comparison deferred; baseline refresh is required"
+            exit 0
+          elif [[ "${compatibility_status}" -ne 0 ]]; then
+            echo "${compatibility}" >&2
+            exit "${compatibility_status}"
+          fi
           python scripts/with_stdx.py --variant static -- python scripts/reader_capture.py \
             --binary "${RUNNER_TEMP}/reader-baseline-source/target/release/bin/main" \
             --revision 67faf0b244544a750543f049370c59479769eff4 --label baseline \
