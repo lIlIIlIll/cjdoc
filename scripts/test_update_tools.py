@@ -292,7 +292,7 @@ class UpdateToolsTest(unittest.TestCase):
             root = Path(temporary).resolve()
             repo = root / "repo"
             self.make_repo(repo)
-            obsolete = repo / "tests/fixtures/golden-v19"
+            obsolete = repo / "tests/fixtures/golden-v20"
             obsolete.mkdir()
             (obsolete / "basic.docs.json").write_text("obsolete bytes\n", encoding="utf-8")
             default = repo / "target/release/bin/main"
@@ -328,7 +328,7 @@ class UpdateToolsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
             self.make_repo(repo)
-            obsolete = repo / "tests/fixtures/golden-v19"
+            obsolete = repo / "tests/fixtures/golden-v20"
             obsolete.mkdir()
             (obsolete / "basic.docs.json").write_text("obsolete bytes\n", encoding="utf-8")
             golden = repo / "tests/fixtures/golden-v21"
