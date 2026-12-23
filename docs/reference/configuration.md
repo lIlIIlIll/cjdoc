@@ -349,7 +349,7 @@ missing-translation = "warn"
 | `unknown-param` | `@param` 写了声明中不存在的参数或位置（`CJDOC3001`） |
 | `unexpected-return` | 没有值返回的声明写了 `@return`（`CJDOC3023`） |
 | `missing-throws` | `@throws` 没有说明 |
-| `incomplete-contract` | `@precondition` 等行为契约标签缺少说明（`CJDOC3043`） |
+| `incomplete-contract` | `@requires`、`@guarantees` 等行为契约标签缺少说明（`CJDOC3043`） |
 | `missing-example` | 符号缺少 `@example` |
 | `empty-description` | 有摘要但没有详细说明 |
 | `broken-link` | `@see` 缺少目标或目标不存在。对找不到的非空目标，显式设置此项优先于 `unresolved-type-link`，包括使用 `--doc-source` 或 `--build-context` 时。未设置时沿用后者的级别。 |
