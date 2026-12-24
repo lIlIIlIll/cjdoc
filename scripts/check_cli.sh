@@ -74,33 +74,44 @@ stage_cli() {
     trap - EXIT
 }
 
+run_cli_golden() {
+    local binary="$1" check_dir="$2" name="$3" project="$4" expected="$5"
+    shift 5
+    "${binary}" generate --project "${project}" --semantic source --format json \
+        --output "${check_dir}/${name}/first" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
+    "${binary}" generate --project "${project}" --semantic source --format json \
+        --output "${check_dir}/${name}/second" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
+    if ! cmp -s "${expected}" "${check_dir}/${name}/first/docs.json"; then
+        diff -u --label "expected ${name}" --label "generated ${name}" \
+            "${expected}" "${check_dir}/${name}/first/docs.json" \
+            >"${check_dir}/${name}/golden.diff" 2>&1 || true
+        cat "${check_dir}/${name}/golden.diff"
+        return 1
+    fi
+    cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/second/docs.json"
+    "${binary}" render --input "${check_dir}/${name}/first/docs.json" \
+        --format json --stdout | tr -d '\r' >"${check_dir}/${name}/validated.json"
+    cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/validated.json"
+}
+
 check_cli_wire() {
     local binary="$1" check_dir="$2"
-    local entry published schema_name
-    run_driver scripts/check_doc_ir_limits.py --binary "${binary}" \
-        --workdir "${check_dir}/doc-ir-limits"
+    # Fast static schema and source-golden checks run first so wire drift fails in
+    # seconds before CHIR subprocesses and multi-megabyte resource-limit fixtures.
+    run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
+        --output "${check_dir}/schemas"
 
-    run_golden() {
-        local name="$1"
-        local project="$2"
-        local expected="$3"
-        shift 3
-        "${binary}" generate --project "${project}" --semantic source --format json \
-            --output "${check_dir}/${name}/first" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
-        "${binary}" generate --project "${project}" --semantic source --format json \
-            --output "${check_dir}/${name}/second" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
-        if ! cmp -s "${expected}" "${check_dir}/${name}/first/docs.json"; then
-            diff -u --label "expected ${name}" --label "generated ${name}" \
-                "${expected}" "${check_dir}/${name}/first/docs.json" \
-                >"${check_dir}/${name}/golden.diff" 2>&1 || true
-            cat "${check_dir}/${name}/golden.diff"
-            return 1
-        fi
-        cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/second/docs.json"
-        "${binary}" render --input "${check_dir}/${name}/first/docs.json" \
-            --format json --stdout | tr -d '\r' >"${check_dir}/${name}/validated.json"
-        cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/validated.json"
-    }
+    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
+    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v21/functions.docs.json
+    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v21/types.docs.json
+    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v21/extend.docs.json
+    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v21/source-edges.docs.json
+    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v21/unsupported.docs.json
+    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v21/workspace.docs.json
+    run_cli_golden "${binary}" "${check_dir}" conditional-linux tests/fixtures/projects/conditional \
+        tests/fixtures/golden-v21/conditional-linux.docs.json --cfg os=Linux
+    run_cli_golden "${binary}" "${check_dir}" path-dependencies tests/fixtures/projects/path_dependencies \
+        tests/fixtures/golden-v21/path-dependencies.docs.json --include-path-dependencies
 
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
@@ -130,20 +141,8 @@ assert (result["semanticState"], result["semanticProvider"], result["semanticCan
     "resolved", "chir", "Int64"), result
 PY
 
-    run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
-        --output "${check_dir}/schemas"
-
-    run_golden basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
-    run_golden functions tests/fixtures/projects/functions tests/fixtures/golden-v21/functions.docs.json
-    run_golden types tests/fixtures/projects/types tests/fixtures/golden-v21/types.docs.json
-    run_golden extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v21/extend.docs.json
-    run_golden source-edges "${source_edges_project}" tests/fixtures/golden-v21/source-edges.docs.json
-    run_golden unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v21/unsupported.docs.json
-    run_golden workspace tests/fixtures/projects/workspace tests/fixtures/golden-v21/workspace.docs.json
-    run_golden conditional-linux tests/fixtures/projects/conditional \
-        tests/fixtures/golden-v21/conditional-linux.docs.json --cfg os=Linux
-    run_golden path-dependencies tests/fixtures/projects/path_dependencies \
-        tests/fixtures/golden-v21/path-dependencies.docs.json --include-path-dependencies
+    run_driver scripts/check_doc_ir_limits.py --binary "${binary}" \
+        --workdir "${check_dir}/doc-ir-limits"
 }
 
 check_cli_roundtrip() {

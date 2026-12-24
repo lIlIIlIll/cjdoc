@@ -127,15 +127,18 @@ def main() -> int:
                 outputs = [work / f"project-{index}-first", work / f"project-{index}-second"]
                 started = time.perf_counter()
                 stderr: list[str] = []
-                for output in outputs:
+                for run_index, output in enumerate(outputs):
                     result = run([
                         str(binary), "generate", "--project", str(project),
                         "--format", "json", "--format", "html",
                         "--output", str(output), "--no-cache",
                     ], repo)
                     stderr.append(result.stderr)
-                    run([sys.executable, str(repo / "scripts/validate_html_site.py"),
-                         str(output / "html")], repo)
+                    if run_index == 0:
+                        # Validate immediately so malformed HTML fails before the
+                        # second no-cache run; byte equality below covers outputs[1].
+                        run([sys.executable, str(repo / "scripts/validate_html_site.py"),
+                             str(output / "html")], repo)
                 first = tree_digests(outputs[0])
                 second = tree_digests(outputs[1])
                 if first != second:

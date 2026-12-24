@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import perf_gate
 from scripts import real_repository_smoke
@@ -102,10 +103,44 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
     def test_ci_verifies_the_doc_ir_identities_on_every_push(self) -> None:
         """Otherwise a stale baseline is only discovered at release time."""
         workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        changes = workflow.split("\n  changes:\n", 1)[1].split("\n  candidate-linux:\n", 1)[0]
+        self.assertIn("verify_repository_inputs.py --require-tracked", changes)
+        self.assertIn("scripts.test_ci_wallclock_wiring", changes)
         self.assertIn("perf_gate.py identities", workflow)
-        # It runs in the Linux acceptance job, before the timing artifact upload.
+        # It runs in the Linux acceptance job immediately after candidate download,
+        # manifest verification and fast schema/basic-golden checks, while Chromium
+        # provisioning is cached and deferred until the core stages pass.
         job = workflow.split("\n  linux-acceptance:\n", 1)[1].split("\n  candidate-other:\n", 1)[0]
         self.assertIn("perf_gate.py identities", job)
+        self.assertEqual(job.count("cjdoc-linux-candidate.tar"), 1)
+        self.assertNotIn("rm -rf target/acceptance", job)
+        self.assertIn("id: playwright-cache", job)
+        self.assertIn("playwright=${{ steps.playwright-cache.outputs.cache-hit", job)
+        self.assertIn('--target "${RUNNER_TEMP}/cjdoc-stage-fast-wire"', job)
+        self.assertIn(
+            f"tests/fixtures/golden-v{real_repository_smoke.CURRENT_GOLDEN_VERSION}/basic.docs.json",
+            job,
+        )
+        self.assertLess(job.index("Download the Linux candidate"),
+                        job.index("ci_stage.py verify-identity"))
+        self.assertLess(job.index("ci_stage.py verify-identity"),
+                        job.index("check_schemas.py --repo . --binary target/release/bin/main"))
+        self.assertLess(job.index('run_cli_golden target/release/bin/main "${fast_wire}"'),
+                        job.index("perf_gate.py identities"))
+        self.assertLess(job.index("perf_gate.py identities"),
+                        job.index("Set up the shared search and highlight runtime"))
+        self.assertLess(job.index("Set up the shared search and highlight runtime"),
+                        job.index("Install native and Python tool dependencies"))
+        self.assertLess(job.index("Install native and Python tool dependencies"),
+                        job.index("Run the remaining acceptance stages"))
+        self.assertLess(job.index("Run the remaining acceptance stages"),
+                        job.index("Restore Playwright browsers"))
+        self.assertLess(job.index("Restore Playwright browsers"),
+                        job.index("Install browser acceptance dependencies"))
+        self.assertLess(job.index("Install browser acceptance dependencies"),
+                        job.index("check.sh html-a11y"))
+        self.assertLess(job.index("check.sh html-a11y"),
+                        job.index("check.sh browser"))
         self.assertLess(job.index("perf_gate.py identities"),
                         job.index("Upload timing evidence"))
 
@@ -163,6 +198,80 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
             path.write_bytes(b"two")
             second = real_repository_smoke.tree_digests(root)
             self.assertNotEqual(first, second)
+
+    def test_real_repository_smoke_validates_html_once_before_second_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            (repo / "cjpm.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
+            binary = repo / "fake-cjdoc"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            binary.chmod(0o755)
+            self.git(repo, "init", "-q")
+            self.git(repo, "config", "user.name", "Fixture")
+            self.git(repo, "config", "user.email", "fixture@example.invalid")
+            self.git(repo, "add", "cjpm.toml")
+            self.git(repo, "commit", "-q", "-m", "fixture")
+            calls: list[str] = []
+
+            def fake_run(command: list[str], cwd: Path):
+                if "generate" in command:
+                    calls.append("generate")
+                    out = Path(command[command.index("--output") + 1])
+                    (out / "html").mkdir(parents=True, exist_ok=True)
+                    (out / "html/index.html").write_text("<html></html>\n", encoding="utf-8")
+                    (out / "docs.json").write_text(
+                        json.dumps({
+                            "schemaVersion": f"cjdoc.doc-ir/{real_repository_smoke.CURRENT_GOLDEN_VERSION}",
+                            "status": "complete",
+                            "declarations": [{"id": "fixture.item"}],
+                            "diagnostics": [],
+                        }) + "\n",
+                        encoding="utf-8",
+                    )
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                if any("validate_html_site.py" in part for part in command):
+                    calls.append("validate")
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                raise AssertionError(f"unexpected command: {command}")
+
+            fake_script = repo / "scripts/real_repository_smoke.py"
+            fake_script.parent.mkdir(parents=True, exist_ok=True)
+            evidence = repo / "target/evidence/smoke.json"
+            with (
+                mock.patch.object(real_repository_smoke, "__file__", str(fake_script)),
+                mock.patch.object(real_repository_smoke, "run", side_effect=fake_run),
+                mock.patch.object(
+                    sys, "argv",
+                    ["real_repository_smoke.py", "--binary", str(binary),
+                     "--project", str(repo), "--evidence", str(evidence), "--allow-dirty"],
+                ),
+            ):
+                self.assertEqual(real_repository_smoke.main(), 0)
+            self.assertEqual(calls, ["generate", "validate", "generate"])
+
+            failing_calls: list[str] = []
+
+            def failing_html_run(command: list[str], cwd: Path):
+                if "generate" in command:
+                    failing_calls.append("generate")
+                    out = Path(command[command.index("--output") + 1])
+                    (out / "html").mkdir(parents=True, exist_ok=True)
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                failing_calls.append("validate")
+                raise RuntimeError("invalid html")
+
+            with (
+                mock.patch.object(real_repository_smoke, "__file__", str(fake_script)),
+                mock.patch.object(real_repository_smoke, "run", side_effect=failing_html_run),
+                mock.patch.object(
+                    sys, "argv",
+                    ["real_repository_smoke.py", "--binary", str(binary),
+                     "--project", str(repo), "--evidence", str(evidence), "--allow-dirty"],
+                ),
+            ):
+                with self.assertRaises(SystemExit):
+                    real_repository_smoke.main()
+            self.assertEqual(failing_calls, ["generate", "validate"])
 
     def test_real_repository_subprocesses_do_not_create_bytecode(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
