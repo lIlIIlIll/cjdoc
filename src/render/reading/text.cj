@@ -214,15 +214,15 @@ protected func behaviorContractLabel(name: String, locale: String): String {
         }
     }
     match (name) {
-        case "requires" => "使用要求"
-        case "guarantees" => "行为保证"
-        case "invariant" => "不变量"
+        case "requires" => "调用前提"
+        case "guarantees" => "结果保证"
+        case "invariant" => "始终满足"
         case "performance" => "性能"
         case "state" => "状态"
         case "concurrency" => "并发"
         case "platform" => "平台"
         case "compatibility" => "兼容性"
-        case "error" => "错误行为"
+        case "error" => "出错时"
         case _ => name
     }
 }

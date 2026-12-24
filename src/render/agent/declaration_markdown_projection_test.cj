@@ -139,8 +139,8 @@ class DeclarationMarkdownProjectionTest {
             "Concurrency", "Platform", "Compatibility", "Error behavior"]) {
             @Expect(en.contains("- **${label}**"), true)
         }
-        for (label in ["使用要求", "行为保证", "不变量", "性能", "状态", "并发", "平台", "兼容性",
-            "错误行为"]) {
+        for (label in ["调用前提", "结果保证", "始终满足", "性能", "状态", "并发", "平台", "兼容性",
+            "出错时"]) {
             @Expect(zh.contains("- **${label}**"), true)
         }
         @Expect(en.contains("## Behavior\n"), true)

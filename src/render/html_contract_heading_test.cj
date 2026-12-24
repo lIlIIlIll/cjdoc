@@ -19,7 +19,7 @@ class HtmlContractHeadingTest {
         let tags = [DocTag("guarantees", "", "New item equals value.toString().")]
         let zh = renderedBehaviorContractTags(tags, "zh-CN")
         let en = renderedBehaviorContractTags(tags, "en")
-        @Expect(zh.contains("id=\"contract-fixture--behavior-contracts-heading\">行为保证</h3>"), true)
+        @Expect(zh.contains("id=\"contract-fixture--behavior-contracts-heading\">结果保证</h3>"), true)
         @Expect(en.contains("id=\"contract-fixture--behavior-contracts-heading\">Guarantees</h3>"), true)
         @Expect(zh.contains("cj-contracts--single"), true)
         @Expect(zh.contains("value.toString()"), true)
@@ -32,7 +32,7 @@ class HtmlContractHeadingTest {
     func soleRequirementKeepsSubjectAndMissingDescriptionStatus(): Unit {
         let present = renderedBehaviorContractTags([
             DocTag("requires", "index", "index is within bounds")], "zh-CN")
-        @Expect(present.contains("使用要求</h3>"), true)
+        @Expect(present.contains("调用前提</h3>"), true)
         @Expect(present.contains("cj-contracts__subject"), true)
         @Expect(present.contains("<code>index</code>"), true)
         @Expect(present.contains("index is within bounds"), true)
@@ -55,8 +55,8 @@ class HtmlContractHeadingTest {
         let en = renderedBehaviorContractTags(tags, "en")
         @Expect(zh.contains("行为说明</h3><dl>"), true)
         @Expect(en.contains("Behavior</h3><dl>"), true)
-        @Expect(zh.contains("<code>使用要求</code>"), true)
-        @Expect(zh.contains("<code>行为保证</code>"), true)
+        @Expect(zh.contains("<code>调用前提</code>"), true)
+        @Expect(zh.contains("<code>结果保证</code>"), true)
         @Expect(zh.contains("<code>并发</code>"), true)
         // Sibling labels stay readable prose, never raw lowercase tag names.
         @Expect(en.contains("<code>Requirements</code>"), true)
