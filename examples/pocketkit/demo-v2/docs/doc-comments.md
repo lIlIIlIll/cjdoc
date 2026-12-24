@@ -48,8 +48,8 @@
 @requires[lang=en] 0 <= index < size.
 ```
 
-**确认结果**：「使用要求」显示在[参数与返回值](#参数与返回值)的 `at` 页面。
-字符串 `add` 的行为保证是 `@guarantees size 比调用前增加一。`，译文是
+**确认结果**：「调用前提」显示在[参数与返回值](#参数与返回值)的 `at` 页面。
+字符串 `add` 的结果保证是 `@guarantees size 比调用前增加一。`，译文是
 `@guarantees[lang=en] size increases by one.`；打开[提供译文](#提供译文)中的字符串重载可见单项标题。
 
 ```text

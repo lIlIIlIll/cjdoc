@@ -436,7 +436,7 @@ extend Target { public func extra(): Unit {} }
         for suffix, rank in (("", 2), ("owned/", 4), ("extra/signature-no-args/", 5)):
             path = f"{ROUTES}/Target/{suffix}index.html"
             body = main_content(pages.get(path, ""))
-            contract = "Requirements" if language == "en" else "使用要求"
+            contract = "Requirements" if language == "en" else "调用前提"
             require(f">{contract}</h{rank}>" in body, f"{language}/{path}: misplaced contract", failures)
             if language == "en":
                 expected = [(rank, "Target summary"), (min(6, rank + 1), "Target details"),
