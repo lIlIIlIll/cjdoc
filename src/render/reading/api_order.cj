@@ -73,7 +73,11 @@ public class ApiOrderOptions {
     public func usesStandardLibraryProfile(): Bool { stdlibBase }
 
     /** Ordered plan for one scope; empty when the base leaves it unconfigured. */
-    public func plan(scope: String): ?ApiSectionPlan { plans.get(scope) }
+    internal func plan(scope: String): ?ApiSectionPlan { plans.get(scope) }
+}
+
+public func apiOrderPlan(options: ApiOrderOptions, scope: String): ?ApiSectionPlan {
+    options.plan(scope)
 }
 
 private func apiOrderError(message: String): IllegalArgumentException {

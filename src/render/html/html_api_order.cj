@@ -2,7 +2,7 @@ protected package cjdoc.render.html
 
 import cjdoc.model.*
 import cjdoc.render.reading.{ApiOrderOptions, ApiReadingSection, apiOrderMemberScope,
-    enumDeclarationBlockLines, typeDeclarationBlockLines}
+    apiOrderPlan, enumDeclarationBlockLines, typeDeclarationBlockLines}
 import cjdoc.render.routes.{label, routeKey}
 import std.collection.*
 
@@ -45,7 +45,7 @@ protected func apiOrderFor(projection: RenderProjection): ApiOrderOptions {
 protected func configuredPackageSections(projection: RenderProjection,
     moduleId: String, packageName: String): ArrayList<ApiReadingSection> {
     match (projection.topLevelByPackage.get(routeKey(moduleId, packageName))) {
-        case Some(symbols) => match (projection.apiOrder.plan("package")) {
+        case Some(symbols) => match (apiOrderPlan(projection.apiOrder, "package")) {
             case Some(plan) => plan.partition(symbols, projection.visibleIndex)
             case None => ArrayList<ApiReadingSection>()
         }
@@ -61,7 +61,7 @@ protected func configuredMemberSections(projection: RenderProjection,
     let symbols = ArrayList<SymbolDoc>()
     for (entry in projection.members(owner).entries) { symbols.add(entry.symbol) }
     if (symbols.isEmpty()) { return ArrayList<ApiReadingSection>() }
-    match (projection.apiOrder.plan(scope)) {
+    match (apiOrderPlan(projection.apiOrder, scope)) {
         case Some(plan) => plan.partition(symbols, projection.visibleIndex,
             extensionAsSection: true)
         case None => ArrayList<ApiReadingSection>()

@@ -10,7 +10,7 @@ import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageA
     renderValidationHtml}
 import cjdoc.render.markdown.site.appendMarkdownSiteArtifacts
 import cjdoc.render.publication.projectDocumentationLanguage
-public import cjdoc.render.reading.ApiOrderOptions
+public import cjdoc.render.reading.{ApiOrderGroup, ApiOrderOptions, ApiOrderScope}
 import cjdoc.render.search.searchStaticProfileName
 import std.collection.*
 
