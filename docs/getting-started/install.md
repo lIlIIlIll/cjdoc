@@ -4,12 +4,12 @@
 
 | 想使用哪个版本 | 安装方式 |
 |---|---|
-| 已发布的 v0.7.9 | [下载预编译发行包](#安装预编译发行包)，配合 [v0.7.9 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.9/docs) |
+| 已发布的 v0.7.10 | [下载预编译发行包](#安装预编译发行包)，配合 [v0.7.10 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.10/docs) |
 | 正在阅读的源码版本 | [从同一提交构建](#从源码构建)，配合该提交的手册 |
 
 ## 前提：准备所选版本的 SDK
 
-**安装 v0.7.9 预编译包**时，加载 [Cangjie STS 1.2.0 SDK](https://cangjie-lang.cn/download/1.2.0)，按 [v0.7.9 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.9/docs)准备环境。无需单独安装 stdx。
+**安装 v0.7.10 预编译包**时，加载 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，按 [v0.7.10 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.10/docs)准备环境。无需单独安装 stdx。
 
 **从当前源码构建**时，安装 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，按[仓颉安装说明](https://cj-docs.gitcode.com/zh/1.2.1/dev-guide/source_zh_cn/first_understanding/install.html)加载环境。Linux x64 和 macOS ARM64 的 Bash 示例：
 
@@ -28,49 +28,49 @@ cjpm -v
 
 ### 1. 下载并校验
 
-从 [v0.7.9 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.9)下载压缩包及同名的 `.sha256` 文件。单独的可执行文件不含配套 worker。
+从 [v0.7.10 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.10)下载压缩包及同名的 `.sha256` 文件。单独的可执行文件不含配套 worker。
 
 | 平台 | 压缩包 | 在下载目录校验 |
 |---|---|---|
-| Linux x64 | `cjdoc-0.7.9-linux-x64.tar.gz` | `sha256sum -c cjdoc-0.7.9-linux-x64.tar.gz.sha256` |
-| macOS ARM64 | `cjdoc-0.7.9-macos-arm64.tar.gz` | `shasum -a 256 -c cjdoc-0.7.9-macos-arm64.tar.gz.sha256` |
-| Windows x64 | `cjdoc-0.7.9-windows-x64.zip` | 在 PowerShell 比较下列摘要 |
+| Linux x64 | `cjdoc-0.7.10-linux-x64.tar.gz` | `sha256sum -c cjdoc-0.7.10-linux-x64.tar.gz.sha256` |
+| macOS ARM64 | `cjdoc-0.7.10-macos-arm64.tar.gz` | `shasum -a 256 -c cjdoc-0.7.10-macos-arm64.tar.gz.sha256` |
+| Windows x64 | `cjdoc-0.7.10-windows-x64.zip` | 在 PowerShell 比较下列摘要 |
 
 ```powershell
-Get-FileHash .\cjdoc-0.7.9-windows-x64.zip -Algorithm SHA256
-Get-Content .\cjdoc-0.7.9-windows-x64.zip.sha256
+Get-FileHash .\cjdoc-0.7.10-windows-x64.zip -Algorithm SHA256
+Get-Content .\cjdoc-0.7.10-windows-x64.zip.sha256
 ```
 
 Linux 和 macOS 应显示 `OK`；Windows 上 `Hash` 应与校验文件中的摘要一致。不一致时重新下载，不要解压。
 
 ### 2. 解压并安装
 
-检查归档只包含 `cjdoc-0.7.9/` 下的普通文件和目录。不要解压含绝对路径、`..` 路径或符号链接的归档。Linux 示例（macOS 换成对应包名）：
+检查归档只包含 `cjdoc-0.7.10/` 下的普通文件和目录。不要解压含绝对路径、`..` 路径或符号链接的归档。Linux 示例（macOS 换成对应包名）：
 
 ```bash
-tar -tvzf cjdoc-0.7.9-linux-x64.tar.gz
-mkdir unpacked && tar -xzf cjdoc-0.7.9-linux-x64.tar.gz -C unpacked
+tar -tvzf cjdoc-0.7.10-linux-x64.tar.gz
+mkdir unpacked && tar -xzf cjdoc-0.7.10-linux-x64.tar.gz -C unpacked
 ```
 
-Windows 可在资源管理器中检查 ZIP 后解压到新的 `unpacked` 目录。打开 `unpacked/cjdoc-0.7.9/release-manifest.json`，确认 `platform` 和 `version`。按 `sourceCommit` 查该包对应的手册，文件名见 `executables`。
+Windows 可在资源管理器中检查 ZIP 后解压到新的 `unpacked` 目录。打开 `unpacked/cjdoc-0.7.10/release-manifest.json`，确认 `platform` 和 `version`。按 `sourceCommit` 查该包对应的手册，文件名见 `executables`。
 
 在下载目录执行。下例使用版本专属目录，不覆盖其他版本：
 
 ```bash
-prefix="$HOME/.local/cjdoc-0.7.9"
+prefix="$HOME/.local/cjdoc-0.7.10"
 install -d "$prefix/bin"
-install -m 755 unpacked/cjdoc-0.7.9/cjdoc "$prefix/bin/cjdoc"
-install -m 755 unpacked/cjdoc-0.7.9/chir-worker-main "$prefix/bin/chir-worker-main"
+install -m 755 unpacked/cjdoc-0.7.10/cjdoc "$prefix/bin/cjdoc"
+install -m 755 unpacked/cjdoc-0.7.10/chir-worker-main "$prefix/bin/chir-worker-main"
 export PATH="$prefix/bin:$PATH"
 ```
 
 Windows PowerShell：
 
 ```powershell
-$bin = Join-Path $HOME '.local\cjdoc-0.7.9\bin'
+$bin = Join-Path $HOME '.local\cjdoc-0.7.10\bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
-Copy-Item .\unpacked\cjdoc-0.7.9\cjdoc.exe $bin
-Copy-Item .\unpacked\cjdoc-0.7.9\chir-worker-main.exe $bin
+Copy-Item .\unpacked\cjdoc-0.7.10\cjdoc.exe $bin
+Copy-Item .\unpacked\cjdoc-0.7.10\chir-worker-main.exe $bin
 $env:Path = "$bin;$env:Path"
 ```
 
@@ -171,7 +171,7 @@ cjdoc --version
 cjdoc --help
 ```
 
-Windows PowerShell 将第一行换成 `Get-Command cjdoc`。确认命令指向刚安装的位置，版本类似 `cjdoc 0.7.9`，帮助列出 `generate`、`check`、`serve` 等命令。默认生成时会调用同目录的 worker 补充类型信息，无需另设路径。
+Windows PowerShell 将第一行换成 `Get-Command cjdoc`。确认命令指向刚安装的位置，版本类似 `cjdoc 0.7.10`，帮助列出 `generate`、`check`、`serve` 等命令。默认生成时会调用同目录的 worker 补充类型信息，无需另设路径。
 
 | 看到什么 | 怎么处理 |
 |---|---|

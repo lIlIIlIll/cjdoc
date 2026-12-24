@@ -2,7 +2,7 @@
 
 已有仓颉项目？[安装 cjdoc](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/getting-started/install.md)后，在含 `cjpm.toml` 的项目根执行 `cjdoc generate --project . --format html`。生成后用浏览器打开默认入口 `target/doc/html/index.html`。
 
-本手册与源码一起更新。使用预编译包时，请阅读 [v0.7.9 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.9/docs)或所用版本的对应手册。
+本手册与源码一起更新。使用预编译包时，请阅读 [v0.7.10 手册](https://github.com/lIlIIlIll/cjdoc/tree/v0.7.10/docs)或所用版本的对应手册。
 
 ## 第一次使用
 
