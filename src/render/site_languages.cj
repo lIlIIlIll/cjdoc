@@ -7,6 +7,7 @@ import cjdoc.render.html.{
 import cjdoc.render.agent.DocumentationReportAttachment
 import cjdoc.render.routes.{label, selectedDocumentationPages, pageRootPrefix}
 import cjdoc.render.codec.{escapeJsonString, nullableString}
+import cjdoc.render.reading.ApiOrderOptions
 import cjdoc.render.foundation.{
     RenderArtifactCollector, RenderTextBuffer, RENDER_ARTIFACT_LIMIT, RenderArtifactStore}
 import cjdoc.model.*
@@ -113,7 +114,8 @@ private func publishedDefaultLanguage(documentation: DocumentationSet): String {
 internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, formats: Array<String>, version: ?String,
     agentFull!: Bool = false, reports!: Array<DocumentationReportAttachment> = [],
-    htmlFonts!: HtmlFontOptions = HtmlFontOptions()): Unit {
+    htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
     let options = match (documentation.languageOptions) {
         case Some(value) => value
         case None => throw IllegalArgumentException("--all-languages requires explicit [i18n] languages")
@@ -128,7 +130,7 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
             Some(localized)
         } else { None }
         renderDocumentationLocaleInto(localized, documentation, formats, language,
-            version, agentFull, reports, htmlFonts, mountedApi: mounted)
+            version, agentFull, reports, htmlFonts, apiOrder, mountedApi: mounted)
         firstLanguage = false
     }
     if (formats.contains("html")) {

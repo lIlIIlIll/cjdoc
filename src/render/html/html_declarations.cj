@@ -182,6 +182,11 @@ private func appendDeclarationTable(w: HtmlWriter, projection: RenderProjection,
 internal func appendPackageDeclarationGroups(w: HtmlWriter,
     projection: RenderProjection, pageModuleId: String, pagePackageName: String,
     symbols: ArrayList<SymbolDoc>, locale: String, rootPrefix!: String = ""): Unit {
+    if (projection.apiOrder.has("package")) {
+        appendConfiguredPackageSections(w, projection, pageModuleId, pagePackageName, locale,
+            rootPrefix)
+        return
+    }
     let roles = partitionDeclarationGroups(symbols, projection.catalog)
     if (!hasGroupedDeclarations(roles)) {
         appendPackageDeclarationKinds(w, projection, symbols, locale, rootPrefix)
@@ -210,6 +215,42 @@ internal func appendPackageDeclarationGroups(w: HtmlWriter,
         w.close("h2")
         appendPackageDeclarationKinds(w, projection, role.symbols, locale, rootPrefix,
             groupPrefix: role.kindPrefix)
+        w.close("section")
+        w.newline()
+    }
+}
+
+private func appendConfiguredPackageSections(w: HtmlWriter, projection: RenderProjection,
+    pageModuleId: String, pagePackageName: String, locale: String, rootPrefix: String): Unit {
+    let sections = configuredPackageSections(projection, pageModuleId, pagePackageName)
+    if (sections.isEmpty()) { return }
+    let single = sections.size == 1
+    if (!single) {
+        w.textElement("h2", label(locale, "Declarations", "声明"),
+            attrs: [htmlAttr("id", "declarations"),
+                htmlAttr("data-cjdoc-toc-role", "group")])
+        w.newline()
+    }
+    let headingTag = if (single) { "h2" } else { "h3" }
+    let emitted = HashSet<String>()
+    for (section in sections) {
+        let legacy = apiPackageSectionAnchor(section.id)
+        let anchorId = if (single) { "declarations" }
+            else if (emitted.add(legacy)) { legacy }
+            else { legacy + "-" + section.id }
+        w.open("section", attrs: [htmlClass("cj-decl-group")])
+        if (single) {
+            w.textElement("span", "", attrs: [htmlClass("cj-anchor-alias"),
+                htmlAttr("id", legacy), htmlAttr("aria-hidden", "true")])
+        }
+        w.open(headingTag, attrs: [htmlAttr("id", anchorId),
+            htmlAttr("data-cjdoc-toc-role", "group")])
+        w.text(section.title(locale))
+        w.textElement("span", label(locale, " (${section.symbols.size})",
+            "（${section.symbols.size}）"), attrs: [htmlFlag("data-cjdoc-group-count"),
+            htmlAttr("data-group-total", section.symbols.size.toString())])
+        w.close(headingTag)
+        appendDeclarationTable(w, projection, section.symbols, locale, rootPrefix, false)
         w.close("section")
         w.newline()
     }

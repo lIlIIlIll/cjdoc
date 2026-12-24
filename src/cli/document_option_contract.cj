@@ -70,7 +70,9 @@ private let documentOptionContract: Array<(String, UInt8, String)> = [
     ("--validation-report", PUBLICATION, " <report.json>  Attach a validation report to the HTML site"),
     ("--api-diff-report", PUBLICATION, " <report.json>  Attach an API diff report to the HTML site"),
     ("--html-font-sans", SITE, " <families>  Sans-serif font stack written into the HTML site"),
-    ("--html-font-mono", SITE, " <families>  Monospace font stack written into the HTML site")
+    ("--html-font-mono", SITE, " <families>  Monospace font stack written into the HTML site"),
+    ("--api-order", SITE, " <stdlib|default>  API section order preset, replacing [api-order]"),
+    ("--api-order-config", SITE, " <file.toml>  Read [api-order] tables from a standalone TOML file")
 ]
 
 private func documentCommandMask(command: String): UInt8 {
