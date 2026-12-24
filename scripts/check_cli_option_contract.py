@@ -135,7 +135,7 @@ def wait_for_listener(process, work):
 
 def check_ports(binary, root, common, highlight, browser_check):
     base = [binary, "serve", *common]
-    for value in ("65536", "-1", "999999999999999999999999", "invalid"):
+    for value in ("65536", "-1", "999999999999999999999999", "invalid", "abc"):
         expect_usage_error(invoke(base, "--port", value), "--port must be an integer in 0..65535")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
         if sys.platform == "win32":

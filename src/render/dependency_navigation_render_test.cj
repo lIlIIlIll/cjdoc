@@ -49,7 +49,7 @@ private func navigationRenderDocument(typeRef: TypeRef, raw!: String = NAV_RENDE
             ProviderInfo("compiler", "test", NAV_RENDER_MODULE, "partial", SemanticCapabilities(true, false, false, true, false))],
         modules: [ModuleDoc(NAV_RENDER_MODULE, "navigation-render", "root", "", packageNames: ["fixture"])],
         packages: [PackageDoc("fixture", NAV_RENDER_MODULE, sourceFiles: ["src/api.cj"], symbolIds: [NAV_RENDER_TOKEN, NAV_RENDER_ACCEPT])],
-        files: [FileDoc("src/api.cj", NAV_RENDER_MODULE, "fixture")], declarations: [token, accept])
+        files: [FileDoc("src/api.cj", NAV_RENDER_MODULE, "fixture")], declarations: [accept, token])
 }
 
 private func navigationRenderType(url: String): TypeRef {
@@ -104,7 +104,7 @@ class DependencyNavigationRenderTest {
                 let reference = TypeRef(kind, "Token", SemanticType("resolved",
                     canonical: Some("fixture.Token"), provider: Some(provider)))
                 let document = decodeDocIr(encodeDocIr(navigationRenderDocument(reference)))
-                let stored = document.declarations[1].returnType.getOrThrow()
+                let stored = renderTestDeclaration(document, NAV_RENDER_ACCEPT).returnType.getOrThrow()
                 @Expect(stored.semantic.state, "resolved")
                 @Expect(stored.navigation.isNone(), true)
                 let links = HtmlTypeLinkIndex(document, RenderProjection(document, buildApiRoutes: true))
@@ -123,7 +123,7 @@ class DependencyNavigationRenderTest {
             let explicit = TypeRef(kind, "Token", SemanticType("unavailable"),
                 navigation: Some(TypeNavigation("resolved", "manual", "Explicit host decision", url: explicitUrl)))
             let explicitDocument = decodeDocIr(encodeDocIr(navigationRenderDocument(explicit)))
-            let storedExplicit = explicitDocument.declarations[1].returnType.getOrThrow()
+            let storedExplicit = renderTestDeclaration(explicitDocument, NAV_RENDER_ACCEPT).returnType.getOrThrow()
             @Expect(storedExplicit.semantic.state, "unavailable")
             @Expect(storedExplicit.navigation.getOrThrow().reason, explicit.navigation.getOrThrow().reason)
             @Expect(HtmlTypeLinkIndex(explicitDocument,
@@ -169,7 +169,8 @@ class DependencyNavigationRenderTest {
             @Expect(markdown.contains("```cangjie\n" + NAV_RENDER_RAW + "\n```"))
             @Expect(!markdown.contains("(../https://"))
             @Expect(encodeDocIr(document), before)
-            @Expect(document.declarations[1].parameters[1].typeRef.semantic.state, "unavailable")
+            let accept = renderTestDeclaration(document, NAV_RENDER_ACCEPT)
+            @Expect(accept.parameters[1].typeRef.semantic.state, "unavailable")
         }
     }
 
@@ -262,7 +263,8 @@ class DependencyNavigationRenderTest {
         let markdown = navigationRenderMarkdown(MarkdownDocumentationRenderer().render(document))
         @Expect(markdown.contains("[`Failure`](https://docs.example.test/Failure.html \"manual: Explicit documentation\")"))
         @Expect(markdown.contains("[`Token`](https://docs.example.test/Failure.html \"manual: Explicit documentation\")"))
-        @Expect(document.declarations[1].documentation.getOrThrow().tags[0].referenceState, "unavailable")
+        let accept = renderTestDeclaration(document, NAV_RENDER_ACCEPT)
+        @Expect(accept.documentation.getOrThrow().tags[0].referenceState, "unavailable")
     }
 
     @TestCase

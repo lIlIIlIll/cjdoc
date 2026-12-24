@@ -146,7 +146,7 @@ python3 scripts/reader_register.py \
   --output "$TASK/registered-1000.json"
 ```
 
-上面是无过渡登记的严格默认调用。复现固定 1k CI 的 v17→v20 对照时，改用下面的调用，在 baseline 捕获后、after 捕获前一次写入全部登记：
+上面是无过渡登记的严格默认调用。复现固定 1k CI 的 v17→v21 对照时，改用下面的调用，在 baseline 捕获后、after 捕获前一次写入全部登记：
 
 ```bash
 : "${BASELINE_SOURCE:?指定与 BASELINE_REVISION 一致的冻结 checkout}"
@@ -159,7 +159,7 @@ python3 scripts/reader_register.py \
   --baseline "$TASK/baseline-1000/observation" \
   --template docs/maintainer/reader-scale-budgets.json \
   --output "$TASK/registered-1000.json" \
-  --doc-ir-transition v17-v20-unregistered-source-no-comment-fields \
+  --doc-ir-transition v17-v21-unregistered-source-no-comment-fields \
   --aria-transition docs/maintainer/reader-scale-docs-173-177.json \
   --presentation docs/maintainer/reader-scale-presentation-readable-api.json \
   --api-routes-transition docs/maintainer/reader-scale-readable-api.json
@@ -181,11 +181,11 @@ python3 scripts/reader_compare.py \
 
 登记只读取 baseline、数值模板和明确提供的 transition profile；Doc IR 过渡还从当前候选源码的 `cjpm.toml` 读取一次 `package.version`。登记不读取 after，并且不覆盖已有登记。比较器重算原始样本分位，拒绝更换源码/任务、SDK、浏览器、字体、harness、语言/载体或缺失测量；前 20 排序、原始重载签名/作者详情、准确性、体积、堆、DOM、打印/无 JS、布局和所有性能门槛继续照常检查。没有 transition 登记时，Doc IR 与搜索 index payload 仍按原有严格规则比较。资源受限输出保持 `pass: false`，不能补造浏览器样本。
 
-### 固定 1k 的 v17→v20 过渡
+### 固定 1k 的 v17→v21 过渡
 
 工作流仅在 `READER_CORPUS=1000` 时使用上面的四项登记。10k、50k、external 及其它规模不继承。
 
-- 基线 Doc IR 必须为 `/17`，候选必须为 `/20`。旧 `ModuleDoc.repositoryPath` 必须为 `null`，候选移除此字段。候选只允许新增固定的未登记 `FileDoc.provenance`、默认注释定位字段及空的 `metadata.fields`；不允许新增 admonition。固定语料的 `public import ... .*` 会生成 `kind="all"` 的重导出绑定，候选为每个绑定新增 `importedName`；只有选择名就是导入名的 `single`/`all` 允许在比较副本中按 `importedName == exposedName` 对齐，其余 kind 以及任何别名/多选绑定变化仍按原样严格比较。比较副本对齐已证明的默认值，其余字段严格相等。
+- 基线 Doc IR 必须为 `/17`，候选必须为 `/21`。旧 `ModuleDoc.repositoryPath` 必须为 `null`，候选移除此字段。候选只允许新增固定的未登记 `FileDoc.provenance`、默认注释定位字段及空的 `metadata.fields`；不允许新增 admonition。固定语料的 `public import ... .*` 会生成 `kind="all"` 的重导出绑定，候选为每个绑定新增 `importedName`；只有选择名就是导入名的 `single`/`all` 允许在比较副本中按 `importedName == exposedName` 对齐，其余 kind 以及任何别名/多选绑定变化仍按原样严格比较。比较副本对齐已证明的默认值，其余字段严格相等。
 - 原生 Doc IR 和每种语言发布的 Doc IR 各自绑定原始文件摘要、基线完整 `generator` 和事前读取的候选 `package.version`。候选只允许该生成器版本变化；不会重写原始产物。
 - 分别按 `search-index/11` + `search-contract/2` 和 `search-index/12` + `search-contract/3` 验证原始 JSON、JS、内嵌合同和捕获回执。候选的根及条目 `commentFields` 必须为空；合同差异仅限 query-request/4 和登记的字段筛选/分面声明。签名数据不变。
 - 独立重算每侧的 snapshot 和 projection 身份后，才在比较副本中配对派生 ID；按登记规则以外的顺序、正文、链接、分类或 coverage 变化仍失败。保留两侧原始字节及摘要。
@@ -195,6 +195,7 @@ python3 scripts/reader_compare.py \
 
 上述登记只在 baseline 后、after 前写入新预算。`reader_compare.py` 只接收已冻结的 `--budgets`，不提供 after-time 豁免；没有登记时仍使用严格比较。这些是允许的窄差异，不是运行通过的证据。
 
+当前工作流固定的 `67faf0b244544a750543f049370c59479769eff4`（Doc IR/17）baseline 不识别 `@requires` / `@guarantees`，本迁移的已登记 ARIA、presentation 与 API-route 证据也冻结在迁移前语料上。因此迁移后的基线 pin、语料快照重新采集与登记放在合入后的单独基线刷新 PR 中完成；在此之前不得把本工作流的 1k 比较当作本次标签迁移的验收证据，也不得手工改写 profile 摘要。工作流会在 baseline 捕获后运行 `reader_baseline_compat.py`：baseline 不能识别 canonical 标签或冻结 profile 的 corpus 摘要不匹配时，仍保留 baseline/after 捕获与 discovery 检查，跳过登记与比较，写入显式的 `not-comparable` comparison 结果并输出 notice/summary；兼容性探针本身失败或返回非预期状态仍使 workflow 失败，不能当作 defer。
 
 若是新机器，应重新采集其 baseline 并绑定**同一份事先登记的数值模板**，不能把本地毫秒数与 runner 直接相减，也不能看完 after 再修改模板。单个比较器通过只证明已登记的检查，不代替 issue 的质量人工复核、人类可用性或全部已有验收。
 

@@ -209,7 +209,8 @@ protected class RenderProjection {
     protected init(documentation: DocumentationSet, snapshotId!: String = "",
         buildApiRoutes!: Bool = false,
         routeProjection!: ApiRouteProjection = ApiRouteProjection.ReadablePackages,
-        apiRoutes!: ?ApiHtmlRoutes = None, unprefixedApiLocale!: String = "") {
+        apiRoutes!: ?ApiHtmlRoutes = None, unprefixedApiLocale!: String = "",
+        legacyRoutesMatch!: (ApiHtmlRoutes) -> Bool = { _ => true }) {
         this.documentation = documentation
         this.snapshotId = snapshotId
         this.unprefixedApiLocale = unprefixedApiLocale
@@ -271,8 +272,15 @@ protected class RenderProjection {
         this.apiRoutes = if (buildApiRoutes) {
             let packageSources = ArrayList<PackageDoc>()
             for (projected in packages) { packageSources.add(projected.source) }
-            Some(ApiHtmlRoutes(documentation, visibleSymbols, membersByOwner,
-                packageSources.toArray(), routeProjection))
+            let sources = packageSources.toArray()
+            let symbols = visibleIndex
+            let members = membersByOwner
+            let allocate = { flat: Bool => ApiHtmlRoutes(documentation, symbols, members,
+                sources, routeProjection, flatLegacyLayout: flat) }
+            Some(match (routeProjection) {
+                case ReadableSymbols | ReadablePackagesV3 => legacyApiRoutes(visibleSymbols, allocate, legacyRoutesMatch)
+                case _ => allocate(false)
+            })
         } else { apiRoutes }
 
         let modulesById = HashMap<String, ProjectedModule>()
@@ -291,6 +299,27 @@ protected class RenderProjection {
             if (!projected.packages.isEmpty()) { modules.add(projected) }
         }
     }
+}
+
+// A projection version can identify two publishers. Ordinary overloads
+// changed at the same time as extension placement, even on pages without
+// extensions. Try complete layouts, never a mix of captured route strings.
+private func legacyApiRoutes(symbols: ArrayList<SymbolDoc>, allocate: (Bool) -> ApiHtmlRoutes,
+    matches: (ApiHtmlRoutes) -> Bool): ApiHtmlRoutes {
+    for (symbol in symbols where symbol.kind == "extend" && symbol.ownerId.isNone()) {
+        // The first extension-subtree publisher could not allocate a nameless
+        // head. A frozen tuple extension therefore came from the flat allocator.
+        if (symbol.name.startsWith("(")) { return allocate(true) }
+    }
+    // A valid flat publication may have no portable subtree layout at
+    // all. Only trial allocation can fail here, not the manifest check.
+    let current = try {
+        allocate(false)
+    } catch (_: IllegalArgumentException) {
+        return allocate(true)
+    }
+    if (matches(current)) { return current }
+    allocate(true)
 }
 
 protected func groupTopLevelByPackage(projection: RenderProjection):

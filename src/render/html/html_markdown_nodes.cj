@@ -4,7 +4,7 @@ import cjdoc.render.routes.ApiHtmlRoutes
 import cjdoc.render.routes.label
 import cjdoc.render.foundation.{
     markdownNodeText, safeLinkDestination, safeRelativeLinkDestination, assetReference,
-    markdownHeadingLevel}
+    markdownRequestedHeadingLevel}
 import cjdoc.model.*
 import std.collection.*
 
@@ -81,10 +81,9 @@ private func appendBlockContainerHtml(w: HtmlWriter, tag: String, node: Markdown
 private func appendMarkdownHeadingHtml(w: HtmlWriter, node: MarkdownNode,
     assetLookup: HashMap<String, String>, rootPrefix: String,
     context: HtmlMarkdownContext): Unit {
-    let tag = "h${markdownHeadingLevel(node, context.headingBase)}"
     let id = context.headingIds[context.nextHeading]
     context.nextHeading++
-    w.open(tag, attrs: anchorAttrs(id, context))
+    let tag = w.openHeading(markdownRequestedHeadingLevel(node, context.headingBase), anchorAttrs(id, context))
     appendMarkdownChildrenHtml(w, node, assetLookup, rootPrefix, context)
     w.close(tag)
     w.newline()

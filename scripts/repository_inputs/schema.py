@@ -428,7 +428,7 @@ def validate_doc_ir_schema(name: str, value: dict, properties: dict) -> None:
         raise ValueError(f"{name} schema critical definitions are missing")
     validate_doc_ir_collection_shapes(name, properties)
     validate_doc_ir_provenance(name, value, definitions)
-    if name in ("doc-ir", "doc-ir-v20"):
+    if name in ("doc-ir", "doc-ir-v21"):
         validate_doc_ir_metadata(name, value, properties)
         validate_doc_ir_markdown(name, definitions)
 
@@ -726,7 +726,8 @@ def validate_schema_version(name: str, value: dict, properties: dict) -> None:
     if name == "machine-manifest":
         pairs = [("cjdoc.machine-manifest/1", "cjdoc.read/1"),
                  ("cjdoc.machine-manifest/2", "cjdoc.read/2"),
-                 (expected_version, "cjdoc.read/3")]
+                 ("cjdoc.machine-manifest/3", "cjdoc.read/3"),
+                 (expected_version, "cjdoc.read/4")]
         if properties["schemaVersion"] != {"enum": [version for version, _ in pairs]} or \
                 properties["projection"] != {"enum": [projection for _, projection in pairs]} or \
                 value.get("oneOf") != [{"properties": {"schemaVersion": {"const": version},
@@ -744,9 +745,9 @@ def validate_schema_version(name: str, value: dict, properties: dict) -> None:
 
 
 def validate_graph_binding(name: str, value: dict, properties: dict) -> None:
-    if name in ("doc-ir", "doc-ir-v20") and properties["documentationRevision"] != {"type": "string"}:
+    if name in ("doc-ir", "doc-ir-v21") and properties["documentationRevision"] != {"type": "string"}:
         raise ValueError(f"{name} schema documentation revision shape is invalid")
-    if name in ("doc-ir", "doc-ir-v20", "symbol-index"):
+    if name in ("doc-ir", "doc-ir-v21", "symbol-index"):
         definitions = value.get("$defs")
         for definition_name, graph_field in (
             ("dependencyInstance", "componentModuleId"), ("documentSetIdentity", "moduleId"),

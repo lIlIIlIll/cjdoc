@@ -19,10 +19,10 @@ GOLDEN_NAMES = (
     "path-dependencies",
 )
 
-CURRENT_GOLDEN_VERSION = 20
+CURRENT_GOLDEN_VERSION = 21
 
 SCHEMA_NAMES = (
-    "doc-ir", "doc-ir-v20", "diagnostics", "cfg-matrix",
+    "doc-ir", "doc-ir-v21", "diagnostics", "cfg-matrix",
     "search-index", "search-index-v12", "symbol-index",
     "navigation-index", "api-surface", "api-surface-v3",
     "api-diff", "api-diff-v2", "documentation-coverage",
@@ -32,7 +32,7 @@ SCHEMA_NAMES = (
     "query-request", "query-result", "source-provenance",
 )
 SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir.schema.json',
-            'cjdoc.doc-ir/20',
+            'cjdoc.doc-ir/21',
             ('schemaVersion',
              'generator',
              'status',
@@ -54,8 +54,8 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
              'diagnostics',
              'dependencies',
              'documentSets')),
- 'doc-ir-v20': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v20.schema.json',
-                'cjdoc.doc-ir/20',
+ 'doc-ir-v21': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v21.schema.json',
+                'cjdoc.doc-ir/21',
                 ('schemaVersion',
                  'generator',
                  'status',
@@ -157,7 +157,7 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
         'cjdoc.page/2',
         ('schemaVersion', 'id', 'kind', 'scope', 'page', 'package', 'representations', 'markdown')),
  'machine-manifest': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/machine-manifest.schema.json',
-                    'cjdoc.machine-manifest/3',
+                    'cjdoc.machine-manifest/4',
                     ('schemaVersion', 'snapshotId', 'pathBase', 'projection', 'publicationRevision', 'scope', 'docIr', 'symbolIndex', 'documentSets', 'representations', 'resources', 'reports', 'fullReference', 'limits')),
  'query-request': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/query-request.schema.json',
                   'cjdoc.query-request/4',
@@ -171,7 +171,7 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
 }
 SCHEMA_OPTIONAL_PROPERTIES = {
     "doc-ir": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
-    "doc-ir-v20": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
+    "doc-ir-v21": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
     "symbol-index": ("provenance", "version"),
     "site-manifest": ("defaultLanguage",),
     "query-request": (

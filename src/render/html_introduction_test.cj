@@ -179,7 +179,7 @@ class HtmlOwnerDocumentationContextTest {
             "cjdoc:module:v1:owner-context", "public", ownerContextTestSource(1),
             "public class Box", SemanticInfo("partial", "ast"),
             documentation: Some(ownerContextTestComment("Owner summary", "Owner introduction", tags: [
-                DocTag("precondition", "", "Owner precondition", fieldId: "shared-field"),
+                DocTag("requires", "", "Owner requirement", fieldId: "shared-field"),
                 DocTag("example", "", "owner example payload"),
                 DocTag("param", "capacity", "owner parameter payload"),
                 DocTag("return", "", "owner return payload")
@@ -189,7 +189,7 @@ class HtmlOwnerDocumentationContextTest {
             "public func read(): Unit", SemanticInfo("partial", "ast"),
             ownerId: Some(owner.id), documentation: Some(ownerContextTestComment(
                 "Member summary", "Member introduction", tags: [
-                    DocTag("precondition", "", "Member precondition", fieldId: "shared-field")
+                    DocTag("requires", "", "Member requirement", fieldId: "shared-field")
                 ])))
         let sibling = SymbolDoc("owner-context-sibling", "function", "close", "fixture.Box.close",
             "fixture", "cjdoc:module:v1:owner-context", "public", ownerContextTestSource(3),
@@ -208,8 +208,8 @@ class HtmlOwnerDocumentationContextTest {
             projection.symbolFileHref(owner.id) + "\""))
         @Expect(html.contains("Owner summary"))
         @Expect(html.contains("Owner introduction"))
-        @Expect(html.contains("Owner precondition"))
-        @Expect(html.contains("Member precondition"))
+        @Expect(html.contains("Owner requirement"))
+        @Expect(html.contains("Member requirement"))
         @Expect(!html.contains("owner example payload"))
         @Expect(!html.contains("owner parameter payload"))
         @Expect(!html.contains("owner return payload"))
@@ -230,12 +230,12 @@ class HtmlOwnerDocumentationContextTest {
             "cjdoc:module:v1:owner-context", "public", ownerContextTestSource(1),
             "public class Outer", SemanticInfo("partial", "ast"),
             documentation: Some(ownerContextTestComment("Outer declaration context", "Outer details",
-                tags: [DocTag("precondition", "", "Outer constraint", fieldId: "shared-field")])))
+                tags: [DocTag("requires", "", "Outer constraint", fieldId: "shared-field")])))
         let inner = SymbolDoc(innerId, "class", "Inner", "fixture.Outer.Inner", "fixture",
             "cjdoc:module:v1:owner-context", "public", ownerContextTestSource(2),
             "public class Inner", SemanticInfo("partial", "ast"), ownerId: Some(outerId),
             documentation: Some(ownerContextTestComment("Inner declaration context", "Inner details",
-                tags: [DocTag("precondition", "", "Inner constraint", fieldId: "shared-field")])))
+                tags: [DocTag("requires", "", "Inner constraint", fieldId: "shared-field")])))
         let leaf = SymbolDoc(leafId, "class", "Leaf", "fixture.Outer.Inner.Leaf", "fixture",
             "cjdoc:module:v1:owner-context", "public", ownerContextTestSource(3),
             "public class Leaf", SemanticInfo("partial", "ast"), ownerId: Some(innerId))
@@ -270,6 +270,7 @@ class HtmlOwnerDocumentationContextTest {
             "public class Target", SemanticInfo("partial", "ast"),
             documentation: Some(ownerContextTestComment("Visible target summary",
                 "Visible target type explanation", tags: [
+                    DocTag("requires", "", "Target constraint"),
                     DocTag("example", "", "target example payload")
                 ])))
         let hiddenTarget = SymbolDoc("owner-context-hidden-target", "class", "HiddenTarget",
@@ -285,7 +286,7 @@ class HtmlOwnerDocumentationContextTest {
                     targetSymbolId: Some(target.id))
             ], documentation: Some(ownerContextTestComment("Extension summary",
                 "Extension introduction", tags: [
-                    DocTag("precondition", "", "Extension constraint"),
+                    DocTag("requires", "", "Extension constraint"),
                     DocTag("example", "", "extension example payload")
                 ])))
         let extensionMember = SymbolDoc("owner-context-extension-member", "function", "extra",
@@ -322,6 +323,10 @@ class HtmlOwnerDocumentationContextTest {
         @Expect(resolvedHtml.contains("Extension constraint"))
         @Expect(resolvedHtml.contains("extend fixture.Target where T &lt;: Eq&lt;T&gt;"))
         @Expect(resolvedHtml.contains("Visible target type explanation"))
+        let targetContext = resolvedHtml.split("data-context-role=\"extension-target\"")[1].split("</section>")[0]
+        @Expect(targetContext.contains("<h4 "))
+        @Expect(targetContext.contains("Requirements</h5>"))
+        @Expect(targetContext.contains("Target constraint"))
         @Expect(resolvedHtml.contains("href=\"" +
             pageRootPrefix(projection.symbolFileHref(extensionMember.id)) +
             projection.symbolFileHref(target.id) + "\""))

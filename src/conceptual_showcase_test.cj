@@ -17,7 +17,7 @@ private func showcaseBindingFixture(): api_model.DocumentationSet {
     let semantic = api_model.SemanticInfo("partial", "ast-fallback")
     let contract = api_model.DocComment("Contract.", "Contract.", "",
         api_model.MarkdownNode("document"),
-        tags: [api_model.DocTag("precondition", "", "A documented precondition.")])
+        tags: [api_model.DocTag("requires", "", "A documented requirement.")])
     let owner = api_model.SymbolDoc(prefix + "b", "class", "Box", "fixture.Box", "fixture", moduleId,
         "public", source, "public class Box", semantic, documentation: Some(contract))
     let stringMember = api_model.SymbolDoc(prefix + "s", "function", "add", "fixture.Box.add", "fixture", moduleId,

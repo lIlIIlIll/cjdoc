@@ -18,7 +18,6 @@ internal func remapDiagnosticCode(code: String): String {
         case "CJDOC1005" => "CJDOC3005"
         case "CJDOC1006" => "CJDOC2006"
         case "CJDOC1007" => "CJDOC2007"
-        case "CJDOC1008" => "CJDOC3008"
         case "CJDOC1017" => "CJDOC2017"
         case "CJDOC1022" => "CJDOC3022"
         case "CJDOC1023" => "CJDOC3023"
@@ -96,6 +95,12 @@ protected func boundGeneratedDocumentation(candidate: public_model.Documentation
     if (!force &&
         render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
         return candidate
+    }
+    if (let Some(report) <- request.reportOmittedDiagnostic) {
+        // Backend failures are retained below and reported with the final document.
+        for (diagnostic in candidate.diagnostics where !diagnostic.isHighlightFailure) {
+            report(diagnostic)
+        }
     }
     // Generation must return a valid, renderable value even when a hostile or
     // unexpectedly large source/provider field would exceed codec or output

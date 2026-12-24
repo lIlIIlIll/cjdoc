@@ -366,13 +366,14 @@ public let MACHINE_MANIFEST_SCHEMA_TEMPLATE = ##"{
   "oneOf": [
     {"properties": {"schemaVersion": {"const": "cjdoc.machine-manifest/1"}, "projection": {"const": "cjdoc.read/1"}}},
     {"properties": {"schemaVersion": {"const": "cjdoc.machine-manifest/2"}, "projection": {"const": "cjdoc.read/2"}}},
-    {"properties": {"schemaVersion": {"const": "cjdoc.machine-manifest/3"}, "projection": {"const": "cjdoc.read/3"}}}
+    {"properties": {"schemaVersion": {"const": "cjdoc.machine-manifest/3"}, "projection": {"const": "cjdoc.read/3"}}},
+    {"properties": {"schemaVersion": {"const": "cjdoc.machine-manifest/4"}, "projection": {"const": "cjdoc.read/4"}}}
   ],
   "properties": {
-    "schemaVersion": {"enum": ["cjdoc.machine-manifest/1", "cjdoc.machine-manifest/2", "cjdoc.machine-manifest/3"]},
+    "schemaVersion": {"enum": ["cjdoc.machine-manifest/1", "cjdoc.machine-manifest/2", "cjdoc.machine-manifest/3", "cjdoc.machine-manifest/4"]},
     "snapshotId": {"type": "string", "pattern": "^cjdoc:snapshot:v1:[0-9a-f]{64}$"},
     "pathBase": {"const": "document-root"},
-    "projection": {"enum": ["cjdoc.read/1", "cjdoc.read/2", "cjdoc.read/3"]},
+    "projection": {"enum": ["cjdoc.read/1", "cjdoc.read/2", "cjdoc.read/3", "cjdoc.read/4"]},
     "publicationRevision": {"type": "string"},
     "scope": {"$ref": "#/$defs/manifestScope"},
     "docIr": {"$ref": "#/$defs/docIrResource"},
@@ -494,7 +495,7 @@ public func completeDocumentationSchema(template: String): String {
         case Some(node) => node.asObject()
         case None => throw IllegalArgumentException("artifact schema template has no $defs")
     }
-    let frozen = JsonNode.parse(DOC_IR_V20_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
+    let frozen = JsonNode.parse(DOC_IR_V21_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
     for (index in 0..frozen.size()) {
         let name = frozen.nameAt(index)
         if (definitions.contains(name)) {

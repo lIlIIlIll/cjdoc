@@ -193,7 +193,7 @@ warning[CJDOC1019]: conditional declaration omitted because no os condition valu
 
 注解引用了没有配置值的自定义条件名时，同一诊断码会点名该条件，例如 `it references undefined condition 'feature'; pass --cfg feature=<value>`。注解能解析但表达式写法不受支持时，例如把 `os` 当作布尔值写成 `@When[os]`，消息会提示 `unsupported or malformed`。这两种情况和内建条件缺值都会使 `status` 为 `partial`。如果值已提供、只是条件不成立，则只排除该声明，不报 `CJDOC1019`。
 
-生成文档时可以用 `--cfg os=Windows` 为其它平台出文档，但**同一次 `--check-examples` 会失败**：示例按真实编译目标编译，`--cfg` 与目标不一致时报 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`）。要检查示例时不要改写内建条件值，或者先在对应的真实平台上运行。
+用 `--cfg os=Windows` 可以为其它平台生成文档。示例仍按真实编译目标编译：如果同次 `--check-examples` 有示例需要编译，而 `--cfg` 与目标不一致，就会报告 `CJDOC3031`（例如 `cfg 'os=Windows' does not match compiler target 'os=Linux'`）。没有示例需要编译时不会触发这项报错。要检查示例，请不传非宿主条件值，或在对应平台上运行。
 
 ## 第三步：选择受众
 

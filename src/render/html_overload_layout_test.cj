@@ -12,12 +12,18 @@ import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
+private let OVERLOAD_LAYOUT_PREFIX = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::"
+private let CATALOG_ID = OVERLOAD_LAYOUT_PREFIX + "class:Catalog#g0()"
+private let ADD_INT_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:add#g0(Int64,Int64)"
+private let ADD_STRING_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:add#g0(String)"
+private let ADD_ARRAY_ID = OVERLOAD_LAYOUT_PREFIX + "Catalog::function:addAll#g0(Array)"
+
 private func overloadLayoutDocumentation(replacement!: ?String = None): DocumentationSet {
     let moduleId = "cjdoc:module:v1:overload-layout"
-    let ownerId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::class:Catalog#g0()"
-    let intId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:add#g0(Int64,Int64)"
-    let stringId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:add#g0(String)"
-    let arrayId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aoverload-layout::fixture::Catalog::function:addAll#g0(Array)"
+    let ownerId = CATALOG_ID
+    let intId = ADD_INT_ID
+    let stringId = ADD_STRING_ID
+    let arrayId = ADD_ARRAY_ID
     let source = SourceRange("src/catalog.cj", SourcePosition(1, 1, 0),
         SourcePosition(1, 42, 41))
     let intType = TypeRef("primitive", "Int64", SemanticType("unavailable"))
@@ -28,7 +34,7 @@ private func overloadLayoutDocumentation(replacement!: ?String = None): Document
         moduleId, "public", source, "public class Catalog", SemanticInfo("partial", "ast"))
     let intTags = ArrayList<DocTag>([
         DocTag("throws", "IllegalArgumentException", "radix must equal 10"),
-        DocTag("postcondition", "", "new entry matches value.toString()")
+        DocTag("guarantees", "", "new entry matches value.toString()")
     ])
     if (let Some(subject) <- replacement) {
         intTags.add(DocTag("deprecated", "", ""))
@@ -78,7 +84,8 @@ private func overloadLayoutContent(artifacts: Array<RenderArtifact>, path: Strin
 
 // Route allocation sees the same visible declaration set the HTML renderer does.
 private func routeAllocationProjection(declarations: Array<SymbolDoc>,
-    pages!: Array<DocumentationPage> = []):
+    pages!: Array<DocumentationPage> = [], routeProjection!: ApiRouteProjection = ReadablePackages,
+    legacyRoutesMatch!: (ApiHtmlRoutes) -> Bool = { _ => true }):
     (RenderProjection, HashMap<String, String>) {
     let ids = ArrayList<String>()
     for (symbol in declarations) { ids.add(symbol.id) }
@@ -91,7 +98,8 @@ private func routeAllocationProjection(declarations: Array<SymbolDoc>,
             sourceFiles: ["src/api.cj"], symbolIds: ids.toArray())],
         files: [FileDoc("src/api.cj", "cjdoc:module:v1:route-allocation", "fixture")],
         declarations: declarations, pages: pages)
-    let projection = RenderProjection(documentation, buildApiRoutes: true)
+    let projection = RenderProjection(documentation, buildApiRoutes: true, routeProjection: routeProjection,
+        legacyRoutesMatch: legacyRoutesMatch)
     let paths = HashMap<String, String>()
     for (symbol in declarations where projection.visibleIndex.contains(symbol.id)) {
         paths[symbol.id] = projection.symbolFileHref(symbol.id)
@@ -109,8 +117,8 @@ class HtmlOverloadContractLayoutTest {
             let documentation = decodeDocIr(encodeDocIr(overloadLayoutDocumentation(
                 replacement: Some(subject))))
             let projection = RenderProjection(documentation, buildApiRoutes: true)
-            let owner = documentation.declarations[0]
-            let expected = documentation.declarations[2]
+            let owner = renderTestDeclaration(documentation, CATALOG_ID)
+            let expected = renderTestDeclaration(documentation, ADD_STRING_ID)
             let ownerPath = projection.symbolFileHref(owner.id)
             let targetPath = pageRootPrefix(ownerPath) + projection.symbolFileHref(expected.id)
             let rendered = overloadLayoutContent(HtmlDocumentationRenderer().render(documentation), "html/" + ownerPath)
@@ -125,8 +133,8 @@ class HtmlOverloadContractLayoutTest {
     @TestCase
     func overloadBoundaryDoesNotAbsorbOtherMemberNames(): Unit {
         let documentation = overloadLayoutDocumentation()
-        let owner = documentation.declarations[0]
-        let addAll = documentation.declarations[3]
+        let owner = renderTestDeclaration(documentation, CATALOG_ID)
+        let addAll = renderTestDeclaration(documentation, ADD_ARRAY_ID)
         let artifacts = HtmlDocumentationRenderer().render(documentation)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         let ownerPath = projection.symbolFileHref(owner.id)
@@ -168,8 +176,8 @@ class HtmlOverloadContractLayoutTest {
         // page has no custom group, so the chain is kind H2 -> overload H3 ->
         // detail H4: the contract inside an overload family is one level below
         // the overload title instead of tying with it.
-        @Expect(html.contains(">Postcondition</h4>"), true)
-        @Expect(html.contains(">Postcondition</h3>"), false)
+        @Expect(html.contains(">Guarantees</h4>"), true)
+        @Expect(html.contains(">Guarantees</h3>"), false)
         @Expect(html.contains("new entry matches value.toString()"), true)
         @Expect(!html.contains(">Behavior contracts</h3>"), true)
         @Expect(!html.contains(">Behavior contracts</h4>"), true)
@@ -191,8 +199,8 @@ class HtmlOverloadContractLayoutTest {
     @TestCase
     func memberRowsKeepStableAnchorsAndActionChains(): Unit {
         let documentation = overloadLayoutDocumentation()
-        let owner = documentation.declarations[0]
-        let intAdd = documentation.declarations[1]
+        let owner = renderTestDeclaration(documentation, CATALOG_ID)
+        let intAdd = renderTestDeclaration(documentation, ADD_INT_ID)
         let artifacts = HtmlDocumentationRenderer().render(documentation)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
         let ownerPath = projection.symbolFileHref(owner.id)
@@ -285,8 +293,8 @@ class HtmlOverloadContractLayoutTest {
         let stringPath = paths[stringAdd.id]
         @Expect(intPath != stringPath, true)
         // Overload signatures are readable directories, not opaque digests.
-        @Expect(intPath, "fixture/add/signature-1/index.html")
-        @Expect(stringPath, "fixture/add/signature-2/index.html")
+        @Expect(intPath, "fixture/add/signature-Int64/index.html")
+        @Expect(stringPath, "fixture/add/signature-String/index.html")
         var choiceFile = ""
         var choiceSymbols = 0
         for (choice in projection.apiRoutes.getOrThrow().selectionPages where
@@ -313,6 +321,68 @@ class HtmlOverloadContractLayoutTest {
     }
 
     @TestCase
+    func overloadRoutesKeepCanonicalTypeWhenSourceSpellingCollides(): Unit {
+        let moduleId = "cjdoc:module:v1:route-allocation"
+        let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
+        let overload = { canonical: String, spelling: String, kind: String =>
+            SymbolDoc("cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroute-allocation::fixture::function:set#g0(${canonical})",
+                "function", "set", "fixture.set", "fixture", moduleId, "public", source,
+                "public func set(value: ${spelling}): Unit", SemanticInfo("partial", "ast"),
+                parameters: [ParameterDoc("value", TypeRef(kind, spelling,
+                    SemanticType("resolved", canonical: Some(canonical), provider: Some("ast"))))])
+        }
+        let earlier = overload("a.Token", "Token", "named")
+        let existing = overload("b.Token", "Token", "named")
+        let integer = overload("Int64", "Int64", "primitive")
+        let (_, before) = routeAllocationProjection([existing, integer])
+        let (_, after) = routeAllocationProjection([earlier, existing, integer])
+        @Expect(after[existing.id], before[existing.id])
+        @Expect(after[earlier.id] != after[existing.id], true)
+        @Expect(after[integer.id], "fixture/set/signature-Int64/index.html")
+        @Expect(after[existing.id].startsWith("fixture/set/signature-"), true)
+
+        let (_, historical) = routeAllocationProjection([existing, integer], routeProjection: ReadablePackagesV3)
+        @Expect(historical[integer.id], "fixture/set/signature-1/index.html")
+        @Expect(historical[existing.id], "fixture/set/signature-2/index.html")
+
+        // The original publisher used the same read version but named each
+        // overload by the first twelve hex digits of its symbol ID's SHA-256.
+        let intPath = "fixture/set/~944a7fa69028/index.html"
+        let namedPath = "fixture/set/~7616db3e9942/index.html"
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            let (_, replay) = routeAllocationProjection([existing, integer], routeProjection: version,
+                legacyRoutesMatch: { routes =>
+                    routes.filePath(integer.id) == Some(intPath) && routes.filePath(existing.id) == Some(namedPath)
+                })
+            @Expect(replay[integer.id], intPath)
+            @Expect(replay[existing.id], namedPath)
+        }
+    }
+
+    @TestCase
+    func flatExtensionReplaySurvivesAnImpossibleSubtreeLayout(): Unit {
+        let moduleId = "cjdoc:module:v1:route-allocation"
+        let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
+        let declarations = ArrayList<SymbolDoc>()
+        for (name in ["Foo", "foo", "FOO"]) {
+            let id = "extend:${name}"
+            declarations.add(SymbolDoc(id, "extend", name, "fixture.${name}", "fixture", moduleId, "public",
+                source, "extend ${name}", SemanticInfo("partial", "ast")))
+            declarations.add(SymbolDoc("member:${name}", "function", "get", "fixture.${name}.get", "fixture",
+                moduleId, "public", source, "public func get(): Unit", SemanticInfo("partial", "ast"),
+                ownerId: Some(id)))
+        }
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            let (_, paths) = routeAllocationProjection(declarations.toArray(), routeProjection: version)
+            for (name in ["Foo", "foo", "FOO"]) {
+                let path = paths["extend:${name}"]
+                @Expect(path.startsWith("fixture/${name}~"))
+                @Expect(paths["member:${name}"], path.removeSuffix("index.html") + "get/index.html")
+            }
+        }
+    }
+
+    @TestCase
     func canonicalUnicodeClaimsProtectBothApiAndAuthoredRoutes(): Unit {
         let moduleId = "cjdoc:module:v1:route-allocation"
         let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
@@ -326,7 +396,7 @@ class HtmlOverloadContractLayoutTest {
         }
         // Greek tonos/oxia are canonically equivalent, without combining marks
         // in either declaration name. Authored paths need not be canonical.
-        let names = ["ά", "ά", "Hậ", "가", "解析"]
+        let names = ["ά", "ά", "Hậ", "가", "解析", "नमस्ते", "हिन्दी", "A\u{030a}", "Å"]
         let symbols = names.map(declare)
         let pages = [page("accented", "Ha\u{0302}\u{0323}"), page("hangul", "가")]
         let (projection, _) = routeAllocationProjection(symbols, pages: pages)
@@ -334,8 +404,30 @@ class HtmlOverloadContractLayoutTest {
         for (name in names[..4]) {
             @Expect(routes.filePath("route:" + name).getOrThrow().startsWith("fixture/" + name + "~"), true)
         }
-        @Expect(routes.filePath("route:解析"), Some("fixture/解析/index.html"))
-        @Expect(routes.filePath("route:ά") != routes.filePath("route:ά"), true)
+        for (name in names[4..7]) {
+            @Expect(routes.filePath("route:" + name), Some("fixture/${name}/index.html"))
+        }
+        for (name in names[7..]) {
+            @Expect(routes.filePath("route:" + name).getOrThrow().startsWith("fixture/${name}~"))
+        }
+        // Once a filesystem normalizes the names, only the suffixes distinguish each pair.
+        for ((first, second) in [("ά", "ά"), ("A\u{030a}", "Å")]) {
+            let left = routes.filePath("route:" + first).getOrThrow()
+            let right = routes.filePath("route:" + second).getOrThrow()
+            @Expect(left.removePrefix("fixture/${first}~") != right.removePrefix("fixture/${second}~"))
+            @Expect(portableFileNameKey(left) != portableFileNameKey(right))
+        }
+        for (version in [ApiRouteProjection.ReadableSymbols, ApiRouteProjection.ReadablePackagesV3]) {
+            // Both original publishers already decomposed Hangul for filename claims.
+            for (flat in [false, true]) {
+                let (historical, _) = routeAllocationProjection([declare("가")], pages: [page("hangul", "가")],
+                    routeProjection: version, legacyRoutesMatch: { _ => !flat })
+                let route = historical.apiRoutes.getOrThrow().filePath("route:가").getOrThrow()
+                @Expect(route.startsWith("fixture/가~"))
+            }
+            let (_, legacy) = routeAllocationProjection([declare("नमस्ते")], routeProjection: version)
+            @Expect(legacy["route:नमस्ते"], "fixture/~ddb08d77c2d511947652161b35987022711aa216387b041dd459a03eb66a8304/index.html")
+        }
     }
 
     @TestCase
@@ -343,7 +435,7 @@ class HtmlOverloadContractLayoutTest {
         let cases = [("a", "pocketkit"), ("a", "pocketkit.authoring"),
             ("a", "twin"), ("b", "twin"), ("a", "Upper.a"), ("a", "upper.b"),
             ("a", "Hậ"), ("a", "Ha\u{0302}\u{0323}"), ("a", "guide"), ("a", "blocked.child"),
-            ("a", "解析"), ("a", "con"), ("a", ""), ("a", "../unsafe"),
+            ("a", "解析"), ("a", "नमस्ते"), ("a", "con"), ("a", ""), ("a", "../unsafe"),
             ("a", "very_long_package_name_very_long_package_name_very_long_package_name_very_long_package_name_very_long_package_name")]
         let page = { id: String, route: String =>
             DocumentationPage(id, "docs/" + id + ".md", route, id, "guide", "", MarkdownNode("document"))
@@ -360,7 +452,7 @@ class HtmlOverloadContractLayoutTest {
             backward.add(PackageDoc(reversedName, reversedId))
         }
         let routes = { packages: ArrayList<PackageDoc>, projection: ApiRouteProjection =>
-            ApiHtmlRoutes(docs, ArrayList<SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
+            ApiHtmlRoutes(docs, HashMap<String, SymbolDoc>(), HashMap<String, ArrayList<SymbolDoc>>(),
                 packages.toArray(), projection)
         }
         let current = routes(forward, ReadablePackages)
@@ -376,6 +468,8 @@ class HtmlOverloadContractLayoutTest {
             @Expect(historical.packageFile(moduleId, name), historicalPackagePagePath(moduleId, name))
         }
         @Expect(current.packageFile("a", "pocketkit"), "packages/pocketkit/index.html")
+        @Expect(current.packageFile("a", "नमस्ते"), "packages/नमस्ते/index.html")
+        @Expect(routes(forward, ReadablePackagesV3).packageFile("a", "नमस्ते").startsWith("packages/~"))
         @Expect(current.packageFile("a", "pocketkit.authoring"), "packages/pocketkit/authoring/index.html")
         @Expect(apiHtmlFileHref(current.packageFile("a", "解析")), "packages/%E8%A7%A3%E6%9E%90/index.html")
         @Expect(current.packageFile("a", "twin").startsWith("packages/twin~"))

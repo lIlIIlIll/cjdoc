@@ -121,7 +121,7 @@ protected func splitExampleDirectives(rest: String): (String, String) {
 }
 
 private func behaviorContractName(tagText: String): ?String {
-    for (name in ["precondition", "postcondition", "invariant", "performance", "state",
+    for (name in ["requires", "guarantees", "invariant", "performance", "state",
         "concurrency", "platform", "compatibility", "error"]) {
         if (tagText == "@" + name || tagText.startsWith("@" + name + " ")) {
             return Some(name)

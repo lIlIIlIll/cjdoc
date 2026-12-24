@@ -161,7 +161,8 @@ private func loadQueryMachineManifest(path: Path, text: String, budget: QuerySou
     }
     let revision = queryString(manifest, "publicationRevision")
     let snapshot = query_render.DocumentationReadSnapshot.readPackaged(query_render.decodeDocIr(docIr.getOrThrow()),
-        if (revision.isEmpty()) { None } else { Some(revision) }, queryString(manifest, "projection"))
+        if (revision.isEmpty()) { None } else { Some(revision) }, queryString(manifest, "projection"),
+        { routes => packagedSymbolRoutesMatch(manifest.get("representations").getOrThrow().asArray(), routes) })
     budget.reserveModel(snapshot.encodedDocumentation.size)
     // Physical JSON whitespace cannot change content identity. Both accepted
     // encodings must still exactly represent the frozen publication projection.
@@ -245,7 +246,7 @@ protected func loadDocumentationQuerySources(paths: Array<String>): ArrayList<Qu
         let root = querySnapshotJson(text)
         let version = queryString(root, "schemaVersion")
         if (version == "cjdoc.machine-manifest/1" || version == "cjdoc.machine-manifest/2" ||
-            version == "cjdoc.machine-manifest/3") {
+            version == "cjdoc.machine-manifest/3" || version == "cjdoc.machine-manifest/4") {
             result.add(loadQueryMachineManifest(path, text, budget))
         }
         else if (version == "cjdoc.versions/2") { appendQueryVersionSources(result, path, root, budget) }
@@ -284,7 +285,8 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
         let canNarrow = audience.isEmpty() || audience == currentAudience || currentAudience == "all" ||
             (currentAudience == "package" && audience == "external")
         if (!canNarrow) { continue }
-        if ((language.isEmpty() || language == input.snapshot.locale) && (audience.isEmpty() || audience == currentAudience)) {
+        let sameAudience = audience.isEmpty() || audience == currentAudience
+        if ((language.isEmpty() || language == input.snapshot.locale) && sameAudience) {
             if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
             continue
         }
@@ -295,6 +297,12 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
                 version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
         } catch (_: IllegalArgumentException) {
             if (!queryBool(request, "languageFallback")) { continue }
+            // With the original scope, reuse the verified publisher layout,
+            // representation evidence and snapshot ID, including older routes.
+            if (sameAudience) {
+                if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
+                continue
+            }
             // Language fallback must still apply audience narrowing. Returning
             // the original all-audience snapshot here would leak hidden data.
             query_render.DocumentationReadSnapshot(input.documentation, locale: Some(input.snapshot.locale),

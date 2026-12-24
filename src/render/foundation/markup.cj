@@ -244,10 +244,6 @@ protected func markdownRequestedHeadingLevel(node: MarkdownNode, base: Int64): I
     base + sourceLevel - 1
 }
 
-protected func markdownHeadingLevel(node: MarkdownNode, base: Int64): Int64 {
-    min(6, markdownRequestedHeadingLevel(node, base))
-}
-
 protected func appendMarkdownMarks(out: RenderTextBuffer, marker: String, count: Int64): Unit {
     if (count < 0 || count > DOC_IR_MAX_FENCE_LENGTH) {
         throw IllegalArgumentException("Markdown marker count exceeds renderer limit")

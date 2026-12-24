@@ -26,7 +26,8 @@ def _require(condition: bool, message: str) -> None:
 # and therefore its own snapshot identity domain. A package never mixes them.
 MANIFEST_PAIRS = (("cjdoc.machine-manifest/1", "cjdoc.read/1"),
                   ("cjdoc.machine-manifest/2", "cjdoc.read/2"),
-                  ("cjdoc.machine-manifest/3", "cjdoc.read/3"))
+                  ("cjdoc.machine-manifest/3", "cjdoc.read/3"),
+                  ("cjdoc.machine-manifest/4", "cjdoc.read/4"))
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "docs/schema"
 LEGACY_INDEX = "cjdoc.search-index/11"
 CURRENT_INDEX = "cjdoc.search-index/12"
@@ -51,7 +52,7 @@ def verify_reader_doc_ir_schema(document: dict) -> None:
     if document.get("schemaVersion") == "cjdoc.doc-ir/17":
         schema = baseline_schema("doc-ir-v17")
     else:
-        schema = strict_load(SCHEMA_DIR / "doc-ir-v20.schema.json")
+        schema = strict_load(SCHEMA_DIR / "doc-ir-v21.schema.json")
     check_schema(document, schema, "docs.json")
 
 

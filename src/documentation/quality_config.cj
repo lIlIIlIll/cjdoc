@@ -71,24 +71,24 @@ internal class DocumentationRuleSeverity {
 }
 
 protected class DocumentationQualityConfig {
-    var defaultSeverity: String = "warning"
+    var defaultSeverity: ?String = None
     private let ruleSeverities = ArrayList<DocumentationRuleSeverity>()
     protected let coverage = DocumentationCoverageThresholds()
     protected let packageOverrides = ArrayList<DocumentationCoveragePackageOverride>()
     protected let translationThresholds = HashMap<String, Int64>()
 
-    protected func severity(rule: String): String {
-        for (entry in ruleSeverities) {
-            if (entry.rule == rule) { return entry.severityValue }
-        }
-        defaultSeverity
+    private func configuredSeverity(rule: String): ?String {
+        for (entry in ruleSeverities where entry.rule == rule) { return Some(entry.severityValue) }
+        None
     }
 
-    protected func ruleSeverity(rule: String): ?String {
-        for (entry in ruleSeverities) {
-            if (entry.rule == rule) { return Some(entry.severityValue) }
-        }
-        None
+    protected func missingSeeSeverity(unresolved: String): String {
+        configuredSeverity("broken-link").getOrDefault({ => unresolved })
+    }
+
+    protected func severity(rule: String, fallback!: String = "warning"): String {
+        if (let Some(value) <- configuredSeverity(rule)) { return value }
+        defaultSeverity.getOrDefault({ => fallback })
     }
 
     protected func packageThreshold(packageName: String, metric: String): ?Int64 {
@@ -128,6 +128,7 @@ private func isQualityRule(key: String): Bool {
         key == "unresolved-type-link" || key == "invalid-since-version" ||
         key == "deprecated-without-message" || key == "duplicate-param" ||
         key == "duplicate-return" || key == "duplicate-throws" ||
+        key == "unknown-param" || key == "unexpected-return" || key == "incomplete-contract" ||
         key == "example-not-compiling" || key == "trivial-summary" ||
         key == "trivial-param-description" || key == "trivial-return-description"
 }
@@ -183,7 +184,7 @@ protected func loadDocumentationQualityConfig(projectRoot: String): Documentatio
         if (section == "lint") {
             let value = qualityTomlValue(rawValue)
             if (key == "severity") {
-                config.defaultSeverity = value
+                config.defaultSeverity = Some(value)
                 if (value != "off" && value != "warning" && value != "error") {
                     throw IllegalArgumentException("lint severity must be off, warning, or error")
                 }

@@ -24,6 +24,16 @@ from showcase_build.navigation import SCRIPT, VersionLinks
 from showcase_contract.browser_reports import expected_coverage_rows
 
 
+# Navigation checks file presence, not the body of the linked page.
+DOC_FILE_TARGETS = {
+    "docs/getting-started/install.md": {"zh-CN": "安装说明", "en": "Install"},
+    "docs/tutorials/first-site.md": {"zh-CN": "首次生成", "en": "First site"},
+    "docs/how-to/generate-and-publish.md": {"zh-CN": "操作指南", "en": "How-to guides"},
+    "docs/reference/configuration.md": {"zh-CN": "配置参考", "en": "Configuration reference"},
+    "docs/README.md": {"zh-CN": "完整手册", "en": "Full manual"},
+}
+
+
 class PublishedLinks(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -259,27 +269,13 @@ if(attrs.href!=="../demo-v1/report-coverage.html"||attrs["data-cjdoc-version-sta
              "resolved": {"href": locale + "/api.html"}}
             for locale in ("zh-CN", "en")] if feature["targets"] else []} for feature in features]}
         publish(ROOT, self.root, manifest, {"source": {"repository": repository}})
-        destinations = {
-            "zh-CN": {
-                "安装说明": "getting-started/install.md",
-                "首次生成": "tutorials/first-site.md",
-                "操作指南": "how-to/generate-and-publish.md",
-                "配置参考": "reference/configuration.md",
-                "完整手册": "README.md",
-            },
-            "en": {
-                "Install": "getting-started/install.md",
-                "First site": "tutorials/first-site.md",
-                "How-to guides": "how-to/generate-and-publish.md",
-                "Configuration reference": "reference/configuration.md",
-                "Full manual": "README.md",
-            },
-        }
         for filename, locale in (("index.html", "zh-CN"), ("en.html", "en")):
             parser = PublishedLinks()
             parser.feed((self.root / filename).read_text(encoding="utf-8"))
             links = dict(parser.links)
-            for label, manual_path in destinations[locale].items():
+            for path, labels in DOC_FILE_TARGETS.items():
+                label = labels[locale]
+                manual_path = path.removeprefix("docs/")
                 with self.subTest(locale=locale, destination=manual_path):
                     self.assertIn(label, links)
                     url = urlsplit(links[label])
@@ -288,7 +284,7 @@ if(attrs.href!=="../demo-v1/report-coverage.html"||attrs["data-cjdoc-version-sta
                     pinned_docs = f"/blob/{revision}/docs/"
                     self.assertIn(pinned_docs, url.path)
                     self.assertEqual(url.path.split(pinned_docs, 1)[1], manual_path)
-                    self.assertTrue((ROOT / "docs" / manual_path).is_file())
+                    self.assertTrue((ROOT / path).is_file())
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for publication JavaScript runtime checks")
     def test_language_href_tracks_hash_before_activation_and_clears_stale_hash(self) -> None:

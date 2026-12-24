@@ -277,4 +277,7 @@ public class GenerationRequest {
             }
         }
     }
+
+    // A bounded document can omit diagnostics, but the CLI must still apply its exit policy.
+    internal var reportOmittedDiagnostic: Option<(public_model.Diagnostic) -> Unit> = None
 }

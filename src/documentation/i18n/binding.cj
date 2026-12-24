@@ -44,12 +44,7 @@ protected func bindLocalizedDocumentationItems(documentation: DocumentationSet):
             let admonitionLevels = HashMap<String, String>()
             let incompatibleIds = HashSet<String>()
             for (item in comment.languageItems) {
-                if (["see", "throws"].contains(item.tag.name) && item.tag.targetSymbolId.isNone()) {
-                    documentation.diagnostics.add(Diagnostic("warning", "CJDOC3109",
-                        "language " + item.language.getOrDefault({ => "unknown" }) + ": @" + item.tag.name +
-                        " target '" + item.tag.subject + "' has no unique local binding (" + item.tag.referenceState + ")",
-                        source: item.source, symbolId: Some(symbol.id)))
-                }
+                // Pairing uses local identities. Reference lint waits for import-aware binding.
                 if (["summary", "description", "param", "return", "deprecated"].contains(item.tag.name)) { continue }
                 let key = localizedRepeatableKey(symbol, item)
                 let group = if (key.isEmpty()) { item.tag.name } else { key }

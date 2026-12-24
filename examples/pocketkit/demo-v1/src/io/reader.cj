@@ -47,7 +47,7 @@ public class TextReader <: Readable {
      * 读取并前进一行 / Read and advance one line.
      * @return 下一行，读取结束时返回 None。
      * @throws IllegalStateException 会话已经关闭。
-     * @postcondition 成功读取时 position 增加一；结束时不再前进。
+     * @guarantees 成功读取时 position 增加一；结束时不再前进。
      */
     public func read(): ?String {
         if (isClosed) { throw IllegalStateException("reader is closed") }
@@ -68,7 +68,7 @@ public class TextReader <: Readable {
 
     /**
      * 幂等关闭内存阅读会话；不会关闭操作系统资源。
-     * @postcondition closed 为 true；再次 close 不抛异常。
+     * @guarantees closed 为 true；再次 close 不抛异常。
      */
     public func close(): Unit { isClosed = true }
 }

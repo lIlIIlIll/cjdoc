@@ -4,10 +4,8 @@ import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
-// The root is resolved from positions the compiler wrote into this binary, so these
-// cases fail if the resolution ever falls back to the process working directory: the
-// anchors are checked as absolute source/binary positions, and the fixture they
-// reach must be the checkout's own.
+// The absolute source positions recorded in the binary must reach its checkout,
+// independently of the process working directory.
 @Test
 class TestRootTest {
     @TestCase

@@ -104,6 +104,13 @@ esac
 
 "${python_cmd}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else "check.sh requires Python 3.12 or newer")'
 
+# Use this for Python acceptance drivers, including new ones. Audit in the
+# selected interpreter, after any stage-specific environment setup.
+driver_python=("${python_cmd}")
+run_driver() {
+    "${driver_python[@]}" "${repo_root}/scripts/check_test_suite.py" --repo "${repo}" --run-driver "$@"
+}
+
 run_stage() {
     local id="$1" kind="$2"
     # macOS ships bash 3.2, where an empty array expanded under `set -u` is an
@@ -154,7 +161,7 @@ dispatch_stage() {
         smoke) stage_smoke ;;
         html-a11y) stage_html_a11y ;;
         browser) stage_browser ;;
-        render-mutations) "${python_cmd}" scripts/check_render_mutations.py --repo "${repo}" ;;
+        render-mutations) run_driver scripts/check_render_mutations.py --repo "${repo}" ;;
         *) echo "check.sh: unknown stage: $1" >&2; exit 2 ;;
     esac
 }
@@ -268,7 +275,7 @@ refuse_existing_outputs() {
 
 stage_preflight() {
     cd "${repo}"
-    "${python_cmd}" scripts/verify_repository_inputs.py --repo "${repo}" --require-tracked
+    run_driver scripts/verify_repository_inputs.py --repo "${repo}" --require-tracked
     "${python_cmd}" -m unittest scripts.test_install_cangjie_sdk scripts.test_with_stdx
 }
 
@@ -310,7 +317,7 @@ stage_build() {
         echo "cjdoc binary is missing or not executable: ${binary}" >&2
         exit 1
     fi
-    "${python_cmd}" scripts/verify_repository_inputs.py --repo "${repo}" \
+    run_driver scripts/verify_repository_inputs.py --repo "${repo}" \
         --require-tracked --binary "${binary}"
     local worker
     worker="$(resolve_worker_binary "${worker_project}/target/release/bin/main")"
@@ -463,7 +470,8 @@ stage_native() {
     # fresh --target-dir cannot seed the product's -O2 target/cache or receipt.
     # STS 1.2's animated collector can throw after every assertion has passed.
     # Plain reporting retains case results and the real failing process status.
-    native_bound=("${python_cmd}" scripts/run_with_timeout.py "${native_timeout}" -- \
+    native_bound=(env CJDOC_TEST_REQUIRE_LINK_ANCESTOR=1 \
+        "${python_cmd}" scripts/run_with_timeout.py "${native_timeout}" -- \
         "${BASH:-bash}" -c 'exec cjpm "$@"' cjdoc-native-test test --jobs 1 --parallel 1 --no-progress)
     # The suite has wedged on runners more than once, always the same way: one
     # case parks on futexes with no runnable thread and the log stops mid-suite.
@@ -521,9 +529,12 @@ stage_native() {
 stage_python_tools() {
     cd "${repo}"
     require_identity
+    # This stage can run without preflight; exercise the CI identity export here too.
+    "${python_cmd}" -m unittest -v \
+        scripts.test_with_stdx.WithStdxTest.test_print_env_exports_every_identity_key_for_the_selected_sidecar
     "${python_cmd}" -m pyflakes scripts
     "${python_cmd}" scripts/check_test_suite.py
-    "${python_cmd}" scripts/agent_evaluation_protocol.py
+    run_driver scripts/agent_evaluation_protocol.py
     # This runner checks each module as unittest loads it; aggregate success
     # cannot hide a file that contributes zero collected cases.
     "${python_cmd}" scripts/check_test_suite.py --run-registered scripts
@@ -591,13 +602,12 @@ PY
     # heap and misbehave at a larger value.
     local smoke_heap="${CJDOC_SMOKE_HEAP:-2GB}"
     local binary="${main_binary:-${repo}/target/release/bin/main}"
-    local -a smoke_python=("${python_cmd}")
     if [[ -z "${CJDOC_STDX_DIGEST:-}" || -z "${CJDOC_STDX_PATH:-}" ]]; then
-        smoke_python=("${python_cmd}" scripts/with_stdx.py --variant static -- "${python_cmd}")
+        local -a driver_python=("${python_cmd}" scripts/with_stdx.py --variant static -- "${python_cmd}")
     fi
-    "${smoke_python[@]}" scripts/check_heap_guide.py --binary "${binary}" \
+    run_driver scripts/check_heap_guide.py --binary "${binary}" \
         --workdir "${smoke_evidence%/*}" || return "$?"
-    cjHeapSize="${smoke_heap}" "${smoke_python[@]}" scripts/real_repository_smoke.py \
+    cjHeapSize="${smoke_heap}" run_driver scripts/real_repository_smoke.py \
         --project "${repo}" --binary "${binary}" --evidence "${smoke_evidence}"
 }
 
@@ -618,7 +628,7 @@ stage_html_a11y() {
     # so this stage verifies exactly what every other binary stage verifies.
     require_identity
     local matrix_root="${output_root:-${repo}/target/ci-evidence}/package-index-matrix"
-    "${python_cmd}" scripts/accept_package_index_matrix.py \
+    run_driver scripts/accept_package_index_matrix.py \
         --binary "${main_binary}" \
         --output "${matrix_root}"
 }

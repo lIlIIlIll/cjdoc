@@ -49,7 +49,7 @@ class QualityConfigTest {
                 symbols = 80
                 """.toArray())
             let config = loadDocumentationQualityConfig(root.toString())
-            @Expect(config.defaultSeverity, "error")
+            @Expect(config.severity("missing-summary"), "error")
             @Expect(config.coverage.symbols, Some(80))
         } finally {
             let _ = removeIfExists(root, recursive: true)

@@ -18,12 +18,37 @@ private func chirTestOptions(compilerExecutable!: String = "cjc"): ChirOptions {
 
 private func chirTestReportsMissingWorker(documentation: public_model.DocumentationSet): Bool {
     for (diagnostic in documentation.diagnostics) {
-        if (diagnostic.code == "CJDOC2101" &&
-            diagnostic.message.contains("CHIR worker executable is not configured")) {
+        if (diagnostic.code == "CJDOC2101" && (
+            diagnostic.message.contains("CHIR worker executable is not configured") ||
+            diagnostic.message.contains("CHIR worker executable is unavailable") ||
+            diagnostic.message.contains("CHIR worker executable is not a regular file") ||
+            diagnostic.message.contains("CHIR worker could not be started"))) {
             return true
         }
     }
     false
+}
+
+// Source declarations and the requested provider name survive a failed
+// compile. They do not establish that the worker returned a usable batch.
+private func assertChirCompilation(documentation: public_model.DocumentationSet): Unit {
+    for (code in ["CJDOC2101", "CJDOC2102", "CJDOC2103", "CJDOC2104"]) {
+        @Assert(publicHasDiagnostic(documentation, code), false)
+    }
+    @Assert(documentation.providers.size > 0)
+    for (provider in documentation.providers) {
+        @Assert(provider.name, "chir")
+        @Assert(provider.capabilities.sourceBinding)
+    }
+}
+
+private func assertChirInt64Result(declaration: public_model.SymbolDoc): Unit {
+    @Assert(declaration.semantic.provider, "chir")
+    @Assert(declaration.semantic.state, "partial")
+    let result = declaration.returnType.getOrThrow().semantic
+    @Assert(result.state, "resolved")
+    @Assert(result.provider, Some("chir"))
+    @Assert(result.canonical, Some("Int64"))
 }
 
 @Test
@@ -95,20 +120,47 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            if (!getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                @Expect(chirTestReportsMissingWorker(documentation), true)
+            if (chirTestReportsMissingWorker(documentation)) {
                 @Expect(documentation.declarations.size > 0, true)
                 reportNativeDegraded("extensionTargetsKeepPackageIdentityWhenNamesCollide", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var matchedFunctions: Int64 = 0
-            for (declaration in documentation.declarations) {
-                if (declaration.packageName != "extension_identity" ||
-                    declaration.kind != "function" || declaration.name != "extra") { continue }
-                matchedFunctions++
-                @Expect(declaration.semantic.state, "partial")
+            assertChirCompilation(documentation)
+            let targets = HashMap<String, String>()
+            let owners = HashMap<String, String>()
+            for (symbol in documentation.declarations) {
+                if (symbol.kind == "class" && symbol.name == "Foo") {
+                    targets[symbol.packageName + ".Foo"] = symbol.id
+                }
+                if (symbol.kind == "extend" && symbol.packageName == "extension_identity") {
+                    owners[symbol.name] = symbol.id
+                }
             }
-            @Expect(matchedFunctions, 2)
+            @Assert(targets.size, 2)
+            @Assert(owners.size, 2)
+            @Assert(targets["a.Foo"] != targets["b.Foo"])
+            @Assert(owners["a.Foo"] != owners["b.Foo"])
+            for (name in ["a.Foo", "b.Foo"]) {
+                let block = declarationNamed(documentation, name)
+                @Assert(block.id, owners[name])
+                @Assert(block.typeRelationships.size, 1)
+                let relation = block.typeRelationships[0]
+                @Assert(relation.kind, "extensionTarget")
+                @Assert(relation.target.spelling, name)
+                let navigation = relation.target.navigation.getOrThrow()
+                @Assert(navigation.state, "resolved")
+                @Assert(navigation.matchLevel, "exact")
+                @Assert(navigation.symbolKey, targets[name])
+                var matches: Int64 = 0
+                for (member in documentation.declarations where member.ownerId == Some(block.id)) {
+                    if (member.kind != "function" || member.name != "extra") { continue }
+                    @Assert(member.qualifiedName, "extension_identity.${name}.extra")
+                    assertChirInt64Result(member)
+                    matches++
+                }
+                @Assert(matches, 1)
+            }
+            reportNativeVerified("extensionTargetsKeepPackageIdentityWhenNamesCollide")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -182,31 +234,27 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(documentation.schemaVersion, "cjdoc.doc-ir/20")
-            @Expect(documentation.providers[0].name, "chir")
-            @Expect(documentation.declarations.size > 0, true)
-            if (!getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                @Expect(chirTestReportsMissingWorker(documentation), true)
+            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/21")
+            @Assert(documentation.providers[0].name, "chir")
+            @Assert(documentation.declarations.size > 0, true)
+            if (chirTestReportsMissingWorker(documentation)) {
                 reportNativeDegraded("explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var compilerFailure = ""
-            for (diagnostic in documentation.diagnostics) {
-                if (diagnostic.code == "CJDOC2101" ||
-                    diagnostic.code == "CJDOC2102" ||
-                    diagnostic.code == "CJDOC2103" ||
-                    diagnostic.code == "CJDOC2104") {
-                    compilerFailure = diagnostic.message
-                }
-            }
-            @Expect(compilerFailure, "")
+            assertChirCompilation(documentation)
             var foundImportedFunction = false
             for (declaration in documentation.declarations) {
                 if (declaration.kind == "function" && declaration.name == "useWidget") {
                     foundImportedFunction = true
+                    let result = declaration.returnType.getOrThrow()
+                    @Assert(result.semantic.state, "resolved")
+                    @Assert(result.semantic.provider, Some("chir"))
+                    @Assert(result.semantic.canonical, Some("chir_dependency.Widget"))
+                    @Assert(result.navigation.getOrThrow().symbolKey, declarationNamed(documentation, "Widget").id)
                 }
             }
-            @Expect(foundImportedFunction, true)
+            @Assert(foundImportedFunction, true)
+            reportNativeVerified("explicitChirCompilesStructuredSourceAndKeepsCurrentDocIr")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -218,28 +266,28 @@ class ChirPublicContracts {
             GenerationRequest(nativeFixturePath("tests/fixtures/projects/chir_semantics"), lintProfile: "off",
                 chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-        @Expect(documentation.providers[0].name, "chir")
-        @Expect(documentation.declarations.size > 0, true)
-        if (!getVariable("CJDOC_CHIR_WORKER").isSome()) {
-            @Expect(chirTestReportsMissingWorker(documentation), true)
+        @Assert(documentation.providers[0].name, "chir")
+        @Assert(documentation.declarations.size > 0, true)
+        if (chirTestReportsMissingWorker(documentation)) {
             reportNativeDegraded("chirSemanticFixtureUsesStructuredPackageRecords", "missing CJDOC_CHIR_WORKER")
             return
         }
-        var compilerUnavailable = ""
-        for (diagnostic in documentation.diagnostics) {
-            if (diagnostic.code == "CJDOC2101") {
-                compilerUnavailable = diagnostic.message
-            }
-        }
-        @Expect(compilerUnavailable, "")
+        assertChirCompilation(documentation)
         var sawState = false
         var sawExtra = false
         for (declaration in documentation.declarations) {
-            if (declaration.name == "State") { sawState = true }
-            if (declaration.name == "extra") { sawExtra = true }
+            if (declaration.name == "State") {
+                @Assert(declaration.semantic.state, "partial")
+                sawState = true
+            }
+            if (declaration.name == "extra") {
+                assertChirInt64Result(declaration)
+                sawExtra = true
+            }
         }
-        @Expect(sawState, true)
-        @Expect(sawExtra, true)
+        @Assert(sawState, true)
+        @Assert(sawExtra, true)
+        reportNativeVerified("chirSemanticFixtureUsesStructuredPackageRecords")
     }
 
     @TestCase
@@ -301,19 +349,20 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            if (!getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                @Expect(chirTestReportsMissingWorker(documentation), true)
+            if (chirTestReportsMissingWorker(documentation)) {
                 @Expect(documentation.declarations.size > 0, true)
                 reportNativeDegraded("chirDoesNotMixSameLogicalPathsAcrossModules", "missing CJDOC_CHIR_WORKER")
                 return
             }
-            var rootApiState = "missing"
-            for (declaration in documentation.declarations) {
-                if (declaration.name == "rootApi" && declaration.packageName == "collision") {
-                    rootApiState = declaration.semantic.state
-                }
-            }
-            @Expect(rootApiState, "partial")
+            let localApi = declarationNamed(documentation, "rootApi")
+            let foreignApi = declarationNamed(documentation, "foreignApi")
+            @Assert(localApi.packageName, "collision")
+            @Assert(foreignApi.packageName, localApi.packageName)
+            @Assert(localApi.moduleId != foreignApi.moduleId)
+            assertChirInt64Result(localApi)
+            @Assert(foreignApi.semantic.state, "unavailable")
+            @Assert(foreignApi.returnType.getOrThrow().semantic.state, "unavailable")
+            reportNativeVerified("chirDoesNotMixSameLogicalPathsAcrossModules")
         } finally {
             let _ = removeIfExists(temporary, recursive: true)
         }
@@ -362,23 +411,32 @@ class ChirPublicContracts {
                     CfgValue("debug", "false"), userCfg],
                 lintProfile: "off", chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(publicHasDiagnostic(native, "CJDOC2102"), false)
-            @Expect(publicHasDiagnostic(native, "CJDOC2104"), false)
-            if (getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                @Expect(native.declarations[0].name, "selectedApi")
-                @Expect(native.declarations[0].semantic.provider, "chir")
+            @Assert(publicHasDiagnostic(native, "CJDOC2102"), false)
+            @Assert(publicHasDiagnostic(native, "CJDOC2104"), false)
+            let workerAvailable = !chirTestReportsMissingWorker(native)
+            if (workerAvailable) {
+                assertChirCompilation(native)
+                @Assert(native.declarations[0].name, "selectedApi")
+                assertChirInt64Result(native.declarations[0])
             } else {
-                @Expect(chirTestReportsMissingWorker(native), true)
-                reportNativeDegraded("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches", "missing CJDOC_CHIR_WORKER")
+                @Assert(native.declarations[0].name, "selectedApi")
+                @Assert(native.declarations[0].semantic.state, "unavailable")
             }
             let mismatch = DocumentationEngine().generate(GenerationRequest(root.toString(),
                 cfgValues: [CfgValue("debug", "true"), userCfg],
                 lintProfile: "off", chir: Some(chirTestOptions()),
                 astPreflightExecutable: Some(nativeTestBinary())))
-            @Expect(publicHasDiagnostic(mismatch, "CJDOC2102"), true)
-            @Expect(mismatch.declarations[0].name, "selectedApi")
-            @Expect(mismatch.declarations[0].semantic.state, "unavailable")
-            @Expect(mismatch.declarations[0].returnType.getOrThrow().spelling, "Int64")
+            @Assert(mismatch.declarations[0].name, "selectedApi")
+            @Assert(mismatch.declarations[0].semantic.state, "unavailable")
+            @Assert(mismatch.declarations[0].returnType.getOrThrow().spelling, "Int64")
+            if (workerAvailable) {
+                @Assert(publicHasDiagnostic(mismatch, "CJDOC2102"))
+                reportNativeVerified("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches")
+            } else {
+                // Worker availability is checked before compiler cfg arguments.
+                @Assert(chirTestReportsMissingWorker(mismatch))
+                reportNativeDegraded("builtinCfgValidationKeepsUserConditionalChirAndRejectsMismatches", "missing CJDOC_CHIR_WORKER")
+            }
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
@@ -390,20 +448,21 @@ class ChirPublicContracts {
             GenerationRequest(nativeFixturePath("tests/fixtures/projects/basic"), lintProfile: "off",
                 chir: Some(chirTestOptions(compilerExecutable: "missing-cjc-for-cjdoc-test")),
                 astPreflightExecutable: Some(nativeTestBinary())))
-        @Expect(documentation.declarations.size, 25)
-        var compilerFailureCode = ""
-        var compilerFailureMessage = ""
-        for (diagnostic in documentation.diagnostics) {
-            if (diagnostic.code.startsWith("CJDOC21")) {
-                compilerFailureCode = diagnostic.code
-                compilerFailureMessage = diagnostic.message
-            }
+        @Assert(documentation.declarations.size, 25)
+        @Assert(documentation.providers[0].name, "chir")
+        @Assert(publicHasDiagnostic(documentation, "CJDOC2101"))
+        if (chirTestReportsMissingWorker(documentation)) {
+            reportNativeDegraded("failedChirCompilationPreservesSourceDeclarations", "missing CJDOC_CHIR_WORKER")
+            return
         }
-        @Expect(compilerFailureCode, "CJDOC2101")
-        if (compilerFailureCode != "CJDOC2101") {
-            @Expect(compilerFailureMessage, "")
+        // Without a configured toolchain version the missing compiler is
+        // detected by the version probe, before the worker can be invoked.
+        for (diagnostic in documentation.diagnostics where diagnostic.code.startsWith("CJDOC21")) {
+            @Assert(diagnostic.code, "CJDOC2101")
+            @Assert(diagnostic.message == "CHIR compiler version is unavailable" ||
+                diagnostic.message.contains("is unavailable: compiler is unavailable:"))
         }
-        @Expect(documentation.providers[0].name, "chir")
+        reportNativeVerified("failedChirCompilationPreservesSourceDeclarations")
     }
 
     @TestCase
@@ -416,6 +475,7 @@ class ChirPublicContracts {
             let keys = ["\"compile-option\"", "'compile-option'", "\"compile\\u002doption\"",
                 "\"override-compile-option\"", "'override-compile-option'",
                 "\"override\\u002dcompile\\U0000002doption\""]
+            var workerAvailable = true
             for (key in keys) {
                 for (option in ["-p alternate", "-B alternate"]) {
                     File.writeTo(root.join("cjpm.toml"),
@@ -424,24 +484,31 @@ class ChirPublicContracts {
                     let documentation = DocumentationEngine().generate(GenerationRequest(root.toString(),
                         lintProfile: "off", chir: Some(chirTestOptions()),
                         astPreflightExecutable: Some(nativeTestBinary())))
-                    @Expect(publicHasDiagnostic(documentation, "CJDOC2102"), true)
-                    @Expect(publicHasDiagnostic(documentation, "CJDOC2101"), false)
-                    @Expect(documentation.declarations[0].name, "stableApi")
-                    @Expect(documentation.declarations[0].semantic.state, "unavailable")
-                    @Expect(documentation.declarations[0].returnType.getOrThrow().spelling, "Int64")
+                    @Assert(publicHasDiagnostic(documentation, "CJDOC2102"), true)
+                    @Assert(publicHasDiagnostic(documentation, "CJDOC2101"), false)
+                    @Assert(documentation.declarations[0].name, "stableApi")
+                    @Assert(documentation.declarations[0].semantic.state, "unavailable")
+                    @Assert(documentation.declarations[0].returnType.getOrThrow().spelling, "Int64")
                 }
                 File.writeTo(root.join("cjpm.toml"),
                     ("[package]\nname = \"quoted_options\"\n" + key + " = \"-O2\" # allowed\n").toArray())
                 let supported = DocumentationEngine().generate(GenerationRequest(root.toString(),
                     lintProfile: "off", chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-                @Expect(publicHasDiagnostic(supported, "CJDOC2102"), false)
-                @Expect(publicHasDiagnostic(supported, "CJDOC2104"), false)
-                if (getVariable("CJDOC_CHIR_WORKER").isSome()) {
-                    @Expect(supported.declarations[0].semantic.state, "partial")
+                @Assert(publicHasDiagnostic(supported, "CJDOC2102"), false)
+                @Assert(publicHasDiagnostic(supported, "CJDOC2104"), false)
+                if (chirTestReportsMissingWorker(supported)) {
+                    workerAvailable = false
+                    @Assert(supported.declarations[0].semantic.state, "unavailable")
                 } else {
-                    @Expect(chirTestReportsMissingWorker(supported), true)
+                    assertChirCompilation(supported)
+                    assertChirInt64Result(declarationNamed(supported, "stableApi"))
                 }
+            }
+            if (workerAvailable) {
+                reportNativeVerified("quotedCompilerOptionKeysPreserveManifestGuardSemantics")
+            } else {
+                reportNativeDegraded("quotedCompilerOptionKeysPreserveManifestGuardSemantics", "missing CJDOC_CHIR_WORKER")
             }
         } finally {
             let _ = removeIfExists(root, recursive: true)
@@ -482,6 +549,36 @@ class ChirPublicContracts {
         @Expect(built.arguments[0].arguments.size, 1)
         @Expect(built.arguments[0].arguments[0].spelling, "Token")
         @Expect(built.arguments[0].arguments[0].semantic.canonical, Some("pkg.Token"))
+    }
+
+    @TestCase
+    func recordedCustomTypeDoesNotInventAnArgument(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.TextReader")])
+        let built = chirTypeRefFromNodes(nodes, 0, "TextReader")
+        @Expect(built.arguments.size, 0)
+        @Expect(built.semantic.canonical, Some("pkg.TextReader"))
+    }
+
+    @TestCase
+    func recordedGenericKeepsItsSingleArgument(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Box"), ChirTypeNode(1, "pkg.Token")])
+        let built = chirTypeRefFromNodes(nodes, 0, "Box < Token >")
+        @Expect(built.arguments.size, 1)
+        @Expect(built.arguments[0].spelling, "Token")
+        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Token"))
+    }
+
+    @TestCase
+    func recordedGenericKeepsTwoDistinctArgumentsInOrder(): Unit {
+        let nodes = ArrayList<ChirTypeNode>([ChirTypeNode(0, "pkg.Pair"),
+            ChirTypeNode(1, "pkg.Int64"), ChirTypeNode(1, "std.core.String")])
+        let built = chirTypeRefFromNodes(nodes, 0, "Pair < Int64 , String >")
+        @Expect(built.spelling, "Pair<Int64,String>")
+        @Expect(built.arguments.size, 2)
+        @Expect(built.arguments[0].spelling, "Int64")
+        @Expect(built.arguments[1].spelling, "String")
+        @Expect(built.arguments[0].semantic.canonical, Some("pkg.Int64"))
+        @Expect(built.arguments[1].semantic.canonical, Some("std.core.String"))
     }
 
     @TestCase

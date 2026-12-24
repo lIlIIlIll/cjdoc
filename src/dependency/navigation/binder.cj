@@ -5,29 +5,61 @@ import cjdoc.dependency.identity.{DependencyIdentityInputs, captureDependencyIde
 import cjdoc.source.model.SourceFileOrigin
 import cjdoc.model as link_model
 import cjdoc.model.{scopedGenericParameter, scopedGenericReference}
+import cjdoc.render.foundation.renderabilityIndex
 import cjdoc.stdlib_docs.{defaultStandardLibraryDocsVersion, hasBuiltInStandardLibraryDocsBase,
     hasStandardLibraryDocPackage, hasStandardLibraryDocTarget, isValidStandardLibraryDocsVersion,
     standardLibraryTypeNavigation}
 import std.collection.*
 import std.sort.*
 
+internal let AMBIGUOUS_LOCAL_TARGETS = "multiple authoritative local targets"
+private let GENERIC_REFERENCE = "reference denotes a generic parameter in declaration scope"
+
+// Decide once which pass owns a failed @see. A catalog conflict and a
+// declaration outside the owner's dependency graph belong to navigation.
+internal func needsSeeLint(decision: link_model.TypeNavigation, hasLocalTarget: Bool): Bool {
+    match (decision.state) {
+        case "unresolved" => !hasLocalTarget
+        case "ambiguous" => decision.reason == AMBIGUOUS_LOCAL_TARGETS
+        case "unavailable" => decision.reason == GENERIC_REFERENCE
+        case _ => false
+    }
+}
+
 protected struct DependencyNavigationInputs {
     let identity: DependencyIdentityInputs
     let policy: DependencyDocumentPolicy
-    let reportUnresolved: Bool
-    let strict: Bool
+    let unresolvedSeverity: String
+    let ambiguousSeverity: String
     let standardLibraryDocsVersion: ?String
     let standardLibraryDocsBaseUrl: ?String
 
     protected init(identity: DependencyIdentityInputs, policy: DependencyDocumentPolicy,
-        reportUnresolved: Bool, strict: Bool, standardLibraryDocsVersion: ?String,
+        unresolvedSeverity: String, ambiguousSeverity: String, standardLibraryDocsVersion: ?String,
         standardLibraryDocsBaseUrl: ?String) {
         this.identity = identity
         this.policy = policy
-        this.reportUnresolved = reportUnresolved
-        this.strict = strict
+        this.unresolvedSeverity = unresolvedSeverity
+        this.ambiguousSeverity = ambiguousSeverity
         this.standardLibraryDocsVersion = standardLibraryDocsVersion
         this.standardLibraryDocsBaseUrl = standardLibraryDocsBaseUrl
+    }
+
+    func warningLimit(): Int64 {
+        // All navigation warnings share the budget, including @replacement.
+        if (unresolvedSeverity == "error" || ambiguousSeverity == "error") {
+            return EXTERNAL_DOC_WARNING_LIMIT - 1
+        }
+        EXTERNAL_DOC_WARNING_LIMIT
+    }
+
+    func severity(state: String, count: Int64): ?String {
+        if (state == "resolved" || count >= EXTERNAL_DOC_WARNING_LIMIT) { return None }
+        let level = if (state == "ambiguous") { ambiguousSeverity } else { unresolvedSeverity }
+        if (level == "off" || (level != "error" && count >= warningLimit())) {
+            return None
+        }
+        Some(level)
     }
 }
 
@@ -37,17 +69,32 @@ private func dependencyQualifiedName(symbol: link_model.SymbolDoc): String {
 }
 
 private func appendInvalidInventoryHrefDiagnostics(resolver: ExternalDocResolver,
-    diagnostics: ArrayList<link_model.Diagnostic>): Int64 {
-    if (resolver.invalidHrefRecords.isEmpty()) { return resolver.invalidHrefCount }
+    diagnostics: ArrayList<link_model.Diagnostic>, grouped: Bool, limit: Int64): Unit {
     let index = externalDiagnosticIndexLabel(resolver)
+    let prefix = "external documentation index '${index}': invalid href for record"
     var reported: Int64 = 0
-    for (name in resolver.invalidHrefRecords) {
-        if (diagnostics.size >= EXTERNAL_DOC_WARNING_LIMIT - 1) { break }
-        diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
-            "external documentation index '${index}': invalid href for record '${name}'"))
-        reported++
+    let tail = ArrayList<String>()
+    for (batch in resolver.invalidHrefRecords) {
+        if (diagnostics.size + 1 >= limit && reported + batch.names.size < resolver.invalidHrefCount) {
+            tail.add(all: batch.names)
+            continue
+        }
+        if (grouped && batch.names.size > 1) {
+            let labels = String.join(batch.names.toArray(), delimiter: "', '")
+            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313", "${prefix}s '${labels}'"))
+        } else {
+            for (name in batch.names) {
+                diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313", "${prefix} '${name}'"))
+            }
+        }
+        reported += batch.names.size
     }
-    resolver.invalidHrefCount - reported
+    if (let Some(overflow) <- resolver.invalidHrefOverflow) { overflow.appendTo(tail) }
+    if (!tail.isEmpty()) {
+        let labels = String.join(tail.toArray(), delimiter: "', '")
+        diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
+            "${prefix}s '${labels}' (diagnostic limit reached)"))
+    }
 }
 
 internal class DependencyNavigationBinder {
@@ -59,6 +106,7 @@ internal class DependencyNavigationBinder {
     let diagnostics = ArrayList<link_model.Diagnostic>()
     private let local = HashMap<String, ArrayList<link_model.SymbolDoc>>()
     private let symbols = HashMap<String, link_model.SymbolDoc>()
+    private var diagnosticOwners: ?HashMap<String, Bool> = None
     private let sources = HashMap<String, SourceFileOrigin>()
     private let external = HashMap<String, ArrayList<(ExternalDocResolver, ExternalDocEntry)>>()
     private let dependenciesByName = HashMap<String, ArrayList<link_model.DependencyInstance>>()
@@ -116,18 +164,26 @@ internal class DependencyNavigationBinder {
             }
         }
         let seenDocumentSets = HashSet<String>()
-        var omittedInvalidHrefs: Int64 = 0
-        for (resolver in resolvers) {
-            if (resolver.state != "available" && diagnostics.size < EXTERNAL_DOC_WARNING_LIMIT - 1) {
-                diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312",
-                    "documentation source: " + resolver.reason))
-            }
-            omittedInvalidHrefs += appendInvalidInventoryHrefDiagnostics(resolver, diagnostics)
+        // Reserve a final warning for each affected index and, under strict
+        // policy, a separate slot for an enabled reference error.
+        let warningLimit = inputs.warningLimit()
+        var invalidHrefs: Int64 = 0
+        var remaining: Int64 = 0
+        for (resolver in resolvers where resolver.invalidHrefCount > 0) {
+            invalidHrefs += resolver.invalidHrefCount
+            remaining++
         }
-        if (omittedInvalidHrefs > 0) {
-            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2313",
-                "external documentation indexes: ${omittedInvalidHrefs} additional invalid href records " +
-                    "were rejected (diagnostic limit reached)"))
+        // Dependency capture shares this budget and can already have filled it.
+        while (diagnostics.size > warningLimit - remaining) {
+            diagnostics.remove(at: diagnostics.size - 1)
+        }
+        for (resolver in resolvers where resolver.state != "available" && diagnostics.size < warningLimit - remaining) {
+            diagnostics.add(link_model.Diagnostic("warning", "CJDOC2312", "documentation source: " + resolver.reason))
+        }
+        let grouped = invalidHrefs + diagnostics.size > warningLimit
+        for (resolver in resolvers where resolver.invalidHrefCount > 0) {
+            remaining--
+            appendInvalidInventoryHrefDiagnostics(resolver, diagnostics, grouped, warningLimit - remaining)
         }
         var count: Int64 = 0
         for (resolver in resolvers where resolver.state == "available") {
@@ -176,7 +232,7 @@ internal class DependencyNavigationBinder {
     }
 
 
-    private func visible(symbol: link_model.SymbolDoc): Bool {
+    func visible(symbol: link_model.SymbolDoc): Bool {
         var current: ?link_model.SymbolDoc = Some(symbol)
         while (let Some(value) <- current) {
             if ((documentPolicy.audience == "external" && value.visibility != "public" && value.visibility != "protected") ||
@@ -184,6 +240,16 @@ internal class DependencyNavigationBinder {
             current = match (value.ownerId) { case Some(id) => symbols.get(id); case None => None }
         }
         true
+    }
+
+    // Public members of an internal extend can be published. Use the renderer's
+    // owner policy for diagnostics without changing which targets can bind.
+    func reportsFor(owner: link_model.SymbolDoc): Bool {
+        if (documentPolicy.audience == "all") { return true }
+        if (diagnosticOwners.isNone()) {
+            diagnosticOwners = Some(renderabilityIndex(documentation, symbols, documentPolicy.audience))
+        }
+        diagnosticOwners.getOrThrow()[owner.id]
     }
 
     func resolveLocalReference(owner: link_model.SymbolDoc, id: String): link_model.TypeNavigation {
@@ -200,12 +266,11 @@ internal class DependencyNavigationBinder {
     }
 
     private func referenceResult(owner: link_model.SymbolDoc, decision: link_model.TypeNavigation): link_model.TypeNavigation {
-        if (decision.state != "resolved" && visible(owner) && diagnostics.size < 4096 &&
-            decision.reason != "target excluded by documentation audience" &&
-            inputs.reportUnresolved) {
-            diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                "CJDOC2311", "documentation reference: " + decision.reason,
-                source: Some(owner.source), symbolId: Some(owner.id)))
+        if (let Some(level) <- inputs.severity(decision.state, diagnostics.size)) {
+            if (decision.reason != "target excluded by documentation audience" && reportsFor(owner)) {
+                diagnostics.add(link_model.Diagnostic(level, "CJDOC2311", "documentation reference: " + decision.reason,
+                    source: Some(owner.source), symbolId: Some(owner.id)))
+            }
         }
         decision
     }
@@ -366,7 +431,7 @@ internal class DependencyNavigationBinder {
                     if (!sourceHeader.isEmpty() && candidate.headerSpelling != sourceHeader) { continue }
                     if (let Some(previous) <- localTarget) {
                         if (previous.id != candidate.id) {
-                            return link_model.TypeNavigation("ambiguous", "none", "multiple authoritative local targets")
+                            return link_model.TypeNavigation("ambiguous", "none", AMBIGUOUS_LOCAL_TARGETS)
                         }
                     }
                     localTarget = Some(candidate)
@@ -478,9 +543,9 @@ internal class DependencyNavigationBinder {
     }
 
     func resolveReference(owner: link_model.SymbolDoc, target: String, importScope!: Bool = true,
-        preferredLocalId!: ?String = None): link_model.TypeNavigation {
+        preferredLocalId!: ?String = None, see!: Bool = false): link_model.TypeNavigation {
         if (genericReference(owner, target)) {
-            return link_model.TypeNavigation("unavailable", "none", "reference denotes a generic parameter in declaration scope")
+            return link_model.TypeNavigation("unavailable", "none", GENERIC_REFERENCE)
         }
         if (let Some(id) <- preferredLocalId) {
             if (let Some(candidate) <- symbols.get(id)) {
@@ -497,7 +562,9 @@ internal class DependencyNavigationBinder {
                 if (!names.contains(value)) { names.add(value) }
             }
         }
-        referenceResult(owner, resolve(owner.moduleId, owner.packageName, names.toArray(), explicit: true))
+        let decision = resolve(owner.moduleId, owner.packageName, names.toArray(), explicit: true)
+        if (see && needsSeeLint(decision, preferredLocalId.isSome())) { return decision }
+        referenceResult(owner, decision)
     }
 
     // A page has a real module context, not a fabricated declaration. Guide
@@ -522,11 +589,12 @@ internal class DependencyNavigationBinder {
             }
         }
         let decision = resolve(moduleId, "", names.toArray(), explicit: true, sourceHeader: header)
-        if (decision.state != "resolved" && decision.reason != "target excluded by documentation audience" &&
-            diagnostics.size < 4096 && inputs.reportUnresolved) {
-            let location = source + if (line > 0) { ":" + line.toString() } else { "" }
-            diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                "CJDOC2311", "guide " + location + " in module " + moduleId + ": " + decision.reason))
+        if (let Some(level) <- inputs.severity(decision.state, diagnostics.size)) {
+            if (decision.reason != "target excluded by documentation audience") {
+                let location = source + if (line > 0) { ":" + line.toString() } else { "" }
+                diagnostics.add(link_model.Diagnostic(level, "CJDOC2311",
+                    "guide " + location + " in module " + moduleId + ": " + decision.reason))
+            }
         }
         decision
     }
@@ -631,11 +699,12 @@ internal class DependencyNavigationBinder {
                 }
             }
             decision = Some(navigation)
-            if (navigation.state != "resolved" && diagnostics.size < 4096 && visible(owner) &&
-                inputs.reportUnresolved) {
-                diagnostics.add(link_model.Diagnostic(if (inputs.strict) { "error" } else { "warning" },
-                    "CJDOC2310", "type '" + value.head + "': " + navigation.reason,
-                    source: Some(owner.source), symbolId: Some(owner.id)))
+            if (let Some(level) <- inputs.severity(navigation.state, diagnostics.size)) {
+                if (reportsFor(owner)) {
+                    diagnostics.add(link_model.Diagnostic(level, "CJDOC2310",
+                        "type '" + value.head + "': " + navigation.reason,
+                        source: Some(owner.source), symbolId: Some(owner.id)))
+                }
             }
         } else if (!parameter && value.kind == "primitive") {
             if (let Some(version) <- selectedStandardLibraryDocsVersion(owner.moduleId)) {

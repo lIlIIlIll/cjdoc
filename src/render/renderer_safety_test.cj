@@ -21,13 +21,16 @@ import markdown.{MarkdownEngine, MarkdownProfile}
 import std.unittest.*
 import std.unittest.testmacro.*
 
+private let SAFETY_API_ID = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Arenderer-safety::fixture::function:api#g0()"
+private let SAFETY_OWNER_ID = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aowner-validation::fixture::class:Owner#g0()"
+private let SAFETY_MEMBER_ID = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aowner-validation::fixture::Owner::function:member#g0()"
 private let RENDERER_SAFETY_MARKDOWN_PAGE = "markdown/" +
     markdownPackagePagePath("cjdoc:module:v1:renderer-safety", "fixture")
 
 private func rendererSafetyDocumentation(markdown: MarkdownNode,
     tags!: Array<DocTag> = [], annotations!: Array<AnnotationDoc> = []): DocumentationSet {
     let moduleId = "cjdoc:module:v1:renderer-safety"
-    let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Arenderer-safety::fixture::function:api#g0()"
+    let symbolId = SAFETY_API_ID
     let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 24, 23))
     let symbol = SymbolDoc(symbolId, "function", "api", "fixture.api", "fixture", moduleId,
         "public", source, "public func api(): Unit", SemanticInfo("partial", "ast"),
@@ -81,10 +84,8 @@ private func rendererOwnerDocumentation(ownerKind: String,
     ownerDocumentation!: ?DocComment = None,
     memberDocumentation!: ?DocComment = None): DocumentationSet {
     let moduleId = "cjdoc:module:v1:owner-validation"
-    let ownerId =
-        "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aowner-validation::fixture::class:Owner#g0()"
-    let memberId =
-        "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aowner-validation::fixture::Owner::function:member#g0()"
+    let ownerId = SAFETY_OWNER_ID
+    let memberId = SAFETY_MEMBER_ID
     let source = SourceRange("src/owner.cj", SourcePosition(1, 1, 0),
         SourcePosition(1, 24, 23))
     let owner = SymbolDoc(ownerId, ownerKind, "Owner", "fixture.Owner", "fixture", moduleId,
@@ -173,7 +174,7 @@ class RendererSafetyTest {
 
     @TestCase
     func symbolIndexPublishesStableReferenceTargets(): Unit {
-        let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Arenderer-safety::fixture::function:api#g0()"
+        let targetId = SAFETY_API_ID
         let tags = [DocTag("see", "fixture.api", "", referenceState: "resolved",
             targetSymbolId: Some(targetId))]
         let documentation = rendererSafetyDocumentation(MarkdownNode("document"), tags: tags)
@@ -185,7 +186,7 @@ class RendererSafetyTest {
 
     @TestCase
     func semanticLinkMetadataRendersConsistentlyAndHtmlPublishesIndex(): Unit {
-        let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Arenderer-safety::fixture::function:api#g0()"
+        let targetId = SAFETY_API_ID
         let target = MarkdownNode("semantic_link", MarkdownNodeMetadata.forSemanticLink(
             "fixture.api", "resolved", targetSymbolId: Some(targetId),
             externalUrl: Some("symbols/target-id.html")),
@@ -193,8 +194,7 @@ class RendererSafetyTest {
         let document = rendererSafetyDocumentation(MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [target])
         ]))
-        let pagePath = rendererSafetyRoutes(document).symbolFileHref(
-            document.declarations[0].id)
+        let pagePath = rendererSafetyRoutes(document).symbolFileHref(targetId)
         let markdown = rendererSafetyContent(MarkdownDocumentationRenderer().render(document),
             RENDERER_SAFETY_MARKDOWN_PAGE)
         let htmlPages = rendererSafetyText(HtmlDocumentationRenderer().render(document))
@@ -410,7 +410,7 @@ class RendererSafetyTest {
         @Expect(css.contains(".cj-examples"), true)
 
         let decoded = decodeDocIr(encodeDocIr(documentation))
-        let decodedComment = decoded.declarations[0].documentation.getOrThrow()
+        let decodedComment = renderTestDeclaration(decoded, SAFETY_API_ID).documentation.getOrThrow()
         var exampleCount: Int64 = 0
         for (tag in decodedComment.tags) { if (tag.name == "example") { exampleCount++ } }
         @Expect(exampleCount, 2)
@@ -464,7 +464,7 @@ class RendererSafetyTest {
         ])
         let documentation = rendererSafetyDocumentation(markdown)
         let artifacts = HtmlDocumentationRenderer().render(documentation)
-        let symbol = documentation.declarations[0]
+        let symbol = renderTestDeclaration(documentation, SAFETY_API_ID)
         let html = rendererSafetyPage(artifacts, documentation, symbol.id)
 
         @Expect(html.split("Unique summary text.").size, 2)
@@ -486,7 +486,7 @@ class RendererSafetyTest {
         @Expect(packageHtml.contains("<a class=\"cj-tree__link\" data-cjdoc-nav-link " +
             "aria-current=\"page\" data-cjdoc-api-link href=\"../../packages/fixture/index.html\""), true)
         @Expect(packageHtml.contains("data-cjdoc-sidebar-tree"), true)
-        let symbol = documentation.declarations[0]
+        let symbol = renderTestDeclaration(documentation, SAFETY_API_ID)
         let symbolPath = rendererSafetyRoutes(documentation).symbolFileHref(symbol.id)
         let functionPage = rendererSafetyContent(artifacts, "html/" + symbolPath)
         // Only the current package's types are server-rendered; the function page
@@ -520,8 +520,7 @@ class RendererSafetyTest {
 
         let containerDocumentation = rendererOwnerDocumentation("class")
         let containerArtifacts = HtmlDocumentationRenderer().render(containerDocumentation)
-        let symbolHtml = rendererSafetyPage(containerArtifacts, containerDocumentation,
-            containerDocumentation.declarations[0].id)
+        let symbolHtml = rendererSafetyPage(containerArtifacts, containerDocumentation, SAFETY_OWNER_ID)
         @Expect(symbolHtml.contains("<span class=\"cj-kind\" data-kind=\"class\">"), true)
         // The API reference layout must use real projected symbols, never a
         // hardcoded demonstration or repeated public badges.
@@ -576,8 +575,8 @@ class RendererSafetyTest {
         let documentation = rendererOwnerDocumentation("class",
             memberDocumentation: Some(comment))
         let artifacts = HtmlDocumentationRenderer().render(documentation)
-        let owner = documentation.declarations[0]
-        let member = documentation.declarations[1]
+        let owner = renderTestDeclaration(documentation, SAFETY_OWNER_ID)
+        let member = renderTestDeclaration(documentation, SAFETY_MEMBER_ID)
         let html = rendererSafetyPage(artifacts, documentation, owner.id)
         let routes = rendererSafetyRoutes(documentation)
         let canonical = routes.symbolFileHref(owner.id)
@@ -594,7 +593,7 @@ class RendererSafetyTest {
     func readableAliasesKeepStableRoutesAndEscapeSourceNames(): Unit {
         let documentation = rendererOwnerDocumentation("class")
         let artifacts = HtmlDocumentationRenderer().render(documentation)
-        let owner = documentation.declarations[0]
+        let owner = renderTestDeclaration(documentation, SAFETY_OWNER_ID)
         let routes = rendererSafetyRoutes(documentation)
         let canonical = routes.symbolFileHref(owner.id)
         let alias = symbolReadablePagePath(owner)
@@ -632,12 +631,11 @@ class RendererSafetyTest {
         let introduction = DocComment("raw", "", "", MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "A compact type summary.")]),
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "No internal synchronization.")])
-        ]), tags: [DocTag("precondition", "", "Callers coordinate concurrent access."),
+        ]), tags: [DocTag("requires", "", "Callers coordinate concurrent access."),
             DocTag("example", "", "Example after members.")])
         let documentation = rendererOwnerDocumentation("class", ownerDocumentation: Some(introduction))
         let artifacts = HtmlDocumentationRenderer().render(documentation)
-        let html = rendererSafetyPage(artifacts, documentation,
-            documentation.declarations[0].id)
+        let html = rendererSafetyPage(artifacts, documentation, SAFETY_OWNER_ID)
         let mainHtml = html[html.indexOf("<main ").getOrThrow()..]
         let memberBrowserAt = mainHtml.indexOf("<section class=\"cj-members\" " +
             "data-cjdoc-member-browser").getOrThrow()
@@ -949,8 +947,7 @@ class RendererSafetyTest {
             let annotation = AnnotationDoc(spelling, provenance: provenance,
                 provider: if (provenance == "provider") { Some("ast") } else { None<String> })
             let document = rendererSafetyDocumentation(MarkdownNode("document"), annotations: [annotation])
-            let page = rendererSafetyPage(HtmlDocumentationRenderer().render(document), document,
-                document.declarations[0].id)
+            let page = rendererSafetyPage(HtmlDocumentationRenderer().render(document), document, SAFETY_API_ID)
             @Expect(page.contains(">Deprecated</span>"), status)
             // Only a captured, readable source annotation adds prose.
             @Expect(page.contains("cj-deprecation-note__source"), reason)
@@ -966,8 +963,7 @@ class RendererSafetyTest {
         let annotation = AnnotationDoc("@Deprecated[message: \"Use parse instead. <img src=x onerror=alert(1)>\"]")
         let documentation = rendererSafetyDocumentation(MarkdownNode("document"),
             annotations: [annotation])
-        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation,
-            documentation.declarations[0].id)
+        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation, SAFETY_API_ID)
         @Expect(page.contains("<aside class=\"cj-deprecation-note cj-deprecation-note--source\">"))
         // One explanation block: the source reason does not repeat the old callout.
         @Expect(page.split("<p class=\"cj-deprecation-note__source\">").size - 1, 1)
@@ -984,8 +980,7 @@ class RendererSafetyTest {
         let documentation = rendererSafetyDocumentation(MarkdownNode("document"),
             tags: [DocTag("deprecated", "", "", descriptionMarkdown: Some(authorProse))],
             annotations: [AnnotationDoc("@Deprecated[\"Source reason.\"]")])
-        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation,
-            documentation.declarations[0].id)
+        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation, SAFETY_API_ID)
         @Expect(page.contains("Author reason."))
         @Expect(!page.contains("Source reason."))
         @Expect(!page.contains("cj-deprecation-note__source"))
@@ -1032,12 +1027,12 @@ class RendererSafetyTest {
 
     @TestCase
     func frozenSourceOnlyOldParseRendersItsAnnotationReason(): Unit {
-        // The published v20 fixture is a real source-only declaration: its
+        // The published v21 fixture is a real source-only declaration: its
         // source annotation carries the message and the comment has no
         // @deprecated prose.
         let root = testRepositoryRoot()
         let document = decodeDocIr(String.fromUtf8(
-            File.readFrom(root.join("tests/fixtures/golden-v20/basic.docs.json"))))
+            File.readFrom(root.join("tests/fixtures/golden-v21/basic.docs.json"))))
         var checked = false
         for (symbol in document.declarations where symbol.name == "oldParse") {
             checked = true
@@ -1063,8 +1058,7 @@ class RendererSafetyTest {
             DocTag("deprecated", "", raw, descriptionMarkdown: Some(prose)),
             DocTag("replacement", "fixture.other", "")
         ])
-        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation,
-            documentation.declarations[0].id)
+        let page = rendererSafetyPage(HtmlDocumentationRenderer().render(documentation), documentation, SAFETY_API_ID)
         @Expect(page.contains("class=\"cj-deprecation-note\""))
         @Expect(page.contains("&lt;img src=x onerror=alert(1)&gt;"))
         @Expect(!page.contains(raw))

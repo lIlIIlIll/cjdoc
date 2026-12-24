@@ -201,8 +201,8 @@ class I18nPublicApiTest {
              * Its second paragraph.
              * @throws[lang=en] Exception First condition.
              * @throws[lang=en] Exception Second condition.
-             * @precondition[lang=en] First requirement.
-             * @precondition[lang=en] Second requirement.
+             * @requires[lang=en] First requirement.
+             * @requires[lang=en] Second requirement.
              * @see[lang=en] add First reference.
              * @see[lang=en] add Second reference.
              */
@@ -458,10 +458,10 @@ class I18nPublicApiTest {
         let project = i18nTestProject("""
             /**
              * 中文摘要。
-             * @precondition 条件甲。
-             * @precondition 条件乙。
-             * @precondition[lang=en] Condition B.
-             * @precondition[lang=en] Condition A.
+             * @requires 条件甲。
+             * @requires 条件乙。
+             * @requires[lang=en] Condition B.
+             * @requires[lang=en] Condition A.
              */
             """)
         try {

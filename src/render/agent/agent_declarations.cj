@@ -203,7 +203,7 @@ internal func appendAgentDeclarationArtifacts(artifacts: RenderArtifactStore,
     appendAgentPageArtifacts(machine, context)
     let reportRows = appendCapturedReportArtifacts(machine, context, reports)
     let out = StringBuilder()
-    out.append("{\"schemaVersion\":\"cjdoc.machine-manifest/3\",\"snapshotId\":${escapeJsonString(context.snapshotId)}," +
+    out.append("{\"schemaVersion\":\"cjdoc.machine-manifest/4\",\"snapshotId\":${escapeJsonString(context.snapshotId)}," +
         "\"pathBase\":\"document-root\",\"projection\":${escapeJsonString(CJDOC_READ_PROJECTION)},\"publicationRevision\":" +
         escapeJsonString(context.publicationRevision) + ",\"scope\":")
     appendAgentReadingScope(out, context, None)

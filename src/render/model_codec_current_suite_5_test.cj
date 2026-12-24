@@ -23,6 +23,9 @@ private func suite5ReaderText(artifacts: Array<RenderArtifact>): String {
 }
 
 private let CODEC_RENDERER_MODULE = "cjdoc:module:v1:renderer-fixture"
+private let CODEC_TYPE_LINK_PREFIX = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Atype-links::fixture::"
+private let CODEC_ACCEPT_ID = CODEC_TYPE_LINK_PREFIX + "function:accept#g0()"
+private let CODEC_COMPUTE_ID = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acanonical-types::fixture::function:compute#g0()"
 
 private func codecFixtureProviders(moduleId: String): Array<ProviderInfo> {
     [
@@ -96,7 +99,7 @@ private func codecTypeLinkDocument(returnType: TypeRef,
     parameters!: Array<ParameterDoc> = [], declarations!: Array<SymbolDoc> = []): DocumentationSet {
     let moduleId = "cjdoc:module:v1:type-links"
     let source = SourceRange("src/api.cj", SourcePosition(1, 1, 0), SourcePosition(1, 2, 1))
-    let functionId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Atype-links::fixture::function:accept#g0()"
+    let functionId = CODEC_ACCEPT_ID
     let function = SymbolDoc(functionId, "function", "accept", "fixture.accept", "fixture",
         moduleId, "public", source, "public func accept", SemanticInfo("partial", "ast"),
         parameters: parameters, returnType: Some(returnType))
@@ -176,7 +179,7 @@ class ModelCodecCurrentSuite5 {
                 MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "Keep the resource alive.")])
             ])
         ])
-        let id = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acanonical-types::fixture::function:compute#g0()"
+        let id = CODEC_COMPUTE_ID
         let fieldId = id + ":doc:warning:author-lifetime"
         let comment = DocComment("raw", "Original summary", "", MarkdownNode("document"),
             localizationScope: "admonitions", tags: [
@@ -191,14 +194,14 @@ class ModelCodecCurrentSuite5 {
                 provider: Some("types"))), canonicalTypes: true, documentation: Some(comment))
         let encoded = encodeDocIr(documentation)
         let replay = decodeDocIr(encoded)
-        let captured = replay.declarations[0].documentation.getOrThrow()
+        let captured = renderTestDeclaration(replay, id).documentation.getOrThrow()
         @Expect(captured.localizationScope, "admonitions")
         @Expect(captured.summary, "Original summary")
         @Expect(captured.tags[0].entryId, Some("lifetime"))
         @Expect(captured.tags[0].source.getOrThrow().end.byteOffset, 1)
         @Expect(captured.localizedTexts[0].markdown.children[0].metadata.getOrThrow().admonitionLevel, Some("warning"))
         @Expect(encodeDocIr(replay), encoded)
-        @ExpectThrows[IllegalArgumentException](decodeDocIr(encoded.replace("cjdoc.doc-ir/20", "cjdoc.doc-ir/17")))
+        @ExpectThrows[IllegalArgumentException](decodeDocIr(encoded.replace("cjdoc.doc-ir/21", "cjdoc.doc-ir/17")))
         @ExpectThrows[IllegalArgumentException](decodeDocIr(encoded.replace("\"level\": \"warning\"", "\"level\": \"unknown\"")))
         @ExpectThrows[IllegalArgumentException](decodeDocIr(encoded.replace("\"level\": \"warning\"", "\"level\": \"warning\", \"title\": \"Injected\"")))
     }
@@ -252,8 +255,8 @@ class ModelCodecCurrentSuite5 {
         let html = suite5ReaderText(HtmlDocumentationRenderer().render(documentation))
         let markdown = codecRenderedText(MarkdownDocumentationRenderer().render(documentation))
         let snapshot = DocumentationReadSnapshot(documentation)
-        let declaration = snapshot.renderDeclarationMarkdown(documentation.declarations[0].id).getOrThrow()
-        let structured = snapshot.renderDeclarationJson(documentation.declarations[0].id).getOrThrow()
+        let declaration = snapshot.renderDeclarationMarkdown(CODEC_COMPUTE_ID).getOrThrow()
+        let structured = snapshot.renderDeclarationJson(CODEC_COMPUTE_ID).getOrThrow()
         for (contract in [completion, ownership]) {
             @Expect(html.contains(contract), true)
             @Expect(markdown.contains(contract), true)
@@ -284,10 +287,13 @@ class ModelCodecCurrentSuite5 {
         let arrayType = TypeRef("generic", "Array<String>", SemanticType("resolved",
             canonical: Some("type-links.fixture.Array"), provider: Some("types")),
             arguments: [stringType])
+        let arrayId = CODEC_TYPE_LINK_PREFIX + "struct:Array#g0()"
+        let stringId = CODEC_TYPE_LINK_PREFIX + "struct:String#g0()"
+        let intId = CODEC_TYPE_LINK_PREFIX + "struct:Int64#g0()"
         let declarations = [
-            codecTypeLinkDeclaration("cjdoc:v2:cjdoc%3Amodule%3Av1%3Atype-links::fixture::struct:Array#g0()", "struct", "Array", "fixture.Array"),
-            codecTypeLinkDeclaration("cjdoc:v2:cjdoc%3Amodule%3Av1%3Atype-links::fixture::struct:String#g0()", "struct", "String", "fixture.String"),
-            codecTypeLinkDeclaration("cjdoc:v2:cjdoc%3Amodule%3Av1%3Atype-links::fixture::struct:Int64#g0()", "struct", "Int64", "fixture.Int64")
+            codecTypeLinkDeclaration(intId, "struct", "Int64", "fixture.Int64"),
+            codecTypeLinkDeclaration(arrayId, "struct", "Array", "fixture.Array"),
+            codecTypeLinkDeclaration(stringId, "struct", "String", "fixture.String")
         ]
         let documentation = codecTypeLinkDocument(intType,
             parameters: [ParameterDoc("left", intType), ParameterDoc("right", arrayType)],
@@ -295,10 +301,10 @@ class ModelCodecCurrentSuite5 {
         let artifacts = HtmlDocumentationRenderer().render(documentation)
         let html = codecRenderedText(artifacts)
         let projection = RenderProjection(documentation, buildApiRoutes: true)
-        let functionPath = projection.symbolFileHref(documentation.declarations[3].id)
-        let int64Path = projection.symbolFileHref(documentation.declarations[2].id)
-        let arrayPath = projection.symbolFileHref(documentation.declarations[0].id)
-        let stringPath = projection.symbolFileHref(documentation.declarations[1].id)
+        let functionPath = projection.symbolFileHref(CODEC_ACCEPT_ID)
+        let int64Path = projection.symbolFileHref(intId)
+        let arrayPath = projection.symbolFileHref(arrayId)
+        let stringPath = projection.symbolFileHref(stringId)
         // Links are relative to the function body's real directory depth.
         let prefix = pageRootPrefix(functionPath)
         @Expect(html.contains("<dt class=\"cj-params__term\"><code class=\"cj-params__declaration\">" +

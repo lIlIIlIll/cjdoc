@@ -79,7 +79,7 @@ class VersionPackageIdentityTest {
                 "<a data-cjdoc-alias-target href=\"pocketkit/index.html\">go</a>" +
                 "<tr id=\"${row}\"></tr>")),
             versionTestFile("agent/manifest.json",
-                versionTestManifestPackages(canonicalEntry, schema: "cjdoc.machine-manifest/3"))])
+                versionTestManifestPackages(canonicalEntry, schema: "cjdoc.machine-manifest/4"))])
         let site = VersionSite(VersionComposeSpec("new", "unused"), VersionSymbolIndex())
         loadMonolingualVersionRoutes(site, files)
         let page = VersionLogicalIdentity("en", pageId: Some("package:${identity}"))

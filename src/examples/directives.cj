@@ -6,6 +6,7 @@ import std.collection.*
 // gate behaviour; `problems` holds every grammar violation found, so a single
 // parse produces one actionable CJDOC3033 instead of stopping at the first slip.
 protected class ExampleDirectives {
+    protected var mustPass = false
     protected var expectsFailure = false
     protected var execute = false
     protected var failureContains: ?String = None
@@ -76,7 +77,6 @@ protected func parseExampleDirectives(block: String): ExampleDirectives {
     let (items, unterminated) = splitDirectiveItems(inner)
     if (unterminated) { parsed.problems.add("the directive block has an unterminated \"") }
     let seen = HashSet<String>()
-    var hasMustPass = false
     var hasMustFail = false
     var hasError = false
     for (item in items) {
@@ -99,7 +99,7 @@ protected func parseExampleDirectives(block: String): ExampleDirectives {
                 if (equals >= 0) {
                     parsed.problems.add("'must-pass' does not take a value")
                 }
-                hasMustPass = true
+                parsed.mustPass = true
             case "must-fail" =>
                 if (equals >= 0) {
                     parsed.problems.add("'must-fail' does not take a value")
@@ -140,7 +140,7 @@ protected func parseExampleDirectives(block: String): ExampleDirectives {
             case _ => ()
         }
     }
-    if (hasMustPass && hasMustFail) {
+    if (parsed.mustPass && hasMustFail) {
         parsed.problems.add("'must-pass' and 'must-fail' conflict")
     }
     if (parsed.execute && hasMustFail) {

@@ -46,6 +46,12 @@ protected class DocComment {
     protected var defaultLanguage: ?String = None
     protected var localizationScope: String = "all"
     protected let languageItems = ArrayList<LocalizedCommentItem>()
+
+    // Without a language profile, only the admonitions move into languageItems.
+    protected prop usesOrdinaryTags: Bool {
+        get() { localizationScope == "admonitions" || languageItems.isEmpty() }
+    }
+
     internal var preparedPolicy: ?CommentSpecLines = None
     // Project-policy facts: explicit author tag appearances and validated custom
     // field values. Generation-only; never serialized as prose or DocTag data.

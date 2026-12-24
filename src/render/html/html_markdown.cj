@@ -239,26 +239,6 @@ private func exampleFallbackCode(fence: ExampleFenceOpening, value: String): Mar
     MarkdownNode("code_block", metadata, literal: value)
 }
 
-// The single-kind heading is the reader's entry point, not an internal
-// "behavior contracts" category followed by a redundant label. Chinese reuses
-// the published label; English headings read as prose while list labels stay
-// the raw tag names the author wrote.
-private func behaviorContractHeading(name: String, locale: String): String {
-    if (locale == "zh-CN") { return behaviorContractLabel(name, locale) }
-    match (name) {
-        case "precondition" => "Precondition"
-        case "postcondition" => "Postcondition"
-        case "invariant" => "Invariant"
-        case "performance" => "Performance"
-        case "state" => "State"
-        case "concurrency" => "Concurrency"
-        case "platform" => "Platform"
-        case "compatibility" => "Compatibility"
-        case "error" => "Error behavior"
-        case _ => name
-    }
-}
-
 private func appendIncompleteBadge(w: HtmlWriter, locale: String): Unit {
     w.textElement("span", label(locale, "incomplete", "不完整"),
         attrs: [htmlClass("cj-badge"), htmlAttr("data-state", "incomplete")])
@@ -283,23 +263,24 @@ protected func appendDocumentationContractsHtml(w: HtmlWriter, comment: DocComme
     let headingId = anchor + "--behavior-contracts-heading"
     w.open("section", attrs: [htmlClass("cj-contracts"),
         htmlAttr("aria-labelledby", headingId)])
-    if (contractCount == 1) {
-        match (soleContract) {
-            case Some(tag) =>
-                w.textElement(heading, behaviorContractHeading(tag.name, locale),
-                    attrs: [htmlAttr("id", headingId)])
-                w.open("div", attrs: [htmlClass("cj-contracts--single")])
-                appendSoleContractBody(w, tag, locale, assetLookup, rootPrefix, markdownContext)
-                w.close("div")
-            case None => ()
+    let enclosingHeadingBase = markdownContext.headingBase
+    markdownContext.headingBase = min(6, headingLevel + 1)
+    try {
+        if (contractCount == 1) {
+            let tag = soleContract.getOrThrow()
+            w.textElement(heading, behaviorContractLabel(tag.name, locale),
+                attrs: [htmlAttr("id", headingId)])
+            w.open("div", attrs: [htmlClass("cj-contracts--single")])
+            appendSoleContractBody(w, tag, locale, assetLookup, rootPrefix, markdownContext)
+            w.close("div")
+        } else {
+            w.textElement(heading, label(locale, "Behavior", "行为说明"),
+                attrs: [htmlAttr("id", headingId)])
+            appendContractTerms(w, comment, locale, assetLookup, rootPrefix, markdownContext)
         }
-        w.close("section")
-        w.newline()
-        return
+    } finally {
+        markdownContext.headingBase = enclosingHeadingBase
     }
-    w.textElement(heading, label(locale, "Behavioral constraints", "行为约束"),
-        attrs: [htmlAttr("id", headingId)])
-    appendContractTerms(w, comment, locale, assetLookup, rootPrefix, markdownContext)
     w.close("section")
     w.newline()
 }
@@ -354,6 +335,7 @@ internal func appendDocumentationExamplesHtml(w: HtmlWriter, comment: DocComment
     for (tag in comment.tags) { if (tag.name == "example") { hasExamples = true; break } }
     if (!hasExamples) { return }
     w.textElement("h${headingLevel}", label(locale, "Examples", "示例"))
+    let exampleTitleLevel = min(6, headingLevel + 1)
     w.open("div", attrs: [htmlClass("cj-examples")])
     w.newline()
     var exampleIndex: Int64 = 0
@@ -365,12 +347,18 @@ internal func appendDocumentationExamplesHtml(w: HtmlWriter, comment: DocComment
             label(locale, "Example ${exampleIndex}", "示例 ${exampleIndex}")
         } else { tag.subject }
         openExampleDisclosure(w, "cj-example") { summary =>
-            summary.textElement("h${min(6, headingLevel + 1)}", title,
+            summary.textElement("h${exampleTitleLevel}", title,
                 attrs: [htmlClass("cj-example__title")])
             appendContentLanguageHtml(summary, tag, locale)
         }
-        appendExampleBodyHtml(w, tag, locale, assetLookup, rootPrefix, markdownContext,
-            symbolPrefix, exampleIndex)
+        let enclosingHeadingBase = markdownContext.headingBase
+        markdownContext.headingBase = min(6, exampleTitleLevel + 1)
+        try {
+            appendExampleBodyHtml(w, tag, locale, assetLookup, rootPrefix, markdownContext,
+                symbolPrefix, exampleIndex)
+        } finally {
+            markdownContext.headingBase = enclosingHeadingBase
+        }
         w.close("details")
         w.newline()
     }
@@ -405,7 +393,7 @@ private func appendExampleBodyHtml(w: HtmlWriter, tag: DocTag, locale: String,
 }
 
 protected class HtmlMarkdownContext {
-    let headingBase: Int64
+    var headingBase: Int64
     let allowExternalLinks: Bool
     let headingIds = ArrayList<String>()
     var fragmentTargets = HashMap<String, String>()

@@ -1,6 +1,18 @@
 # CLI acceptance checks sourced by scripts/check.sh.
 
+run_cli_suite() {
+    run_driver "$@" || return $?
+    completed_cli_suites+=("$1")
+}
+
+verify_cli_suites() {
+    # Bash 3.2 under set -u requires guarding even a declared empty array.
+    "${python_cmd}" "${repo_root}/scripts/check_test_suite.py" --verify-cli-suites \
+        ${completed_cli_suites[@]+"${completed_cli_suites[@]}"}
+}
+
 stage_cli() {
+    local -a completed_cli_suites=()
     cd "${repo}"
     require_identity
     refuse_existing_outputs fixtures
@@ -43,20 +55,21 @@ stage_cli() {
     check_cli_agent_publication "${binary}" "${check_dir}"
     check_cli_versions "${binary}" "${check_dir}"
     check_cli_rejections "${binary}" "${check_dir}"
-    "${python_cmd}" scripts/test_api_parameter_compat.py --binary "${binary}" \
+    run_driver scripts/test_api_parameter_compat.py --binary "${binary}" \
         --output "${check_dir}/api-parameter-compat"
-    "${python_cmd}" scripts/test_png_idat.py --binary "${binary}" \
+    run_driver scripts/test_png_idat.py --binary "${binary}" \
         --output "${check_dir}/png-idat"
-    "${python_cmd}" scripts/check_cli_option_contract.py --binary "${binary}" \
+    run_driver scripts/check_cli_option_contract.py --binary "${binary}" \
         --output "${check_dir}/cli-option-contract"
-    "${python_cmd}" scripts/accept_cli_diagnostics.py --binary "${binary}" \
+    run_driver scripts/accept_cli_diagnostics.py --binary "${binary}" \
         --repo "${repo}" --workdir "${check_dir}/cli-diagnostics"
-    "${python_cmd}" scripts/accept_api_routes.py --binary "${binary}" \
+    run_driver scripts/accept_api_routes.py --binary "${binary}" \
         --repo "${repo}" --workdir "${check_dir}/api-routes"
-    "${python_cmd}" scripts/test_conceptual_contract.py --binary "${binary}" \
+    run_driver scripts/test_conceptual_contract.py --binary "${binary}" \
         --output "${check_dir}/conceptual-contract"
     check_cli_output_ownership "${binary}" "${check_dir}"
     check_cli_external_artifacts "${binary}" "${check_dir}"
+    verify_cli_suites
     cleanup_cli
     trap - EXIT
 }
@@ -64,7 +77,7 @@ stage_cli() {
 check_cli_wire() {
     local binary="$1" check_dir="$2"
     local entry published schema_name
-    "${python_cmd}" scripts/check_doc_ir_limits.py --binary "${binary}" \
+    run_driver scripts/check_doc_ir_limits.py --binary "${binary}" \
         --workdir "${check_dir}/doc-ir-limits"
 
     run_golden() {
@@ -92,29 +105,45 @@ check_cli_wire() {
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
         >"${check_dir}/chir-worker-cli.json" 2>"${check_dir}/chir-worker-cli.stderr"
-    "${python_cmd}" -c 'import json,sys; document=json.load(open(sys.argv[1], encoding="utf-8")); names={item["name"] for item in document["declarations"]}; assert document["providers"][0]["name"]=="chir" and {"State","extra"} <= names and not any(item["code"]=="CJDOC2101" for item in document["diagnostics"])' \
-        "${check_dir}/chir-worker-cli.json"
 
     "${binary}" generate --project tests/fixtures/projects/basic \
         --format json --stdout >"${check_dir}/chir-default-cli.json" \
         2>"${check_dir}/chir-default-cli.stderr"
-    "${python_cmd}" -c 'import json,sys; document=json.load(open(sys.argv[1], encoding="utf-8")); assert len(document["declarations"])==25 and document["providers"][0]["name"]=="chir" and not any(item["code"]=="CJDOC2101" for item in document["diagnostics"])' \
-        "${check_dir}/chir-default-cli.json"
+    "${python_cmd}" - "${check_dir}/chir-worker-cli.json" "${check_dir}/chir-default-cli.json" <<'PY'
+import json
+from pathlib import Path
+import sys
 
-    "${python_cmd}" scripts/check_schemas.py --repo . --binary "${binary}" \
+explicit, default = (json.loads(Path(path).read_bytes()) for path in sys.argv[1:])
+for doc in (explicit, default):
+    provider, = doc["providers"]
+    assert provider["name"] == "chir" and provider["capabilities"]["sourceBinding"], provider
+    failed = [item["code"] for item in doc["diagnostics"]
+              if item["code"] in {"CJDOC2101", "CJDOC2102", "CJDOC2103", "CJDOC2104"}]
+    assert not failed, failed
+assert len(default["declarations"]) == 25
+state, = (item for item in explicit["declarations"] if item["name"] == "State")
+assert state["semantic"]["state"] == "partial"
+extra, = (item for item in explicit["declarations"] if item["name"] == "extra")
+result = extra["returnType"]
+assert (result["semanticState"], result["semanticProvider"], result["semanticCanonical"]) == (
+    "resolved", "chir", "Int64"), result
+PY
+
+    run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
         --output "${check_dir}/schemas"
 
-    run_golden basic tests/fixtures/projects/basic tests/fixtures/golden-v20/basic.docs.json
-    run_golden functions tests/fixtures/projects/functions tests/fixtures/golden-v20/functions.docs.json
-    run_golden types tests/fixtures/projects/types tests/fixtures/golden-v20/types.docs.json
-    run_golden extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v20/extend.docs.json
-    run_golden source-edges "${source_edges_project}" tests/fixtures/golden-v20/source-edges.docs.json
-    run_golden unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v20/unsupported.docs.json
-    run_golden workspace tests/fixtures/projects/workspace tests/fixtures/golden-v20/workspace.docs.json
+    run_golden basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
+    run_golden functions tests/fixtures/projects/functions tests/fixtures/golden-v21/functions.docs.json
+    run_golden types tests/fixtures/projects/types tests/fixtures/golden-v21/types.docs.json
+    run_golden extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v21/extend.docs.json
+    run_golden source-edges "${source_edges_project}" tests/fixtures/golden-v21/source-edges.docs.json
+    run_golden unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v21/unsupported.docs.json
+    run_golden workspace tests/fixtures/projects/workspace tests/fixtures/golden-v21/workspace.docs.json
     run_golden conditional-linux tests/fixtures/projects/conditional \
-        tests/fixtures/golden-v20/conditional-linux.docs.json --cfg os=Linux
+        tests/fixtures/golden-v21/conditional-linux.docs.json --cfg os=Linux
     run_golden path-dependencies tests/fixtures/projects/path_dependencies \
-        tests/fixtures/golden-v20/path-dependencies.docs.json --include-path-dependencies
+        tests/fixtures/golden-v21/path-dependencies.docs.json --include-path-dependencies
 }
 
 check_cli_roundtrip() {
@@ -128,14 +157,14 @@ check_cli_roundtrip() {
     cmp "${check_dir}/all/first/docs.json" "${check_dir}/all/second/docs.json"
     diff -qr "${check_dir}/all/first/markdown" "${check_dir}/all/second/markdown"
     diff -qr "${check_dir}/all/first/html" "${check_dir}/all/second/html"
-    "${python_cmd}" scripts/validate_html_site.py "${check_dir}/all/first/html"
+    run_driver scripts/validate_html_site.py "${check_dir}/all/first/html"
 
     "${binary}" render --input "${check_dir}/all/first/docs.json" \
         --format json --format markdown --format html --output "${check_dir}/roundtrip" >/dev/null
     cmp "${check_dir}/all/first/docs.json" "${check_dir}/roundtrip/docs.json"
     diff -qr "${check_dir}/all/first/markdown" "${check_dir}/roundtrip/markdown"
     diff -qr "${check_dir}/all/first/html" "${check_dir}/roundtrip/html"
-    "${python_cmd}" scripts/test_package_overviews.py --binary "${binary}" \
+    run_driver scripts/test_package_overviews.py --binary "${binary}" \
         --output "${check_dir}/package-overviews"
 }
 
@@ -154,15 +183,15 @@ check_cli_agent_publication() {
     test -f "${check_dir}/agent/html/navigation-index.json"
     test -f "${check_dir}/agent/html/llms.txt"
     test -f "${check_dir}/agent/html/llms-full.txt"
-    "${python_cmd}" scripts/validate_html_site.py "${check_dir}/agent/html"
+    run_driver scripts/validate_html_site.py "${check_dir}/agent/html"
     # The integration check reads the real generated document root: navigation
     # continuations, the full-reference index, the manifest, every declaration
     # and page artifact, plus schema export equality with docs/schema.
-    "${python_cmd}" scripts/test_agent_artifacts.py --binary "${binary}" \
+    run_driver scripts/test_agent_artifacts.py --binary "${binary}" \
         --root "${check_dir}/agent/html"
     # One independently expected fixture drives the CLI, live MCP session and
     # kernel actually published in this site's identical bounded projection.
-    "${python_cmd}" scripts/test_query_mcp.py --binary "${binary}" \
+    run_cli_suite scripts/test_query_mcp.py --binary "${binary}" \
         --snapshot "${check_dir}/agent/html/agent/manifest.json" \
         --search-cases tests/fixtures/query-semantics/cases.json \
         --static-site "${check_dir}/agent/html"
@@ -171,20 +200,20 @@ check_cli_agent_publication() {
         --output "${check_dir}/declaration-tags" \
         --cache-dir "${check_dir}/cache/declaration-tags" >/dev/null
     for language in en zh-CN; do
-        "${python_cmd}" scripts/test_query_mcp.py --binary "${binary}" \
+        run_cli_suite scripts/test_query_mcp.py --binary "${binary}" \
             --snapshot "${check_dir}/declaration-tags/html/${language}/agent/manifest.json" \
             --search-cases tests/fixtures/query-semantics/cases.json \
             --static-site "${check_dir}/declaration-tags/html/${language}"
-        "${python_cmd}" scripts/test_agent_artifacts.py --binary "${binary}" \
+        run_driver scripts/test_agent_artifacts.py --binary "${binary}" \
             --root "${check_dir}/declaration-tags/html/${language}"
     done
-    "${python_cmd}" scripts/test_declaration_metadata.py --binary "${binary}" \
+    run_driver scripts/test_declaration_metadata.py --binary "${binary}" \
         --output-root "${check_dir}/metadata-replay"
-    "${python_cmd}" scripts/test_admonitions.py --binary "${binary}" \
+    run_driver scripts/test_admonitions.py --binary "${binary}" \
         --output "${check_dir}/admonitions"
-    "${python_cmd}" scripts/test_source_provenance.py --binary "${binary}" \
+    run_driver scripts/test_source_provenance.py --binary "${binary}" \
         --output "${check_dir}/source-provenance"
-    "${python_cmd}" scripts/test_doc_ir_gc.py --binary "${binary}" \
+    run_cli_suite scripts/test_doc_ir_gc.py --binary "${binary}" \
         --snapshot "${check_dir}/all/first/docs.json"
     "${python_cmd}" -c 'import json,sys; root=sys.argv[1]; nav=json.load(open(root+"/navigation-index.json", encoding="utf-8")); assert nav["schemaVersion"]=="cjdoc.navigation-index/2" and nav["project"]["version"]=="1.3.0" and any(page["kind"]=="symbol" for page in nav["pages"]); assert "1.3.0" in open(root+"/llms.txt", encoding="utf-8").read() and len(open(root+"/llms-full.txt", encoding="utf-8").read().encode()) <= 16*1024*1024' "${check_dir}/agent/html"
 }
@@ -267,7 +296,7 @@ check_cli_rejections() {
     local strict_code invalid_code render_invalid_code resource_limit_code
     "${binary}" generate --project tests/fixtures/projects/basic --format json --stdout \
         --cache-dir "${check_dir}/cache/stdout" >"${check_dir}/stdout.json"
-    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/20" and len(value["declarations"]) == 25' \
+    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/21" and len(value["declarations"]) == 25' \
         "${check_dir}/stdout.json"
 
     set +e
@@ -288,7 +317,7 @@ check_cli_rejections() {
 
     "${binary}" generate --project tests/fixtures/projects/html_security --format html \
         --output "${check_dir}/security" --cache-dir "${check_dir}/cache/security" >/dev/null
-    "${python_cmd}" scripts/validate_html_site.py "${check_dir}/security/html"
+    run_driver scripts/validate_html_site.py "${check_dir}/security/html"
 
     mkdir -p "${check_dir}/resource-limit/src"
     cp tests/fixtures/projects/basic/cjpm.toml "${check_dir}/resource-limit/cjpm.toml"
@@ -384,12 +413,12 @@ check_cli_output_ownership() {
 check_cli_external_artifacts() {
     local binary="$1" check_dir="$2"
     "${python_cmd}" -m unittest scripts.test_fixture_contracts
-    "${python_cmd}" scripts/i18n_gate.py --binary "${binary}" --repo "${repo}" \
+    run_driver scripts/i18n_gate.py --binary "${binary}" --repo "${repo}" \
         --workdir "${check_dir}/i18n"
-    "${python_cmd}" scripts/external_snapshot_gate.py --binary "${binary}" \
+    run_driver scripts/external_snapshot_gate.py --binary "${binary}" \
         --workdir "${check_dir}/external-snapshot"
-    "${python_cmd}" scripts/validate_html_site.py "${check_dir}/i18n/multi/html/en" \
+    run_driver scripts/validate_html_site.py "${check_dir}/i18n/multi/html/en" \
         --publication-root "${check_dir}/i18n/multi/html"
-    "${python_cmd}" scripts/validate_html_site.py "${check_dir}/i18n/multi/html/zh-CN" \
+    run_driver scripts/validate_html_site.py "${check_dir}/i18n/multi/html/zh-CN" \
         --publication-root "${check_dir}/i18n/multi/html"
 }

@@ -10,13 +10,6 @@ import std.fs.*
 private let MAX_EXAMPLE_COMPILER_OUTPUT_BYTES: Int64 = 8192
 internal let EXAMPLE_COMPILER_OUTPUT_TRUNCATED = "... compiler output truncated"
 
-private func exampleFailureSeverity(config: DocumentationQualityConfig): ?String {
-    match (config.ruleSeverity("example-not-compiling")) {
-        case Some(value) => if (value == "off") { None } else { Some(value) }
-        case None => Some("error")
-    }
-}
-
 internal func decodedCompilerOutput(bytes: Array<Byte>): String {
     try { String.fromUtf8(bytes) } catch (_: Exception) { "<compiler output was not valid UTF-8>" }
 }
@@ -109,7 +102,9 @@ private func judgeFailedCompile(documentation: DocumentationSet,
         }
         return
     }
-    match (failureSeverity) {
+    // Only ordinary compilation failures follow lint; an explicit outcome is mandatory.
+    let severity = if (target.requiresSuccess) { Some("error") } else { failureSeverity }
+    match (severity) {
         case Some(value) => addExampleDiagnostic(documentation, target.symbol, value,
             "CJDOC3030", "@example '${label}' failed to compile: ${bodyDetail}")
         case None => ()
@@ -127,7 +122,7 @@ private func exampleFailureAttribution(outputText: String, exitCode: Int64,
 private func compileExampleTarget(documentation: DocumentationSet,
     unit: ExampleCompilationUnit, target: ExampleCompilationTarget,
     preparation: ExampleDependencyPreparation,
-    failureSeverity: ?String): Unit {
+    failureSeverity: ?String, supervisor: ExampleSupervisor): Unit {
     let label = exampleLabel(target.symbol, target.title)
     let packageArtifacts = preparation.artifacts
     if (unit.sourceLimitExceeded || unit.sourceOrigins.isEmpty()) {
@@ -183,7 +178,7 @@ private func compileExampleTarget(documentation: DocumentationSet,
                     "@example '${label}' is pinned to fail but compiled successfully")
             } else if (target.execute) {
                 runExampleTarget(documentation, unit, target, generated, temporary,
-                    packageArtifacts)
+                    packageArtifacts, supervisor)
             }
         }
     } catch (error: Exception) {
@@ -205,7 +200,7 @@ private func exampleCompilerOptionsKey(options: Array<String>): String {
 }
 
 private func compileExampleUnit(documentation: DocumentationSet,
-    unit: ExampleCompilationUnit, failureSeverity: ?String): Unit {
+    unit: ExampleCompilationUnit, failureSeverity: ?String, supervisor: ExampleSupervisor): Unit {
     let (required, requirementFailure) = requiredExamplePackages(documentation, unit)
     let preparations = HashMap<String, ExampleDependencyPreparation>()
     try {
@@ -220,7 +215,7 @@ private func compileExampleUnit(documentation: DocumentationSet,
                     value
             }
             compileExampleTarget(documentation, unit, target, preparation,
-                failureSeverity)
+                failureSeverity, supervisor)
         }
     } finally {
         for ((_, preparation) in preparations) { releaseExampleDependencies(preparation) }
@@ -229,8 +224,14 @@ private func compileExampleUnit(documentation: DocumentationSet,
 
 protected func compileDocumentationExamples(documentation: DocumentationSet,
     audience: String, qualityConfig: DocumentationQualityConfig): Unit {
-    let failureSeverity = exampleFailureSeverity(qualityConfig)
-    for (unit in collectExampleUnits(documentation, audience)) {
-        compileExampleUnit(documentation, unit, failureSeverity)
+    let severity = qualityConfig.severity("example-not-compiling", fallback: "error")
+    let failureSeverity: ?String = if (severity == "off") { None } else { Some(severity) }
+    let supervisor = ExampleSupervisor()
+    try {
+        for (unit in collectExampleUnits(documentation, audience)) {
+            compileExampleUnit(documentation, unit, failureSeverity, supervisor)
+        }
+    } finally {
+        supervisor.close()
     }
 }

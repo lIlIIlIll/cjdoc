@@ -15,31 +15,31 @@ private func renderedBehaviorContractTags(tags: Array<DocTag>, locale: String): 
 @Test
 class HtmlContractHeadingTest {
     @TestCase
-    func solePostconditionUsesSpecificHeadingAndOriginalAnchor(): Unit {
-        let tags = [DocTag("postcondition", "", "New item equals value.toString().")]
+    func soleGuaranteeUsesSpecificHeadingAndOriginalAnchor(): Unit {
+        let tags = [DocTag("guarantees", "", "New item equals value.toString().")]
         let zh = renderedBehaviorContractTags(tags, "zh-CN")
         let en = renderedBehaviorContractTags(tags, "en")
-        @Expect(zh.contains("id=\"contract-fixture--behavior-contracts-heading\">后置条件</h3>"), true)
-        @Expect(en.contains("id=\"contract-fixture--behavior-contracts-heading\">Postcondition</h3>"), true)
+        @Expect(zh.contains("id=\"contract-fixture--behavior-contracts-heading\">行为保证</h3>"), true)
+        @Expect(en.contains("id=\"contract-fixture--behavior-contracts-heading\">Guarantees</h3>"), true)
         @Expect(zh.contains("cj-contracts--single"), true)
         @Expect(zh.contains("value.toString()"), true)
-        @Expect(!zh.contains("行为契约"), true)
+        @Expect(!zh.contains("行为说明"), true)
         @Expect(!zh.contains("<dt>"), true)
         @Expect(zh.contains("cj-contracts"), true)
     }
 
     @TestCase
-    func solePreconditionKeepsSubjectAndMissingDescriptionStatus(): Unit {
+    func soleRequirementKeepsSubjectAndMissingDescriptionStatus(): Unit {
         let present = renderedBehaviorContractTags([
-            DocTag("precondition", "index", "index is within bounds")], "zh-CN")
-        @Expect(present.contains("前置条件</h3>"), true)
+            DocTag("requires", "index", "index is within bounds")], "zh-CN")
+        @Expect(present.contains("使用要求</h3>"), true)
         @Expect(present.contains("cj-contracts__subject"), true)
         @Expect(present.contains("<code>index</code>"), true)
         @Expect(present.contains("index is within bounds"), true)
 
         let incomplete = renderedBehaviorContractTags([
-            DocTag("precondition", "", "")], "en")
-        @Expect(incomplete.contains("Precondition</h3>"), true)
+            DocTag("requires", "", "")], "en")
+        @Expect(incomplete.contains("Requirements</h3>"), true)
         @Expect(incomplete.contains("data-state=\"incomplete\""), true)
         @Expect(incomplete.contains("incomplete"), true)
     }
@@ -47,17 +47,22 @@ class HtmlContractHeadingTest {
     @TestCase
     func multipleContractsRetainTypeLabelsSubjectsAndDescriptions(): Unit {
         let tags = [
-            DocTag("precondition", "index", "index >= 0"),
-            DocTag("postcondition", "", "the result is stable"),
+            DocTag("requires", "index", "index >= 0"),
+            DocTag("guarantees", "", "the result is stable"),
             DocTag("concurrency", "", "callers synchronize externally")
         ]
         let zh = renderedBehaviorContractTags(tags, "zh-CN")
         let en = renderedBehaviorContractTags(tags, "en")
-        @Expect(zh.contains("行为约束</h3><dl>"), true)
-        @Expect(en.contains("Behavioral constraints</h3><dl>"), true)
-        @Expect(zh.contains("<code>前置条件</code>"), true)
-        @Expect(zh.contains("<code>后置条件</code>"), true)
+        @Expect(zh.contains("行为说明</h3><dl>"), true)
+        @Expect(en.contains("Behavior</h3><dl>"), true)
+        @Expect(zh.contains("<code>使用要求</code>"), true)
+        @Expect(zh.contains("<code>行为保证</code>"), true)
         @Expect(zh.contains("<code>并发</code>"), true)
+        // Sibling labels stay readable prose, never raw lowercase tag names.
+        @Expect(en.contains("<code>Requirements</code>"), true)
+        @Expect(en.contains("<code>Guarantees</code>"), true)
+        @Expect(en.contains("<code>Concurrency</code>"), true)
+        @Expect(!en.contains("<code>requires</code>"), true)
         @Expect(en.contains("<code>index</code>"), true)
         @Expect(en.contains("the result is stable"), true)
         @Expect(en.contains("callers synchronize externally"), true)

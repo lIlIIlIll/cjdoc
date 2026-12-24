@@ -168,7 +168,8 @@ private func loadMonolingualPackageRepresentations(site: VersionSite,
             maxInputBytes: VERSION_FILE_MAX_BYTES, maxBufferedValueBytes: VERSION_FILE_MAX_BYTES)).asObject()
         match (versionPackageJsonField(object, "schemaVersion")) {
             case Some(value) => if (value != "cjdoc.machine-manifest/1" &&
-                value != "cjdoc.machine-manifest/2" && value != "cjdoc.machine-manifest/3") {
+                value != "cjdoc.machine-manifest/2" && value != "cjdoc.machine-manifest/3" &&
+                value != "cjdoc.machine-manifest/4") {
                 throw IllegalArgumentException("unsupported machine manifest")
             }
             case None => throw IllegalArgumentException("machine manifest has no schemaVersion")

@@ -2,6 +2,7 @@ package cjdoc
 
 import cjdoc.cli.parseNewCli
 import cjdoc.documentation.i18n.coverage.withTranslationDiagnostics
+import cjdoc.documentation.loadDocumentationQualityConfig
 import cjdoc.model as api_model
 import cjdoc.render as api_render
 import std.collection.ArrayList
@@ -56,7 +57,8 @@ class I18nTranslationEdgeTest {
                 @Expect(report.translated, 5)
                 @Expect(report.unpaired, 1)
                 @Expect(report.percent, 83)
-                let checked = withTranslationDiagnostics(documentation, project.toString(), ArrayList<String>(["zh-CN"]))
+                let checked = withTranslationDiagnostics(documentation,
+                    loadDocumentationQualityConfig(project.toString()), ArrayList<String>(["zh-CN"]))
                 var rejected = false
                 for (diagnostic in checked.diagnostics where diagnostic.code == "CJDOC3111") { rejected = true }
                 @Expect(rejected)

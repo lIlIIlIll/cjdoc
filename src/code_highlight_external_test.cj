@@ -20,18 +20,30 @@ private func externalTestResponse(source: String, spans: String): String {
     "\"state\":\"complete\",\"byteLength\":${source.size},\"sourceHash\":\"${Sha256Digest.digest(source)}\",\"spans\":${spans}}\n"
 }
 
+private func externalNodeCandidate(candidate: Path, windows: Bool): ?String {
+    try {
+        if (!candidate.isAbsolute() || !exists(candidate)) { return None }
+        let resolved = canonicalize(candidate)
+        let file = FileInfo(resolved)
+        if (file.isRegular() && (windows || file.canExecute())) { return Some(resolved.toString()) }
+    } catch (_: FSException) { return None }
+    None
+}
+
 private func externalTestNode(): ?String {
-    if (let Some(path) <- getVariable("CJDOC_HIGHLIGHT_NODE")) { return Some(path) }
+    let windows = nativeTestHost() == "Windows"
+    if (let Some(path) <- getVariable("CJDOC_HIGHLIGHT_NODE")) {
+        if (path.isEmpty()) { return None }
+        return externalNodeCandidate(Path(path), windows)
+    }
     if (let Some(paths) <- getVariable("PATH")) {
-        let windows = nativeTestHost() == "Windows"
         let separator = if (windows) { ";" } else { ":" }
         let executable = if (windows) { "node.exe" } else { "node" }
         for (path in paths.split(separator)) {
             if (path.isEmpty()) { continue }
-            let directory = Path(path)
-            if (!directory.isAbsolute()) { continue }
-            let candidate = directory.join(executable)
-            if (exists(candidate)) { return Some(canonicalize(candidate).toString()) }
+            if (let Some(node) <- externalNodeCandidate(Path(path).join(executable), windows)) {
+                return Some(node)
+            }
         }
     }
     None
@@ -128,7 +140,9 @@ class CodeHighlightExternalTest {
         let node = externalTestNode()
         let adapter = Path(getVariable("CJDOC_TEST_HIGHLIGHT_ADAPTER").getOrDefault(
             { => nativeFixturePath("tools/highlight/adapter.mjs") }))
-        if (!exists(adapter) || !exists(adapter.parent.join("node_modules/highlight.js")) || node.isNone()) {
+        let library = adapter.parent.join("node_modules/highlight.js")
+        if (node.isNone() || !exists(adapter) || !FileInfo(canonicalize(adapter)).isRegular() ||
+            !exists(library) || !FileInfo(canonicalize(library)).isDirectory()) {
             reportNativeDegraded("realBinaryHighlightsPinnedAdapterWhenProvisioned",
                 "pinned Highlight.js adapter or Node is unavailable")
             return
@@ -155,9 +169,9 @@ class CodeHighlightExternalTest {
             for (block in blocks) {
                 let code = block["literal"].asString()
                 let highlight = block["metadata"].asObject()["codeHighlight"].asObject()
-                @Expect(highlight["state"].asString(), "complete")
-                @Expect(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
-                @Expect(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
+                @Assert(highlight["state"].asString(), "complete")
+                @Assert(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
+                @Assert(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
                 let spans = highlight["spans"].asArray()
                 @Assert(spans.size() > 0)
                 let restored = StringBuilder()
@@ -169,8 +183,9 @@ class CodeHighlightExternalTest {
                     restored.append(code[end..start]); restored.append(code[start..next]); end = next
                 }
                 restored.append(code[end..])
-                @Expect(restored.toString().toArray(), code.toArray())
+                @Assert(restored.toString().toArray(), code.toArray())
             }
+            reportNativeVerified("realBinaryHighlightsPinnedAdapterWhenProvisioned")
         } finally { let _ = removeIfExists(root, recursive: true) }
     }
 }

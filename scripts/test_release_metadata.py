@@ -206,7 +206,8 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             self.assertEqual(value["$id"], schema_id, name)
             if name == "machine-manifest":
                 pairs = [("cjdoc.machine-manifest/1", "cjdoc.read/1"),
-                         ("cjdoc.machine-manifest/2", "cjdoc.read/2"), (version, "cjdoc.read/3")]
+                         ("cjdoc.machine-manifest/2", "cjdoc.read/2"),
+                         ("cjdoc.machine-manifest/3", "cjdoc.read/3"), (version, "cjdoc.read/4")]
                 self.assertEqual(value["properties"]["schemaVersion"]["enum"], [v for v, _ in pairs])
                 self.assertEqual(value["properties"]["projection"]["enum"], [p for _, p in pairs])
                 self.assertEqual([
@@ -218,7 +219,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             self.assertEqual(tuple(value["required"]), required, name)
         self.assertEqual(
             {name for name in SCHEMA_NAMES if name.startswith("doc-ir")},
-            {"doc-ir", "doc-ir-v20"},
+            {"doc-ir", "doc-ir-v21"},
         )
         self.assertEqual(
             {name for name in SCHEMA_NAMES if name.startswith("search-index")},
@@ -237,7 +238,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
                      "machine-manifest", "query-request", "query-result", "source-provenance"):
             self.assertIn(name, SCHEMA_NAMES)
         self.assertIn("navigation-index", SCHEMA_NAMES)
-        for name in ("doc-ir", "doc-ir-v20"):
+        for name in ("doc-ir", "doc-ir-v21"):
             value = json.loads((PROJECT_ROOT / f"docs/schema/{name}.schema.json").read_text())
             self.assertNotIn("evidenceKey", value["$defs"]["tag"]["properties"])
             self.assertIn("navigation", value["$defs"]["tag"]["properties"])

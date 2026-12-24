@@ -66,7 +66,7 @@ private func validVersion(value: String): Bool {
 
 
 private func isBehaviorContractTagName(name: String): Bool {
-    name == "precondition" || name == "postcondition" || name == "invariant" ||
+    name == "requires" || name == "guarantees" || name == "invariant" ||
         name == "performance" || name == "state" || name == "concurrency" ||
         name == "platform" || name == "compatibility" || name == "error"
 }
@@ -154,12 +154,6 @@ private func lintQualityRules(documentation: DocumentationSet,
                     if (tag.referenceState == "broken") {
                         addQualityDiagnostic(documentation, symbol, config, "broken-link", "CJDOC1005",
                             "broken @see")
-                    } else if (tag.referenceState == "unresolved") {
-                        addQualityDiagnostic(documentation, symbol, config, "unresolved-type-link", "CJDOC1008",
-                            "unresolved semantic reference '${tag.subject}'")
-                    } else if (tag.referenceState == "ambiguous") {
-                        addQualityDiagnostic(documentation, symbol, config, "ambiguous-link", "CJDOC1008",
-                            "ambiguous semantic reference '${tag.subject}'")
                     }
                 }
         }
@@ -182,7 +176,7 @@ private func lintQualityRules(documentation: DocumentationSet,
                     "duplicate @return")
             }
             var throwsIndex: Int64 = 0
-            while (doc.languageItems.isEmpty() && throwsIndex < doc.throwsTags.size) {
+            while (doc.usesOrdinaryTags && throwsIndex < doc.throwsTags.size) {
                 var previousThrows: Int64 = 0
                 while (previousThrows < throwsIndex) {
                     if (doc.throwsTags[previousThrows].subject == doc.throwsTags[throwsIndex].subject) {
@@ -211,15 +205,14 @@ protected func lintDocumentation(documentation: DocumentationSet, missingParamet
                     case Some(parameter) where parameter.documentation.isNone() =>
                         parameter.documentation = Some(tag.description)
                     case Some(_) => ()
-                    case None => documentation.diagnostics.add(Diagnostic("warning", "CJDOC1001",
-                        "unknown @param '${tag.subject}'", source: symbol.source, symbolId: symbol.id))
+                    case None => addQualityDiagnostic(documentation, symbol, qualityConfig,
+                        "unknown-param", "CJDOC1001", "unknown @param '${tag.subject}'")
                 }
             }
             if (doc.returnTagCount > 0 && (symbol.returnType.isNone() ||
                 symbol.returnType.getOrThrow().display.trimAscii() == "Unit")) {
-                documentation.diagnostics.add(Diagnostic("warning", "CJDOC1023",
-                    "@return is present on a declaration without a value return",
-                    source: symbol.source, symbolId: symbol.id))
+                addQualityDiagnostic(documentation, symbol, qualityConfig, "unexpected-return", "CJDOC1023",
+                    "@return is present on a declaration without a value return")
             }
         }
     }

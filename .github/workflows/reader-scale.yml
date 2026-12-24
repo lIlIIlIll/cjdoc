@@ -164,6 +164,34 @@ jobs:
             --binary "${RUNNER_TEMP}/reader-baseline-source/target/release/bin/main" \
             --revision 67faf0b244544a750543f049370c59479769eff4 --label baseline \
             --corpus "${READER_CORPUS}" --output "${RUNNER_TEMP}/reader-evidence/baseline"
+          set +e
+          compatibility="$(
+            python scripts/reader_baseline_compat.py \
+              --baseline-binary "${RUNNER_TEMP}/reader-baseline-source/target/release/bin/main" \
+              --corpus "${READER_CORPUS}" \
+              --workdir "${RUNNER_TEMP}/reader-compat" \
+              --comparison-output "${RUNNER_TEMP}/reader-evidence/comparison.json"
+          )"
+          compatibility_status=$?
+          set -e
+          if [[ "${compatibility_status}" -eq 3 ]]; then
+            python scripts/with_stdx.py --variant static -- python scripts/reader_capture.py \
+              --binary target/release/bin/main --revision "${READER_REVISION}" --label after \
+              --corpus "${READER_CORPUS}" --output "${RUNNER_TEMP}/reader-evidence/after"
+            if [[ "${READER_CORPUS}" == 1000 ]]; then
+              for locale in en zh-CN; do
+                node tests/browser/check-reader-discovery.mjs \
+                  --site "${RUNNER_TEMP}/reader-evidence/after/observation/locale-${locale}/html" \
+                  --locale "${locale}" --output "${RUNNER_TEMP}/reader-evidence/discovery-${locale}"
+              done
+            fi
+            printf 'Reader-scale comparison not-comparable; baseline refresh is required: %s\n' "${compatibility}" >> "${GITHUB_STEP_SUMMARY}"
+            echo "::notice::Reader-scale comparison not-comparable; baseline refresh is required"
+            exit 0
+          elif [[ "${compatibility_status}" -ne 0 ]]; then
+            echo "${compatibility}" >&2
+            exit "${compatibility_status}"
+          fi
           registration_command=(
             python scripts/reader_register.py
             --baseline "${RUNNER_TEMP}/reader-evidence/baseline/observation"
@@ -172,7 +200,7 @@ jobs:
           )
           if [[ "${READER_CORPUS}" == 1000 ]]; then
             registration_command+=(
-              --doc-ir-transition v17-v20-unregistered-source-no-comment-fields
+              --doc-ir-transition v17-v21-unregistered-source-no-comment-fields
               --aria-transition docs/maintainer/reader-scale-docs-173-177.json
               --presentation docs/maintainer/reader-scale-presentation-readable-api.json
               --api-routes-transition docs/maintainer/reader-scale-readable-api.json

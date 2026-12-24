@@ -50,9 +50,9 @@ cjHeapSize=2GB cjdoc generate --project . --format html --output target/doc-retr
 
 用 cjdoc 为自身生成 JSON、HTML 和完整 Agent 文档时，记录到以下结果（[实测记录](https://github.com/lIlIIlIll/cjdoc/issues/229)）：
 
-| 记录性质 | 仓颉源文件 | 源码行数 | 256 MiB 堆 | 2 GB 堆 |
+| 记录性质 | 仓颉源文件 | 源码行数 | 当时的默认堆（256 MiB） | 2 GB 堆 |
 |---|---:|---:|---|---|
-| 单次观测（非项目规模阈值） | 522 | 113,212 | `Out of memory` | 完成生成 |
+| 单次观测（非项目规模阈值） | 522 | 113,212 | Out of memory，日志无堆栈，无法确定失败阶段 | 完成生成，但目标目录已存在且不属于 cjdoc，未发布 |
 
 ## 生成报项目根错误
 
@@ -227,7 +227,7 @@ cjdoc check --project . --check-examples
 
 示例代码只能是函数体内的片段，需要的 `import` 写在所属源码文件中。每个示例最多运行 10 秒，stdout 和 stderr 各 64 KiB，内存上限 2048 MiB，单次检查最多 256 个示例。完整步骤见[检查示例](check-examples.md)。
 
-**想给别的平台出文档时**：`--cfg os=Windows` 一类改写只影响文档的条件选择，示例仍按真实编译目标编译。同一台 Linux 机器上带 `--check-examples` 传 `--cfg os=Windows` 会得到 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`），退出码 `1`。需要检查示例时，把这次生成拆成两步：一次按目标平台生成文档，一次不带内建条件改写地检查示例；参见[选择输入与依赖](select-inputs.md)里内建条件一节。
+**想给别的平台出文档时**：`--cfg os=Windows` 只改变文档的条件选择，不会切换编译目标。在 Linux 上同时传 `--check-examples` 和 `--cfg os=Windows`，如果有示例需要编译，就会报告 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`），退出码为 `1`。把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例。见[选择输入与依赖](select-inputs.md)中的内建条件一节。
 
 **恢复后**：`cjdoc check --project . --check-examples` 退出 `0`；带 `run` 的示例实际运行完成，有 `output` 围栏时其内容与实际输出一致。
 
@@ -248,13 +248,13 @@ cjdoc check --project . --check-examples
 **先检查**：快照是不是当前格式、是不是用相同选项从对应版本源码生成的。
 
 ```text
-error: invalid Doc IR at $.schemaVersion: expected 'cjdoc.doc-ir/20'
+error: invalid Doc IR at $.schemaVersion: expected 'cjdoc.doc-ir/21'
 error: API diff inputs must match project, audience, and cfgProfile
 ```
 
 **处理**
 
-- `render` 只接受当前 `cjdoc.doc-ir/20`。源码还在时用当前 cjdoc 重新 `generate --format json`；源码已不在时没有受支持的旧快照迁移路径。
+- `render` 只接受当前 `cjdoc.doc-ir/21`。源码还在时用当前 cjdoc 重新 `generate --format json`；源码已不在时没有受支持的旧快照迁移路径。
 - `diff` 要求两份快照的项目、受众和 cfgProfile 一致。用相同的 `--audience`、`--cfg` 从对应版本源码重新生成两份快照再比较。
 
 **恢复后**：`render` 从保存的快照生成 HTML/Markdown；`diff` 输出只反映两份同源快照之间的真实差异。流程见[重渲染快照](render-snapshots.md)和[比较 API 并组合版本站点](compare-and-version.md)。

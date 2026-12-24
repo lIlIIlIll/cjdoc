@@ -4,19 +4,49 @@ from __future__ import annotations
 
 def source_inputs() -> list[str]:
     """Return the maintained source inventory shared by gates and the manifest."""
-    # Explicit, revision-controlled source inventory; derived indices are not source claims.
-    inputs = ["site/showcase-catalog.json", "examples/pocketkit/LICENSE", "examples/pocketkit/README.md",
-              "examples/pocketkit/reproduce.py", "scripts/publication_ir.py"]
-    for version in ("demo-v1", "demo-v2"):
-        inputs += [f"examples/pocketkit/{version}/{path}" for path in
-                   ("cjpm.toml", "cjdoc.toml", "src/catalog.cj", "src/checks.cj", "src/io/reader.cj",
-                    "src/io/checks.cj", "src/parsing/parser.cj", "src/parsing/checks.cj",
-                    "docs/index.md", "docs/guide.md", "docs/en/guide.md")]
-    inputs += [f"examples/pocketkit/demo-v2/{path}" for path in
-               ("docs/reproduce.md", "docs/packages/pocketkit.md", "docs/doc-comments.md",
-                "docs/en/doc-comments.md", "src/authoring/legacy.cj")]
-    inputs += [f"examples/pocketkit/{part}/{path}" for part in ("support-v1", "diagnostics")
-               for path in ("cjpm.toml", "cjdoc.toml", "src/api.cj", "docs/index.md")]
-    inputs += [f"examples/pocketkit/check-modes/{path}" for path in
-               ("cjpm.toml", "cjdoc.toml", "src/api.cj")]
-    return inputs
+    # Keep this list literal: CI reads it from the selected checkout without importing it.
+    return [
+        "site/showcase-catalog.json",
+        "examples/pocketkit/LICENSE",
+        "examples/pocketkit/README.md",
+        "examples/pocketkit/reproduce.py",
+        "scripts/publication_ir.py",
+        "examples/pocketkit/demo-v1/cjpm.toml",
+        "examples/pocketkit/demo-v1/cjdoc.toml",
+        "examples/pocketkit/demo-v1/src/catalog.cj",
+        "examples/pocketkit/demo-v1/src/checks.cj",
+        "examples/pocketkit/demo-v1/src/io/reader.cj",
+        "examples/pocketkit/demo-v1/src/io/checks.cj",
+        "examples/pocketkit/demo-v1/src/parsing/parser.cj",
+        "examples/pocketkit/demo-v1/src/parsing/checks.cj",
+        "examples/pocketkit/demo-v1/docs/index.md",
+        "examples/pocketkit/demo-v1/docs/guide.md",
+        "examples/pocketkit/demo-v1/docs/en/guide.md",
+        "examples/pocketkit/demo-v2/cjpm.toml",
+        "examples/pocketkit/demo-v2/cjdoc.toml",
+        "examples/pocketkit/demo-v2/src/catalog.cj",
+        "examples/pocketkit/demo-v2/src/checks.cj",
+        "examples/pocketkit/demo-v2/src/io/reader.cj",
+        "examples/pocketkit/demo-v2/src/io/checks.cj",
+        "examples/pocketkit/demo-v2/src/parsing/parser.cj",
+        "examples/pocketkit/demo-v2/src/parsing/checks.cj",
+        "examples/pocketkit/demo-v2/docs/index.md",
+        "examples/pocketkit/demo-v2/docs/guide.md",
+        "examples/pocketkit/demo-v2/docs/en/guide.md",
+        "examples/pocketkit/demo-v2/docs/reproduce.md",
+        "examples/pocketkit/demo-v2/docs/packages/pocketkit.md",
+        "examples/pocketkit/demo-v2/docs/doc-comments.md",
+        "examples/pocketkit/demo-v2/docs/en/doc-comments.md",
+        "examples/pocketkit/demo-v2/src/authoring/legacy.cj",
+        "examples/pocketkit/support-v1/cjpm.toml",
+        "examples/pocketkit/support-v1/cjdoc.toml",
+        "examples/pocketkit/support-v1/src/api.cj",
+        "examples/pocketkit/support-v1/docs/index.md",
+        "examples/pocketkit/diagnostics/cjpm.toml",
+        "examples/pocketkit/diagnostics/cjdoc.toml",
+        "examples/pocketkit/diagnostics/src/api.cj",
+        "examples/pocketkit/diagnostics/docs/index.md",
+        "examples/pocketkit/check-modes/cjpm.toml",
+        "examples/pocketkit/check-modes/cjdoc.toml",
+        "examples/pocketkit/check-modes/src/api.cj",
+    ]
