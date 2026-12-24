@@ -236,7 +236,7 @@ for line in p.stdout.splitlines():
 PY
 ```
 
-**预期结果**：前两行类似 `server: {'name': 'cjdoc', 'version': '0.7.9'}`、`tools: ['resolve_docs', 'search', 'get_symbol']`，第三行 `isError: False status: ok`。`structuredContent` 是完整结果，`content[0].text` 只是其中的可读 `text`。
+**预期结果**：前两行类似 `server: {'name': 'cjdoc', 'version': '0.7.10'}`、`tools: ['resolve_docs', 'search', 'get_symbol']`，第三行 `isError: False status: ok`。`structuredContent` 是完整结果，`content[0].text` 只是其中的可读 `text`。
 
 `isError` 只对 `ok`、`ambiguous`、`not_found`、`source_incomplete` 为 `false`；其余查询状态仍是正常工具结果，只是带 `isError: true` 和完整的 `error` envelope，所以你能读到原因而不是猜协议错误。
 

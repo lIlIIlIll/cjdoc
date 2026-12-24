@@ -28,12 +28,12 @@
 
 ## 安装
 
-1. 在当前终端加载 v0.7.9 所需的 [Cangjie STS 1.2.0 SDK](https://cangjie-lang.cn/download/1.2.0)，确认 `cjc -v` 和 `cjpm -v` 都报告 `1.2.0`。
-2. 从 [v0.7.9 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.9)下载对应平台的压缩包（Linux x64、macOS ARM64 或 Windows x64），[校验后解压](docs/getting-started/install.md#安装预编译发行包)。不要只下载单独的可执行文件，归档才包含配套 worker。
+1. 在当前终端加载 v0.7.10 所需的 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，确认 `cjc -v` 和 `cjpm -v` 都报告 `1.2.1`。
+2. 从 [v0.7.10 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.10)下载对应平台的压缩包（Linux x64、macOS ARM64 或 Windows x64），[校验后解压](docs/getting-started/install.md#安装预编译发行包)。不要只下载单独的可执行文件，归档才包含配套 worker。
 3. 把 `cjdoc` 和 `chir-worker-main` 放在同一个目录（Windows 上两者都有 `.exe`），再把该目录加到当前终端的 `PATH`。
-4. 运行 `cjdoc --version`。安装 v0.7.9 后应看到 `cjdoc 0.7.9`。
+4. 运行 `cjdoc --version`。安装 v0.7.10 后应看到 `cjdoc 0.7.10`。
 
-想体验截图中的新功能，可[从源码构建](docs/getting-started/install.md#从源码构建)。如果你是在发行归档里打开本文件，请按 `release-manifest.json` 的 `sourceCommit` 在 [GitHub 仓库](https://github.com/lIlIIlIll/cjdoc)查看同版本的 `docs/README.md`。
+如果你是在发行归档里打开本文件，请按 `release-manifest.json` 的 `sourceCommit` 在 [GitHub 仓库](https://github.com/lIlIIlIll/cjdoc)查看同版本的 `docs/README.md`。
 
 ## 快速开始
 

@@ -4,7 +4,11 @@
 
 ## 当前源码（尚未发布）
 
-- **构建工具链：** 当前源码改用 Cangjie STS 1.2.1 和静态 stdx 1.2.1.1。按[源码安装说明](getting-started/install.md#从源码构建)准备环境。
+后续变更将在此记录；当前源码仍生成 Doc IR v21，`render` 不读取 v20 及更早版本。
+
+## 0.7.10
+
+- **构建工具链：** 改用 Cangjie STS 1.2.1 和静态 stdx 1.2.1.1。按[源码安装说明](getting-started/install.md#从源码构建)准备环境。
 - **集中读提示：** 同一个 API 的提示默认逐条显示；可在「API 提示」选择按类型合并。
 - **阅读示例：** 代码与预期输出同框并可分别复制。支持[正文式和宽屏并排布局](reference/doc-comments.md#html-示例布局)，窄屏始终上下排列。「显示设置」可设置示例折叠、长行换行和长输出展开，也可恢复默认设置。显示方式不改变复制内容。
 - **阅读签名：** 参数默认值用 ` = ` 分隔。宽屏将参数和异常的说明与声明对齐，窄屏将说明放到声明下方。
@@ -19,8 +23,10 @@
 - **选择条件声明：** 缺少 `os`、`arch` 或 `debug` 的值时，诊断提示如何用 `--cfg` 指定它。仍不会默认补入宿主值；用非宿主 `os` 生成文档时不能同时检查示例。
 - **记录枚举载荷：** 用 `@param #0`、`@param #1` 按位置写说明。页面、Markdown、查询和翻译覆盖率报告使用同样的序号；`@param[lang=en] #0` 计入英语覆盖率。同一语言重复说明同一位置会报错。重放已有文档时，若没有可用译文且原文冲突，页面和覆盖率报告都会标出冲突，不会选用其中一条原文。
 - **修复外部文档链接：** 外部符号索引的无效地址仍被拒绝，现在会指出哪份索引、哪条记录需要修正。
-- **升级快照与查询调用方：** 从源码重新生成 Doc IR v21 及站点；`render` 不读取 v20 及更早版本。客户端按 `query-request/4`、`query-result/5`、`search-index/12` 和 `search-contract/3` 更新，见[查询协议](reference/query-protocol.md)。独立 `declaration/3` 和 `page/2` 不变。
+- **升级快照与查询调用方：** 从源码重新生成 Doc IR v21 及站点；`render` 不读取 v20 及更早版本。旧 Doc IR、query-request、query-result、search-index 和 search-contract 输入会被明确拒绝，客户端按 `query-request/4`、`query-result/5`、`search-index/12` 和 `search-contract/3` 更新，见[查询协议](reference/query-protocol.md)。独立 `declaration/3` 和 `page/2` 不变。
 - **排查大项目生成：** 遇到 `Out of memory`，按[故障排查](how-to/troubleshoot.md#生成时出现-out-of-memory)设置仓颉运行时堆，不需要修改 Doc IR 大小限制。
+
+从 0.7.9 升级时，把 `cjdoc` 与配套 `chir-worker-main`（Windows 为 `.exe`）安装到同一目录，并重新生成站点。已知限制：运行 cjdoc 需要仓颉 1.2.1 STS SDK；Windows 不嵌入本地图片并报告 `CJDOC4026`，macOS 拒绝运行带 `run` 的注释示例并报告 `CJDOC3074`；CHIR 仍是可选的保守语义补充，缺失时回退到源码声明。
 
 ## 0.7.9
 
