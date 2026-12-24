@@ -25,7 +25,7 @@ SCOPES = {
         --cache-dir --no-cache --cache --api-surface-baseline --min-symbol-coverage
         --min-parameter-coverage --require-language""",
     "generate check": "--build-context --doc-source --doc-inventory-pin --link-language --link-language-fallback --link-compatible",
-    "generate render serve": "--output --force-owned --locale --agent-full --no-agent-full --html-font-sans --html-font-mono",
+    "generate render serve": "--output --force-owned --locale --agent-full --no-agent-full --html-font-sans --html-font-mono --api-order --api-order-config",
     "generate render": "--stdout --doc-version --all-languages --validation-report --api-diff-report",
     "generate serve": "--repository-url --repository-revision --repository-root",
     "generate": "--stdlib-doc-version --stdlib-doc-base-url",
