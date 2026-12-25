@@ -102,7 +102,10 @@ jobs:
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
             xattr -dr com.apple.quarantine "${CANGJIE_SDK_ROOT}" || true
           fi
+          # SDK setup script reads optional variables without defaults.
+          set +u
           source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+          set -u
           python scripts/dependency_cache_key.py --repo . \
             --platform "${RUNNER_OS}-${RUNNER_ARCH}" --github-output "${GITHUB_OUTPUT}"
 
@@ -134,7 +137,10 @@ jobs:
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
             xattr -dr com.apple.quarantine "${CANGJIE_SDK_ROOT}" || true
           fi
+          # SDK setup script reads optional variables without defaults.
+          set +u
           source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+          set -u
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           python scripts/verify_release.py >/dev/null
           . scripts/with_sts_cjpm.sh
@@ -202,7 +208,10 @@ jobs:
           CJDOC_RELEASE_STDX_SHA256: ${{ steps.sdk.outputs.stdx_sha256 }}
         run: |
           set -euo pipefail
+          # SDK setup script reads optional variables without defaults.
+          set +u
           source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+          set -u
           binary="target/release/bin/main"
           worker="target/release/bin/chir-worker-main"
           if [[ "${RUNNER_OS}" == "Windows" ]]; then
@@ -250,7 +259,10 @@ jobs:
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
             xattr -dr com.apple.quarantine "${CANGJIE_SDK_ROOT}" || true
           fi
+          # SDK setup script reads optional variables without defaults.
+          set +u
           source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+          set -u
           binary="target/release/bin/main"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             binary="${binary}.exe"

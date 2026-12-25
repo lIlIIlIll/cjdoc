@@ -115,7 +115,10 @@ class ReleaseExecutionTest(unittest.TestCase):
             repo, sdk, runner = base / "repo", base / "sdk", base / "runner"
             for path in (repo, sdk, runner):
                 path.mkdir()
-            (sdk / "envsetup.sh").write_text(":\n", encoding="utf-8")
+            # SDK setup scripts read optional variables that may be unset;
+            # release steps must tolerate nounset around sourcing them.
+            (sdk / "envsetup.sh").write_text(
+                ": \"${CJDOC_TEST_UNSET_SDK_OPTION}\"\n", encoding="utf-8")
             write_probe_scripts(repo)
             commit_probe(repo)
             trace_path = base / "trace.txt"
