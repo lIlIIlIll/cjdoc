@@ -10,7 +10,7 @@
 <p align="center">
 <a href="https://github.com/lIlIIlIll/cjdoc/releases"><img src="https://img.shields.io/github/v/release/lIlIIlIll/cjdoc?style=flat&amp;label=release" alt="上游发行版"></a>
 <a href="https://github.com/lIlIIlIll/cjdoc/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/lIlIIlIll/cjdoc/ci.yml?branch=main&amp;style=flat&amp;label=CI%20main" alt="上游 main CI"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-176a54?style=flat" alt="MIT 许可证"></a>
+<a href="https://github.com/lIlIIlIll/cjdoc/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-176a54?style=flat" alt="MIT 许可证"></a>
 <a href="docs/getting-started/install.md"><img src="https://img.shields.io/badge/Cangjie_SDK-1.2.1-176a54?style=flat" alt="当前源码使用 Cangjie STS 1.2.1 SDK"></a>
 </p>
 
@@ -124,7 +124,7 @@ cjdoc serve --project .
 
 ## 参与开发
 
-修改或构建 cjdoc 本身请读[维护者文档](docs/maintainer/README.md)，版本变化与升级说明见[发布记录](docs/release-notes.md)。
+修改或构建 cjdoc 本身请读[维护者文档](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/README.md)，版本变化与升级说明见[发布记录](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/release-notes.md)。
 
 <details>
 <summary>仓库流量与发行包下载统计</summary>
@@ -137,4 +137,4 @@ cjdoc serve --project .
 
 ## 许可证
 
-[MIT](LICENSE)。随工具分发的组件见[第三方声明](THIRD_PARTY_NOTICES.md)。
+[MIT](https://github.com/lIlIIlIll/cjdoc/blob/main/LICENSE)。随工具分发的组件见[第三方声明](https://github.com/lIlIIlIll/cjdoc/blob/main/THIRD_PARTY_NOTICES.md)。

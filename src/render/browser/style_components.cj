@@ -224,7 +224,7 @@ private let HTML_CHROME_STYLE = """
 .cj-tree__toggle[aria-expanded="true"]::before, .cj-toc__toggle[aria-expanded="true"]::before { transform: translateY(-1px) rotate(45deg); }
 .cj-tree__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cj-tree__link:has(.cj-deprecation) { flex-wrap: wrap; row-gap: .15rem; }
-.cj-tree__link:has(.cj-deprecation) > .cj-tree__label { flex: 1 1 8.5rem; }
+.cj-tree__link:has(.cj-deprecation) > .cj-tree__label { flex: 1 1 min(8.5rem, calc(100% - 1rem)); }
 .cj-tree__link > .cj-deprecation {
   margin-inline-start: auto; padding: 0 .3em; font-size: .6875rem; line-height: 1.3;
 }

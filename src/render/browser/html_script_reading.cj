@@ -79,7 +79,8 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
       let start = 0;
       for (let i = 0; i < label.length; i++) {
         const ch = label[i];
-        if (ch === "(" || ch === "," || ch === "<" || ch === ".") {
+        const next = label[i + 1];
+        if (ch === "," || ch === "." || ((ch === "(" || ch === "<") && next && next !== ")" && next !== ">")) {
           link.append(document.createTextNode(label.slice(start, i + 1)));
           link.append(element("wbr"));
           start = i + 1;

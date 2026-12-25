@@ -251,7 +251,7 @@ cjdoc generate --project "$TASK_ROOT/stdlib" \
 | `error: --stdlib-doc-base-url is required for this standard-library documentation version` | 版本不在内置列表 | 补 `--stdlib-doc-base-url` |
 | `error: --stdlib-doc-base-url must be HTTPS and end in /libs/std` | 地址不是 HTTPS 或后缀不对 | 使用形如 `https://cj-docs.gitcode.com/zh/<版本>/libs/std` 的地址 |
 
-规则细节见[状态与限制](../reference/states-and-limits.md)与 [CLI 参考](../reference/cli.md)，维护者视角的契约说明见[跨文档链接设计](../maintainer/document-links.md)。
+规则细节见[状态与限制](../reference/states-and-limits.md)与 [CLI 参考](../reference/cli.md)，维护者视角的契约说明见[跨文档链接设计](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/document-links.md)。
 
 ## 下一步
 

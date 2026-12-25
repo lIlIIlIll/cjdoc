@@ -115,6 +115,7 @@ macOS 用 `open`，Windows PowerShell 用 `Start-Process` 打开同一路径。
 | `error: … is locked by process <pid>` | 同父目录下还有生成或预览在运行 | 等它结束，或在预览终端按 `Ctrl+C`，再重试 |
 | `error: unable to verify output lock owner process <pid>; refusing unsafe recovery` | 旧锁的属主进程状态无法验证 | 换一个不重叠的新父目录生成独立产物，见上一节 |
 | `error: owned output artifact '<相对路径>' was modified; use --force-owned to replace it` | 登记过的产物被手工改动 | 换新目录，或确认可丢弃改动后加 `--force-owned` |
+| `error: render artifact directory '…' is unowned; use --force-owned to adopt it` | 本次产物要写入的普通子目录已存在但不归 cjdoc 所有 | 换新目录，或确认该目录内容可以并入后加 `--force-owned` |
 | 提示找不到 `.cjdoc-output.json` | 输出目录存在但不是 cjdoc 生成的 | 换尚不存在的目录 |
 | `error: render artifact '…' collides with unowned output content` | 同名文件已存在且不归 cjdoc 管理 | 换新目录；不要手工删除后重试来掩盖冲突 |
 | `error: output directory '…' and source cache directory '…' overlap` | 缓存落在输出根内或反之 | 把 `--cache-dir` 移到输出根之外 |

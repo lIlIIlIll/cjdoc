@@ -137,7 +137,7 @@ cjdoc generate --project . --semantic chir \
   --chir-worker "$CHIR_WORKER" --format json --output target/doc-chir
 ```
 
-`--chir-worker` 只是覆盖自动定位结果，普通安装和项目配置都不需要它。从源码构建 worker 的步骤见[构建说明](../maintainer/build.md#可选-chir-worker)。
+`--chir-worker` 只是覆盖自动定位结果，普通安装和项目配置都不需要它。从源码构建 worker 的步骤见[构建说明](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/build.md#可选-chir-worker)。
 
 ## 失败时怎么办
 

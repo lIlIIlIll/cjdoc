@@ -127,7 +127,7 @@ cjdoc generate --project . --format html
 
 检查译文时对照同一条逻辑说明，而不是只看有没有英文。缺译、歧义和来源不确定的含义见[状态与限制](../reference/states-and-limits.md)。
 
-维护 cjdoc 自身的 PocketKit 样例时，可另见[维护者的读者契约复核](../maintainer/api-reading-audit.md#验证入口)；它不是核对你自己项目的前提。
+维护 cjdoc 自身的 PocketKit 样例时，可另见[维护者的读者契约复核](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/api-reading-audit.md#验证入口)；它不是核对你自己项目的前提。
 
 ## 下一步
 
