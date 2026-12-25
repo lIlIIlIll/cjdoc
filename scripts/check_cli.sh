@@ -212,6 +212,7 @@ check_cli_agent_publication() {
         --output "${check_dir}/admonitions"
     run_driver scripts/test_source_provenance.py --binary "${binary}" \
         --output "${check_dir}/source-provenance"
+    run_driver scripts/test_api_order.py --binary "${binary}"
     run_cli_suite scripts/test_doc_ir_gc.py --binary "${binary}" \
         --snapshot "${check_dir}/all/first/docs.json"
     "${python_cmd}" -c 'import json,sys; root=sys.argv[1]; nav=json.load(open(root+"/navigation-index.json", encoding="utf-8")); assert nav["schemaVersion"]=="cjdoc.navigation-index/2" and nav["project"]["version"]=="1.3.0" and any(page["kind"]=="symbol" for page in nav["pages"]); assert "1.3.0" in open(root+"/llms.txt", encoding="utf-8").read() and len(open(root+"/llms-full.txt", encoding="utf-8").read().encode()) <= 16*1024*1024' "${check_dir}/agent/html"

@@ -1,5 +1,6 @@
 protected package cjdoc.cli
 
+import cjdoc.render.reading.ApiOrderOptions
 import std.collection.*
 
 protected class NewCliOptions {
@@ -66,6 +67,9 @@ protected class NewCliOptions {
     var agentFullExplicit = false
     protected var htmlFontSans: ?String = None
     protected var htmlFontMono: ?String = None
+    var apiOrderBase: ?String = None
+    var apiOrderConfigPath: ?String = None
+    var apiOrder: ?ApiOrderOptions = None
     var versionSubcommand = ""
     // Serve re-resolves project configuration from the original command line on
     // every rebuild instead of reusing already-merged values.
@@ -120,6 +124,7 @@ private func parseDocumentOptions(args: Array<String>): NewCliOptions {
     // Configuration is resolved once, after the CLI is known but before the
     // cross-option checks, so invalid project values fail even when overridden.
     applyProjectCliConfig(options)
+    applyExplicitApiOrderOptions(options)
     validateCliOptions(options)
     options
 }

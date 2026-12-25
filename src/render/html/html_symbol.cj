@@ -205,7 +205,7 @@ internal func appendSymbolMetadata(w: HtmlWriter,
     index: HashMap<String, SymbolDoc>, symbol: SymbolDoc, rootPrefix: String,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     locale!: String = "en", includeSummary!: Bool = true,
-    pagePresentation!: Bool = false): Unit {
+    pagePresentation!: Bool = false, projection!: ?RenderProjection = None): Unit {
     w.open("div", attrs: [htmlClass("cj-symbol-meta")])
     if (includeSummary) {
         match (symbol.documentation) {
@@ -218,12 +218,19 @@ internal func appendSymbolMetadata(w: HtmlWriter,
         w.open("span", attrs: [htmlAttr("id", "declaration"), htmlClass("cj-anchor-alias")])
         w.close("span")
     }
-    w.open("pre", attrs: [htmlClass("cj-signature"),
-        htmlAttr("aria-label", label(locale, "Signature", "签名"))])
-    w.open("code", attrs: [codeSourceAttr(symbol.headerSpelling)])
-    appendLinkedSignatureHtml(w, symbol, typeLinkIndex, rootPrefix)
-    w.close("code")
-    w.close("pre")
+    let configuredEnum = match (projection) {
+        case Some(value) => apiOrderExpandsDeclarationBlock(value, symbol) &&
+            appendConfiguredDeclarationBlock(w, value, symbol, typeLinkIndex, rootPrefix, locale)
+        case None => false
+    }
+    if (!configuredEnum) {
+        w.open("pre", attrs: [htmlClass("cj-signature"),
+            htmlAttr("aria-label", label(locale, "Signature", "签名"))])
+        w.open("code", attrs: [codeSourceAttr(symbol.headerSpelling)])
+        appendLinkedSignatureHtml(w, symbol, typeLinkIndex, rootPrefix)
+        w.close("code")
+        w.close("pre")
+    }
     w.close("div")
     w.newline()
 }

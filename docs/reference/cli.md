@@ -79,6 +79,8 @@
 | `--agent-full`、`--no-agent-full` | 标志 | 关闭 | generate、render、serve |
 | `--html-font-sans LIST` | 字体族列表 | 无 | generate、render、serve |
 | `--html-font-mono LIST` | 字体族列表 | 无 | generate、render、serve |
+| `--api-order BASE` | `default`、`stdlib` | 见配置 | generate、render、serve；与 `--api-order-config` 互斥 |
+| `--api-order-config FILE` | 只含 `[api-order]` 的 TOML | 无 | generate、render、serve；与 `--api-order` 互斥 |
 | `--validation-report FILE` | JSON 报告 | 无 | generate、render |
 | `--api-diff-report FILE` | JSON 报告 | 无 | generate、render |
 | `--deny-breaking-api` | 标志 | 关闭 | diff |

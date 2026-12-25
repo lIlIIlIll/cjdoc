@@ -1,6 +1,6 @@
 # 配置参考
 
-项目根目录的 `cjdoc.toml` 用到的每个表与键。`generate`、`check`、`serve` 在读取项目的阶段解析它；`render`、`diff`、`query`、`mcp`、`schema`、`versions compose` 不读配置文件——`render` 使用 Doc IR 中已捕获的设置，离线重放因此不受项目配置影响。文件缺失时各表采用本页列出的默认值。
+项目根目录的 `cjdoc.toml` 用到的每个表与键。`generate`、`check`、`serve` 在读取项目的阶段解析它；`render`、`diff`、`query`、`mcp`、`schema`、`versions compose` 不读配置文件——`render` 使用 Doc IR 中已捕获的设置，离线重放因此不受项目配置影响；需要改变重放的阅读顺序时，用 `--api-order` 或 `--api-order-config` 显式传入（见下文 `[api-order]`）。文件缺失时各表采用本页列出的默认值。
 
 `cjdoc.toml` 按整个文件校验，不只是被用到的表：未知表、未知键、重复键和非法取值都报错，即使同一条命令用 CLI 覆盖了该设置也一样。只有一层配置——项目根的 `cjdoc.toml`，没有第二个配置文件、没有继承、没有全局配置。**相对路径按项目根解析**，与在哪个目录调用 `cjdoc` 无关；`--project` 改变项目根，因此也改变这些路径的基准。
 
@@ -19,6 +19,7 @@
 | 质量规则严重级别 | `[lint]` | 规则可单独关闭或升级 |
 | 覆盖率门槛 | `[coverage]` 及包级、翻译门槛 | `0..100` 整数 |
 | 代码高亮 | `[highlight]` | 内置只支持仓颉 |
+| API 分节与顺序 | `[api-order]`、`[api-order.package]`、`[api-order.members.<类型>]` | 只改顺序与分节，不筛掉 API |
 | Doc IR 大小 | `[limits]` | `1..64` MiB |
 | 多仓源码来源 | `[[source.repositories]]` | 必须完整 commit SHA |
 | 旧式外部文档链接 | `[external-docs.<名称>]` | 不产生 `verified` |
@@ -37,6 +38,7 @@
 | `[lint]` | 质量规则严重级别 |
 | `[coverage]`、`[coverage.package.<包名>]`、`[coverage.translation]` | 覆盖率门槛 |
 | `[highlight]` | 代码高亮策略 |
+| `[api-order]`、`[api-order.<scope>]`、`[[api-order.<scope>.sections]]` | API 分节与顺序，作用于 generate、serve 与显式传入配置的 render |
 | `[limits]` | Doc IR JSON 大小上限 |
 | `[[source.repositories]]` | 多仓源码来源登记与 receipt 校对 |
 | `[external-docs.<名称>]` | 旧式显式外部文档链接 |
@@ -429,6 +431,103 @@ on-error = "warn"
 未知键报 `unknown [highlight] setting '<键>'`，重复键报 `duplicate or empty [highlight] setting '<键>'`。`on-error = "warn"` 时高亮失败保留纯文本并报 `CJDOC3120` warning；`error` 时报 `CJDOC4027` error。
 
 内置高亮只支持仓颉。`json`、`bash`、`python`、`toml`、`yaml` 需要外部适配器：把语言列进 `languages` 不会授权执行外部程序，还必须同时提供 `--highlight-adapter` 与 `--highlight-node`（都是绝对路径，仅 generate/check 可用）。未配置后端时这些语言保持纯文本并可能报 warning。准备步骤见[代码高亮](../how-to/highlighting.md)。
+
+## `[api-order]`：API 分节与顺序
+
+决定包页和类型页把声明分到哪些小节、小节以什么标题、按什么顺序出现。它只改变阅读呈现：SymbolId、路由、锚点、可见性集合、API fingerprint 与翻译覆盖率都不受影响。
+
+`generate`、`serve` 从项目 `cjdoc.toml` 读取本表；`render` 不读项目配置，用 `--api-order` 或 `--api-order-config FILE` 显式传入同样的 `[api-order]` 结构，因此同一份 Doc IR 可以按不同顺序离线重放。未写本表时行为与旧版本完全一致；`base = "default"` 且不写任何 scope 时同样不安装规则。
+
+```toml
+[api-order]
+base = "stdlib"
+
+[api-order.package]
+order = ["function", "type-alias", "class"]
+
+[api-order.members.class]
+order = ["field", "property", "primary-constructor",
+         "constructor", "const-constructor", "method", "operator", "extension"]
+within = "name"
+```
+
+| 表 | 键 | 规则 |
+|---|---|---|
+| `[api-order]` | `base` | `default`（默认）或 `stdlib`；其他值报错。写 `default` 且不写任何 scope 时等同于不配置 |
+| `[api-order.package]`、`[api-order.members.class]`、`[api-order.members.struct]`、`[api-order.members.interface]`、`[api-order.members.enum]` | `order` | 字符串数组，列出本节要优先的小节或原子类别 ID；重复项报错，未知项报错 |
+| 同上 | `within` | `name`（默认）或 `source`；`source` 按源码文件、行、列排序，名称与签名仍作并列时的决胜键 |
+| `[[api-order.<scope>.sections]]` | `id`、`title`、`kinds` | 自定义小节，`<scope>` 为上表任一作用域（如 `package`、`members.class`）：`id` 为 1–64 个 `a-z`、`0-9`、`-`（首尾不能是 `-`）、不能与预设小节或原子类别同名，`title` 为 1–256 字节单行纯文本，`kinds` 为该作用域的原子类别数组 |
+
+`package` 与 `members.*` 各只能出现一次，重复出现同一 scope 报错。`members.class` 的规则也适用于扩展声明页；没有单独的 `members.extend` scope。
+
+### 继承与优先级
+
+- 每个 scope 独立解析。`base = "stdlib"` 先装入标准库预设，再按本 scope 的 `order` 把显式列出的小节提前，未列出的小节按预设相对顺序接在后面。
+- `base = "default"` 不装入任何预设；只写了 `order` 或 `sections` 的 scope 安装自定义规则，其余 scope 保持旧输出。
+- 自定义 `sections` 优先于 `order` 与预设：其 `kinds` 中的原子类别从原小节移入新小节，未提及的类别仍留在预设小节。两个自定义小节不能声明同一个原子类别，重叠即报错。
+- 预设小节或原子类别 ID 不能用作自定义小节 `id`；`order` 中的条目必须是当前 scope 已知的小节 ID 或原子类别 ID。
+- **排序不是筛选。** 任何未提及的类别仍留在它继承到的小节里，切换 preset 或漏写类别都不会让声明消失或改变链接。
+
+### 包页类别
+
+原子类别：`class`、`exception-class`、`error-class`、`struct`、`interface`、`enum`、`type-alias`、`function`、`operator`、`macro`、`property`、`const`、`let`、`var`、`unknown-variable`、`extension`、`other`。
+
+预设小节（`order` 中可写）与默认顺序：
+
+| 预设 | 小节顺序 |
+|---|---|
+| `default` | `class`（含异常与错误类）、`struct`、`interface`、`enum`、`type-alias`、`function`（含操作符函数）、`macro`、`property`、`variable`（含 `const`、`let`、`var`、`unknown-variable`）、`extension`、`other` |
+| `stdlib` | `variable`、`function`、`type-alias`、`interface`、`class`、`enum`、`struct`、`macro`、`exception`、`property`、`extension`、`other` |
+
+`stdlib` 把异常类与错误类从 `class` 拆到 `exception`，并按 `const`、`let`、`var`、`unknown-variable` 的顺序排 `variable`。把 `const`、`let` 等原子类别写进 `order`，可让它们在包页单独成节。
+
+### 类型页类别
+
+原子类别：`static-field`、`instance-field`、`static-property`、`instance-property`、`primary-constructor`、`const-constructor`、`constructor`、`static-method`、`instance-method`、`operator`、`enum-case`、`expression`、`nested-class`、`nested-struct`、`nested-interface`、`nested-enum`、`extension`、`other`。
+
+| 类型 scope | `default` 预设顺序 | `stdlib` 预设顺序 |
+|---|---|---|
+| `members.class`、`members.struct` | `constructor`（含主构造与 `const init`）、`property`、`field`、`method`（含 `operator`）、`enum-case`（含 `expression`）、`nested-*`、`extension`、`other` | `field`、`property`、`primary-constructor`、`const-constructor`、`constructor`、`method`、`operator`、`nested-*`、`extension`、`other` |
+| `members.interface` | 同上 | `property`、`method`、`operator`、`nested-*`、`extension`、`other` |
+| `members.enum` | 同上 | `enum-case`、`expression`、`property`、`const-constructor`、`constructor`、`method`、`operator`、`nested-*`、`extension`、`other` |
+
+主构造、`const init` 与普通 `init` 是三类不同的构造器；`static`、`instance` 与 `operator` 也是不同的类别。把它们写进 `order` 就会各自成节，例如把 `static-method` 提到最前。
+
+### 小节标题
+
+自定义小节必须写 `title`，它在 HTML、Markdown 与目录中同时生效。预设小节按 ID 取内置双语标题，用户不用重复写。这些标题只在启用规则时使用——写了 `base = "stdlib"`，或该作用域写了 `order`/`sections`；完全不配置时页面沿用旧标题（例如成员变量一节仍叫 `Variables`／变量）。
+
+| 小节或原子类别 | 中文标题 |
+|---|---|
+| `variable` | 常量与变量 |
+| `const`、`let`、`var`、`unknown-variable` | 常量、不可变变量、可变变量、其他变量 |
+| `field`、`static-field`、`instance-field` | 成员变量、静态变量、实例变量 |
+| `property`、`static-property`、`instance-property` | 属性、静态属性、实例属性 |
+| `primary-constructor`、`const-constructor`、`constructor` | 主构造函数、const 构造函数、构造器 |
+| `function`、`method` | 函数 |
+| `static-method`、`instance-method`、`operator` | 静态函数、实例函数、操作符函数 |
+| `class`、`struct`、`interface`、`enum`、`type-alias` | 类、结构体、接口、枚举、类型别名 |
+| `exception`、`exception-class`、`error-class` | 异常类、异常、错误 |
+| `enum-case`、`expression`、`macro`、`extension` | 枚举项、表达式、宏、扩展 |
+| `nested-class`、`nested-struct`、`nested-interface`、`nested-enum` | 嵌套类、嵌套结构体、嵌套接口、嵌套枚举 |
+| `other` | 其他声明 |
+
+英文界面使用对应英文标题（如 `Primary constructors`、`Operator functions`）。
+
+### 排序与正文
+
+- 小节内默认按名称（`within = "name"`）排序，名称相同再比较签名和 SymbolId；`within = "source"` 改为按源码位置排序。
+- 同一份解析结果同时供 HTML 正文、页内目录、左侧栏和 Markdown 使用：Markdown 的分节与标题和 HTML 一致，页内目录跟随正文标题。
+- 扩展提供的成员在 `stdlib` 预设下读在 `extension` 小节，而不是并回目标类型的 `method`/`field` 等小节；自定义配置要把它们单独成节时，在 `order` 里写出 `extension`。扩展本身与成员仍保留原来的页面、锚点和身份。
+- 如果某个 scope 没有配置（`base = "default"` 且没有写该 scope），该页沿用旧分节；配置只作用于写了规则的 scope，不会顺带改写其它页面。
+- `@group` 分组标题不参与本节的分节与排序；启用规则后，成员落在配置的小节里，按 `within` 排序。
+- 正文顺序跟随 `base`：`stdlib` 下 Markdown 参数列表按声明顺序、示例块排在参数/返回值/异常之后，HTML 本就如此；`default` 保留历史顺序（Markdown 参数按 `@param` 书写顺序、示例在前）。`order`/`sections` 本身不改变正文顺序。
+- 声明代码块补齐属于 `stdlib` 预设本身：只有 `base = "stdlib"` 时才会展开；仅写 `members.*` 的 `order`/`sections` 只改变小节顺序，`base = "default"` 的声明块仍只渲染捕获到的头部。`stdlib` 下，枚举列出全部构造器并按名称排序；类和接口列出直属源码声明，按「成员变量 → 属性 → 构造器 → 函数 → 操作符函数」排列，不包含宏生成、继承或扩展贡献的成员；`extend` 页列出该扩展块直接声明的成员，不混入目标类型页或其他扩展块的成员。每行保留完整源码片段（负载类型、注解、修饰符都不改写）；类主构造函数内联声明的成员不重复列出。
+- 示例内容本身从不改写，只是所在位置随 `base` 变化。
+
+### 错误
+
+所有 `[api-order]` 解析失败都是配置错误：退出码 `2`，消息带 `cjdoc.toml:` 前缀并指明 `api-order` 的原因，包括未知 `base`、未知 scope、非法 `within`、未知或重复的 `order` 项、未知类别、重叠类别、保留 ID、空或超长标题。命令行文件以 `--api-order-config:` 前缀报告同样的原因。项目配置写错时即使命令行覆盖了顺序选项也一样报错，且不替换上一次成功产物。
 
 ## `[external-docs.<名称>]`：旧式外部文档链接
 

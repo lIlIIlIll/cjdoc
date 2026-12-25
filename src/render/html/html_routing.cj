@@ -8,6 +8,7 @@ import cjdoc.render.routes.{
     symbolReadablePagePath, navigationHref, isCapturedLocalApiLink, publicApiRootPrefix, label,
     pageRootPrefix}
 import cjdoc.render.codec.{assetMediaExtension, decodeAssetBase64}
+import cjdoc.render.reading.ApiOrderOptions
 import cjdoc.render.foundation.{RenderArtifactStore, renderabilityIndex}
 import cjdoc.model.*
 import std.collection.*
@@ -128,6 +129,7 @@ protected class RenderProjection {
     protected let catalog: DeclarationGroupCatalog
     protected let snapshotId: String
     protected let apiRoutes: ?ApiHtmlRoutes
+    protected let apiOrder: ApiOrderOptions
     protected let unprefixedApiLocale: String
     protected let visibleIndex = HashMap<String, SymbolDoc>()
     protected let visibleSymbols = ArrayList<SymbolDoc>()
@@ -210,10 +212,12 @@ protected class RenderProjection {
         buildApiRoutes!: Bool = false,
         routeProjection!: ApiRouteProjection = ApiRouteProjection.ReadablePackages,
         apiRoutes!: ?ApiHtmlRoutes = None, unprefixedApiLocale!: String = "",
-        legacyRoutesMatch!: (ApiHtmlRoutes) -> Bool = { _ => true }) {
+        legacyRoutesMatch!: (ApiHtmlRoutes) -> Bool = { _ => true },
+        apiOrder!: ApiOrderOptions = ApiOrderOptions()) {
         this.documentation = documentation
         this.snapshotId = snapshotId
         this.unprefixedApiLocale = unprefixedApiLocale
+        this.apiOrder = apiOrder
         this.sourceReferences = SourceReferenceProjection(documentation)
         allIndex = indexSymbols(documentation)
         let renderable = renderabilityIndex(documentation, allIndex, documentation.configuration.audience)

@@ -1,6 +1,6 @@
 protected package cjdoc.render.html
 
-import cjdoc.render.reading.htmlKindLabel
+import cjdoc.render.reading.{apiOrderMemberScope, htmlKindLabel}
 import cjdoc.render.publication.isTypeDeclaration
 import cjdoc.render.routes.{routeKey, symbolAnchor}
 import cjdoc.render.codec.{escapeJsonString, nullableString}
@@ -64,7 +64,23 @@ private func sortByteOrdered(values: ArrayList<String>): Unit {
 internal func sidebarMemberEntries(projection: RenderProjection, symbol: SymbolDoc): ?ArrayList<HtmlMemberEntry> {
     if (!isTypeDeclaration(symbol) && symbol.kind != "extend") { return None }
     let entries = projection.members(symbol).entries
-    if (entries.isEmpty()) { None } else { Some(entries) }
+    if (entries.isEmpty()) { return None }
+    let scope = apiOrderMemberScope(symbol)
+    if (!projection.apiOrder.has(scope)) { return Some(entries) }
+    let sections = configuredMemberSections(projection, symbol)
+    if (sections.isEmpty()) { return Some(entries) }
+    let byId = HashMap<String, HtmlMemberEntry>()
+    for (entry in entries) { byId[entry.symbol.id] = entry }
+    let ordered = ArrayList<HtmlMemberEntry>()
+    for (section in sections) {
+        for (member in section.symbols) {
+            match (byId.get(member.id)) {
+                case Some(entry) => ordered.add(entry)
+                case None => ()
+            }
+        }
+    }
+    if (ordered.size == entries.size) { Some(ordered) } else { Some(entries) }
 }
 
 private func appendSidebarTypeEntry(out: RenderTextBuffer, projection: RenderProjection,

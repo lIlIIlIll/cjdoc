@@ -1,6 +1,7 @@
 protected package cjdoc.cli
 
 import cjdoc.documentation.i18n.loadDocumentationLanguages
+import cjdoc.render.reading.ApiOrderOptions
 import std.collection.{ArrayList, HashSet}
 
 // Merge the project defaults into the parsed command once, before the final
@@ -14,6 +15,10 @@ internal func applyProjectCliConfig(options: NewCliOptions): Unit {
     let config = loadProjectCliConfig(options.project)
     applyProjectOutputConfig(options, config.output)
     applyProjectAnalysisConfig(options, config.analysis, config.semanticMode)
+    if (options.command != "check" && options.apiOrderBase.isNone() &&
+        options.apiOrderConfigPath.isNone()) {
+        options.apiOrder = config.apiOrder
+    }
 }
 
 private func applyProjectOutputConfig(options: NewCliOptions, output: ProjectOutputPolicy): Unit {
@@ -137,5 +142,32 @@ protected func selectedCliRenderLocale(options: NewCliOptions): String {
     match (loadDocumentationLanguages(options.project)) {
         case Some(value) => value.defaultLanguage
         case None => options.locale
+    }
+}
+
+protected func selectedApiOrder(options: NewCliOptions): ApiOrderOptions {
+    match (options.apiOrder) {
+        case Some(value) => value
+        case None => ApiOrderOptions()
+    }
+}
+
+internal func applyExplicitApiOrderOptions(options: NewCliOptions): Unit {
+    if (options.apiOrderBase.isSome() && options.apiOrderConfigPath.isSome()) {
+        throw IllegalArgumentException("--api-order and --api-order-config are mutually exclusive")
+    }
+    if (options.command != "generate" && options.command != "render" &&
+        options.command != "serve") {
+        return
+    }
+    if (let Some(path) <- options.apiOrderConfigPath) {
+        options.apiOrder = Some(loadApiOrderConfig(path).apiOrder.getOrThrow())
+        return
+    }
+    if (let Some(base) <- options.apiOrderBase) {
+        if (base != "default" && base != "stdlib") {
+            throw IllegalArgumentException("--api-order must be stdlib or default")
+        }
+        options.apiOrder = Some(ApiOrderOptions(base: base))
     }
 }

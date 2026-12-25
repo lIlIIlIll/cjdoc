@@ -10,6 +10,7 @@ import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageA
     renderValidationHtml}
 import cjdoc.render.markdown.site.appendMarkdownSiteArtifacts
 import cjdoc.render.publication.projectDocumentationLanguage
+public import cjdoc.render.reading.{ApiOrderGroup, ApiOrderOptions, ApiOrderScope}
 import cjdoc.render.search.searchStaticProfileName
 import std.collection.*
 
@@ -89,19 +90,21 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     locale!: String = "zh-CN", docVersion!: ?String = None,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = [],
-    htmlFonts!: HtmlFontOptions = HtmlFontOptions()): Unit {
+    htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
     if (allLanguages) {
         renderAllDocumentationLanguagesInto(artifacts, documentation, formats, docVersion,
-            agentFull: agentFull, reports: reports, htmlFonts: htmlFonts)
+            agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
         return
     }
     renderDocumentationLocaleInto(artifacts, documentation, formats, locale, docVersion,
-        agentFull, reports, htmlFonts)
+        agentFull, reports, htmlFonts, apiOrder)
 }
 
 internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, formats: Array<String>, locale: String, docVersion: ?String,
     agentFull: Bool, reports: Array<DocumentationReportAttachment>, htmlFonts: HtmlFontOptions,
+    apiOrder: ApiOrderOptions,
     mountedApi!: ?LanguageArtifactStore = None): Unit {
     if (locale != "zh-CN" && locale != "en") {
         throw IllegalArgumentException("locale must be zh-CN or en")
@@ -118,12 +121,14 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     // the source view: publication pruning removes asset and hidden-target context.
     let htmlProjection = htmlSnapshot.map({ snapshot =>
         RenderProjection(localized, snapshotId: snapshot.snapshotId, apiRoutes: snapshot.htmlRoutes(),
-            unprefixedApiLocale: if (mountedApi.isSome()) { locale } else { "" })
+            unprefixedApiLocale: if (mountedApi.isSome()) { locale } else { "" },
+            apiOrder: apiOrder)
     })
     for (format in formats) {
         match (format) {
             case "json" => appendJsonArtifacts(artifacts, documentation)
-            case "markdown" => appendMarkdownSiteArtifacts(artifacts, localized, locale)
+            case "markdown" => appendMarkdownSiteArtifacts(artifacts, localized, locale,
+                apiOrder: apiOrder)
             case "html" => match (htmlSnapshot) {
                 case Some(context) =>
                     let mountPage = mountedApi.map({ store => { file: String, content: String => store.addMountedApiPage(file, content) } })
@@ -177,12 +182,13 @@ public func renderDocumentationFormatsWithOptions(documentation: DocumentationSe
     formats: Array<String>, locale!: String = "zh-CN", docVersion!: ?String = None,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = [],
-    htmlFonts!: HtmlFontOptions = HtmlFontOptions()):
+    htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
     Array<RenderArtifact> {
     let collected = RenderArtifactCollector()
     renderDocumentationInto(collected, documentation, formats, locale: locale,
         docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-        reports: reports, htmlFonts: htmlFonts)
+        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
     collected.toArray()
 }
 

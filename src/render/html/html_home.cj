@@ -106,7 +106,12 @@ private func appendReferencePackage(w: HtmlWriter, projection: RenderProjection,
     }
     w.textElement("span", module + "${pkg.symbols.size} ${label(locale, "declarations", "个声明")}",
         attrs: [htmlClass("cj-meta")])
-    let roots = projection.topLevelByPackage.get(routeKey(source.moduleId, source.name))
+    let roots: ?ArrayList<SymbolDoc> = if (projection.apiOrder.has("package")) {
+        let ordered = sidebarPackageOrder(projection, source.moduleId, source.name)
+        if (ordered.isEmpty()) { None } else { Some(ordered) }
+    } else {
+        projection.topLevelByPackage.get(routeKey(source.moduleId, source.name))
+    }
     if (let Some(symbols) <- roots) {
         let classes = htmlClass("cj-reference-package")
         w.open("details", attrs: if (expand) { [classes, htmlFlag("open")] } else { [classes] })

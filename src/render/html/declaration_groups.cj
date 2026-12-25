@@ -192,6 +192,16 @@ internal func sidebarPackageOrder(projection: RenderProjection,
         case None => ArrayList<SymbolDoc>()
     }
     let order = ArrayList<SymbolDoc>()
+    if (projection.apiOrder.has("package")) {
+        for (section in configuredPackageSections(projection, moduleId, packageName)) {
+            order.add(all: section.symbols)
+        }
+        if (order.size == symbols.size) {
+            projection.sidebarOrderByPackage[key] = order
+            return order
+        }
+        order.clear()
+    }
     let roles = partitionDeclarationGroups(symbols, projection.catalog)
     if (!hasGroupedDeclarations(roles)) {
         // An ungrouped package renders one table per declaration category in a
