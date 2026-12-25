@@ -11,6 +11,7 @@
 - **构建工具链：** 改用 Cangjie STS 1.2.1 和静态 stdx 1.2.1.1。按[源码安装说明](getting-started/install.md#从源码构建)准备环境。
 - **行为契约标签更名：** `@precondition`、`@postcondition` 改为 `@requires`、`@guarantees`，这也是 Doc IR 升为 v21 的原因。旧标签不再生成行为项，会作为未知标签留在作者文本里；更新注释后重新生成站点即可。把 `requires` 或 `guarantees` 声明为注释字段或别名会报配置冲突。详见[文档注释参考](reference/doc-comments.md#行为说明)。中文标题同步调整为「调用前提」「结果保证」「始终满足」「出错时」。
 - **集中读提示：** 同一个 API 的提示默认逐条显示；可在「API 提示」选择按类型合并。
+- **调整 API 阅读顺序：** 用 `--api-order stdlib` 按标准库习惯排列包与类型成员，或用 `--api-order-config FILE`、`cjdoc.toml` 的 [`[api-order]`](reference/configuration.md#api-orderapi-分节与顺序) 自定义分节、标题和顺序。只改变阅读呈现，不改变 SymbolId、路由、锚点或可见性；`render` 可用同样选项离线重放。
 - **阅读示例：** 代码与预期输出同框并可分别复制。支持[正文式和宽屏并排布局](reference/doc-comments.md#html-示例布局)，窄屏始终上下排列。「显示设置」可设置示例折叠、长行换行和长输出展开，也可恢复默认设置。显示方式不改变复制内容。
 - **阅读签名：** 参数默认值用 ` = ` 分隔。宽屏将参数和异常的说明与声明对齐，窄屏将说明放到声明下方。
 - **浏览完整 API：** 从首页「API 参考」展开包和类型；左栏可以显示当前分支的全部条目，包页的「本页目录」可跳到声明行。关闭 JavaScript 后仍可打开各声明的详情。
