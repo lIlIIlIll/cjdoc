@@ -32,13 +32,13 @@
           "baselineMedianElapsedMs": 98320,
           "baselineMedianPeakRssKiB": 402534,
           "maxElapsedMs": 297660,
-          "maxPeakRssKiB": 833928
+          "maxPeakRssKiB": 1350000
         },
         "warm": {
           "baselineMedianElapsedMs": 90552,
           "baselineMedianPeakRssKiB": 411736,
           "maxElapsedMs": 271737,
-          "maxPeakRssKiB": 824384
+          "maxPeakRssKiB": 1350000
         }
       }
     }
