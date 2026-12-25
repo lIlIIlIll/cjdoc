@@ -138,8 +138,9 @@ private func appendSidebarMember(w: HtmlWriter, projection: RenderProjection,
         row.open("a", attrs: [htmlClass("cj-tree__link"), htmlHref(destination),
             htmlFlag("data-cjdoc-api-link")])
         appendTreeKind(row, member.kind)
-        row.textElement("span", htmlContextLabel(member),
-            attrs: [htmlClass("cj-tree__label")])
+        let memberLabel = htmlContextLabel(member)
+        row.textElement("span", memberLabel,
+            attrs: [htmlClass("cj-tree__label"), htmlAttr("title", memberLabel)])
         appendDeprecationBadgeFor(row, projection, member, locale)
         row.close("a")
     })
@@ -197,7 +198,8 @@ private func appendSidebarType(w: HtmlWriter, projection: RenderProjection,
         row.open("a", attrs: treeLinkAttrs(treeLinkClass(isAncestor), isCurrent,
             projection.publicApiPrefix(rootPrefix) + path))
         appendTreeKind(row, symbol.kind)
-        row.textElement("span", labelText, attrs: [htmlClass("cj-tree__label")])
+        row.textElement("span", labelText,
+            attrs: [htmlClass("cj-tree__label"), htmlAttr("title", labelText)])
         appendDeprecationBadgeFor(row, projection, symbol, locale)
         row.close("a")
     })

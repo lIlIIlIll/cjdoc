@@ -1095,7 +1095,7 @@ assert.equal(zhDialog.querySelector("[data-cjdoc-search-close]").getAttribute("a
   "关闭搜索");
 assert.equal(zhDialog.querySelector("[data-cjdoc-search-previous]").textContent, "上一页");
 assert(zhDialog.querySelector(".cj-search__note").textContent
-  .includes("没有命中不代表完整文档中不存在"));
+  .includes("搜索涵盖名称、结构化字段及每项前 2,000 字符的正文摘录"));
 
 '''
         script = "const SCRIPT = " + __import__("json").dumps(canonical_search_script()) + ";\n" + harness

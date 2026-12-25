@@ -53,6 +53,7 @@ internal let HTML_SIDEBAR_SCRIPT = """
     }
     const name = element("span", "cj-tree__label");
     name.textContent = text;
+    if (text) name.setAttribute("title", text);
     link.append(name);
     if (globalThis.__CJDOC_DEPRECATION__(id) !== undefined) {
       const status = element("span", "cj-deprecation");
