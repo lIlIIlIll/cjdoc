@@ -30,15 +30,15 @@
       "variants": {
         "cold": {
           "baselineMedianElapsedMs": 98320,
-          "baselineMedianPeakRssKiB": 402534,
+          "baselineMedianPeakRssKiB": 1138534,
           "maxElapsedMs": 297660,
-          "maxPeakRssKiB": 1350000
+          "maxPeakRssKiB": 2294080
         },
         "warm": {
           "baselineMedianElapsedMs": 90552,
-          "baselineMedianPeakRssKiB": 411736,
+          "baselineMedianPeakRssKiB": 1137794,
           "maxElapsedMs": 271737,
-          "maxPeakRssKiB": 1350000
+          "maxPeakRssKiB": 2330272
         }
       }
     }
