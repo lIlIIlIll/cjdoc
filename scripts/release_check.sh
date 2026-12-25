@@ -60,7 +60,9 @@ cjHeapSize="${CJDOC_SMOKE_HEAP:-2GB}" "${python_cmd}" scripts/real_repository_sm
     --project "${repo_root}" \
     --evidence "${staging_dir}/real-repository.json"
 
-"${python_cmd}" scripts/perf_gate.py check \
+# CI gives its self Doc IR identity check the same 2GB heap; the job-wide
+# 512MB ceiling still applies to the build and acceptance gates.
+cjHeapSize="${CJDOC_SMOKE_HEAP:-2GB}" "${python_cmd}" scripts/perf_gate.py check \
     --binary "${binary}" \
     --baseline tests/perf/baseline.json \
     --evidence "${staging_dir}/performance.json"
