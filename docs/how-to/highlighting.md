@@ -11,7 +11,8 @@
 ## 前提条件
 
 - 已按[安装 cjdoc](../getting-started/install.md)安装 `cjdoc`，当前终端已加载仓颉 SDK 环境。
-- 前两步只需要已安装的 `cjdoc` 与 Bash；adapter 小节另需 Node.js、npm 与 `CJDOC_SOURCE`。
+- 前两步只需要已安装的 `cjdoc` 与 Bash。
+- 第 3 步（外部语言高亮）另需 Node.js、npm，以及仓库中的 `tools/highlight/` 目录（从源码构建时由 `CJDOC_SOURCE` 指向；预编译发行包用户可先浅克隆对应 tag 获取该目录：`git clone --branch v0.7.10 --depth 1 https://github.com/lIlIIlIll/cjdoc.git && export CJDOC_SOURCE="$PWD/cjdoc"`）。
 
 ```bash
 mkdir -p "$HOME/.cache/cjdoc/examples"
@@ -21,7 +22,7 @@ printf '%s\n' "$TASK_ROOT"
 
 后面所有命令都沿用 `$TASK_ROOT`。
 
-## 第一步：确认内置高亮只处理仓颉
+## 1. 确认内置高亮只处理仓颉
 
 ```bash
 mkdir -p "$TASK_ROOT/src" "$TASK_ROOT/docs"
@@ -74,7 +75,7 @@ cjdoc generate --project . --format html --format json --output target/builtin
 
 **预期结果**：退出码 `0`，产物在 `$TASK_ROOT/target/builtin/html/concepts/index.html`。仓颉块里 `public`、`func`、`String` 等带颜色（`<span class="cj-tok-keyword">` 这类标记），Python 块是纯文本。默认的 `mode = "static"` 加 `languages = ["cangjie"]` 只启动内置 lexer，不会运行任何外部程序。
 
-## 第二步：关闭高亮
+## 2. 关闭高亮
 
 把 `mode` 改成 `off`，换一个新的输出目录：
 
@@ -97,7 +98,7 @@ cjdoc generate --project . --format html --format json --output target/off
 
 `mode` 只接受 `static` 与 `off`，其它值以 `2` 退出并提示 `error: [highlight].mode must be static or off`。
 
-## 第三步：用锁定的 Node adapter 高亮外部语言
+## 3. 用锁定的 Node adapter 高亮外部语言
 
 准备一个只属于本练习的 adapter 目录，复制四个文件并按锁文件安装依赖；`node_modules` 会装在这里，不写回仓库：
 
@@ -113,7 +114,10 @@ cd "$HIGHLIGHT_DIR"
 npm ci --ignore-scripts
 ```
 
-**预期结果**：`npm ci` 报告 `added 1 package`，`$HIGHLIGHT_DIR/node_modules/highlight.js` 存在。`npm ci` 按 `package-lock.json` 安装精确版本（Highlight.js 11.11.1），不运行包的生命周期脚本。registry 或 npm 缓存不可用时恢复网络后重试；不要改成 `npm install`，那会允许浮动版本。`adapter.mjs` 只提供 `json`、`bash`、`python`、`toml`、`yaml` 五种外部语言，仓颉始终走内置 lexer。
+**预期结果**：`npm ci` 报告 `added 1 package`，`$HIGHLIGHT_DIR/node_modules/highlight.js` 存在。
+
+- `npm ci --ignore-scripts` 按 `package-lock.json` 安装锁定版本且不执行生命周期脚本；请勿改为 `npm install`。
+- `adapter.mjs` 提供 `json`、`bash`、`python`、`toml`、`yaml` 五种外部语言的高亮，仓颉代码始终由内置 lexer 处理。
 
 把外部语言写进配置，并用两个成对的绝对路径选项启动 adapter：
 
@@ -143,7 +147,11 @@ cjdoc generate --project . --format html --format json --output target/external 
 
 **预期结果**：退出码 `0` 且没有 `CJDOC3120`。打开 `$TASK_ROOT/target/external/html/concepts/index.html`，仓颉块仍是内置高亮，Python 块里的 `def`、函数名与字符串带语法颜色。
 
-两个选项必须同时出现，且都是绝对路径（Windows 在生成前转成原生路径）。CLI 不会把参数当命令字符串交给 shell；含 shell 元字符的值在参数解析阶段就被拒绝。配置里的 `languages` 只决定哪些围栏交给谁处理，写进去不会安装语法，也不会授权运行其它程序。外部进程只继承 `PATH`、`SystemRoot`、`WINDIR`、`TEMP`、`TMP`、`TMPDIR`、`LANG`，不继承 `NODE_OPTIONS`、`NODE_PATH` 或其它项目环境。
+安全与环境边界：
+
+- `--highlight-node` 和 `--highlight-adapter` 必须同时给出，且均为不含 shell 元字符的绝对路径（Windows 需先转为原生路径）。
+- `cjdoc.toml` 的 `languages` 只声明要高亮的语言列表，不自动安装语法，也不授权执行外部程序。
+- 外部进程仅继承基础环境变量（`PATH`、`SystemRoot`、`WINDIR`、`TEMP`、`TMP`、`TMPDIR`、`LANG`），不继承 `NODE_OPTIONS` 或 `NODE_PATH`。
 
 发布时只复制生成的 `html/` 树，不需要 Node、`node_modules` 或 adapter 目录。
 
@@ -153,8 +161,8 @@ cjdoc generate --project . --format html --format json --output target/external 
 
 | 对象 | 上限 | 超出时 |
 |---|---|---|
-| 单个代码块 | 256 KiB 源码、65,536 个 span | 该块按纯文本输出 |
-| 一次生成合计 | 8,192 个 span、4 MiB 元数据 | 后续块省略高亮，报告 `CJDOC3028`，代码原文保留 |
+| 单个代码块 | 解析上限 256 KiB 源码、65,536 个 span | 该块按纯文本输出 |
+| 一次生成合计 | 累计写入上限 8,192 个 span、4 MiB 元数据（总预算更紧） | 后续块省略高亮并报 `CJDOC3028`，代码原文保留 |
 | 外部适配器 | 输入 2 MiB、输出 3 MiB | 视为后端失败，按 `on-error` 处理 |
 
 这些上限不是可调大的性能参数；保留纯文本仍然是可读文档。

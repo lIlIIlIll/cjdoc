@@ -49,3 +49,9 @@ curl -fsS http://127.0.0.1:8080/__cjdoc/status.json
 | `keeping the last successful site` | 上次成功的页面仍可读；修复本轮配置或输入错误。若提示输出或缓存位置变更，重启服务 |
 | `generated html with diagnostics` | 看终端诊断和状态接口。修正错误后重新保存，不要仅根据页面是否可打开判断构建状态 |
 | 输出目录或锁冲突 | 先停止正在运行的生成或预览，再按[管理输出](manage-outputs.md)处理 |
+
+## 下一步
+
+- [生成并发布文档](generate-and-publish.md)：产出完整静态站点并部署托管。
+- [检查质量](check-quality.md)：在本地或 CI 中检查缺失说明与覆盖率门槛。
+- [按症状排错](troubleshoot.md)：处理端口、诊断或缓存异常。

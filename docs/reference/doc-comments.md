@@ -2,7 +2,7 @@
 
 仓颉声明注释里可用的标签、属性、示例指令、分组与多语言写法，以及指南 Markdown 与 API 的绑定语法。生成流程见[生成与发布](../how-to/generate-and-publish.md)，示例检查的操作步骤见[检查文档示例](../how-to/check-examples.md)，配置项见[配置参考](configuration.md)。
 
-要从源码对照实际页面，打开 [PocketKit 文档注释示例](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/docs/doc-comments.md)；生成 demo-v2 站点后可从首页进入并沿「相关 API」打开对应声明。
+要从源码对照实际页面，打开 [PocketKit 文档注释示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md)；生成 demo-v2 站点后可从首页进入并沿「相关 API」打开对应声明。
 
 ## 快速索引
 
@@ -95,7 +95,7 @@
 | `@compatibility 旧的单参数调用仍有效，使用默认的十进制。` | 旧用法与兼容条件 | `TextCatalog.add(Int64, radix:)` |
 | `@error radix 不是 10 时，不追加任何条目。` | 失败时的可见行为；具体异常用 `@throws` | `TextCatalog.add(Int64, radix:)` |
 
-在 [PocketKit 行为契约示例](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/docs/doc-comments.md#行为契约)里对照中英文源码与关联 API。契约和 `@throws` 都是说明，不会触发行为检查。
+在 [PocketKit 行为契约示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md#行为契约)里对照中英文源码与关联 API。契约和 `@throws` 都是说明，不会触发行为检查。
 
 ### 宏声明与宏包裹的源码
 
@@ -138,7 +138,7 @@ public func clamp(value: Int64, lower: Int64, upper: Int64): Int64 {
 }
 ```
 
-`cjdoc check` 会报告实际发现的问题：异常名没有唯一绑定时可能出现 `CJDOC3109`，类型只有源码拼写、没有语义身份时可能出现 `CJDOC3041`；默认 CHIR 能补充 `Int64` 等类型信息。把区间外的 `value` 截到最近边界、`lower == upper` 时返回该边界、`lower > upper` 时抛出，是这段代码的实际行为。要自己验证这些边界，见[验证一个边界条件](../how-to/review-contracts.md#验证一个边界条件)。
+`cjdoc check` 会报告实际发现的问题：异常名没有唯一绑定时可能出现 `CJDOC3109`，类型只有源码拼写、没有语义身份时可能出现 `CJDOC3041`；默认 CHIR 能补充 `Int64` 等类型信息。把区间外的 `value` 截到最近边界、`lower == upper` 时返回该边界、`lower > upper` 时抛出，是这段代码的实际行为。要自己验证这些边界，见[验证一个边界条件](../how-to/review-contracts.md#2-验证一个边界条件)。
 
 ## 分组与标签
 
@@ -286,7 +286,7 @@ error[CJDOC3142]: documentation is missing required @owner (required when @depre
   读取窗口不会移除或重排目录里的条目。
 ```
 
-PocketKit 的 [`TextCatalog.window` 源码](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/src/catalog.cj) 在同一声明中分别演示这两种列表；`TextCatalog.join` 演示重复和混用提示。
+PocketKit 的 [`TextCatalog.window` 源码](../../examples/pocketkit/demo-v2/src/catalog.cj) 在同一声明中分别演示这两种列表；`TextCatalog.join` 演示重复和混用提示。
 
 ### 属性与诊断
 
@@ -367,7 +367,7 @@ error[CJDOC3033]: @example '冲突' has invalid directives: 'must-pass' and 'mus
 
 每个有代码的示例最多一个 `output` 围栏，且必须与 `run` 同用。省略 `output` 只检查正常退出；空 `output` 要求没有标准输出。比较时统一换行符并忽略首尾空行。示例包在无参数 `main` 里执行，不能使用 `args`。
 
-生成页面会展示作者写的预期输出，不会自动采集运行结果。可在 PocketKit 的 [`TextCatalog.window` 源码](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/src/catalog.cj) 看到四个带输出的用例：正常分页、默认值与末页、空窗口、非法参数。生成 PocketKit 文档后，在 `window` 页的「示例」区可看到每个用例的代码和预期输出。
+生成页面会展示作者写的预期输出，不会自动采集运行结果。可在 PocketKit 的 [`TextCatalog.window` 源码](../../examples/pocketkit/demo-v2/src/catalog.cj) 看到四个带输出的用例：正常分页、默认值与末页、空窗口、非法参数。生成 PocketKit 文档后，在 `window` 页的「示例」区可看到每个用例的代码和预期输出。
 
 | 边界或结果 | 报告 |
 |---|---|
@@ -397,7 +397,7 @@ error[CJDOC3033]: @example '冲突' has invalid directives: 'must-pass' and 'mus
 | ` ```output layout=prose ` | 紧贴在代码块下方的正文式输出，适合教程 |
 | ` ```output layout=side-by-side ` | 桌面阅读区足够宽时左右并排；触屏与窄屏仍先代码后输出 |
 
-布局只影响 HTML，不改变编译、运行或输出核对。首页与指南 Markdown 也可用这三种写法：把顶层的 `output` 围栏紧跟在一个或多个小写 `cangjie` 围栏后。两者之间可以写「预期输出」作普通或加粗段落，不要插入标题或其他正文。参见 [PocketKit 示例与输出](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/docs/doc-comments.md#示例与输出)。
+布局只影响 HTML，不改变编译、运行或输出核对。首页与指南 Markdown 也可用这三种写法：把顶层的 `output` 围栏紧跟在一个或多个小写 `cangjie` 围栏后。两者之间可以写「预期输出」作普通或加粗段落，不要插入标题或其他正文。参见 [PocketKit 示例与输出](../../examples/pocketkit/demo-v2/docs/doc-comments.md#示例与输出)。
 
 ## 多语言注释
 
@@ -416,11 +416,11 @@ cjdoc 不自动翻译，也不校验译文是否正确、同步或最新；每�
  */
 ```
 
-不写 `@summary` 时，从顶层首个普通段落取摘要。要分别指定摘要和多段详细说明，可照抄 [PocketKit 的弃用示例](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/docs/doc-comments.md#弃用与版本)。
+不写 `@summary` 时，从顶层首个普通段落取摘要。要分别指定摘要和多段详细说明，可照抄 [PocketKit 的弃用示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md#弃用与版本)。
 
 语言限定必须紧跟标签名、在同一行，形如 `@param[lang=en] text ...`。`@param` 译文仍要写出真实参数名；语言限定之后的多段说明、列表、表格、引用和围栏都属于该译文。自然语言限定不会改变代码围栏语言或 `{run}` 等示例指令的含义。
 
-`@since`、`@version`、`@author`、`@group`、`@tag` 禁止加 `[lang=...]`，否则报 `CJDOC3112`。普通本地化字段要求所属输入能确定 `default-language`；没有配置却使用普通语言字段或 `@summary`、`@description`、带 ID 的 `@throws` 时报 `CJDOC3105`。workspace 成员没有自有配置时可继承 workspace 根的选项；path/cache 依赖各读自己的语言元数据，不继承根项目默认语言。
+`@since`、`@version`、`@author`、`@group`、`@tag`、`@replacement` 禁止加 `[lang=...]`，否则报 `CJDOC3112`。普通本地化字段要求所属输入能确定 `default-language`；没有配置却使用普通语言字段或 `@summary`、`@description`、带 ID 的 `@throws` 时报 `CJDOC3105`。workspace 成员没有自有配置时可继承 workspace 根的选项；path/cache 依赖各读自己的语言元数据，不继承根项目默认语言。
 
 ### `@throws` 条目身份
 
@@ -452,7 +452,9 @@ ID 只在当前声明的 `@throws` 条目内生效，1–64 字节，首字符�
 
 ### 译文选择与状态
 
-选择顺序是请求语言、输入默认语言、缺失。显式 `@throws` ID 或提示 ID 在两者都无效时，可从唯一有效的其他语言回退；回退不算完整译文。同语言同字段重复定义时两处都标为 conflict，不以后一条覆盖前一条；引用和 `@throws` 的重复项只有在目标/ID 可证明且每语言唯一时才配对；契约按种类、每语言唯一时配对；示例不按标题、行号或数组位置配对。不能证明时保留为独立条目。
+- **选择顺序**：优先请求语言，其次输入默认语言，都没有则记为缺失。带显式 ID 的 `@throws` 或提示在两者均无效时，可回退到唯一有效的其他语言（回退不算完整译文）。
+- **冲突处理**：同语言同字段重复定义时，两处都标为 `conflict`，不以后一条覆盖前一条。
+- **跨语言配对**：引用与 `@throws` 仅在目标或 ID 可证明且每语言唯一时配对；行为说明按种类、每语言唯一时配对；示例不按标题、行号或顺序配对。不能唯一证明时保留为独立条目。
 
 | 诊断 | 含义 |
 |---|---|

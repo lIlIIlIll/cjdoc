@@ -11,8 +11,9 @@
 ## 前提条件
 
 - 已按[安装 cjdoc](../getting-started/install.md)安装，当前终端已加载仓颉 SDK 环境。
-- 安装时保存的 `CJDOC_SOURCE` 指向 cjdoc 源码：本页只用它复制 `examples/pocketkit/` 下的教学源码。使用自己的两份源码时不需要它。
-- Bash 与 `cp`；输出放在磁盘文件系统上（`df -T "$HOME/.cache"` 确认不是 tmpfs）。
+- Bash 与 `cp`；输出放在常规磁盘文件系统上（避免内存盘；Linux 可用 `df -T "$HOME/.cache"` 确认不是 tmpfs）。
+- **如果使用自己的两份源码**：直接将下面的 `V1`、`V2` 换成你自己的两个目录，从[第 2 步](#2-为两个版本生成快照)开始，不需要 `CJDOC_SOURCE`。
+- **如果照着 PocketKit 教学样例练习**：需要指向 cjdoc 源码目录的 `CJDOC_SOURCE`（预编译发行包用户可先执行 `git clone --branch v0.7.10 --depth 1 https://github.com/lIlIIlIll/cjdoc.git && export CJDOC_SOURCE="$PWD/cjdoc"`）。
 
 ```bash
 : "${CJDOC_SOURCE:?请先按安装页保存 CJDOC_SOURCE}"
@@ -32,7 +33,7 @@ SUPPORT="$INPUT/support-v1"
 
 两个 demo 的清单都用 `path = "../support-v1"` 声明依赖，所以三者必须保持同级，不要改写清单里的相对路径。
 
-## 第一步：生成依赖库文档并放进两份源码
+## 1. 生成依赖库文档并放进两份源码
 
 两个 demo 的 `cjdoc.toml` 都通过 `[external-docs.pocket_support]` 读取 `docs/support-symbol-index.json`，链接基址是 `./dependencies/support-v1`，版本是 `support-v1`。先生成依赖文档，再把索引复制进两份 demo：
 
@@ -45,7 +46,7 @@ cp "$WORK/support/html/symbol-index.json" "$V2/docs/support-symbol-index.json"
 
 预期 `$WORK/support/html/` 与两份 `docs/support-symbol-index.json` 都已更新。索引必须来自这份 `support-v1` 源码并带 `support-v1` 版本字段；来源或版本不符时，页面显示外部参考不可用或已过期，而不是可点击链接。依赖文档用 `--locale en` 生成，它的界面语言与消费方互不影响。
 
-## 第二步：为两个版本生成快照
+## 2. 为两个版本生成快照
 
 `--doc-version` 只写入站点元数据，不会让同一份源码变成另一个版本：
 
@@ -60,7 +61,7 @@ cjdoc generate --project "$V2" --format html --format api-surface \
 
 两份快照必须用相同的 `--audience` 和 `--cfg` 生成，否则后面的 `diff` 拒绝比较。也不要随手用 `--audience all` 重新生成：私有声明进入分母后覆盖率会下降，可能触发 demo 的 80% 门槛并以 `1` 退出，得到的是另一份不可比的快照。
 
-## 第三步：阅读差异
+## 3. 阅读差异
 
 ```bash
 cjdoc diff \
@@ -84,7 +85,7 @@ cjdoc diff \
 
 `comparison` 为 `resolved` 才表示差异已完整判定；收集不完整或字段无法解析时，报告不会把未知项写成“无变化”。
 
-## 第四步：组合版本站点并补齐依赖页面
+## 4. 组合版本站点并补齐依赖页面
 
 ```bash
 cjdoc versions compose \
@@ -111,7 +112,7 @@ cp -R "$WORK/support/html" "$WORK/site/0.2.0/dependencies/support-v1"
 - 依赖库的完整 HTML 树要在 `compose` **之后**复制，才会保持为独立依赖文档。先复制再组合，它们会被当成版本输入并注入版本选择器。
 - 多语版本保留 `<版本根>/html/<语言>/` 的目录层次；复制依赖页面到 `<版本根>/html/<语言>/dependencies/support-v1`。各语言的入口见组合后 `versions.json` 的 `languages`。
 
-## 第五步：打开并检查站点
+## 5. 打开并检查站点
 
 ```bash
 xdg-open "$WORK/site/index.html"

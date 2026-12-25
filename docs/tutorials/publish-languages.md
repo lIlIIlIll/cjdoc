@@ -162,9 +162,12 @@ cjdoc generate --project . --format html --format coverage --all-languages
 
 这个练习没有翻译首页和包概述，英文站点会回退到原文。两条 `@example` 各自保留，可能报告 `CJDOC3107`：语言属性、标题和顺序并不构成示例一一配对的依据。用 `cjdoc check --project . --check-examples` 可检查两条示例。
 
-打开 `target/doc/coverage/translations.json` 检查 `state`：`complete` 表示有当前语言的内容，`fallback` 表示显示原文，`unpaired` 表示不能配对；文件顶部的 `translated`、`fallback`、`unpaired` 等计数是该语言的汇总。设置 `missing-translation = "deny"` 可把缺译设为失败；以退出码为准，即使失败也可能写出站点。
+打开 `target/doc/coverage/translations.json` 可以查看翻译覆盖明细：
 
-通过 HTTP 发布时，中文是本例的默认语言，`greet` 的公开地址是 `<站点根>/docdemo/greet/`，英文地址是 `<站点根>/en/docdemo/greet/`。离线打开或复制链接时，地址保留尾部的 `index.html`。发布时复制共同的 `html/` 目录，不要分别发布两个语言目录。
+- **字段状态（`state`）**：`complete` 表示已有当前语言内容，`fallback` 表示回退到原文，`unpaired` 表示无法跨语言配对；文件顶部的 `translated`、`fallback`、`unpaired` 是该语言的汇总计数。
+- **把缺译作为发布门槛**：将 `missing-translation = "deny"` 写入 `[i18n]` 后，缺译会让命令以 `1` 退出（即使输出目录仍生成了文件，也应以退出码为准）。
+
+关于地址规则：每种语言都在 `html/<语言>/` 下保留完整站点树（离线直接打开 `html/zh-CN/index.html`），同时默认语言的 API 正文也会发布在共同的 `html/` 根下，以便通过 HTTP 访问时不带语言前缀（本例中文为 `<站点根>/docdemo/greet/`，英文为 `<站点根>/en/docdemo/greet/`；离线链接保留末尾 `index.html`）。发布时上传整个 `html/` 目录，不要只传某一个语言子目录。
 
 ### 只发布英文
 
@@ -193,4 +196,10 @@ cjdoc generate --project . --format html --format coverage --locale en --output 
 | 切换后落到页首，或有 `CJDOC3110` | 检查两份指南的 `id`、章节键和实际标题锚点 |
 | `CJDOC3108` 或 `CJDOC3111` 使生成失败 | 补齐缺译，或检查 `missing-translation` 和 `--require-language` 的发布要求；不要只凭文件存在判断通过 |
 
-发布时上传共同的 `target/doc/html/` 根目录，不能只上传其中一种语言。见[生成与发布](../how-to/generate-and-publish.md)。
+发布时上传共同的 `target/doc/html/` 根目录，不能只上传其中一种语言。
+
+## 下一步
+
+- [生成并发布文档](../how-to/generate-and-publish.md)：部署多语言站点并核对链接。
+- [检查文档质量](../how-to/check-quality.md)：为翻译覆盖率设置 CI 门槛。
+- [文档注释参考](../reference/doc-comments.md#多语言注释)：查完整的多语言标签、配对与回退规则。

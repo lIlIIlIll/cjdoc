@@ -113,6 +113,6 @@ error[CJDOC3072]: @example '计算两个整数之和' output mismatch: expected 
 
 ## 下一步
 
-- [PocketKit 的文档注释示例](https://github.com/lIlIIlIll/cjdoc/blob/main/examples/pocketkit/demo-v2/docs/doc-comments.md#示例与输出)：对照四种检查方式与生成页面。
+- [PocketKit 的文档注释示例](../../examples/pocketkit/demo-v2/docs/doc-comments.md#示例与输出)：对照四种检查方式与生成页面。
 - [检查文档质量](check-quality.md)：读取覆盖率报告并设置发布门槛。
 - [生成并发布文档](generate-and-publish.md)：输出六种格式并发布站点。
