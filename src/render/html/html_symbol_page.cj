@@ -2,7 +2,7 @@ protected package cjdoc.render.html
 
 import cjdoc.render.routes.{agentDeclarationMarkdownPath, apiHtmlFileHref}
 import cjdoc.render.publication.{deprecationExplanation, isTypeDeclaration}
-import cjdoc.render.reading.{findTag, htmlKindLabel, summaryPlainText, topLevelParagraphIndex}
+import cjdoc.render.reading.{apiOrderMemberScope, findTag, htmlKindLabel, summaryPlainText, topLevelParagraphIndex}
 import cjdoc.render.routes.{htmlStableSlug, symbolAnchor, label}
 import cjdoc.model.*
 import std.collection.*
@@ -340,7 +340,7 @@ private func appendOverloadHeading(w: HtmlWriter, member: SymbolDoc, count: Int6
     w.newline()
 }
 
-private let LARGE_MEMBER_BROWSER_ROWS = 256
+internal let LARGE_MEMBER_BROWSER_ROWS = 256
 private let MEMBER_SLICE_ROWS = 12
 
 internal func appendMemberSection(w: HtmlWriter,
@@ -630,6 +630,11 @@ internal func appendMemberBrowser(w: HtmlWriter, documentation: DocumentationSet
     typeLinkIndex: HtmlTypeLinkIndex, rootPrefix: String, locale: String): Unit {
     let browser = projection.members(symbol)
     if (browser.entries.isEmpty()) { return }
+    if (projection.apiOrder.has(apiOrderMemberScope(symbol))) {
+        appendConfiguredMemberBrowser(w, documentation, projection, index, symbol,
+            assetLookup, typeLinkIndex, rootPrefix, locale)
+        return
+    }
     // The stylesheet needs this boundary before any script can force the first layout.
     let browserClass = if (browser.entries.size > LARGE_MEMBER_BROWSER_ROWS) {
         "cj-members cj-members--large"
@@ -773,7 +778,8 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
         appendSymbolOverview(w, symbol, assetLookup, rootPrefix, locale)
     }
     appendSymbolMetadata(w, index, symbol, rootPrefix, assetLookup, typeLinkIndex,
-        locale: locale, includeSummary: false, pagePresentation: true)
+        locale: locale, includeSummary: false, pagePresentation: true,
+        projection: Some(projection))
     if (deprecated) {
         appendApiDeprecationNote(w, projection, explanation, sourceMessage, action,
             rootPrefix, locale, assetLookup, headingBase: 2)

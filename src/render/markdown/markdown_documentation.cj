@@ -10,6 +10,8 @@ import cjdoc.render.foundation.{
 import cjdoc.model.*
 import std.collection.*
 
+private let EMPTY_PARAMETERS: ReadOnlyList<ParameterDoc> = ArrayList<ParameterDoc>()
+
 internal func appendEscapedMarkdownExampleProse(out: RenderTextBuffer, value: String): Unit {
     for (rune in value.runes()) {
         match (rune) {
@@ -145,7 +147,8 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
     symbolIndex!: ?HashMap<String, SymbolDoc> = None, canonicalHtml!: ?ApiHtmlRoutes = None,
     sections!: ?Array<String> = None, headingPrefix!: String = "####",
     headingBase!: Int64 = 4, headingAnchorPrefix!: String = "markdown",
-    payloadKind!: String = ""): Unit {
+    payloadKind!: String = "", standardOrder!: Bool = false,
+    symbolParameters!: ReadOnlyList<ParameterDoc> = EMPTY_PARAMETERS): Unit {
     if (markdownSectionSelected(sections, "description") && markdownHasDescription(comment)) {
         if (sections.isSome()) {
             out.append("${headingPrefix} ${label(locale, "Description", "说明")}\n\n")
@@ -184,28 +187,9 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
             }
         }
     }
-    if (markdownSectionSelected(sections, "examples")) {
-        var hasExamples = false
-        for (tag in comment.tags) { if (tag.name == "example") { hasExamples = true; break } }
-        if (hasExamples) {
-            out.append("${headingPrefix} ${label(locale, "Examples", "示例")}\n\n")
-            for (tag in comment.tags) {
-                if (tag.name != "example") { continue }
-                if (!tag.subject.isEmpty()) {
-                    if (headingPrefix.size < 6) { out.append("${headingPrefix}# ") }
-                    else { out.append("**") }
-                    appendEscapedMarkdownText(out, tag.subject)
-                    if (headingPrefix.size >= 6) { out.append("**") }
-                    out.append("\n\n")
-                }
-                let content = trimExampleBlankLines(tag.description)
-                if (!content.isEmpty() || !tag.translationState.isEmpty()) {
-                    appendDocumentationTagMarkdown(out, tag, assetLookup, locale, pagePath, symbolIndex,
-                        canonicalHtml: canonicalHtml, headingBase: headingBase)
-                    out.append("\n")
-                }
-            }
-        }
+    if (markdownSectionSelected(sections, "examples") && !standardOrder) {
+        appendExampleBlocks(out, comment, assetLookup, locale, pagePath, symbolIndex,
+            canonicalHtml, headingPrefix, headingBase)
     }
     if (markdownSectionSelected(sections, "parameters")) {
         var hasParameters = false
@@ -215,18 +199,57 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
             let positions = if (positionalPayloadKind(payloadKind)) {
                 Some(HashSet<Int64>())
             } else { None<HashSet<Int64>> }
-            for (tagIndex in 0..comment.tags.size) {
-                let tag = comment.tags[tagIndex]
-                if (tag.name == "param") {
+            if (standardOrder && !symbolParameters.isEmpty()) {
+                let used = HashSet<Int64>()
+                for (parameter in symbolParameters) {
+                    var tagIndex: ?Int64 = None
+                    for (index in 0..comment.tags.size) {
+                        let candidate = comment.tags[index]
+                        if (candidate.name == "param" && candidate.subject == parameter.name) {
+                            tagIndex = Some(index)
+                            break
+                        }
+                    }
+                    match (tagIndex) {
+                        case Some(index) =>
+                            let _ = used.add(index)
+                            out.append("- ")
+                            appendMarkdownCodeSpan(out, parameterSubjectDisplay(payloadKind, comment.tags[index].subject))
+                            out.append(" — ")
+                            appendDocumentationListTagMarkdown(out, comment.tags[index], assetLookup,
+                                locale, pagePath, symbolIndex, canonicalHtml: canonicalHtml,
+                                headingBase: headingBase, headingAnchorPrefix: headingAnchorPrefix,
+                                headingOrdinal: index)
+                        case None => ()
+                    }
+                }
+                for (tagIndex in 0..comment.tags.size) {
+                    let tag = comment.tags[tagIndex]
+                    if (tag.name != "param" || used.contains(tagIndex)) { continue }
                     if (let Some(seen) <- positions) {
                         if (let Some(index) <- positionalPayloadIndex(tag.subject) && !seen.add(index)) { continue }
                     }
                     out.append("- ")
                     appendMarkdownCodeSpan(out, parameterSubjectDisplay(payloadKind, tag.subject))
                     out.append(" — ")
-                    appendDocumentationListTagMarkdown(out, tag, assetLookup, locale, pagePath, symbolIndex,
-                        canonicalHtml: canonicalHtml, headingBase: headingBase,
+                    appendDocumentationListTagMarkdown(out, tag, assetLookup, locale, pagePath,
+                        symbolIndex, canonicalHtml: canonicalHtml, headingBase: headingBase,
                         headingAnchorPrefix: headingAnchorPrefix, headingOrdinal: tagIndex)
+                }
+            } else {
+                for (tagIndex in 0..comment.tags.size) {
+                    let tag = comment.tags[tagIndex]
+                    if (tag.name == "param") {
+                        if (let Some(seen) <- positions) {
+                            if (let Some(index) <- positionalPayloadIndex(tag.subject) && !seen.add(index)) { continue }
+                        }
+                        out.append("- ")
+                        appendMarkdownCodeSpan(out, parameterSubjectDisplay(payloadKind, tag.subject))
+                        out.append(" — ")
+                        appendDocumentationListTagMarkdown(out, tag, assetLookup, locale, pagePath, symbolIndex,
+                            canonicalHtml: canonicalHtml, headingBase: headingBase,
+                            headingAnchorPrefix: headingAnchorPrefix, headingOrdinal: tagIndex)
+                    }
                 }
             }
             out.append("\n")
@@ -314,6 +337,10 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
             out.append("\n")
         }
     }
+    if (markdownSectionSelected(sections, "examples") && standardOrder) {
+        appendExampleBlocks(out, comment, assetLookup, locale, pagePath, symbolIndex,
+            canonicalHtml, headingPrefix, headingBase)
+    }
     if (markdownSectionSelected(sections, "relations")) {
         var hasSee = false
         for (tag in comment.tags) { if (tag.name == "see") { hasSee = true; break } }
@@ -356,5 +383,32 @@ protected func appendDocumentationMarkdown(out: RenderTextBuffer, comment: DocCo
             }
             if (opened) { out.append("\n") }
         }
+}
+
+/** Example blocks in the historical shape, reused by both order positions. */
+private func appendExampleBlocks(out: RenderTextBuffer, comment: DocComment,
+    assetLookup: HashMap<String, String>, locale: String, pagePath: String,
+    symbolIndex: ?HashMap<String, SymbolDoc>, canonicalHtml: ?ApiHtmlRoutes,
+    headingPrefix: String, headingBase: Int64): Unit {
+    var hasExamples = false
+    for (tag in comment.tags) { if (tag.name == "example") { hasExamples = true; break } }
+    if (!hasExamples) { return }
+    out.append("${headingPrefix} ${label(locale, "Examples", "示例")}\n\n")
+    for (tag in comment.tags) {
+        if (tag.name != "example") { continue }
+        if (!tag.subject.isEmpty()) {
+            if (headingPrefix.size < 6) { out.append("${headingPrefix}# ") }
+            else { out.append("**") }
+            appendEscapedMarkdownText(out, tag.subject)
+            if (headingPrefix.size >= 6) { out.append("**") }
+            out.append("\n\n")
+        }
+        let content = trimExampleBlankLines(tag.description)
+        if (!content.isEmpty() || !tag.translationState.isEmpty()) {
+            appendDocumentationTagMarkdown(out, tag, assetLookup, locale, pagePath, symbolIndex,
+                canonicalHtml: canonicalHtml, headingBase: headingBase)
+            out.append("\n")
+        }
+    }
 }
 

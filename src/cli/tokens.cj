@@ -302,6 +302,19 @@ private func parseFlagOption(options: NewCliOptions, args: Array<String>, index:
     }
 }
 
+private func parseApiOrderOption(options: NewCliOptions, args: Array<String>, index: Int64): ?Int64 {
+    match (args[index]) {
+        case "--api-order" =>
+            options.apiOrderBase = Some(requireCliValue(args, index, "--api-order"))
+            Some(index + 2)
+        case "--api-order-config" =>
+            options.apiOrderConfigPath = Some(
+                requireNonEmptyCliValue(args, index, "--api-order-config"))
+            Some(index + 2)
+        case _ => None<Int64>
+    }
+}
+
 private func parseHtmlFontOption(options: NewCliOptions, args: Array<String>, index: Int64): ?Int64 {
     match (args[index]) {
         case "--html-font-sans" =>
@@ -317,6 +330,7 @@ private func parseHtmlFontOption(options: NewCliOptions, args: Array<String>, in
 internal func parseCliOption(options: NewCliOptions, args: Array<String>, index: Int64): Int64 {
     validateDocumentOptionScope(options.command, args[index])
     if (let Some(next) <- parsePathAndTextOption(options, args, index)) { return next }
+    if (let Some(next) <- parseApiOrderOption(options, args, index)) { return next }
     if (let Some(next) <- parseCollectionOption(options, args, index)) { return next }
     if (let Some(next) <- parseNumericOption(options, args, index)) { return next }
     if (let Some(next) <- parseEnumOption(options, args, index)) { return next }

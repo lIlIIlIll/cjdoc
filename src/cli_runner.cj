@@ -3,7 +3,7 @@ package cjdoc
 import cjdoc.semantic.SemanticProvider
 import cjdoc.cli.{NewCliOptions, capturedCliReports, cliErrorText, currentCjdocExecutablePath, newUsage,
     orderedFormats, parseNewCli, passesCliCoverageGates, runCommandHelp, runDocumentationReadCli,
-    runSchema, runServeCommand, runVersionsCompose, selectedCliChirWorker, selectedCliRenderLocale, selectedOutputDirectory,
+    runSchema, runServeCommand, runVersionsCompose, selectedApiOrder, selectedCliChirWorker, selectedCliRenderLocale, selectedOutputDirectory,
     selectedSourceCacheDirectory}
 import cjdoc.manifest.docIrLimitBytes
 import cjdoc.filesystem.readTextBounded
@@ -12,6 +12,7 @@ import cjdoc.versions.appendDocumentVersionArtifactInto
 import cjdoc.model as public_model
 import cjdoc.render as public_render
 import cjdoc.render.foundation.RenderArtifactStore
+import cjdoc.render.reading.ApiOrderOptions
 import std.collection.*
 import std.env.*
 import std.fs.*
@@ -21,11 +22,13 @@ private func renderArtifacts(documentation: public_model.DocumentationSet,
     formats: Array<String>, locale!: String = "zh-CN", docVersion!: ?String = None,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
-    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions()):
+    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
     Array<public_render.RenderArtifact> {
     public_render.renderDocumentationFormatsWithOptions(documentation, formats,
         locale: locale, docVersion: docVersion, allLanguages: allLanguages,
-        agentFull: agentFull, reports: reports, htmlFonts: htmlFonts)
+        agentFull: agentFull, reports: reports, htmlFonts: htmlFonts,
+        apiOrder: apiOrder)
 }
 
 
@@ -45,7 +48,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
     docVersion!: ?String = None, injectResourceLimitForTest!: Bool = false,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
-    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions()):
+    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
         public_model.DocumentationSet {
     try {
         if (injectResourceLimitForTest) {
@@ -53,7 +57,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
         }
         public_render.renderDocumentationInto(store, documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-            reports: reports, htmlFonts: htmlFonts)
+            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
         documentation
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
@@ -62,7 +66,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
                 let fallback = boundGeneratedDocumentation(documentation, request, force: true)
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-                    reports: reports, htmlFonts: htmlFonts)
+                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
                 fallback
             case None => throw error
         }
@@ -75,7 +79,8 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     docVersion!: ?String = None, injectResourceLimitForTest!: Bool = false,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
-    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions()):
+    htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
         (public_model.DocumentationSet, Array<public_render.RenderArtifact>) {
     try {
         if (injectResourceLimitForTest) {
@@ -83,14 +88,14 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
         }
         (documentation, renderArtifacts(documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
-            htmlFonts: htmlFonts))
+            htmlFonts: htmlFonts, apiOrder: apiOrder))
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
             case Some(request) =>
                 let fallback = boundGeneratedDocumentation(documentation, request, force: true)
                 (fallback, renderArtifacts(fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
-                    htmlFonts: htmlFonts))
+                    htmlFonts: htmlFonts, apiOrder: apiOrder))
             case None => throw error
         }
     }
@@ -231,7 +236,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             docVersion: options.docVersion, allLanguages: options.allLanguages,
             agentFull: options.agentFull, reports: capturedCliReports(options),
             htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
-                mono: options.htmlFontMono))
+                mono: options.htmlFontMono), apiOrder: selectedApiOrder(options))
         match (options.docVersion) {
             case Some(version) =>
                 appendDocumentVersionArtifactInto(store, version, documentation.project.name)
@@ -243,7 +248,8 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             orderedFormats(options), generationRequest, locale: renderLocale,
             docVersion: options.docVersion, allLanguages: options.allLanguages,
             agentFull: options.agentFull, reports: capturedCliReports(options),
-            htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono))
+            htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono),
+            apiOrder: selectedApiOrder(options))
         documentation = renderedDocumentation
         rendered
     } else { Array<public_render.RenderArtifact>() }

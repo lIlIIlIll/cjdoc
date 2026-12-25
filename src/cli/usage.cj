@@ -17,6 +17,7 @@ protected func newUsage(): String {
     "                 [--locale zh-CN|en|--all-languages] [--require-language zh-CN|en]...\n" +
     "                 [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "                 [--html-font-sans <families>] [--html-font-mono <families>]\n" +
+    "                 [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
     "  cjdoc check [--project <dir>] [--semantic source|chir] [--cjc <executable>] [--chir-import-path <dir>]...\n" +
     "              [--chir-worker <executable>]\n" +
     "              [--highlight-adapter <absolute path> --highlight-node <absolute path>]\n" +
@@ -31,8 +32,10 @@ protected func newUsage(): String {
     "               [--locale zh-CN|en|--all-languages] [--max-doc-ir-mib 1..64]\n" +
     "               [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "               [--html-font-sans <families>] [--html-font-mono <families>]\n" +
+    "               [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
     "  cjdoc serve [--project <dir>] [--port <port>] [--open] [--agent-full] [--max-doc-ir-mib 1..64]\n" +
     "              [--html-font-sans <families>] [--html-font-mono <families>]\n" +
+    "              [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
     "  cjdoc versions compose --version ID=PATH... [--label ID=TEXT] [--channel ID=TEXT] [--status ID=TEXT]\n" +
     "                        [--base-path ID=PATH] [--release ID=TEXT] [--diff ID=PATH] [--latest ID] --output <dir> [--force-owned]\n" +
     "  cjdoc query --snapshot <docs.json|agent/manifest.json|versions.json>... --request <request.json|->\n" +

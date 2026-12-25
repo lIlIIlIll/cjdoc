@@ -21,6 +21,15 @@ private func validateHtmlFontOptions(options: NewCliOptions): Unit {
     }
 }
 
+private func validateApiOrderOptions(options: NewCliOptions): Unit {
+    if (options.apiOrderBase.isNone() && options.apiOrderConfigPath.isNone()) { return }
+    if (options.command != "generate" && options.command != "render" &&
+        options.command != "serve") {
+        throw IllegalArgumentException(
+            "--api-order and --api-order-config are only valid for generate, render, or serve")
+    }
+}
+
 private func validateDiffOptions(options: NewCliOptions): Unit {
     if (options.diffFormat != "text" && options.diffFormat != "json") {
         throw IllegalArgumentException("diff --format must be text or json")
@@ -131,6 +140,7 @@ private func validateRepositoryAndCacheOptions(options: NewCliOptions): Unit {
 
 internal func validateCliOptions(options: NewCliOptions): Unit {
     validateHighlightPair(options)
+    validateApiOrderOptions(options)
     if (options.command == "diff") { validateDiffOptions(options); return }
     validateCommandOptionValues(options)
     validateRenderCommandOptions(options)

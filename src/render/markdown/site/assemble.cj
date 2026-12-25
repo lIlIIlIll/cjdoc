@@ -7,14 +7,17 @@ import cjdoc.render.foundation.{
     RenderArtifactStore, RenderTextBuffer, appendEscapedMarkdownText, appendMarkdownCodeBlock,
     appendMarkdownCodeSpan, escapeHtml, markdownLinkDestination}
 import cjdoc.render.html.{
-    MEMBER_SECTION_TITLES, RenderProjection, appendAssetArtifacts, appendCapturedPageMarkdownNavigation,
+    MEMBER_SECTION_TITLES, RenderProjection, apiOrderExpandsDeclarationBlock, apiOrderFor,
+    appendAssetArtifacts, appendCapturedPageMarkdownNavigation,
     appendExternalDocumentationMarkdown, appendGroupedDeclarationMarkdown, assetOutputPath,
+    configuredDeclarationBlockLines, configuredMemberSections, configuredPackageSections,
     declarationGroupLayout, groupMembersByOwner, groupTopLevelByPackage, hasGroupedDeclarations,
     memberSectionAnchor, memberSectionLabel, memberSectionTitle, packageDeclarationCategories,
     packageDeclarationCategory, packageDeclarationHeading, partitionDeclarationGroups,
     prepareDeclarationGroupAnchors, projectAssets}
 import cjdoc.render.markdown.{appendDocumentationMarkdown, appendMarkdownTypeDetails, markdownRelativeDestination}
 import cjdoc.render.publication.{SourceReferenceProjection, appendSourceReferenceEvidenceMarkdown, isContainerDeclaration}
+import cjdoc.render.reading.{ApiOrderOptions, apiOrderMemberScope}
 import cjdoc.render.routes.{label, markdownPackagePagePath, markdownSymbolPagePath, routeKey, selectedDocumentationPages, symbolAnchor}
 import std.collection.*
 
@@ -76,14 +79,16 @@ private func appendMarkdownSiteSymbol(out: RenderTextBuffer, symbol: SymbolDoc,
         out.append("](${markdownRelativeDestination(markdownSymbolPagePath(symbol), pagePath)})")
     }
     out.append("\n\n")
-    appendMarkdownCodeBlock(out, symbol.headerSpelling, "cangjie", "`", 3)
+    appendMarkdownDeclarationBlock(out, symbol, projection)
     appendDeclarationClassificationMarkdown(out, projection.catalog.classificationFor(symbol), locale)
     appendMarkdownTypeDetails(out, symbol, pagePath, symbolIndex, locale)
     match (symbol.documentation) {
         case Some(comment) => appendDocumentationMarkdown(out, comment, assetLookup,
             locale: locale, pagePath: pagePath, symbolIndex: Some(symbolIndex),
             headingPrefix: heading + "#", headingBase: heading.size + 1,
-            headingAnchorPrefix: anchor, payloadKind: symbol.kind)
+            headingAnchorPrefix: anchor, payloadKind: symbol.kind,
+            standardOrder: apiOrderFor(projection).usesStandardLibraryProfile(),
+            symbolParameters: symbol.parameters)
         case None => ()
     }
     appendCommentFieldsMarkdown(out, projection, symbol, locale)
@@ -124,9 +129,10 @@ private func appendMarkdownExposureSource(out: RenderTextBuffer,
 }
 
 protected func appendMarkdownSiteArtifacts(artifacts: RenderArtifactStore,
-    documentation: DocumentationSet, locale: String): Unit {
+    documentation: DocumentationSet, locale: String,
+    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
     validateTypedDocumentationSet(documentation)
-    let projection = RenderProjection(documentation)
+    let projection = RenderProjection(documentation, apiOrder: apiOrder)
     let projectedAssets = projectAssets(documentation, projection,
         pages: selectedDocumentationPages(documentation, locale))
     let assetLookup = nestedAssetLookup(projectedAssets)
@@ -205,6 +211,13 @@ private func appendMarkdownPackageArtifacts(artifacts: RenderArtifactStore,
             out.append("\n")
         }
         out.append("## ${label(locale, "Declarations", "声明")}\n\n")
+        if (apiOrderFor(projection).has("package")) {
+            appendConfiguredMarkdownPackage(out, projection, pkg.source.moduleId,
+                pkg.source.name, locale, assetLookup, documentation)
+            let _ = artifacts.addText("markdown/${markdownPackagePagePath(pkg.source.moduleId, pkg.source.name)}",
+                "text/markdown; charset=utf-8", out.toString())
+            continue
+        }
         match (topLevelByPackage.get(routeKey(pkg.source.moduleId, pkg.source.name))) {
             case Some(symbols) =>
                 let roles = partitionDeclarationGroups(symbols, projection.catalog)
@@ -274,7 +287,7 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
         out.append("\n\n[${label(locale, "Package", "包")} ")
         appendMarkdownCodeSpan(out, symbol.packageName)
         out.append("](../${markdownPackagePagePath(symbol.moduleId, symbol.packageName)})\n\n")
-        appendMarkdownCodeBlock(out, symbol.headerSpelling, "cangjie", "`", 3)
+        appendMarkdownDeclarationBlock(out, symbol, projection)
         appendDeclarationClassificationMarkdown(out,
             projection.catalog.classificationFor(symbol), locale)
         appendMarkdownTypeDetails(out, symbol, markdownSymbolPagePath(symbol),
@@ -283,7 +296,9 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
             case Some(comment) => appendDocumentationMarkdown(out, comment, assetLookup,
                 locale: locale, pagePath: markdownSymbolPagePath(symbol),
                 symbolIndex: Some(projection.visibleIndex), headingAnchorPrefix: symbolAnchor(symbol),
-                payloadKind: symbol.kind)
+                payloadKind: symbol.kind,
+                standardOrder: apiOrderFor(projection).usesStandardLibraryProfile(),
+                symbolParameters: symbol.parameters)
             case None => ()
         }
         appendCommentFieldsMarkdown(out, projection, symbol, locale)
@@ -294,6 +309,13 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
             projection.sourceReferences.project(symbol.moduleId, symbol.source), locale)
         out.append("\n")
         appendExternalDocumentationMarkdown(out, documentation, symbol, locale, markdownSymbolPagePath(symbol))
+        if (apiOrderFor(projection).has(apiOrderMemberScope(symbol))) {
+            appendConfiguredMarkdownMembers(out, projection, documentation, symbol, locale,
+                assetLookup)
+            let _ = artifacts.addText("markdown/${markdownSymbolPagePath(symbol)}",
+                "text/markdown; charset=utf-8", out.toString())
+            continue
+        }
         match (membersByOwner.get(symbol.id)) {
             case Some(members) => if (!members.isEmpty()) {
                 out.append("## ${label(locale, "Members", "成员")}\n\n")
@@ -371,4 +393,58 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
         let _ = artifacts.addText("markdown/${markdownSymbolPagePath(symbol)}",
             "text/markdown; charset=utf-8", out.toString())
     }
+}
+
+private func appendConfiguredMarkdownPackage(out: RenderTextBuffer, projection: RenderProjection,
+    moduleId: String, packageName: String, locale: String,
+    assetLookup: HashMap<String, String>, documentation: DocumentationSet): Unit {
+    let pagePath = markdownPackagePagePath(moduleId, packageName)
+    for (section in configuredPackageSections(projection, moduleId, packageName)) {
+        out.append("### "); appendEscapedMarkdownText(out, section.title(locale))
+        out.append("\n\n")
+        for (symbol in section.symbols) {
+            appendMarkdownSiteSymbol(out, symbol, assetLookup, "####", locale, pagePath,
+                projection.visibleIndex, projection)
+            appendExternalDocumentationMarkdown(out, documentation, symbol, locale, pagePath,
+                headingPrefix: "####")
+        }
+    }
+}
+
+private func appendConfiguredMarkdownMembers(out: RenderTextBuffer, projection: RenderProjection,
+    documentation: DocumentationSet, owner: SymbolDoc, locale: String,
+    assetLookup: HashMap<String, String>): Unit {
+    let sections = configuredMemberSections(projection, owner)
+    if (sections.isEmpty()) { return }
+    out.append("## ${label(locale, "Members", "成员")}\n\n")
+    let pagePath = markdownSymbolPagePath(owner)
+    for (section in sections) {
+        out.append("### "); appendEscapedMarkdownText(out, section.title(locale))
+        out.append("\n\n")
+        for (member in section.symbols) {
+            appendMarkdownSiteSymbol(out, member, assetLookup, "####", locale, pagePath,
+                projection.visibleIndex, projection)
+            appendExternalDocumentationMarkdown(out, documentation, member, locale, pagePath,
+                headingPrefix: "####")
+        }
+    }
+}
+
+private func appendMarkdownDeclarationBlock(out: RenderTextBuffer, symbol: SymbolDoc,
+    projection: RenderProjection): Unit {
+    if (apiOrderExpandsDeclarationBlock(projection, symbol)) {
+        let lines = configuredDeclarationBlockLines(symbol, projection)
+        if (!lines.isEmpty()) {
+            let builder = StringBuilder()
+            var first = true
+            for (line in lines) {
+                if (!first) { builder.append("\n") }
+                builder.append(line)
+                first = false
+            }
+            appendMarkdownCodeBlock(out, builder.toString(), "cangjie", "`", 3)
+            return
+        }
+    }
+    appendMarkdownCodeBlock(out, symbol.headerSpelling, "cangjie", "`", 3)
 }
