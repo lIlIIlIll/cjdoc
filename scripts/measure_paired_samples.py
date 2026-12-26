@@ -501,11 +501,17 @@ def _attempt_samples(repository: str, run: dict, run_id: int, attempt: int,
 JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
     "ci.yml": (
         ("windows candidate", "ci-windows-candidate"),
+        ("macos candidate", "ci-macos-candidate"),
         ("candidate", "build-linux-candidate"),
         ("windows-x64 / native", "ci-windows-native"),
         ("windows-x64 / python", "ci-windows-python"),
         ("windows-x64 / cli", "ci-windows-cli"),
-        ("macos", "ci-macos-arm64"),
+        ("macos-arm64 / native", "ci-macos-native"),
+        ("macos-arm64 / python", "ci-macos-python"),
+        ("macos-arm64 / cli", "ci-macos-cli"),
+        ("linux-x64 / native", "ci-linux-native"),
+        ("linux-x64 / python", "ci-linux-python"),
+        ("linux-x64 / cli", "ci-linux-cli"),
         ("linux", "ci-linux-x64"),
     ),
     "pages.yml": (
