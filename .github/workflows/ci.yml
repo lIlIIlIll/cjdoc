@@ -484,6 +484,8 @@ jobs:
     if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: windows-2022
     timeout-minutes: 45
+    outputs:
+      artifact_name: cjdoc-windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       CJDOC_PYTHON: python
       PYTHONDONTWRITEBYTECODE: "1"
@@ -638,7 +640,7 @@ jobs:
       - name: Download the Windows candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cjdoc-windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.candidate-windows.outputs.artifact_name }}
           path: ${{ runner.temp }}/cjdoc-candidate
 
       - name: Unpack the Windows candidate
@@ -751,7 +753,7 @@ jobs:
       - name: Download the Windows candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cjdoc-windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.candidate-windows.outputs.artifact_name }}
           path: ${{ runner.temp }}/cjdoc-candidate
 
       - name: Unpack the Windows candidate
