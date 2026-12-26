@@ -1,0 +1,18 @@
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+src/render/html/render_cache.cj
+  h_e6f490028321ea 154-175,178
+src/render/html_render_cache_test.cj
+  h_e6f490028321ea 189-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8d525e42ff760c773627a5d9e8eeb44dc3253e3e",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
