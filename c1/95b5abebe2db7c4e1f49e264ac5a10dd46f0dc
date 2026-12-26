@@ -1,0 +1,16 @@
+.github/workflows/ci.yml
+  h_e6f490028321ea 504-506
+scripts/test_release_candidate.py
+  h_e6f490028321ea 693
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c195b5abebe2db7c4e1f49e264ac5a10dd46f0dc",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
