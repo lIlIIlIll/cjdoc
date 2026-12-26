@@ -314,7 +314,19 @@ class PublicResourceBudgetTest {
         let moduleId = "cjdoc:module:v1:md-limit"
         let source = api_model.SourceRange("src/a.cj", api_model.SourcePosition(1, 1, 0),
             api_model.SourcePosition(1, 10, 9))
-        let symbolId = "cjdoc:v2:md-limit::md.f"
+        let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amd-limit::md.f"
+        let validControlDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("valid-control"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "valid-control", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("ok", "ok", "",
+                    api_model.MarkdownNode("document"))))])
+        @Expect(api_render.encodeDocIr(validControlDoc).contains("valid-control"))
         let mdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
             api_model.ProjectInfo("md-limit"), api_model.ConfigurationSnapshot(lintProfile: "off"),
             providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
