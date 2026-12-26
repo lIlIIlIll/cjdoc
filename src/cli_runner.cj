@@ -7,11 +7,11 @@ import cjdoc.cli.{NewCliOptions, capturedCliReports, cliErrorText, currentCjdocE
     selectedSourceCacheDirectory}
 import cjdoc.manifest.docIrLimitBytes
 import cjdoc.filesystem.readTextBounded
-import cjdoc.output.{OutputPublication, prepareOutputAndCacheDirectories, withOutputPublication}
+import cjdoc.output.{DiskRenderPageCache, OutputPublication, prepareOutputAndCacheDirectories, withOutputPublication}
 import cjdoc.versions.appendDocumentVersionArtifactInto
 import cjdoc.model as public_model
 import cjdoc.render as public_render
-import cjdoc.render.foundation.RenderArtifactStore
+import cjdoc.render.foundation.{RenderArtifactStore, RenderPageCache}
 import cjdoc.render.reading.ApiOrderOptions
 import std.collection.*
 import std.env.*
@@ -51,7 +51,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1):
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None):
         public_model.DocumentationSet {
     try {
         if (injectResourceLimitForTest) {
@@ -59,7 +59,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
         }
         public_render.renderDocumentationInto(store, documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
+            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
         documentation
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
@@ -69,7 +69,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
                     reason: Some(error.message))
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
+                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: None)
                 fallback
             case None => throw error
         }
@@ -237,6 +237,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
         let output = publication.getOrThrow()
         let store = output.begin()
         let inputDocumentation = documentation
+        let pageCache: ?RenderPageCache = selectedCache.map({ dir => DiskRenderPageCache(dir) })
         documentation = measureStage("render.artifacts", { =>
             let rendered = renderArtifactsIntoWithCommandFallback(store, { => output.restart() },
                 inputDocumentation, orderedFormats(options), generationRequest, locale: renderLocale,
@@ -244,7 +245,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
                     mono: options.htmlFontMono), apiOrder: selectedApiOrder(options),
-                jobs: options.jobs)
+                jobs: options.jobs, pageCache: pageCache)
             match (options.docVersion) {
                 case Some(version) =>
                     appendDocumentVersionArtifactInto(store, version, rendered.project.name)
@@ -278,7 +279,7 @@ internal func runServeRebuild(options: NewCliOptions, output: String, cache: ?St
     writeOnFailure: Bool, aroundCommit!: (() -> Unit) -> Unit = { commit => commit() }): Int64 {
     withOutputPublication(output, options.forceOwned, { publication =>
         executeDocumentCommand(options, cache, Some(publication))
-    }, writeOnFailure: writeOnFailure, aroundCommit: aroundCommit)
+    }, writeOnFailure: writeOnFailure, aroundCommit: aroundCommit, jobs: options.jobs)
 }
 
 private func runApiDiff(options: NewCliOptions): Int64 {
@@ -336,7 +337,8 @@ func runCli(args: Array<String>): Int64 {
         withStageProfiler({ =>
             withOutputPublication(output, options.forceOwned, { publication =>
                 executeDocumentCommand(options, selectedCache, Some(publication))
-            }, afterRelease: { => println("generated ${selectedOutputDirectory(options)}") })
+            }, afterRelease: { => println("generated ${selectedOutputDirectory(options)}") },
+                jobs: options.jobs)
         })
     } catch (error: Exception) {
         eprintln(cliErrorText(error.message, false))

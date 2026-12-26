@@ -12,7 +12,7 @@ import std.sort.*
 internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputFile>,
     spool: OutputArtifactSpool, previous: OwnedOutputSnapshot,
     previousFiles: Array<PreviousOutputFile>, initialRootExisted: Bool,
-    faults: TransactionFaultController, lock: OutputLockHandle): Path {
+    faults: TransactionFaultController, lock: OutputLockHandle, jobs!: Int64 = 1): Path {
     let parent = root.parent
     let manifestBytes = try {
         outputManifest(nextFiles).toArray()
@@ -65,13 +65,13 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
         lockedDirectoryCreate(backup, lock)
         // The sealed spool is the only payload source. It proves its complete
         // inventory before moving a single payload and keeps no payload array.
-        spool.stageInto(stage)
+        spool.stageInto(stage, jobs: jobs)
         let stagedManifest = stage.join(OUTPUT_MANIFEST_NAME)
         lockedFileWrite(stagedManifest, manifestBytes, lock)
         if (readFileBounded(stagedManifest, OUTPUT_MANIFEST_LIMIT) != manifestBytes) {
             throw IllegalStateException("staged output manifest does not match planned bytes")
         }
-        validateStagedOutput(stage, nextFiles)
+        validateStagedOutput(stage, nextFiles, jobs: jobs)
         let planPath = preparing.join(OUTPUT_TRANSACTION_PLAN_NAME)
         lockedFileWrite(planPath, planBytes, lock)
         if (Sha256Digest.digestBytes(readFileBounded(planPath, OUTPUT_TRANSACTION_PLAN_LIMIT)) != planDigest) {
@@ -100,14 +100,14 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
 
 internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactionPlan,
     faultAfterOperation: ?Int64, interruptAfterOperation: ?Int64,
-    faults: TransactionFaultController, lock: OutputLockHandle): Unit {
+    faults: TransactionFaultController, lock: OutputLockHandle, jobs!: Int64 = 1): Unit {
     let stage = transaction.join("stage")
     let backup = transaction.join("backup")
     let fault = CommitFaultCounter(faultAfterOperation, interruptAfterOperation)
     var committed = false
     try {
         ensureOutputLockCurrent(lock)
-        validateStagedOutput(stage, plan.next.files)
+        validateStagedOutput(stage, plan.next.files, jobs: jobs)
         if (!plan.rootExisted) {
             if (exists(root)) {
                 throw IllegalStateException("output root appeared after transaction preflight")
@@ -125,14 +125,32 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         let orderedPrevious = previousPaths.toArray()
         sort(orderedPrevious)
         let previousByPath = previousFileIndex(plan.previous)
+        let nextByPath = ownedFileIndex(plan.next.files)
+        let unchangedInPlace = HashSet<String>()
+        if (plan.rootExisted) {
+            for (prev in plan.previous) {
+                if (let Some(next) <- nextByPath.get(prev.path)) {
+                    if (prev.rollbackDigest == next.digest) {
+                        let _ = unchangedInPlace.add(prev.path)
+                    }
+                }
+            }
+        }
         let backupBudget = OutputHashBudget()
         let movedBackupBudget = OutputHashBudget()
+        let backupDirs = HashSet<String>()
+        let unchangedVerify = ArrayList<(Path, String, String)>()
         for (path in orderedPrevious) {
             let previous = previousByPath[path]
+            if (unchangedInPlace.contains(path)) {
+                unchangedVerify.add((root.join(path), previous.rollbackDigest,
+                    "unchanged owned output artifact before commit"))
+                continue
+            }
             verifiedDigest(root.join(path), previous.rollbackDigest,
                 "owned output artifact before backup", backupBudget)
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(backup, path, ignored, lock)
+            ensureParentDirectories(backup, path, ignored, lock, verifiedDirs: Some(backupDirs))
             if (exists(backup.join(path))) {
                 throw IllegalStateException("output backup target already exists for '${path}'")
             }
@@ -141,6 +159,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
                 "owned output artifact after backup move", movedBackupBudget)
             fault.operationCompleted()
         }
+        verifyDigestsInWaves(unchangedVerify.toArray(), jobs, backupBudget)
         if (plan.rootExisted) {
             // Recheck immediately before the manifest move as well as before any
             // artifact move, so a concurrent replacement always fails closed.
@@ -155,7 +174,17 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         }
         let stageBudget = OutputHashBudget()
         let installedBudget = OutputHashBudget()
+        let rootDirs = HashSet<String>()
+        let unchangedStageVerify = ArrayList<(Path, String, String)>()
+        let unchangedRootVerify = ArrayList<(Path, String, String)>()
         for (file in plan.next.files) {
+            if (unchangedInPlace.contains(file.path)) {
+                unchangedStageVerify.add((stage.join(file.path), file.digest,
+                    "staged output artifact before install"))
+                unchangedRootVerify.add((root.join(file.path), file.digest,
+                    "unchanged output artifact in place"))
+                continue
+            }
             verifiedDigest(stage.join(file.path), file.digest,
                 "staged output artifact before install", stageBudget)
             if (exists(root.join(file.path))) {
@@ -163,12 +192,14 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
                     "output target '${file.path}' appeared after transaction preflight")
             }
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(root, file.path, ignored, lock)
+            ensureParentDirectories(root, file.path, ignored, lock, verifiedDirs: Some(rootDirs))
             lockedRename(stage.join(file.path), root.join(file.path), lock)
             verifiedDigest(root.join(file.path), file.digest,
                 "output artifact after install move", installedBudget)
             fault.operationCompleted()
         }
+        verifyDigestsInWaves(unchangedStageVerify.toArray(), jobs, stageBudget)
+        verifyDigestsInWaves(unchangedRootVerify.toArray(), jobs, installedBudget)
         if (!manifestTextMatches(stage.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files)) ||
             exists(root.join(OUTPUT_MANIFEST_NAME))) {
             throw IllegalStateException("staged output manifest changed before install")
@@ -182,7 +213,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         // committed output rather than restore the previous generation.
         committed = true
         fault.operationCompleted()
-        if (!completeNextOutputIsPresent(root, plan)) {
+        if (!completeNextOutputIsPresent(root, plan, jobs: jobs)) {
             throw IllegalStateException("committed output tree does not match transaction plan")
         }
         let previousDirectories = if (plan.rootExisted) {
@@ -202,7 +233,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         throw error
     }
     faults.hit("before-commit-retire")
-    if (!completeNextOutputIsPresent(root, plan)) {
+    if (!completeNextOutputIsPresent(root, plan, jobs: jobs)) {
         throw IllegalStateException("output tree changed before transaction retirement")
     }
     retireFixedState(transaction, "output transaction", faults, lock)
@@ -211,7 +242,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
 internal func writeOwnedSpoolLocked(outputDirectory: String, spool: OutputArtifactSpool,
     forceOwned: Bool, faultAfterOperation: ?Int64, interruptAfterOperation: ?Int64,
     transactionFaultPoint: ?String, lock: OutputLockHandle,
-    beforeCommit: () -> Unit): Unit {
+    beforeCommit: () -> Unit, jobs!: Int64 = 1): Unit {
     let root = canonicalForWrite(Path(outputDirectory), "output path")
     let faults = TransactionFaultController(transactionFaultPoint)
     ensureOutputLockCurrent(lock)
@@ -227,7 +258,7 @@ internal func writeOwnedSpoolLocked(outputDirectory: String, spool: OutputArtifa
     // Seal before touching any transaction state: the next generation must be a
     // complete, digest-verified inventory before recovery, preflight, or the
     // preparation marker can depend on it.
-    let nextFiles = spool.seal()
+    let nextFiles = spool.seal(jobs: jobs)
     recoverPendingOutputState(root, faults, lock)
     ensureOutputRoot(root)
 
@@ -238,10 +269,10 @@ internal func writeOwnedSpoolLocked(outputDirectory: String, spool: OutputArtifa
         OwnedOutputSnapshot(ownedManifest([]), "")
     }
     let previousFiles = if (rootExisted) {
-        preflightOutput(root, previous.manifest, nextFiles, forceOwned)
+        preflightOutput(root, previous.manifest, nextFiles, forceOwned, jobs: jobs)
     } else { Array<PreviousOutputFile>() }
     let transaction = prepareOutputTransaction(root, nextFiles, spool, previous, previousFiles,
-        rootExisted, faults, lock)
+        rootExisted, faults, lock, jobs: jobs)
     let plan = readOutputTransactionPlan(transaction)
     validateTransactionIdentity(transaction, plan)
     if (plan.rootName != outputRootName(root) || plan.parentDigest != canonicalParentDigest(root.parent)) {
@@ -249,15 +280,16 @@ internal func writeOwnedSpoolLocked(outputDirectory: String, spool: OutputArtifa
     }
     beforeCommit()
     ensureOutputLockCurrent(lock)
-    commitOutput(root, transaction, plan, faultAfterOperation, interruptAfterOperation, faults, lock)
+    commitOutput(root, transaction, plan, faultAfterOperation, interruptAfterOperation, faults, lock,
+        jobs: jobs)
 }
 
 internal func writeOwnedSpoolWithLockHeld(outputDirectory: String,
     spool: OutputArtifactSpool, lock: OutputLockHandle, forceOwned!: Bool = false,
     faultAfterOperation!: ?Int64 = None, interruptAfterOperation!: ?Int64 = None,
-    transactionFaultPoint!: ?String = None): Unit {
+    transactionFaultPoint!: ?String = None, jobs!: Int64 = 1): Unit {
     writeOwnedSpoolLocked(outputDirectory, spool, forceOwned, faultAfterOperation,
-        interruptAfterOperation, transactionFaultPoint, lock, { => })
+        interruptAfterOperation, transactionFaultPoint, lock, { => }, jobs: jobs)
 }
 
 internal func writeOwnedArtifactsLocked(outputDirectory: String, artifacts: Array<RenderArtifact>,

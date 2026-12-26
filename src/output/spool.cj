@@ -238,27 +238,73 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         }
     }
 
-    private func verifyInventory(): Unit {
+    private func verifyInventory(jobs!: Int64 = 1): Unit {
         ensureCurrent()
         let observed = HashSet<String>()
-        let hashBudget = OutputHashBudget()
+        let toVerify = ArrayList<SpoolArtifactEntry>()
         for (file in Directory.readFrom(path)) {
             let entry = storedNames.get(file.name)
             if (entry.isNone() || !observed.add(file.name)) {
                 throw IllegalStateException("output spool contains an unregistered entry")
             }
-            verifyEntry(entry.getOrThrow(), hashBudget)
-            ensureOutputLockCurrent(lock)
+            toVerify.add(entry.getOrThrow())
         }
         if (observed.size != entries.size) {
             throw IllegalStateException("output spool inventory is incomplete")
         }
+        let hashBudget = OutputHashBudget()
+        let workerCount = if (jobs < 1) { 1 } else { jobs }
+        if (workerCount == 1 || toVerify.size <= 1) {
+            for (entry in toVerify) {
+                verifyEntry(entry, hashBudget)
+                ensureOutputLockCurrent(lock)
+            }
+        } else {
+            let items = toVerify.toArray()
+            let chunkSize: Int64 = 16
+            let waveSize = workerCount * chunkSize
+            var waveStart: Int64 = 0
+            while (waveStart < items.size) {
+                ensureOutputLockCurrent(lock)
+                let waveEnd = if (waveStart + waveSize < items.size) { waveStart + waveSize } else { items.size }
+                let futures = ArrayList<Future<ArrayList<(SpoolArtifactEntry, Int64, String)>>>()
+                var cursor = waveStart
+                while (cursor < waveEnd) {
+                    let chunkStart = cursor
+                    let chunkEnd = if (cursor + chunkSize < waveEnd) { cursor + chunkSize } else { waveEnd }
+                    futures.add(spawn {
+                        let scratch = Array<Byte>(OUTPUT_HASH_CHUNK_BYTES, repeat: 0)
+                        let batch = ArrayList<(SpoolArtifactEntry, Int64, String)>()
+                        var index = chunkStart
+                        while (index < chunkEnd) {
+                            let entry = items[index]
+                            let target = path.join(entry.storageName)
+                            let (size, actual) = digestRegularFileChecked(target,
+                                "output spool payload", scratch: Some(scratch))
+                            batch.add((entry, size, actual))
+                            index++
+                        }
+                        batch
+                    })
+                    cursor = chunkEnd
+                }
+                for (future in futures) {
+                    for ((entry, size, actual) in future.get()) {
+                        hashBudget.reserve(size, "output spool payload")
+                        if (size != entry.size || actual != entry.digest) {
+                            throw IllegalStateException("output spool payload does not match its registered bytes")
+                        }
+                    }
+                }
+                waveStart = waveEnd
+            }
+        }
         ensureCurrent()
     }
 
-    func seal(): Array<OwnedOutputFile> {
+    func seal(jobs!: Int64 = 1): Array<OwnedOutputFile> {
         if (disposed) { throw IllegalStateException("output spool was disposed") }
-        verifyInventory()
+        verifyInventory(jobs: jobs)
         if (let Some(files) <- sealedFiles) { return files }
         let ordered = paths.orderedPaths()
         let files = ArrayList<OwnedOutputFile>()
@@ -271,16 +317,17 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         result
     }
 
-    func stageInto(stage: Path): Unit {
+    func stageInto(stage: Path, jobs!: Int64 = 1): Unit {
         if (disposed || sealedFiles.isNone()) {
             throw IllegalStateException("only a sealed output spool can be staged")
         }
         // Prove the entire inventory before moving even its first payload.
-        verifyInventory()
+        verifyInventory(jobs: jobs)
         let stageBudget = OutputHashBudget()
+        let verifiedDirs = HashSet<String>()
         for (entry in entries) {
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(stage, entry.path, ignored, lock)
+            ensureParentDirectories(stage, entry.path, ignored, lock, verifiedDirs: Some(verifiedDirs))
             let target = stage.join(entry.path)
             lockedRename(path.join(entry.storageName), target, lock)
             if (digestRegularFile(target, "staged output artifact", stageBudget) != entry.digest) {

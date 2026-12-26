@@ -82,6 +82,48 @@ class OutputSpoolTransactionTest {
     }
 
     @TestCase
+    func unchangedFilesStayInPlaceAcrossCommitRollbackAndRecovery(): Unit {
+        let parent = createOutputTestTempDirectory()
+        let output = parent.join("site")
+        try {
+            writeOwnedArtifacts(output.toString(), [
+                outputArtifact("docs.json", "v1"),
+                outputArtifact("html/keep.html", "same-bytes"),
+                outputArtifact("html/old.html", "remove-me")
+            ])
+            let manifestV1 = File.readFrom(output.join(".cjdoc-output.json"))
+            // Fault during incremental update must roll back changed/removed files while preserving unchanged file.
+            for (fault in 1..4) {
+                @ExpectThrows(writeOwnedArtifacts(output.toString(), [
+                    outputArtifact("docs.json", "v2"),
+                    outputArtifact("html/keep.html", "same-bytes"),
+                    outputArtifact("html/new.html", "added")
+                ], faultAfterOperation: Some(fault)))
+                @Expect(String.fromUtf8(File.readFrom(output.join("docs.json"))), "v1")
+                @Expect(String.fromUtf8(File.readFrom(output.join("html/keep.html"))), "same-bytes")
+                @Expect(String.fromUtf8(File.readFrom(output.join("html/old.html"))), "remove-me")
+                @Expect(!exists(output.join("html/new.html")))
+                @Expect(File.readFrom(output.join(".cjdoc-output.json")), manifestV1)
+            }
+            // Normal incremental commit with parallel verification succeeds and preserves unchanged bytes.
+            withSpoolTestLock(output, { lock =>
+                let spool = OutputArtifactSpool(lock)
+                spool.appendArtifacts([
+                    outputArtifact("docs.json", "v2"),
+                    outputArtifact("html/keep.html", "same-bytes"),
+                    outputArtifact("html/new.html", "added")
+                ])
+                writeOwnedSpoolWithLockHeld(output.toString(), spool, lock, jobs: 4)
+            })
+            @Expect(String.fromUtf8(File.readFrom(output.join("docs.json"))), "v2")
+            @Expect(String.fromUtf8(File.readFrom(output.join("html/keep.html"))), "same-bytes")
+            @Expect(String.fromUtf8(File.readFrom(output.join("html/new.html"))), "added")
+            @Expect(!exists(output.join("html/old.html")))
+            expectNoTransactionState(parent)
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+
+    @TestCase
     func abortBeforeCommitLeavesTheOldSiteAndARecoverableTransaction(): Unit {
         let parent = createOutputTestTempDirectory()
         let output = parent.join("site")

@@ -5,7 +5,7 @@ import cjdoc.render.agent.{DocumentationReadSnapshot, DocumentationReportAttachm
     appendSymbolIndexArtifacts, buildDocumentationSearchProjection, reportAttachmentViews}
 import cjdoc.render.foundation.ReportAttachmentView
 import cjdoc.render.codec.{docIrFitsEncodedBudget, validateTypedDocumentationSet}
-import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderResourceLimitException}
+import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderPageCache, RenderResourceLimitException}
 import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageArtifacts, appendHtmlArtifacts,
     renderValidationHtml}
 import cjdoc.render.markdown.site.appendMarkdownSiteArtifacts
@@ -92,15 +92,15 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
     if (allLanguages) {
         renderAllDocumentationLanguagesInto(artifacts, documentation, formats, docVersion,
             agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder,
-            jobs: jobs)
+            jobs: jobs, pageCache: pageCache)
         return
     }
     renderDocumentationLocaleInto(artifacts, documentation, formats, locale, docVersion,
-        agentFull, reports, htmlFonts, apiOrder, jobs: jobs)
+        agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache)
 }
 
 internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
@@ -108,7 +108,7 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     agentFull: Bool, reports: Array<DocumentationReportAttachment>, htmlFonts: HtmlFontOptions,
     apiOrder: ApiOrderOptions,
     mountedApi!: ?LanguageArtifactStore = None,
-    jobs!: Int64 = 1): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
     if (locale != "zh-CN" && locale != "en") {
         throw IllegalArgumentException("locale must be zh-CN or en")
     }
@@ -139,7 +139,7 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
                         { => buildDocumentationSearchProjection(context, searchStaticProfileName()) },
                         htmlProjection.getOrThrow(),
                         locale: locale, docVersion: docVersion, htmlFonts: htmlFonts, mountPage: mountPage,
-                        jobs: jobs)
+                        jobs: jobs, pageCache: pageCache)
                 case None => throw IllegalArgumentException(
                     "HTML rendering requires its captured reader snapshot")
             }
@@ -188,12 +188,12 @@ public func renderDocumentationFormatsWithOptions(documentation: DocumentationSe
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1):
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None):
     Array<RenderArtifact> {
     let collected = RenderArtifactCollector()
     renderDocumentationInto(collected, documentation, formats, locale: locale,
         docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
+        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
     collected.toArray()
 }
 

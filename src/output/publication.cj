@@ -18,9 +18,9 @@ protected class OutputPublication {
 
     protected func restart(): Unit { spool.getOrThrow().reset() }
 
-    internal func finish(output: String, publish: Bool, forceOwned: Bool): Unit {
+    internal func finish(output: String, publish: Bool, forceOwned: Bool, jobs!: Int64 = 1): Unit {
         if (let Some(draft) <- spool) {
-            if (publish) { writeOwnedSpoolWithLockHeld(output, draft, lock, forceOwned: forceOwned) }
+            if (publish) { writeOwnedSpoolWithLockHeld(output, draft, lock, forceOwned: forceOwned, jobs: jobs) }
             else { draft.discard() }
         }
     }
@@ -29,15 +29,16 @@ protected class OutputPublication {
 protected func withOutputPublication(output: String, forceOwned: Bool,
     action: (OutputPublication) -> Int64, writeOnFailure!: Bool = true,
     afterRelease!: () -> Unit = { => },
-    aroundCommit!: (() -> Unit) -> Unit = { commit => commit() }): Int64 {
+    aroundCommit!: (() -> Unit) -> Unit = { commit => commit() },
+    jobs!: Int64 = 1): Int64 {
     let result = withOutputLockResultGuard(output, { lock =>
         let publication = OutputPublication(lock)
         let exitCode = action(publication)
         let shouldPublish = writeOnFailure || exitCode == 0
         if (shouldPublish) {
-            aroundCommit({ => publication.finish(output, true, forceOwned) })
+            aroundCommit({ => publication.finish(output, true, forceOwned, jobs: jobs) })
         } else {
-            publication.finish(output, false, forceOwned)
+            publication.finish(output, false, forceOwned, jobs: jobs)
         }
         exitCode
     })

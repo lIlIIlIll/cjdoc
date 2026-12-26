@@ -40,15 +40,28 @@ protected let API_ORDER_SCOPES = ["package", "members.class", "members.struct",
 public class ApiOrderOptions {
     private let plans = HashMap<String, ApiSectionPlan>()
     private let stdlibBase: Bool
+    protected let cacheKey: String
 
     public init(base!: String = "default", scopes!: Array<ApiOrderScope> = []) {
         if (base != "default" && base != "stdlib") { throw apiOrderError("unknown base '${base}'") }
         let stdlib = base == "stdlib"
         stdlibBase = stdlib
+        let keyBuilder = StringBuilder()
+        keyBuilder.append("base=${base};")
         for (scope in scopes) {
             if (plans.contains(scope.scope)) { throw apiOrderError("duplicate scope '${scope.scope}'") }
             plans[scope.scope] = ApiSectionPlan(scope, stdlib)
+            keyBuilder.append("scope=${scope.scope}|within=${scope.within}|order=")
+            for (item in scope.order) { keyBuilder.append("${item},") }
+            keyBuilder.append("|groups=")
+            for (group in scope.groups) {
+                keyBuilder.append("${group.id}:${group.title}:")
+                for (kind in group.kinds) { keyBuilder.append("${kind},") }
+                keyBuilder.append(";")
+            }
+            keyBuilder.append(";")
         }
+        cacheKey = keyBuilder.toString()
         if (stdlib) {
             for (name in API_ORDER_SCOPES) {
                 if (!plans.contains(name)) { plans[name] = ApiSectionPlan(ApiOrderScope(name), true) }
