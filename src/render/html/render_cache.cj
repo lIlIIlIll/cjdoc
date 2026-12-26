@@ -151,12 +151,31 @@ internal class HtmlRenderCacheContext {
         out.append("${globalDigest}|sym|${escapeJsonString(pageFile)}|m=${mounted}|")
         var usesSnapshotId = !projection.catalog.classificationFor(symbol).tags.isEmpty()
         appendSymbol(out, symbol)
-        if (let Some(ownerId) <- symbol.ownerId) {
-            if (let Some(owner) <- index.get(ownerId)) {
-                out.append("|owner=")
-                appendSymbol(out, owner)
+        let owners = visibleOwnerChain(index, symbol)
+        out.append("|owners=[")
+        let seenContextIds = HashSet<String>()
+        let _ = seenContextIds.add(symbol.id)
+        for (owner in owners) {
+            if (!seenContextIds.add(owner.id)) { continue }
+            appendSymbol(out, owner)
+            out.append(",")
+            if (owner.kind == "extend") {
+                for (rel in owner.symbolRelationships) {
+                    if (rel.kind == "extensionTarget" && rel.state == "resolved") {
+                        if (let Some(targetId) <- rel.targetSymbolId) {
+                            if (let Some(target) <- index.get(targetId)) {
+                                if (seenContextIds.add(target.id)) {
+                                    out.append("extTarget:")
+                                    appendSymbol(out, target)
+                                    out.append(",")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+        out.append("]")
         out.append("|members=[")
         for (entry in projection.members(symbol).entries) {
             if (!projection.catalog.classificationFor(entry.symbol).tags.isEmpty()) { usesSnapshotId = true }

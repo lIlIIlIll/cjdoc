@@ -186,4 +186,80 @@ class HtmlRenderCacheTest {
             pageCache: Some(cache))
         expectArtifactArraysEqual(cleanTaggedV2, cachedTaggedV2)
     }
+
+    @TestCase
+    func ownerChainAndExtensionTargetDocEditsInvalidateNestedMemberCache(): Unit {
+        let cache = MemoryRenderPageCache()
+        let makeDoc = { outerSummary: String, targetSummary: String =>
+            let moduleId = "cjdoc:module:v1:owner-ctx"
+            let idPrefix = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aowner-ctx::"
+            let source = SourceRange("src/a.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19))
+            let outerId = "${idPrefix}demo.Outer"
+            let innerId = "${idPrefix}demo.Outer.Inner"
+            let leafId = "${idPrefix}demo.Outer.Inner.leaf"
+            let targetId = "${idPrefix}demo.Target"
+            let extId = "${idPrefix}demo.extend<Target>"
+            let extMethodId = "${idPrefix}demo.extend<Target>.extFn"
+            let mkComment = { text: String =>
+                Some(DocComment(text, text, "", MarkdownNode("document", children: [
+                    MarkdownNode("paragraph", children: [MarkdownNode("text", literal: text)])
+                ])))
+            }
+            DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("owner-ctx"),
+                ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                    SemanticCapabilities(true, false, false, false, false, relationships: true))],
+                modules: [ModuleDoc(moduleId, "owner-ctx", "root", "", packageNames: ["demo"])],
+                packages: [PackageDoc("demo", moduleId, sourceFiles: ["src/a.cj"],
+                    symbolIds: [outerId, innerId, leafId, targetId, extId, extMethodId])],
+                files: [FileDoc("src/a.cj", moduleId, "demo")],
+                declarations: [
+                    SymbolDoc(outerId, "class", "Outer", "demo.Outer", "demo", moduleId, "public",
+                        source, "public class Outer", SemanticInfo("resolved", "source-ast"),
+                        documentation: mkComment(outerSummary)),
+                    SymbolDoc(innerId, "class", "Inner", "demo.Outer.Inner", "demo", moduleId, "public",
+                        source, "public class Inner", SemanticInfo("resolved", "source-ast"),
+                        ownerId: Some(outerId), documentation: mkComment("Inner doc.")),
+                    SymbolDoc(leafId, "func", "leaf", "demo.Outer.Inner.leaf", "demo", moduleId, "public",
+                        source, "public func leaf(): Unit", SemanticInfo("resolved", "source-ast"),
+                        ownerId: Some(innerId),
+                        returnType: Some(TypeRef("named", "Unit", SemanticType("unavailable"))),
+                        documentation: mkComment("Leaf doc.")),
+                    SymbolDoc(targetId, "struct", "Target", "demo.Target", "demo", moduleId, "public",
+                        source, "public struct Target", SemanticInfo("resolved", "source-ast"),
+                        documentation: mkComment(targetSummary)),
+                    SymbolDoc(extId, "extend", "extend<Target>", "demo.extend<Target>", "demo", moduleId, "public",
+                        source, "extend Target", SemanticInfo("resolved", "source-ast"),
+                        symbolRelationships: [SymbolRelationship("extensionTarget", "Target",
+                            "resolved", targetSymbolId: Some(targetId))],
+                        documentation: mkComment("Extension doc.")),
+                    SymbolDoc(extMethodId, "func", "extFn", "demo.extend<Target>.extFn", "demo", moduleId, "public",
+                        source, "public func extFn(): Unit", SemanticInfo("resolved", "source-ast"),
+                        ownerId: Some(extId),
+                        returnType: Some(TypeRef("named", "Unit", SemanticType("unavailable"))),
+                        documentation: mkComment("ExtFn doc."))
+                ])
+        }
+
+        let v1 = makeDoc("Outer v1 contract.", "Target v1 contract.")
+        let cleanV1 = renderDocumentationFormatsWithOptions(v1, ["html"], locale: "en")
+        let cachedV1 = renderDocumentationFormatsWithOptions(v1, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanV1, cachedV1)
+
+        // Editing outer ancestor doc must invalidate deeply nested leaf's cached HTML.
+        let v2 = makeDoc("Outer v2 UPDATED contract.", "Target v1 contract.")
+        let cleanV2 = renderDocumentationFormatsWithOptions(v2, ["html"], locale: "en")
+        let cachedV2 = renderDocumentationFormatsWithOptions(v2, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanV2, cachedV2)
+
+        // Editing resolved extension target doc must invalidate extension member's cached HTML.
+        let v3 = makeDoc("Outer v2 UPDATED contract.", "Target v3 UPDATED contract.")
+        let cleanV3 = renderDocumentationFormatsWithOptions(v3, ["html"], locale: "en")
+        let cachedV3 = renderDocumentationFormatsWithOptions(v3, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanV3, cachedV3)
+    }
 }
