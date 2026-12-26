@@ -26,8 +26,8 @@ protected func newUsage(): String {
     "              [--build-context <record.json>] [--doc-source <catalog-or-dir>]...\n" +
     "              [--doc-inventory-pin PATH=SHA256]...\n" +
     "              [--link-language <lang>] [--link-language-fallback] [--link-compatible]\n" +
-    "  cjdoc diff OLD NEW [--format text|json] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
-    "  cjdoc diff --baseline OLD --current NEW [--format text|json] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
+    "  cjdoc diff OLD NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
+    "  cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
     "  cjdoc render --input <docs.json> [--format json|markdown|html|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--force-owned] [--doc-version <version>]\n" +
     "               [--locale zh-CN|en|--all-languages] [--max-doc-ir-mib 1..64]\n" +
     "               [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +

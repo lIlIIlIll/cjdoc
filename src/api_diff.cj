@@ -73,6 +73,132 @@ public func renderApiDiffText(report: ApiDiffReport): String {
     out.toString()
 }
 
+private func escapeApiDiffMarkdownText(value: String): String {
+    let out = StringBuilder()
+    for (rune in value.runes()) {
+        match (rune) {
+            case r'\\' => out.append("\\\\")
+            case r'|' => out.append("\\|")
+            case r'`' => out.append("\\`")
+            case r'<' => out.append("&lt;")
+            case r'>' => out.append("&gt;")
+            case r'*' => out.append("\\*")
+            case r'_' => out.append("\\_")
+            case r'[' => out.append("\\[")
+            case r']' => out.append("\\]")
+            case r'\r' | r'\n' => out.append(" ")
+            case _ => out.append(rune)
+        }
+    }
+    out.toString()
+}
+
+private func formatApiDiffMarkdownCode(value: String): String {
+    let sanitized = StringBuilder()
+    var maxBackticks: Int64 = 0
+    var currentBackticks: Int64 = 0
+    for (rune in value.runes()) {
+        if (rune == r'\r' || rune == r'\n') {
+            sanitized.append(" ")
+            currentBackticks = 0
+        } else if (rune == r'|') {
+            sanitized.append("\\|")
+            currentBackticks = 0
+        } else {
+            sanitized.append(rune)
+            if (rune == r'`') {
+                currentBackticks++
+                if (currentBackticks > maxBackticks) { maxBackticks = currentBackticks }
+            } else {
+                currentBackticks = 0
+            }
+        }
+    }
+    let body = sanitized.toString()
+    let fence = StringBuilder()
+    var i: Int64 = 0
+    while (i <= maxBackticks) {
+        fence.append("`")
+        i++
+    }
+    let delim = fence.toString()
+    if (body.startsWith("`") || body.endsWith("`") || body.startsWith(" ") || body.endsWith(" ")) {
+        "${delim} ${body} ${delim}"
+    } else {
+        "${delim}${body}${delim}"
+    }
+}
+
+private func formatApiDiffMarkdownSymbol(entry: ApiDiffEntry): String {
+    match ((entry.oldId, entry.newId)) {
+        case (Some(oldId), Some(newId)) =>
+            if (oldId == newId) { formatApiDiffMarkdownCode(newId) }
+            else { "${formatApiDiffMarkdownCode(oldId)} -> ${formatApiDiffMarkdownCode(newId)}" }
+        case (None, Some(newId)) => formatApiDiffMarkdownCode(newId)
+        case (Some(oldId), None) => formatApiDiffMarkdownCode(oldId)
+        case (None, None) => formatApiDiffMarkdownCode("<unknown>")
+    }
+}
+
+private func appendApiDiffMarkdownSection(out: StringBuilder, title: String,
+    classification: String, entries: ReadOnlyList<ApiDiffEntry>): Unit {
+    var hasEntries = false
+    for (entry in entries where entry.classification == classification) {
+        hasEntries = true
+        break
+    }
+    if (!hasEntries) { return }
+    out.append("\n## ${title}\n\n")
+    out.append("| Kind | Symbol | Match | Reasons |\n")
+    out.append("|---|---|---|---|\n")
+    for (entry in entries where entry.classification == classification) {
+        let reasons = StringBuilder()
+        var index: Int64 = 0
+        for (reason in entry.reasons) {
+            if (index > 0) { reasons.append("; ") }
+            reasons.append(escapeApiDiffMarkdownText(reason))
+            index++
+        }
+        let reasonText = if (reasons.size == 0) { "-" } else { reasons.toString() }
+        out.append("| ${escapeApiDiffMarkdownText(entry.kind)} | ${formatApiDiffMarkdownSymbol(entry)} | " +
+            "${escapeApiDiffMarkdownText(entry.matchState)} | ${reasonText} |\n")
+    }
+}
+
+public func renderApiDiffMarkdown(report: ApiDiffReport): String {
+    let out = StringBuilder()
+    out.append("# API Diff: ${escapeApiDiffMarkdownText(report.baseline.project)}\n\n")
+    out.append("- Audience: ${formatApiDiffMarkdownCode(report.baseline.audience)}\n")
+    out.append("- Profile: ${formatApiDiffMarkdownCode(report.baseline.cfgProfile)}\n")
+    out.append("- Comparison: ${formatApiDiffMarkdownCode(report.comparisonState)}\n")
+    if (report.comparisonState != "resolved") {
+        out.append("\n> [!WARNING]\n")
+        out.append("> Comparison state is `${escapeApiDiffMarkdownText(report.comparisonState)}`: " +
+            "one or both snapshots have incomplete API collection. Do not treat absent entries as proof of compatibility.\n")
+    }
+    out.append("\n## Summary\n\n")
+    out.append("| Category | Count |\n")
+    out.append("|---|---:|\n")
+    out.append("| Breaking | ${report.summary.breaking} |\n")
+    out.append("| Potentially breaking | ${report.summary.potentiallyBreaking} |\n")
+    out.append("| Additive | ${report.summary.additive} |\n")
+    out.append("| Documentation only | ${report.summary.documentationOnly} |\n")
+    out.append("| Metadata only | ${report.summary.metadataOnly} |\n")
+    out.append("| Unchanged | ${report.summary.unchanged} |\n")
+    let totalChanges = report.summary.breaking + report.summary.potentiallyBreaking +
+        report.summary.additive + report.summary.documentationOnly + report.summary.metadataOnly
+    if (totalChanges == 0) {
+        out.append("\nNo API changes detected.\n")
+        return out.toString()
+    }
+    appendApiDiffMarkdownSection(out, "Breaking", "breaking", report.entries)
+    appendApiDiffMarkdownSection(out, "Potentially breaking", "potentially-breaking", report.entries)
+    appendApiDiffMarkdownSection(out, "Additive", "additive", report.entries)
+    appendApiDiffMarkdownSection(out, "Documentation only", "documentation-only", report.entries)
+    appendApiDiffMarkdownSection(out, "Metadata only", "metadata-only", report.entries)
+    out.toString()
+}
+
 public func apiDiffExitCode(report: ApiDiffReport, denyBreaking: Bool,
     denyPotentiallyBreaking: Bool): Int64 {
     if ((denyBreaking && report.summary.breaking > 0) ||

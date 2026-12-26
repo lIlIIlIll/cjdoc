@@ -31,8 +31,9 @@ private func validateApiOrderOptions(options: NewCliOptions): Unit {
 }
 
 private func validateDiffOptions(options: NewCliOptions): Unit {
-    if (options.diffFormat != "text" && options.diffFormat != "json") {
-        throw IllegalArgumentException("diff --format must be text or json")
+    if (options.diffFormat != "text" && options.diffFormat != "json" &&
+        options.diffFormat != "markdown") {
+        throw IllegalArgumentException("diff --format must be text, json, or markdown")
     }
     let hasBaseline = options.baselineInput.isSome()
     let hasCurrent = options.currentInput.isSome()

@@ -279,6 +279,7 @@ versions/
 |---|---|
 | `cjdoc diff --format json` | `cjdoc.api-diff/2` 报告写到 stdout，不是文档 `--format` 之一 |
 | `cjdoc diff --format text` | 人类可读摘要与条目，写到 stdout |
+| `cjdoc diff --format markdown` | 按破坏性级别分组的 Markdown 变更报告，写到 stdout |
 | `cjdoc versions compose` | `cjdoc.versions/2` manifest 与各版本站点副本 |
 | `cjdoc query` | 单个 `cjdoc.query-result/5` envelope，写到 stdout |
 | `cjdoc mcp` | 每行一个 JSON-RPC 2.0 对象，写到 stdout |
