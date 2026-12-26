@@ -109,8 +109,9 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
         self.assertIn("perf_gate.py identities", workflow)
         # It runs in the Linux acceptance job immediately after candidate download,
         # manifest verification and fast schema/basic-golden checks, while Chromium
-        # provisioning is cached and deferred until the core stages pass.
-        job = workflow.split("\n  linux-acceptance:\n", 1)[1].split("\n  candidate-other:\n", 1)[0]
+        # provisioning is cached and deferred until the fast wire/identity and
+        # preflight checks pass.
+        job = workflow.split("\n  linux-acceptance:\n", 1)[1].split("\n  linux-native:\n", 1)[0]
         self.assertIn("perf_gate.py identities", job)
         self.assertEqual(job.count("cjdoc-linux-candidate.tar"), 1)
         self.assertNotIn("rm -rf target/acceptance", job)
@@ -132,8 +133,8 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
         self.assertLess(job.index("Set up the shared search and highlight runtime"),
                         job.index("Install native and Python tool dependencies"))
         self.assertLess(job.index("Install native and Python tool dependencies"),
-                        job.index("Run the remaining acceptance stages"))
-        self.assertLess(job.index("Run the remaining acceptance stages"),
+                        job.index("Run Linux preflight"))
+        self.assertLess(job.index("Run Linux preflight"),
                         job.index("Restore Playwright browsers"))
         self.assertLess(job.index("Restore Playwright browsers"),
                         job.index("Install browser acceptance dependencies"))

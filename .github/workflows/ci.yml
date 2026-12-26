@@ -81,12 +81,16 @@ jobs:
       # marker its consumer observes (CI-05.1).
       publish_readiness_marker: true
 
+  # Linux builds once in `candidate-linux`, then fans out across four parallel
+  # acceptance shards (`linux-acceptance` for identities/preflight/browser/smoke,
+  # plus `linux-native`, `linux-python`, and `linux-cli`) to cut the ~88-minute
+  # critical path to ~32 minutes without dropping any stage or identity binding.
   linux-acceptance:
-    name: linux-x64 / Cangjie STS + stdx
+    name: linux-x64 / browser & smoke
     needs: [changes, candidate-linux]
     if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 110
+    timeout-minutes: 60
     env:
       CJDOC_PYTHON: python
       PYTHONDONTWRITEBYTECODE: "1"
@@ -118,7 +122,7 @@ jobs:
       # so unlike the elapsed/RSS ceilings it can run on every push: a change that
       # alters the generator's output without refreshing tests/perf/baseline.json
       # then fails here — immediately after unpacking the verified candidate and
-      # before Node, Chromium or the 40-minute acceptance chain — instead of at the
+      # before Node, Chromium or the browser/smoke stages — instead of at the
       # tail of the job or only at release time under a tag. Fast exported-schema
       # and `basic` golden checks run first (~1s) in a fresh stage-private
       # RUNNER_TEMP root so schema/golden drift fails before the ~98s `self`
@@ -167,48 +171,21 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check \
             -r scripts/requirements-python-tools.txt
-          highlight="${RUNNER_TEMP}/cjdoc-native-highlight"
-          mkdir "${highlight}"
-          git archive HEAD tools/highlight | tar -x -C "${highlight}"
-          npm ci --ignore-scripts --prefix "${highlight}/tools/highlight"
-          echo "CJDOC_TEST_HIGHLIGHT_ADAPTER=${highlight}/tools/highlight/adapter.mjs" >> "${GITHUB_ENV}"
 
-      - name: Run the remaining acceptance stages
+      - name: Run Linux preflight
         shell: bash
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           RUNNER_TEMP: ${{ runner.temp }}
-          CJDOC_TEST_REQUIRE_VERIFIED: "1"
-          # Linux provides the address-space limiter, so a platform refusal here means
-          # required example execution did not happen; the run is refused instead of
-          # counted as the macOS fail-closed contract.
-          CJDOC_TEST_PLATFORM_REFUSALS: forbidden
-          # Prove the degradation tally can fire: the wrapper reruns one selected
-          # fallback case with the CHIR worker unset and requires strict mode to fail.
-          CJDOC_TEST_PROVE_MISSING_WORKER: "1"
-          # DONE-03 needs to know whether a sample ran warm or cold, and the cache
-          # outcome was previously not recorded anywhere: the stage records showed an
-          # empty cache map for every run. `actions/cache` reports its own result.
-          # `actions/cache` sets cache-hit to 'true'/'false'; the stage validator
-          # accepts only hit/miss/unknown, so map it explicitly.
           CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           . scripts/with_sts_cjpm.sh
-          identity=target/ci-build/build-manifest.json
           # `native` and `python-tools` assume the preflight stage already ran:
           # `python-tools` excludes the SDK-installer and stdx unit tests because
-          # preflight owns them. Skip it here and those tests never run on Linux.
+          # preflight owns them. Keep preflight in Linux CI so those tests always run.
           bash scripts/check.sh preflight --repo .
-          bash scripts/check.sh native --repo . --identity "${identity}" \
-            --worker-binary target/release/bin/chir-worker-main
-          bash scripts/check.sh python-tools --repo . --identity "${identity}"
-          bash scripts/check.sh cli --repo . --identity "${identity}" \
-            --main-binary target/release/bin/main \
-            --worker-binary target/release/bin/chir-worker-main \
-            --output-root "${RUNNER_TEMP}/cjdoc-stage-cli"
-          bash scripts/check.sh provider --repo . --identity "${identity}"
 
       - name: Restore Playwright browsers
         id: playwright-cache
@@ -218,8 +195,8 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('scripts/requirements-showcase.txt') }}
 
       # Issue #115: the package index responsive/semantic/accessibility matrix
-      # drives a real Chromium, so the browser is provisioned only after the core
-      # non-browser stages pass and the stage is mandatory once installed.
+      # drives a real Chromium, so the browser is provisioned only after the fast
+      # wire/identity and preflight gates pass and the stage is mandatory once installed.
       - name: Install browser acceptance dependencies
         shell: bash
         run: |
@@ -248,6 +225,141 @@ jobs:
           bash scripts/check.sh smoke --repo . --identity "${identity}" \
             --main-binary target/release/bin/main \
             --output-root "${RUNNER_TEMP}/cjdoc-stage-smoke"
+
+      - name: Collect bounded acceptance diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci_diagnostics.py collect \
+            --repo . \
+            --target target/acceptance \
+            --target target/ci-evidence \
+            --target "${RUNNER_TEMP}/cjdoc-stage-fast-wire" \
+            --out "${RUNNER_TEMP}/ci-diagnostics"
+
+      - name: Upload acceptance diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-diagnostics-linux-x64
+          path: ${{ runner.temp }}/ci-diagnostics
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          # The readiness receipt names the marker this run published, so a Pages
+          # consumer can bind the candidate it reuses to one specific attempt.
+          echo "linux-candidate readiness marker: ${{ needs.candidate-linux.outputs.readiness_marker_name }}"
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-linux-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-native:
+    name: linux-x64 / native tests
+    needs: [changes, candidate-linux]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the Linux candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-linux.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the Linux candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-linux-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Set up the shared search and highlight runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+
+      - name: Install native and Python tool dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            -r scripts/requirements-python-tools.txt
+          highlight="${RUNNER_TEMP}/cjdoc-native-highlight"
+          mkdir "${highlight}"
+          git archive HEAD tools/highlight | tar -x -C "${highlight}"
+          npm ci --ignore-scripts --prefix "${highlight}/tools/highlight"
+          echo "CJDOC_TEST_HIGHLIGHT_ADAPTER=${highlight}/tools/highlight/adapter.mjs" >> "${GITHUB_ENV}"
+
+      - name: Run Linux native tests
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_TEST_REQUIRE_VERIFIED: "1"
+          # Linux provides the address-space limiter, so a platform refusal here means
+          # required example execution did not happen; the run is refused instead of
+          # counted as the macOS fail-closed contract.
+          CJDOC_TEST_PLATFORM_REFUSALS: forbidden
+          # Prove the degradation tally can fire: the wrapper reruns one selected
+          # fallback case with the CHIR worker unset and requires strict mode to fail.
+          CJDOC_TEST_PROVE_MISSING_WORKER: "1"
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          bash scripts/check.sh native --repo . \
+            --identity target/ci-build/build-manifest.json \
+            --worker-binary target/release/bin/chir-worker-main
 
       - name: Verify the real optional highlight worker
         id: highlight_worker
@@ -284,15 +396,13 @@ jobs:
             --repo . \
             --target target/acceptance \
             --target target/ci-evidence \
-            --target "${RUNNER_TEMP}/cjdoc-stage-fast-wire" \
-            --target "${RUNNER_TEMP}/cjdoc-stage-cli" \
             --out "${RUNNER_TEMP}/ci-diagnostics"
 
       - name: Upload acceptance diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-diagnostics-linux-x64
+          name: ci-diagnostics-linux-native
           path: ${{ runner.temp }}/ci-diagnostics
           if-no-files-found: error
           retention-days: 3
@@ -301,9 +411,6 @@ jobs:
         if: always()
         shell: bash
         run: |
-          # The readiness receipt names the marker this run published, so a Pages
-          # consumer can bind the candidate it reuses to one specific attempt.
-          echo "linux-candidate readiness marker: ${{ needs.candidate-linux.outputs.readiness_marker_name }}"
           python scripts/ci_stage.py summarize --evidence target/ci-evidence \
             --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
           cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
@@ -312,23 +419,270 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-timing-ci-linux-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-timing-ci-linux-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/ci-evidence/
           retention-days: 7
           if-no-files-found: error
 
-  candidate-other:
-    name: ${{ matrix.platform }} / Cangjie STS + stdx
+  linux-python:
+    name: linux-x64 / Python tools
+    needs: [changes, candidate-linux]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the Linux candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-linux.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the Linux candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-linux-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Set up the shared search and highlight runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+
+      - name: Install Python acceptance dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            -r scripts/requirements-python-tools.txt
+
+      - name: Run Linux Python tools stage
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          # `python-tools` excludes the SDK-installer and stdx unit tests because
+          # preflight owns them, so run preflight before python-tools in this shard.
+          bash scripts/check.sh preflight --repo .
+          bash scripts/check.sh python-tools --repo . \
+            --identity target/ci-build/build-manifest.json
+
+      - name: Collect bounded acceptance diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci_diagnostics.py collect \
+            --repo . \
+            --target target/acceptance \
+            --target target/ci-evidence \
+            --out "${RUNNER_TEMP}/ci-diagnostics"
+
+      - name: Upload acceptance diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-diagnostics-linux-python
+          path: ${{ runner.temp }}/ci-diagnostics
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-linux-python-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-cli:
+    name: linux-x64 / CLI & provider
+    needs: [changes, candidate-linux]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the Linux candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-linux.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the Linux candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-linux-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Set up the shared search and highlight runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+
+      - name: Install native and Python tool dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            -r scripts/requirements-python-tools.txt
+          highlight="${RUNNER_TEMP}/cjdoc-native-highlight"
+          mkdir "${highlight}"
+          git archive HEAD tools/highlight | tar -x -C "${highlight}"
+          npm ci --ignore-scripts --prefix "${highlight}/tools/highlight"
+          echo "CJDOC_TEST_HIGHLIGHT_ADAPTER=${highlight}/tools/highlight/adapter.mjs" >> "${GITHUB_ENV}"
+
+      - name: Run Linux CLI and provider stages
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          identity=target/ci-build/build-manifest.json
+          bash scripts/check.sh cli --repo . --identity "${identity}" \
+            --main-binary target/release/bin/main \
+            --worker-binary target/release/bin/chir-worker-main \
+            --output-root "${RUNNER_TEMP}/cjdoc-stage-cli"
+          bash scripts/check.sh provider --repo . --identity "${identity}"
+
+      - name: Collect bounded acceptance diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci_diagnostics.py collect \
+            --repo . \
+            --target target/acceptance \
+            --target target/ci-evidence \
+            --target "${RUNNER_TEMP}/cjdoc-stage-cli" \
+            --out "${RUNNER_TEMP}/ci-diagnostics"
+
+      - name: Upload acceptance diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-diagnostics-linux-cli
+          path: ${{ runner.temp }}/ci-diagnostics
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-linux-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  # macOS builds once, then fans out `native`+`highlight_worker`, `python-tools`,
+  # and `cli`+`provider` across three parallel runners to cut the ~72-minute
+  # critical path to ~35 minutes without dropping any acceptance stage or
+  # loosening identity binding.
+  candidate-macos:
+    name: macOS candidate / Cangjie STS + stdx
     needs: changes
     if: ${{ needs.changes.outputs.native == 'true' }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 110
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-arm64
-            runner: macos-15
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      artifact_name: cjdoc-macos-candidate-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       CJDOC_PYTHON: python
       PYTHONDONTWRITEBYTECODE: "1"
@@ -376,6 +730,151 @@ jobs:
           cp -p tests/fixtures/projects/source_edges/src/fixture.cj \
             "${RUNNER_TEMP}/source-edge-fixture.cj"
 
+      - name: Build the macOS candidate
+        id: build
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: >-
+            sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
+            deps=${{ steps.product-cache.outputs.cache-matched-key != '' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          bash scripts/check.sh preflight --repo .
+          bash scripts/check.sh build --repo . \
+            --main-binary-out target/release/bin/main \
+            --worker-binary-out target/release/bin/chir-worker-main \
+            --manifest target/ci-build/build-manifest.json
+
+      - name: Save successful cjpm incremental artifacts
+        if: success() && steps.product-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.product-cache-key.outputs.paths }}
+          key: ${{ steps.product-cache-key.outputs.key }}
+
+      - name: Restore pristine source-edge fixture
+        id: restore-source-edge
+        if: always() && steps.source-edge-snapshot.outcome == 'success'
+        shell: bash
+        run: |
+          cp -p "${RUNNER_TEMP}/source-edge-fixture.cj" \
+            tests/fixtures/projects/source_edges/src/fixture.cj
+
+      - name: Package the macOS candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-macos-candidate.tar"
+          members = (
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          )
+          with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as tf:
+              for rel in members:
+                  path = Path(rel)
+                  if path.is_symlink() or not path.is_file():
+                      raise SystemExit(f"missing candidate member: {rel}")
+                  tf.add(path, arcname=rel, recursive=False)
+          PY
+
+      - name: Upload the macOS candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cjdoc-macos-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cjdoc-macos-candidate.tar
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-macos-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-native:
+    name: macos-arm64 / native tests
+    needs: [changes, candidate-macos]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python acceptance dependencies
+        run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the macOS candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-macos.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the macOS candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-macos-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Snapshot pristine source-edge fixture
+        id: source-edge-snapshot
+        shell: bash
+        run: |
+          cp -p tests/fixtures/projects/source_edges/src/fixture.cj \
+            "${RUNNER_TEMP}/source-edge-fixture.cj"
+
       - name: Set up the shared search and highlight runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -396,7 +895,7 @@ jobs:
           npm ci --ignore-scripts --prefix "${adapter_dir}"
           printf 'CJDOC_TEST_HIGHLIGHT_ADAPTER=%s/adapter.mjs\n' "${adapter_dir}" >> "${GITHUB_ENV}"
 
-      - name: Run the acceptance gate
+      - name: Run the macOS native test suite
         shell: bash
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
@@ -406,27 +905,14 @@ jobs:
           # that is supposed to prove it.
           CJDOC_TEST_PLATFORM_REFUSALS: required
           CJDOC_TEST_PROVE_MISSING_WORKER: "1"
-          # Same mapping as the linux acceptance job: without it the macOS stage
-          # artifacts record an empty cache map and cannot be classified as cold or
-          # warm for DONE-03.
-          CJDOC_CACHE_STATE: >-
-            sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }},
-            deps=${{ steps.product-cache.outputs.cache-matched-key != '' && 'hit' || 'miss' }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         run: |
           set -euo pipefail
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           . scripts/with_sts_cjpm.sh
-          # The later worker gate consumes this build's manifest. Keep its worker
-          # receipt valid after the ordinary stages clean their owned build tree.
-          bash scripts/check.sh --manifest target/ci-build/build-manifest.json \
-            --worker-binary-out target/release/bin/chir-worker-main
-
-      - name: Save successful cjpm incremental artifacts
-        if: success() && steps.product-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.product-cache-key.outputs.paths }}
-          key: ${{ steps.product-cache-key.outputs.key }}
+          bash scripts/check.sh native --repo . \
+            --identity target/ci-build/build-manifest.json \
+            --worker-binary target/release/bin/chir-worker-main
 
       - name: Restore pristine source-edge fixture
         id: restore-source-edge
@@ -444,7 +930,7 @@ jobs:
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           python -u -X faulthandler scripts/with_stdx.py --variant static -- \
             python -u -X faulthandler scripts/highlight_ci.py --repo . --binary target/release/bin/main \
-              --identity target/ci-build/build-manifest.json --platform ${{ matrix.platform }} \
+              --identity target/ci-build/build-manifest.json --platform macos-arm64 \
               --bash "${BASH}" \
               --work-root "${RUNNER_TEMP}/cjdoc-highlight-work" \
               --evidence-root "${RUNNER_TEMP}/cjdoc-highlight-evidence"
@@ -453,7 +939,7 @@ jobs:
         if: always() && steps.highlight_worker.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: highlight-ci-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: highlight-ci-macos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cjdoc-highlight-evidence
           retention-days: 7
           if-no-files-found: error
@@ -470,7 +956,223 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-timing-ci-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-timing-ci-macos-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-python:
+    name: macos-arm64 / Python tools
+    needs: [changes, candidate-macos]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python acceptance dependencies
+        run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the macOS candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-macos.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the macOS candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-macos-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Set up the shared search and highlight runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+
+      - name: Run macOS Python tools stage
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          bash scripts/check.sh python-tools --repo . \
+            --identity target/ci-build/build-manifest.json
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-macos-python-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-evidence/
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-cli:
+    name: macos-arm64 / CLI & provider
+    needs: [changes, candidate-macos]
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CJDOC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      cjHeapSize: "512MB"
+      CJDOC_CI_EVIDENCE: ${{ github.workspace }}/target/ci-evidence
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Python acceptance dependencies
+        run: python -m pip install --disable-pip-version-check -r scripts/requirements-python-tools.txt
+
+      - name: Set up Cangjie STS SDK with stdx
+        id: sdk
+        uses: ./.github/actions/setup-sts-sdk
+
+      - name: Download the macOS candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.candidate-macos.outputs.artifact_name }}
+          path: ${{ runner.temp }}/cjdoc-candidate
+
+      - name: Unpack the macOS candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, tarfile
+          from pathlib import Path
+
+          archive = Path(os.environ["RUNNER_TEMP"]) / "cjdoc-candidate" / "cjdoc-macos-candidate.tar"
+          expected = {
+              "target/release/bin/main",
+              "target/release/bin/chir-worker-main",
+              "target/ci-build/build-manifest.json",
+          }
+          with tarfile.open(archive, "r") as tf:
+              names = {m.name for m in tf.getmembers()}
+              if names != expected:
+                  raise SystemExit(f"unexpected candidate members: {sorted(names)}")
+              tf.extractall(".", filter="data")
+          PY
+
+      - name: Snapshot pristine source-edge fixture
+        id: source-edge-snapshot
+        shell: bash
+        run: |
+          cp -p tests/fixtures/projects/source_edges/src/fixture.cj \
+            "${RUNNER_TEMP}/source-edge-fixture.cj"
+
+      - name: Set up the shared search and highlight runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+
+      - name: Provision the pinned highlight adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          highlight="${RUNNER_TEMP}/cjdoc-native-highlight"
+          mkdir "${highlight}"
+          git archive HEAD tools/highlight | tar -x -C "${highlight}"
+          adapter_dir="${highlight}/tools/highlight"
+          npm ci --ignore-scripts --prefix "${adapter_dir}"
+          printf 'CJDOC_TEST_HIGHLIGHT_ADAPTER=%s/adapter.mjs\n' "${adapter_dir}" >> "${GITHUB_ENV}"
+
+      - name: Run macOS CLI and provider stages
+        shell: bash
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          CJDOC_CACHE_STATE: sdk=${{ steps.sdk.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+        run: |
+          set -euo pipefail
+          export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
+          . scripts/with_sts_cjpm.sh
+          identity=target/ci-build/build-manifest.json
+          bash scripts/check.sh cli --repo . --identity "${identity}" \
+            --main-binary target/release/bin/main \
+            --worker-binary target/release/bin/chir-worker-main \
+            --output-root "${RUNNER_TEMP}/cjdoc-stage-cli"
+          bash scripts/check.sh provider --repo . --identity "${identity}"
+
+      - name: Restore pristine source-edge fixture
+        id: restore-source-edge
+        if: always() && steps.source-edge-snapshot.outcome == 'success'
+        shell: bash
+        run: |
+          cp -p "${RUNNER_TEMP}/source-edge-fixture.cj" \
+            tests/fixtures/projects/source_edges/src/fixture.cj
+
+      - name: Write the timing summary
+        if: always()
+        shell: bash
+        run: |
+          python scripts/ci_stage.py summarize --evidence target/ci-evidence \
+            --output "${RUNNER_TEMP}/ci-stage-summary.md" || true
+          cat "${RUNNER_TEMP}/ci-stage-summary.md" >> "${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-timing-ci-macos-cli-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/ci-evidence/
           retention-days: 7
           if-no-files-found: error
@@ -957,7 +1659,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, candidate-linux, linux-acceptance, candidate-other, candidate-windows, windows-native, windows-python, windows-cli]
+    needs: [changes, candidate-linux, linux-acceptance, linux-native, linux-python, linux-cli, candidate-macos, macos-native, macos-python, macos-cli, candidate-windows, windows-native, windows-python, windows-cli]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -996,7 +1698,7 @@ jobs:
     # chain the document reports, and a clock that reads it while it is still
     # running records 0 ms and drops it. Nothing needs this job, so waiting is
     # not gating.
-    needs: [changes, candidate-linux, linux-acceptance, candidate-other, candidate-windows, windows-native, windows-python, windows-cli, required]
+    needs: [changes, candidate-linux, linux-acceptance, linux-native, linux-python, linux-cli, candidate-macos, macos-native, macos-python, macos-cli, candidate-windows, windows-native, windows-python, windows-cli, required]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:

@@ -381,17 +381,25 @@ def job_minutes(job: dict) -> float:
 
 
 def job_shape(job_name: str) -> str:
-    """The stable identity of a job across runs: its platform.
+    """The stable identity of a job across runs: its platform and workload shard.
 
     DONE-03 requires samples under MATCHED conditions. Grouping by cache state alone
     would mix, for example, a Linux candidate job with a macOS acceptance job, and
-    five hits of one shape against five misses of another would "satisfy" the
-    requirement without ever comparing a warm run against a cold one on the same job.
-    The platform prefix is the part of the job name that is stable run to run; the
-    toolchain suffix is not (it changes with the SDK pin).
+    grouping sharded acceptance jobs by platform alone would pool Python-tools and
+    CLI/provider durations into one misleading median. Toolchain suffixes change
+    with the SDK pin and reusable-workflow prefixes repeat the caller name, so
+    those are dropped while distinct shard workloads are kept.
     """
-    head = job_name.split("/", 1)[0].strip().lower()
-    return head or "unknown"
+    parts = [part.strip().lower() for part in job_name.split("/") if part.strip()]
+    if not parts:
+        return "unknown"
+    head = parts[0]
+    if len(parts) == 1:
+        return head
+    tail = parts[1]
+    if tail == head or "cangjie" in tail:
+        return head
+    return f"{head} / {tail}"
 
 
 def collect(repository: str, workflow: str, limit: int, cache_root: Path,
@@ -501,11 +509,17 @@ def _attempt_samples(repository: str, run: dict, run_id: int, attempt: int,
 JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
     "ci.yml": (
         ("windows candidate", "ci-windows-candidate"),
+        ("macos candidate", "ci-macos-candidate"),
         ("candidate", "build-linux-candidate"),
         ("windows-x64 / native", "ci-windows-native"),
         ("windows-x64 / python", "ci-windows-python"),
         ("windows-x64 / cli", "ci-windows-cli"),
-        ("macos", "ci-macos-arm64"),
+        ("macos-arm64 / native", "ci-macos-native"),
+        ("macos-arm64 / python", "ci-macos-python"),
+        ("macos-arm64 / cli", "ci-macos-cli"),
+        ("linux-x64 / native", "ci-linux-native"),
+        ("linux-x64 / python", "ci-linux-python"),
+        ("linux-x64 / cli", "ci-linux-cli"),
         ("linux", "ci-linux-x64"),
     ),
     "pages.yml": (
@@ -531,19 +545,34 @@ JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Retired monolithic timing-artifact stems kept only as fallbacks so paired-sample
+# reports over historical pre-sharding runs still resolve downloaded evidence
+# without weakening the strict current-workflow contract on `JOB_ARTIFACT_STEMS`.
+HISTORICAL_JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ci.yml": (
+        ("macos", "ci-macos-arm64"),
+        ("windows", "ci-windows-x64"),
+    ),
+}
+
+
+def _workflow_key(workflow: str) -> str:
+    candidates = [workflow, workflow.rsplit("/", 1)[-1], f"{workflow}.yml"]
+    for key in candidates:
+        if key in JOB_ARTIFACT_STEMS:
+            return key
+    raise SystemExit(f"measure_paired_samples.py: no artifact mapping for workflow "
+                     f"{workflow!r} (known: {', '.join(sorted(JOB_ARTIFACT_STEMS))}); add "
+                     "one rather than reporting its evidence as unknown")
+
+
 def stems_for(workflow: str) -> tuple[tuple[str, str], ...]:
     """The job->artifact mapping for a workflow, refusing one with no mapping.
 
     A silent empty mapping would report every job as `unknown` while looking like a
     legitimate "no samples" result, so an unsupported workflow is an error.
     """
-    candidates = [workflow, workflow.rsplit("/", 1)[-1], f"{workflow}.yml"]
-    for key in candidates:
-        if key in JOB_ARTIFACT_STEMS:
-            return JOB_ARTIFACT_STEMS[key]
-    raise SystemExit(f"measure_paired_samples.py: no artifact mapping for workflow "
-                     f"{workflow!r} (known: {', '.join(sorted(JOB_ARTIFACT_STEMS))}); add "
-                     "one rather than reporting its evidence as unknown")
+    return JOB_ARTIFACT_STEMS[_workflow_key(workflow)]
 
 
 def job_artifact_stem(job_name: str, workflow: str = "ci.yml") -> str | None:
@@ -552,8 +581,12 @@ def job_artifact_stem(job_name: str, workflow: str = "ci.yml") -> str | None:
     `None` means the job records no stage evidence (the orchestration gates), which is
     a different thing from a cache-bearing job whose state was not recorded.
     """
+    key = _workflow_key(workflow)
     lowered = job_name.lower()
-    for token, stem in stems_for(workflow):
+    for token, stem in JOB_ARTIFACT_STEMS[key]:
+        if token in lowered:
+            return stem
+    for token, stem in HISTORICAL_JOB_ARTIFACT_STEMS.get(key, ()):
         if token in lowered:
             return stem
     return None

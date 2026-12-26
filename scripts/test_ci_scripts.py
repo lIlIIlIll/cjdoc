@@ -1651,13 +1651,22 @@ class RequiredGateTest(unittest.TestCase):
 
     def test_every_planned_job_must_succeed(self) -> None:
         ok = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
-              "linux-acceptance": {"result": "success"}, "candidate-other": {"result": "success"},
+              "linux-acceptance": {"result": "success"}, "linux-native": {"result": "success"},
+              "linux-python": {"result": "success"}, "linux-cli": {"result": "success"},
+              "candidate-macos": {"result": "success"}, "macos-native": {"result": "success"},
+              "macos-python": {"result": "success"}, "macos-cli": {"result": "success"},
               "candidate-windows": {"result": "success"}, "windows-native": {"result": "success"},
               "windows-python": {"result": "success"}, "windows-cli": {"result": "success"}}
         self.assertEqual(self.evaluate(ok, ""), 0)
         for mutation in ({"candidate-linux": {"result": "failure"}},
                          {"linux-acceptance": {"result": "skipped"}},
-                         {"candidate-other": {"result": "cancelled"}},
+                         {"linux-native": {"result": "failure"}},
+                         {"linux-python": {"result": "skipped"}},
+                         {"linux-cli": {"result": "cancelled"}},
+                         {"candidate-macos": {"result": "cancelled"}},
+                         {"macos-native": {"result": "skipped"}},
+                         {"macos-python": {"result": "failure"}},
+                         {"macos-cli": {"result": "cancelled"}},
                          {"candidate-windows": {"result": "failure"}},
                          {"windows-native": {"result": "skipped"}},
                          {"windows-python": {"result": "failure"}},
@@ -1674,18 +1683,29 @@ class RequiredGateTest(unittest.TestCase):
         light_plan = json.dumps({"mode": "classified",
                                  "jobSet": {"candidate-linux": False,
                                             "linux-acceptance": False,
-                                            "candidate-other": False,
+                                            "linux-native": False,
+                                            "linux-python": False,
+                                            "linux-cli": False,
+                                            "candidate-macos": False,
+                                            "macos-native": False,
+                                            "macos-python": False,
+                                            "macos-cli": False,
                                             "candidate-windows": False,
                                             "windows-native": False,
                                             "windows-python": False,
                                             "windows-cli": False}})
         skipped = {"changes": {"result": "success"}, "candidate-linux": {"result": "skipped"},
-                   "linux-acceptance": {"result": "skipped"}, "candidate-other": {"result": "skipped"},
+                   "linux-acceptance": {"result": "skipped"}, "linux-native": {"result": "skipped"},
+                   "linux-python": {"result": "skipped"}, "linux-cli": {"result": "skipped"},
+                   "candidate-macos": {"result": "skipped"}, "macos-native": {"result": "skipped"},
+                   "macos-python": {"result": "skipped"}, "macos-cli": {"result": "skipped"},
                    "candidate-windows": {"result": "skipped"}, "windows-native": {"result": "skipped"},
                    "windows-python": {"result": "skipped"}, "windows-cli": {"result": "skipped"}}
         self.assertEqual(self.evaluate(skipped, light_plan), 0)
-        broken = {**skipped, "candidate-other": {"result": "failure"}}
+        broken = {**skipped, "macos-native": {"result": "failure"}}
         self.assertEqual(self.evaluate(broken, light_plan), 1)
+        broken_linux = {**skipped, "linux-cli": {"result": "failure"}}
+        self.assertEqual(self.evaluate(broken_linux, light_plan), 1)
         broken_win = {**skipped, "windows-cli": {"result": "failure"}}
         self.assertEqual(self.evaluate(broken_win, light_plan), 1)
 
@@ -1693,14 +1713,26 @@ class RequiredGateTest(unittest.TestCase):
         light_plan = json.dumps({"mode": "classified",
                                  "jobSet": {"candidate-linux": False,
                                             "linux-acceptance": False,
-                                            "candidate-other": False,
+                                            "linux-native": False,
+                                            "linux-python": False,
+                                            "linux-cli": False,
+                                            "candidate-macos": False,
+                                            "macos-native": False,
+                                            "macos-python": False,
+                                            "macos-cli": False,
                                             "candidate-windows": False,
                                             "windows-native": False,
                                             "windows-python": False,
                                             "windows-cli": False}})
         without_changes = {"candidate-linux": {"result": "skipped"},
                            "linux-acceptance": {"result": "skipped"},
-                           "candidate-other": {"result": "skipped"},
+                           "linux-native": {"result": "skipped"},
+                           "linux-python": {"result": "skipped"},
+                           "linux-cli": {"result": "skipped"},
+                           "candidate-macos": {"result": "skipped"},
+                           "macos-native": {"result": "skipped"},
+                           "macos-python": {"result": "skipped"},
+                           "macos-cli": {"result": "skipped"},
                            "candidate-windows": {"result": "skipped"},
                            "windows-native": {"result": "skipped"},
                            "windows-python": {"result": "skipped"},
@@ -1745,9 +1777,9 @@ class RequiredGateTest(unittest.TestCase):
         path = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         shrunk = copy.deepcopy(document)
-        del shrunk["jobs"]["candidate-other"]
+        del shrunk["jobs"]["candidate-macos"]
         problems = ci_required.workflow_problems(shrunk)
-        self.assertTrue(any("candidate-other" in problem for problem in problems), problems)
+        self.assertTrue(any("candidate-macos" in problem for problem in problems), problems)
         # The constant naming a job the workflow dropped is the other half of the same
         # drift, and must fail too rather than pass silently.
         self.assertTrue(any("does not define" in problem for problem in problems), problems)
@@ -1756,7 +1788,13 @@ class RequiredGateTest(unittest.TestCase):
         """A dependency this module was never taught about cannot be judged."""
         outcomes = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
                     "linux-acceptance": {"result": "success"},
-                    "candidate-other": {"result": "success"},
+                    "linux-native": {"result": "success"},
+                    "linux-python": {"result": "success"},
+                    "linux-cli": {"result": "success"},
+                    "candidate-macos": {"result": "success"},
+                    "macos-native": {"result": "success"},
+                    "macos-python": {"result": "success"},
+                    "macos-cli": {"result": "success"},
                     "candidate-windows": {"result": "success"},
                     "windows-native": {"result": "success"},
                     "windows-python": {"result": "success"},
@@ -2350,13 +2388,34 @@ class PairedSampleTests(unittest.TestCase):
 
     def test_a_job_name_matches_its_own_artifact_toolchain_words_included(self) -> None:
         states = {"ci-timing-ci-linux-x64-1-1": "hit",
+                  "ci-timing-ci-linux-native-1-1": "hit",
+                  "ci-timing-ci-linux-python-1-1": "miss",
+                  "ci-timing-ci-linux-cli-1-1": "hit",
+                  "ci-timing-ci-macos-candidate-1-1": "miss",
+                  "ci-timing-ci-macos-native-1-1": "hit",
+                  "ci-timing-ci-macos-python-1-1": "hit",
+                  "ci-timing-ci-macos-cli-1-1": "miss",
                   "ci-timing-ci-windows-candidate-1-1": "miss",
                   "ci-timing-ci-windows-native-1-1": "hit",
                   "ci-timing-ci-windows-python-1-1": "hit",
                   "ci-timing-ci-windows-cli-1-1": "miss"}
         # The job name carries `Cangjie`/`STS`/`stdx`, which the artifact name does not.
-        self.assertEqual(paired._job_state_for("linux-x64 / Cangjie 1.2.0 STS + stdx", states),
+        self.assertEqual(paired._job_state_for("linux-x64 / browser & smoke", states),
                          "hit")
+        self.assertEqual(paired._job_state_for("linux-x64 / native tests", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("linux-x64 / Python tools", states),
+                         "miss")
+        self.assertEqual(paired._job_state_for("linux-x64 / CLI & provider", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("macOS candidate / Cangjie STS + stdx", states),
+                         "miss")
+        self.assertEqual(paired._job_state_for("macos-arm64 / native tests", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("macos-arm64 / Python tools", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("macos-arm64 / CLI & provider", states),
+                         "miss")
         self.assertEqual(paired._job_state_for("Windows candidate / Cangjie STS + stdx", states),
                          "miss")
         self.assertEqual(paired._job_state_for("windows-x64 / native tests", states),
@@ -2426,6 +2485,54 @@ class PairedSampleTests(unittest.TestCase):
     def test_a_job_shape_is_stable_across_toolchain_pins(self) -> None:
         self.assertEqual(paired.job_shape("linux-x64 / Cangjie 1.2.0 STS + stdx"), "linux-x64")
         self.assertEqual(paired.job_shape("linux-x64 / Cangjie 2.0.0 STS + stdx"), "linux-x64")
+        self.assertEqual(paired.job_shape("Linux candidate / Linux candidate / Cangjie 1.2.0 STS + stdx"),
+                         "linux candidate")
+        self.assertEqual(paired.job_shape("macOS candidate / Cangjie STS + stdx"), "macos candidate")
+        self.assertEqual(paired.job_shape("Windows candidate / Cangjie STS + stdx"), "windows candidate")
+
+    def test_sharded_acceptance_jobs_keep_distinct_paired_sample_shapes(self) -> None:
+        shapes = [
+            paired.job_shape("linux-x64 / browser & smoke"),
+            paired.job_shape("linux-x64 / native tests"),
+            paired.job_shape("linux-x64 / Python tools"),
+            paired.job_shape("linux-x64 / CLI & provider"),
+            paired.job_shape("macos-arm64 / native tests"),
+            paired.job_shape("macos-arm64 / Python tools"),
+            paired.job_shape("macos-arm64 / CLI & provider"),
+            paired.job_shape("windows-x64 / native tests"),
+            paired.job_shape("windows-x64 / Python tools"),
+            paired.job_shape("windows-x64 / CLI & provider"),
+        ]
+        self.assertEqual(len(set(shapes)), len(shapes), shapes)
+        self.assertNotIn("linux-x64", shapes)
+        self.assertNotIn("macos-arm64", shapes)
+        self.assertNotIn("windows-x64", shapes)
+        # Cold Python shards and warm CLI shards on the same platform/condition must
+        # never pool into a single paired-sample cell.
+        samples = [
+            {"run": 1, "attempt": 1, "revision": "a", "revisionFull": "a" * 40,
+             "event": "push", "job": "linux-x64 / Python tools",
+             "shape": paired.job_shape("linux-x64 / Python tools"),
+             "conclusion": "success", "state": "miss", "condition": "same-cond",
+             "hasEvidence": True, "browserDriven": False, "jobMinutes": 15.0,
+             "runWallMinutes": 20.0, "runRunnerMinutes": 60.0},
+            {"run": 2, "attempt": 1, "revision": "b", "revisionFull": "b" * 40,
+             "event": "push", "job": "linux-x64 / CLI & provider",
+             "shape": paired.job_shape("linux-x64 / CLI & provider"),
+             "conclusion": "success", "state": "hit", "condition": "same-cond",
+             "hasEvidence": True, "browserDriven": False, "jobMinutes": 24.0,
+             "runWallMinutes": 28.0, "runRunnerMinutes": 60.0},
+        ]
+        out = self.root / "sharded-cells.md"
+        result = paired.report(samples, "ci.yml", out)
+        self.assertEqual(result["cells"], {
+            "linux-x64 / python tools/miss|same-cond": 1,
+            "linux-x64 / cli & provider/hit|same-cond": 1,
+        })
+        self.assertEqual(result["pairedPerCondition"], {
+            "linux-x64 / python tools|same-cond": 0,
+            "linux-x64 / cli & provider|same-cond": 0,
+        })
 
     def test_the_two_linux_artifacts_are_never_confused(self) -> None:
         """The candidate and the acceptance job must not share a state by tie-break."""
@@ -2942,13 +3049,13 @@ class PairedSampleTests(unittest.TestCase):
                 json.dumps({"stages": [{"kind": kind, "environment": {}}]}),
                 encoding="utf-8")
 
-        jobs = [{"name": "linux-x64 / Cangjie", "conclusion": "success", "id": 1,
+        jobs = [{"name": "linux-x64 / browser & smoke", "conclusion": "success", "id": 1,
                  "started_at": "2026-01-01T00:00:00Z",
                  "completed_at": "2026-01-01T00:10:00Z"},
-                {"name": "macos-arm64 / Cangjie", "conclusion": "success", "id": 2,
+                {"name": "macos-arm64 / CLI & provider", "conclusion": "success", "id": 2,
                  "started_at": "2026-01-01T00:00:00Z",
                  "completed_at": "2026-01-01T00:10:00Z"}]
-        kinds = {"ci-linux-x64": "browser", "ci-macos-arm64": "cli"}
+        kinds = {"ci-linux-x64": "browser", "ci-macos-cli": "cli"}
 
         def fake_download(_repository, run_id, attempt, evidence):
             for stem, kind in kinds.items():
@@ -2967,7 +3074,8 @@ class PairedSampleTests(unittest.TestCase):
             paired.download_evidence = original_download
             paired.jobs_of = original_jobs
         driven = {sample["shape"]: sample["browserDriven"] for sample in samples}
-        self.assertEqual(driven, {"linux-x64": True, "macos-arm64": False})
+        self.assertEqual(driven, {"linux-x64 / browser & smoke": True,
+                                  "macos-arm64 / cli & provider": False})
 
     def test_a_sample_without_the_usage_field_is_treated_as_browser_driving(self) -> None:
         """An omitted field must not be what excuses an axis.
@@ -3213,8 +3321,22 @@ class PairedSampleTests(unittest.TestCase):
 
     def test_each_timed_workflow_maps_its_own_artifact(self) -> None:
         """`ci.yml`, `pages.yml` and `daily.yml` name their timing artifacts differently."""
-        self.assertEqual(paired.job_artifact_stem("linux-x64 / Cangjie 1.2.0 STS + stdx", "ci.yml"),
+        self.assertEqual(paired.job_artifact_stem("linux-x64 / browser & smoke", "ci.yml"),
                          "ci-linux-x64")
+        self.assertEqual(paired.job_artifact_stem("linux-x64 / native tests", "ci.yml"),
+                         "ci-linux-native")
+        self.assertEqual(paired.job_artifact_stem("linux-x64 / Python tools", "ci.yml"),
+                         "ci-linux-python")
+        self.assertEqual(paired.job_artifact_stem("linux-x64 / CLI & provider", "ci.yml"),
+                         "ci-linux-cli")
+        self.assertEqual(paired.job_artifact_stem("macOS candidate / Cangjie STS + stdx", "ci.yml"),
+                         "ci-macos-candidate")
+        self.assertEqual(paired.job_artifact_stem("macos-arm64 / native tests", "ci.yml"),
+                         "ci-macos-native")
+        self.assertEqual(paired.job_artifact_stem("macos-arm64 / Python tools", "ci.yml"),
+                         "ci-macos-python")
+        self.assertEqual(paired.job_artifact_stem("macos-arm64 / CLI & provider", "ci.yml"),
+                         "ci-macos-cli")
         self.assertEqual(paired.job_artifact_stem("Windows candidate / Cangjie STS + stdx", "ci.yml"),
                          "ci-windows-candidate")
         self.assertEqual(paired.job_artifact_stem("windows-x64 / native tests", "ci.yml"),
@@ -3223,6 +3345,10 @@ class PairedSampleTests(unittest.TestCase):
                          "ci-windows-python")
         self.assertEqual(paired.job_artifact_stem("windows-x64 / CLI & provider", "ci.yml"),
                          "ci-windows-cli")
+        self.assertEqual(paired.job_artifact_stem("macos-arm64 / Cangjie STS + stdx", "ci.yml"),
+                         "ci-macos-arm64")
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / Cangjie STS + stdx", "ci.yml"),
+                         "ci-windows-x64")
         self.assertEqual(paired.job_artifact_stem("Assemble final site", "pages.yml"),
                          "pages-assemble")
         # A shard records the browser it rendered with, so it is its own sample -- and

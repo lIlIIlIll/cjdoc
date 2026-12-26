@@ -219,17 +219,21 @@ class ReleaseRunnerTest(unittest.TestCase):
             text = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
             return dict(re.findall(r"- platform: ([^\n]+)\n\s+runner: ([^\n]+)", text))
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        ci, release = matrix_runners("ci.yml"), matrix_runners("release.yml")
-        self.assertIn("macos-arm64", ci)
-        self.assertEqual(release["macos-arm64"], ci["macos-arm64"])
-        for job in ("candidate-windows", "windows-native", "windows-python", "windows-cli"):
-            with self.subTest(job=job):
-                body = ci_text.split(f"\n  {job}:\n", 1)[1]
-                ends = [match.start() for match in re.finditer(r"\n {2}\S", body)]
-                block = body[:min(ends)] if ends else body
-                match = re.search(r"^    runs-on:\s*(\S+)", block, re.M)
-                self.assertIsNotNone(match, f"{job} must declare runs-on")
-                self.assertEqual(release["windows-x64"], match.group(1))
+        release = matrix_runners("release.yml")
+        platform_jobs = {
+            "linux-x64": ("linux-acceptance", "linux-native", "linux-python", "linux-cli"),
+            "macos-arm64": ("candidate-macos", "macos-native", "macos-python", "macos-cli"),
+            "windows-x64": ("candidate-windows", "windows-native", "windows-python", "windows-cli"),
+        }
+        for platform, jobs in platform_jobs.items():
+            for job in jobs:
+                with self.subTest(platform=platform, job=job):
+                    body = ci_text.split(f"\n  {job}:\n", 1)[1]
+                    ends = [match.start() for match in re.finditer(r"\n {2}\S", body)]
+                    block = body[:min(ends)] if ends else body
+                    match = re.search(r"^    runs-on:\s*(\S+)", block, re.M)
+                    self.assertIsNotNone(match, f"{job} must declare runs-on")
+                    self.assertEqual(release[platform], match.group(1))
 
 
 if __name__ == "__main__":
