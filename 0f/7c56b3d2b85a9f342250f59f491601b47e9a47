@@ -1,0 +1,14 @@
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f7c56b3d2b85a9f342250f59f491601b47e9a47",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
