@@ -1,5 +1,6 @@
 protected package cjdoc.cli
 
+import std.sync.AtomicBool
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -39,14 +40,20 @@ class ServePreviewSuite {
     }
 
     @TestCase
-    func liveReloadInjectionTargetsBodyCloseAndIsIdempotent(): Unit {
-        let html = "<!doctype html><html><body><h1>Hi</h1></body></html>"
+    func liveReloadInjectionUpgradesCspAddsStylesheetAndIsIdempotent(): Unit {
+        let html = "<!doctype html><html><head>" +
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'\">" +
+            "</head><body><h1>Hi</h1></body></html>"
         let injected = String.fromUtf8(injectServeLiveReload(html.toArray()))
+        @Expect(injected.contains("connect-src 'self'"), true)
+        @Expect(injected.contains(SERVE_RELOAD_CSS_TAG), true)
+        @Expect(injected.indexOf(SERVE_RELOAD_CSS_TAG).getOrThrow() <
+            injected.indexOf("</head>").getOrThrow(), true)
         @Expect(injected.contains(SERVE_RELOAD_TAG), true)
         let tagPos = injected.indexOf(SERVE_RELOAD_TAG).getOrThrow()
         let closePos = injected.indexOf("</body>").getOrThrow()
         @Expect(tagPos < closePos, true)
-        // Re-injecting does not duplicate the script tag.
+        // Re-injecting does not duplicate tags or CSP directives.
         @Expect(String.fromUtf8(injectServeLiveReload(injected.toArray())), injected)
 
         let upper = "<html><BODY><p>ok</p></BODY></html>"
@@ -71,9 +78,20 @@ class ServePreviewSuite {
     }
 
     @TestCase
-    func liveReloadScriptUsesTextContentWithoutInnerHtml(): Unit {
+    func liveReloadScriptUsesTextContentWithoutInlineStylesOrInnerHtml(): Unit {
         @Expect(SERVE_RELOAD_SCRIPT.contains("/__cjdoc/status.json"), true)
         @Expect(SERVE_RELOAD_SCRIPT.contains("el.textContent = text"), true)
         @Expect(SERVE_RELOAD_SCRIPT.contains("innerHTML"), false)
+        @Expect(SERVE_RELOAD_SCRIPT.contains(".style."), false)
+        @Expect(SERVE_RELOAD_STYLESHEET.contains(".cjdoc-live-reload-banner"), true)
+    }
+
+    @TestCase
+    func serveStateCoordinatesSiteReadsAndCommits(): Unit {
+        let state = ServeState()
+        let committed = AtomicBool(false)
+        state.withSiteCommit({ => committed.store(true) })
+        let observed = state.withSiteRead({ => committed.load() })
+        @Expect(observed, true)
     }
 }

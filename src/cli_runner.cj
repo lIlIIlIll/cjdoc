@@ -269,10 +269,10 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
 }
 
 internal func runServeRebuild(options: NewCliOptions, output: String, cache: ?String,
-    writeOnFailure: Bool): Int64 {
+    writeOnFailure: Bool, aroundCommit: (() -> Unit) -> Unit): Int64 {
     withOutputPublication(output, options.forceOwned, { publication =>
         executeDocumentCommand(options, cache, Some(publication))
-    }, writeOnFailure: writeOnFailure)
+    }, writeOnFailure: writeOnFailure, aroundCommit: aroundCommit)
 }
 
 private func runApiDiff(options: NewCliOptions): Int64 {

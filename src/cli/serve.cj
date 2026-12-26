@@ -8,7 +8,7 @@ import std.collection.*
 import std.fs.*
 import std.net.*
 import std.process.*
-import std.sync.{AtomicBool, Mutex}
+import std.sync.{AtomicBool, Mutex, ReadWriteLock}
 
 internal let SERVE_REQUEST_LIMIT: Int64 = 64 * 1024
 internal let SERVE_FILE_LIMIT: Int64 = DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES
@@ -16,7 +16,33 @@ internal let SERVE_ACCEPT_TIMEOUT = Some(Duration.second / 4)
 internal let SERVE_WATCH_POLL_MS: Int64 = 150
 internal let SERVE_DEBOUNCE_MS: Int64 = 250
 internal let SERVE_MAX_DEBOUNCE_MS: Int64 = 1500
+internal let SERVE_RELOAD_CSS_TAG = "<link rel=\"stylesheet\" href=\"/__cjdoc/reload.css\">"
 internal let SERVE_RELOAD_TAG = "<script defer src=\"/__cjdoc/reload.js\"></script>"
+
+internal let SERVE_RELOAD_STYLESHEET: String = """
+.cjdoc-live-reload-banner {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  background: #1e293b;
+  color: #f8fafc;
+  display: none;
+}
+.cjdoc-live-reload-banner--visible {
+  display: block;
+}
+.cjdoc-live-reload-banner--error {
+  background: #991b1b;
+}
+"""
 
 internal let SERVE_RELOAD_SCRIPT: String = """
 (() => {
@@ -29,19 +55,8 @@ internal let SERVE_RELOAD_SCRIPT: String = """
     if (banner) { return banner; }
     banner = document.createElement('div');
     banner.id = 'cjdoc-live-reload-status';
+    banner.className = 'cjdoc-live-reload-banner';
     banner.setAttribute('aria-live', 'polite');
-    banner.style.position = 'fixed';
-    banner.style.right = '16px';
-    banner.style.bottom = '16px';
-    banner.style.zIndex = '2147483647';
-    banner.style.maxWidth = 'min(480px, calc(100vw - 32px))';
-    banner.style.padding = '8px 12px';
-    banner.style.borderRadius = '8px';
-    banner.style.fontFamily = 'system-ui, -apple-system, sans-serif';
-    banner.style.fontSize = '13px';
-    banner.style.lineHeight = '1.4';
-    banner.style.boxShadow = '0 4px 16px rgba(0, 0, 0, 0.18)';
-    banner.style.display = 'none';
     document.body.appendChild(banner);
     return banner;
   }
@@ -49,14 +64,14 @@ internal let SERVE_RELOAD_SCRIPT: String = """
   function showNotice(text, isError) {
     const el = ensureBanner();
     el.setAttribute('role', isError ? 'alert' : 'status');
-    el.style.background = isError ? '#991b1b' : '#1e293b';
-    el.style.color = '#f8fafc';
+    el.className = isError
+      ? 'cjdoc-live-reload-banner cjdoc-live-reload-banner--visible cjdoc-live-reload-banner--error'
+      : 'cjdoc-live-reload-banner cjdoc-live-reload-banner--visible';
     el.textContent = text;
-    el.style.display = 'block';
   }
 
   function hideNotice() {
-    if (banner) { banner.style.display = 'none'; }
+    if (banner) { banner.className = 'cjdoc-live-reload-banner'; }
   }
 
   async function poll() {
@@ -101,10 +116,23 @@ internal class ServeSnapshot {
 
 internal class ServeState {
     private let lock = Mutex()
+    private let siteLock = ReadWriteLock()
     var buildCount: Int64 = 0
     var successfulBuildCount: Int64 = 0
     var building = false
     var lastError = ""
+
+    func withSiteRead<T>(body: () -> T): T {
+        synchronized(siteLock.readLock) {
+            body()
+        }
+    }
+
+    func withSiteCommit(commit: () -> Unit): Unit {
+        synchronized(siteLock.writeLock) {
+            commit()
+        }
+    }
 
     func beginBuild(): Unit {
         synchronized(lock) {
@@ -226,16 +254,55 @@ private func serveStatusJson(state: ServeState, port: Int64): Array<Byte> {
     state.statusJson(port)
 }
 
-internal func injectServeLiveReload(content: Array<Byte>): Array<Byte> {
-    let text = try { String.fromUtf8(content) } catch (_: Exception) { return content }
-    if (text.contains(SERVE_RELOAD_TAG)) { return content }
-    let lowered = text.toAsciiLower()
-    let injection = "\n" + SERVE_RELOAD_TAG + "\n"
-    match (lowered.lastIndexOf("</body>")) {
+private func upgradePreviewCsp(html: String): String {
+    let lowered = html.toAsciiLower()
+    let marker = "http-equiv=\"content-security-policy\""
+    let metaStart = match (lowered.indexOf(marker)) {
+        case Some(index) => index
+        case None => return html
+    }
+    let tagEnd = match (lowered.indexOf(">", metaStart)) {
+        case Some(index) => index
+        case None => return html
+    }
+    let contentAttr = "content=\""
+    let contentStart = match (lowered.indexOf(contentAttr, metaStart)) {
         case Some(index) =>
-            (text[0..index] + injection + text[index..text.size]).toArray()
+            if (index >= tagEnd) { return html }
+            index + contentAttr.size
+        case None => return html
+    }
+    let contentEnd = match (lowered.indexOf("\"", contentStart)) {
+        case Some(index) =>
+            if (index >= tagEnd) { return html }
+            index
+        case None => return html
+    }
+    let policy = lowered[contentStart..contentEnd]
+    if (policy.contains("connect-src")) { return html }
+    let separator = if (policy.trimAscii().endsWith(";")) { " " } else { "; " }
+    html[0..contentEnd] + separator + "connect-src 'self'" + html[contentEnd..html.size]
+}
+
+internal func injectServeLiveReload(content: Array<Byte>): Array<Byte> {
+    let original = try { String.fromUtf8(content) } catch (_: Exception) { return content }
+    if (original.contains(SERVE_RELOAD_TAG)) { return content }
+    var text = upgradePreviewCsp(original)
+    if (!text.contains(SERVE_RELOAD_CSS_TAG)) {
+        let cssInjection = "\n" + SERVE_RELOAD_CSS_TAG + "\n"
+        match (text.toAsciiLower().indexOf("</head>")) {
+            case Some(index) =>
+                text = text[0..index] + cssInjection + text[index..text.size]
+            case None =>
+                text = cssInjection + text
+        }
+    }
+    let scriptInjection = "\n" + SERVE_RELOAD_TAG + "\n"
+    match (text.toAsciiLower().lastIndexOf("</body>")) {
+        case Some(index) =>
+            (text[0..index] + scriptInjection + text[index..text.size]).toArray()
         case None =>
-            (text + injection).toArray()
+            (text + scriptInjection).toArray()
     }
 }
 private func serveContentType(path: String): String {
@@ -368,8 +435,14 @@ private func serveStaticFile(siteRoot: Path, relative: String): Path {
     canonicalPath
 }
 
-private func serveArtifact(socket: TcpSocket, siteRoot: Path, request: ServeRequestPath,
-    liveReload: Bool): Unit {
+private enum ServeArtifactOutcome {
+    | Served(Array<Byte>)
+    | Redirect(String)
+    | Missing
+}
+
+private func readServeArtifactLocked(siteRoot: Path, request: ServeRequestPath,
+    liveReload: Bool): (String, ServeArtifactOutcome) {
     let relative = if (request.directory) { request.relative + "index.html" } else { request.relative }
     let file = try { Some(serveStaticFile(siteRoot, relative)) } catch (_: Exception) { None<Path> }
     if (let Some(path) <- file) {
@@ -378,8 +451,7 @@ private func serveArtifact(socket: TcpSocket, siteRoot: Path, request: ServeRequ
             let served = if (liveReload && relative.endsWith(".html")) {
                 injectServeLiveReload(content)
             } else { content }
-            serveResponse(socket, "200 OK", serveContentType(relative), served, headOnly: request.headOnly)
-            return
+            return (relative, ServeArtifactOutcome.Served(served))
         }
     } else if (!request.directory) {
         let hasIndex = try {
@@ -387,12 +459,26 @@ private func serveArtifact(socket: TcpSocket, siteRoot: Path, request: ServeRequ
             true
         } catch (_: Exception) { false }
         if (hasIndex) {
-            serveResponse(socket, "308 Permanent Redirect", "text/plain; charset=utf-8", [],
-                headOnly: request.headOnly, location: request.encodedPath + "/" + request.query)
-            return
+            return (relative, ServeArtifactOutcome.Redirect(request.encodedPath + "/" + request.query))
         }
     }
-    serveError(socket, "404 Not Found", "artifact not found", headOnly: request.headOnly)
+    (relative, ServeArtifactOutcome.Missing)
+}
+
+private func serveArtifact(socket: TcpSocket, siteRoot: Path, state: ServeState,
+    request: ServeRequestPath, liveReload: Bool): Unit {
+    let (relative, outcome) = state.withSiteRead({ =>
+        readServeArtifactLocked(siteRoot, request, liveReload)
+    })
+    match (outcome) {
+        case ServeArtifactOutcome.Served(served) =>
+            serveResponse(socket, "200 OK", serveContentType(relative), served, headOnly: request.headOnly)
+        case ServeArtifactOutcome.Redirect(location) =>
+            serveResponse(socket, "308 Permanent Redirect", "text/plain; charset=utf-8", [],
+                headOnly: request.headOnly, location: location)
+        case ServeArtifactOutcome.Missing =>
+            serveError(socket, "404 Not Found", "artifact not found", headOnly: request.headOnly)
+    }
 }
 
 private func serveClient(socket: TcpSocket, siteRoot: Path, state: ServeState,
@@ -406,8 +492,11 @@ private func serveClient(socket: TcpSocket, siteRoot: Path, state: ServeState,
         } else if (!request.directory && request.relative == "__cjdoc/reload.js") {
             serveResponse(socket, "200 OK", "text/javascript; charset=utf-8",
                 SERVE_RELOAD_SCRIPT.toArray(), headOnly: request.headOnly)
+        } else if (!request.directory && request.relative == "__cjdoc/reload.css") {
+            serveResponse(socket, "200 OK", "text/css; charset=utf-8",
+                SERVE_RELOAD_STYLESHEET.toArray(), headOnly: request.headOnly)
         } else {
-            serveArtifact(socket, siteRoot, request, liveReload)
+            serveArtifact(socket, siteRoot, state, request, liveReload)
         }
     } catch (_: SocketTimeoutException) {
         serveError(socket, "408 Request Timeout", "request timed out")
@@ -466,7 +555,9 @@ private func serveBuild(options: NewCliOptions, output: String, cache: ?String,
     state: ServeState, rebuild: ServeRebuild): Unit {
     state.beginBuild()
     try {
-        let result = rebuild(options, output, cache, false)
+        let result = rebuild(options, output, cache, false, { commit =>
+            state.withSiteCommit(commit)
+        })
         state.markBuild(result)
         if (result == 0) { eprintln("serve: generated html") }
         else { eprintln("serve: generated html with diagnostics") }
@@ -549,7 +640,7 @@ private func serveWatchLoop(projectRoot: Path, excludedDirectories: ArrayList<St
     }
 }
 
-protected type ServeRebuild = (NewCliOptions, String, ?String, Bool) -> Int64
+protected type ServeRebuild = (NewCliOptions, String, ?String, Bool, (() -> Unit) -> Unit) -> Int64
 
 protected func runServeCommand(options: NewCliOptions, rebuild: ServeRebuild): Int64 {
     let originalCommand = options.command

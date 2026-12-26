@@ -209,13 +209,22 @@ def check_live_reload(binary, root, common):
         with client.open(url + "__cjdoc/reload.js", timeout=2) as stream:
             assert stream.headers.get_content_type() == "text/javascript"
             script = stream.read().decode("utf-8")
-        assert "/__cjdoc/status.json" in script and "innerHTML" not in script, script
+        assert "/__cjdoc/status.json" in script and "innerHTML" not in script and ".style." not in script, script
+        with client.open(url + "__cjdoc/reload.css", timeout=2) as stream:
+            assert stream.headers.get_content_type() == "text/css"
+            css = stream.read().decode("utf-8")
+        assert ".cjdoc-live-reload-banner" in css, css
         with client.open(url, timeout=2) as stream:
             served_html = stream.read().decode("utf-8")
+        css_tag = '<link rel="stylesheet" href="/__cjdoc/reload.css">'
         tag = '<script defer src="/__cjdoc/reload.js"></script>'
+        assert "connect-src 'self'" in served_html, served_html[:800]
+        assert css_tag in served_html and served_html.index(css_tag) < served_html.lower().index("</head>"), served_html[:1200]
         assert tag in served_html and served_html.index(tag) < served_html.lower().index("</body>"), served_html[-400:]
         disk_html = (output / "html" / "index.html").read_text(encoding="utf-8")
         assert "__cjdoc/reload.js" not in disk_html, "static output on disk must not contain dev reload script"
+        assert "__cjdoc/reload.css" not in disk_html, "static output on disk must not contain dev reload css"
+        assert "connect-src" not in disk_html, "static output on disk must preserve strict CSP without connect-src"
 
 
 def main():

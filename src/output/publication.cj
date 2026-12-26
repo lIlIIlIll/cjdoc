@@ -28,11 +28,17 @@ protected class OutputPublication {
 
 protected func withOutputPublication(output: String, forceOwned: Bool,
     action: (OutputPublication) -> Int64, writeOnFailure!: Bool = true,
-    afterRelease!: () -> Unit = { => }): Int64 {
+    afterRelease!: () -> Unit = { => },
+    aroundCommit!: (() -> Unit) -> Unit = { commit => commit() }): Int64 {
     let result = withOutputLockResultGuard(output, { lock =>
         let publication = OutputPublication(lock)
         let exitCode = action(publication)
-        publication.finish(output, writeOnFailure || exitCode == 0, forceOwned)
+        let shouldPublish = writeOnFailure || exitCode == 0
+        if (shouldPublish) {
+            aroundCommit({ => publication.finish(output, true, forceOwned) })
+        } else {
+            publication.finish(output, false, forceOwned)
+        }
         exitCode
     })
     afterRelease()
