@@ -381,17 +381,25 @@ def job_minutes(job: dict) -> float:
 
 
 def job_shape(job_name: str) -> str:
-    """The stable identity of a job across runs: its platform.
+    """The stable identity of a job across runs: its platform and workload shard.
 
     DONE-03 requires samples under MATCHED conditions. Grouping by cache state alone
     would mix, for example, a Linux candidate job with a macOS acceptance job, and
-    five hits of one shape against five misses of another would "satisfy" the
-    requirement without ever comparing a warm run against a cold one on the same job.
-    The platform prefix is the part of the job name that is stable run to run; the
-    toolchain suffix is not (it changes with the SDK pin).
+    grouping sharded acceptance jobs by platform alone would pool Python-tools and
+    CLI/provider durations into one misleading median. Toolchain suffixes change
+    with the SDK pin and reusable-workflow prefixes repeat the caller name, so
+    those are dropped while distinct shard workloads are kept.
     """
-    head = job_name.split("/", 1)[0].strip().lower()
-    return head or "unknown"
+    parts = [part.strip().lower() for part in job_name.split("/") if part.strip()]
+    if not parts:
+        return "unknown"
+    head = parts[0]
+    if len(parts) == 1:
+        return head
+    tail = parts[1]
+    if tail == head or "cangjie" in tail:
+        return head
+    return f"{head} / {tail}"
 
 
 def collect(repository: str, workflow: str, limit: int, cache_root: Path,

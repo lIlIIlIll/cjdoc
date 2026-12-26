@@ -2485,6 +2485,54 @@ class PairedSampleTests(unittest.TestCase):
     def test_a_job_shape_is_stable_across_toolchain_pins(self) -> None:
         self.assertEqual(paired.job_shape("linux-x64 / Cangjie 1.2.0 STS + stdx"), "linux-x64")
         self.assertEqual(paired.job_shape("linux-x64 / Cangjie 2.0.0 STS + stdx"), "linux-x64")
+        self.assertEqual(paired.job_shape("Linux candidate / Linux candidate / Cangjie 1.2.0 STS + stdx"),
+                         "linux candidate")
+        self.assertEqual(paired.job_shape("macOS candidate / Cangjie STS + stdx"), "macos candidate")
+        self.assertEqual(paired.job_shape("Windows candidate / Cangjie STS + stdx"), "windows candidate")
+
+    def test_sharded_acceptance_jobs_keep_distinct_paired_sample_shapes(self) -> None:
+        shapes = [
+            paired.job_shape("linux-x64 / browser & smoke"),
+            paired.job_shape("linux-x64 / native tests"),
+            paired.job_shape("linux-x64 / Python tools"),
+            paired.job_shape("linux-x64 / CLI & provider"),
+            paired.job_shape("macos-arm64 / native tests"),
+            paired.job_shape("macos-arm64 / Python tools"),
+            paired.job_shape("macos-arm64 / CLI & provider"),
+            paired.job_shape("windows-x64 / native tests"),
+            paired.job_shape("windows-x64 / Python tools"),
+            paired.job_shape("windows-x64 / CLI & provider"),
+        ]
+        self.assertEqual(len(set(shapes)), len(shapes), shapes)
+        self.assertNotIn("linux-x64", shapes)
+        self.assertNotIn("macos-arm64", shapes)
+        self.assertNotIn("windows-x64", shapes)
+        # Cold Python shards and warm CLI shards on the same platform/condition must
+        # never pool into a single paired-sample cell.
+        samples = [
+            {"run": 1, "attempt": 1, "revision": "a", "revisionFull": "a" * 40,
+             "event": "push", "job": "linux-x64 / Python tools",
+             "shape": paired.job_shape("linux-x64 / Python tools"),
+             "conclusion": "success", "state": "miss", "condition": "same-cond",
+             "hasEvidence": True, "browserDriven": False, "jobMinutes": 15.0,
+             "runWallMinutes": 20.0, "runRunnerMinutes": 60.0},
+            {"run": 2, "attempt": 1, "revision": "b", "revisionFull": "b" * 40,
+             "event": "push", "job": "linux-x64 / CLI & provider",
+             "shape": paired.job_shape("linux-x64 / CLI & provider"),
+             "conclusion": "success", "state": "hit", "condition": "same-cond",
+             "hasEvidence": True, "browserDriven": False, "jobMinutes": 24.0,
+             "runWallMinutes": 28.0, "runRunnerMinutes": 60.0},
+        ]
+        out = self.root / "sharded-cells.md"
+        result = paired.report(samples, "ci.yml", out)
+        self.assertEqual(result["cells"], {
+            "linux-x64 / python tools/miss|same-cond": 1,
+            "linux-x64 / cli & provider/hit|same-cond": 1,
+        })
+        self.assertEqual(result["pairedPerCondition"], {
+            "linux-x64 / python tools|same-cond": 0,
+            "linux-x64 / cli & provider|same-cond": 0,
+        })
 
     def test_the_two_linux_artifacts_are_never_confused(self) -> None:
         """The candidate and the acceptance job must not share a state by tie-break."""
@@ -3026,7 +3074,8 @@ class PairedSampleTests(unittest.TestCase):
             paired.download_evidence = original_download
             paired.jobs_of = original_jobs
         driven = {sample["shape"]: sample["browserDriven"] for sample in samples}
-        self.assertEqual(driven, {"linux-x64": True, "macos-arm64": False})
+        self.assertEqual(driven, {"linux-x64 / browser & smoke": True,
+                                  "macos-arm64 / cli & provider": False})
 
     def test_a_sample_without_the_usage_field_is_treated_as_browser_driving(self) -> None:
         """An omitted field must not be what excuses an axis.
