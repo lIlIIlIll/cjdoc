@@ -638,24 +638,8 @@ private func publicationProjectTree(root: JsonNode, context: PublicationContext,
  * audience is rejected; absent keeps the captured configuration.
  * @return Strict, detached Doc IR valid for the existing codec and renderer.
  */
-public func projectPublicationDocumentation(documentation: DocumentationSet,
-    audience!: ?String = None): DocumentationSet {
-    let configured = publicationAudienceOrFail(documentation.configuration.audience,
-        "documentation audience")
-    let selected = match (audience) {
-        case Some(requested) =>
-            let requestedRank = match (publicationAudienceRank(requested)) {
-                case Some(rank) => rank
-                case None => throw IllegalArgumentException(
-                    "publication audience must be external, package, or all")
-            }
-            if (requestedRank > publicationAudienceRank(configured).getOrThrow()) {
-                throw IllegalArgumentException(
-                    "publication projection cannot widen the captured audience '${configured}'")
-            }
-            requested
-        case None => configured
-    }
+private func buildProjectedPublicationJson(documentation: DocumentationSet,
+    configured: String, selected: String): String {
     let root = publicationParse(encodeDocIr(documentation))
     let documentSetAudiences = publicationDocumentSetAudiences(root)
     let redact = publicationAudienceRank(selected).getOrThrow() < 2
@@ -680,5 +664,28 @@ public func projectPublicationDocumentation(documentation: DocumentationSet,
     }
     let metadata = documentationMetadataForDeclarations(documentation.metadata,
         keptDeclarations.toArray())
-    decodeDocIr(publicationProjectTree(root, context, redact, metadata))
+    publicationProjectTree(root, context, redact, metadata)
+}
+
+public func projectPublicationDocumentation(documentation: DocumentationSet,
+    audience!: ?String = None): DocumentationSet {
+    let configured = publicationAudienceOrFail(documentation.configuration.audience,
+        "documentation audience")
+    let selected = match (audience) {
+        case Some(requested) =>
+            let requestedRank = match (publicationAudienceRank(requested)) {
+                case Some(rank) => rank
+                case None => throw IllegalArgumentException(
+                    "publication audience must be external, package, or all")
+            }
+            if (requestedRank > publicationAudienceRank(configured).getOrThrow()) {
+                throw IllegalArgumentException(
+                    "publication projection cannot widen the captured audience '${configured}'")
+            }
+            requested
+        case None => configured
+    }
+    // Release the source JsonNode DOM before decoding the projected JSON so
+    // two full-document JSON trees are never live on the heap at once.
+    decodeDocIr(buildProjectedPublicationJson(documentation, configured, selected))
 }

@@ -90,17 +90,48 @@ internal func aggregateProviderState(binding: SemanticBindingStats, summary: Fin
     "resolved"
 }
 
+private func boundedResourceLimitReason(raw: String): String {
+    let sanitized = StringBuilder()
+    var bytes: Int64 = 0
+    for (rune in raw.runes()) {
+        let ch = if (UInt32(rune) < 0x20u32 || UInt32(rune) == 0x7fu32) { r' ' } else { rune }
+        let piece = ch.toString()
+        if (bytes + piece.size > 220) {
+            sanitized.append("...")
+            break
+        }
+        sanitized.append(piece)
+        bytes += piece.size
+    }
+    sanitized.toString().trimAscii()
+}
+
 protected func boundGeneratedDocumentation(candidate: public_model.DocumentationSet,
-    request: GenerationRequest, force!: Bool = false): public_model.DocumentationSet {
-    if (!force &&
-        render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
-        return candidate
+    request: GenerationRequest, force!: Bool = false, reason!: ?String = None): public_model.DocumentationSet {
+    let budgetDetail: ?String = if (force) {
+        reason
+    } else {
+        match (render_codec.docIrEncodingBudgetFailure(candidate, request.maxDocIrBytes)) {
+            case None => return candidate
+            case Some(detail) => Some(detail)
+        }
     }
     if (let Some(report) <- request.reportOmittedDiagnostic) {
         // Backend failures are retained below and reported with the final document.
         for (diagnostic in candidate.diagnostics where !diagnostic.isHighlightFailure) {
             report(diagnostic)
         }
+    }
+    let diagnosticMessage = match (budgetDetail) {
+        case Some(detail) =>
+            let bounded = boundedResourceLimitReason(detail)
+            if (bounded.isEmpty()) {
+                "generated documentation exceeded codec or output resource limits and was replaced by a bounded fallback"
+            } else {
+                "generated documentation exceeded codec or output resource limits and was replaced by a bounded fallback: ${bounded}"
+            }
+        case None =>
+            "generated documentation exceeded codec or output resource limits and was replaced by a bounded fallback"
     }
     // Generation must return a valid, renderable value even when a hostile or
     // unexpectedly large source/provider field would exceed codec or output
@@ -114,8 +145,7 @@ protected func boundGeneratedDocumentation(candidate: public_model.Documentation
             } else {
                 "custom"
             }),
-        diagnostics: [public_model.Diagnostic("warning", "CJDOC3027",
-            "generated documentation exceeded codec or output resource limits and was replaced by a bounded fallback")],
+        diagnostics: [public_model.Diagnostic("warning", "CJDOC3027", diagnosticMessage)],
         languageOptions: candidate.languageOptions, apiCollectionState: Some("unavailable"),
         documentationRevision: candidate.documentationRevision,
         metadata: public_model.DocumentationMetadata())

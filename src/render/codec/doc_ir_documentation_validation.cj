@@ -142,6 +142,7 @@ internal func validatedDocumentationCapacity(documentation: DocumentationSet,
     let assetIds = validateDocumentationAssets(documentation)
     validateDocumentationPages(documentation, assetIds, byId, navigationEvidence)
     validateDocumentationDiagnostics(documentation, byId)
+    validateDocumentationSchemaFields(documentation)
     capacity
 }
 

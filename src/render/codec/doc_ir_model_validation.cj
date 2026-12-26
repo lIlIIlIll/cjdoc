@@ -28,6 +28,10 @@ func symbolIdModulePrefix(moduleId: String): String {
 
 internal func validateRange(value: SourceRange, path: String): Unit {
     if (!safeRelativePath(value.path)) { domainFail("${path}.path", "unsafe portable path") }
+    if (value.start.line < 1 || value.start.column < 1 || value.start.byteOffset < 0 ||
+        value.end.line < 1 || value.end.column < 1 || value.end.byteOffset < 0) {
+        domainFail(path, "source position coordinates are out of range")
+    }
     if (value.end.byteOffset < value.start.byteOffset || value.end.line < value.start.line ||
         (value.end.line == value.start.line && value.end.column < value.start.column)) {
         domainFail(path, "source range ends before it starts")
