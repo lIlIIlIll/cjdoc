@@ -32,35 +32,42 @@ internal func generateDocumentationWithSource(request: GenerationRequest,
 
 private func finishGeneratedDocumentation(documentation: DocumentationSet,
     request: GenerationRequest): public_model.DocumentationSet {
-    prepareDocumentationMetadata(documentation)
-    prepareDocumentationLanguages(documentation, request.projectRoot, request.i18n)
-    let qualityConfig = loadDocumentationQualityConfig(request.projectRoot)
-    match (request.lintProfile) {
-        case "off" => resolveDocumentationReferences(documentation)
-        case "standard" => lintDocumentation(documentation, false,
-            qualityConfig: Some(qualityConfig), audience: request.audience)
-        case "strict" => lintDocumentation(documentation, true, missingSymbolDocs: true,
-            qualityConfig: Some(qualityConfig), audience: request.audience)
-        case _ => ()
-    }
-    bindLocalizedDocumentationItems(documentation)
-    // Project comment rules are author policy, not builtin lint: they run only
-    // for the standard and strict profiles, and their severity comes from the
-    // rule itself rather than [lint].
-    match (request.lintProfile) {
-        case "standard" | "strict" => evaluateCommentRules(documentation, request.audience)
-        case _ => ()
-    }
-    if (request.checkExamples) {
-        compileDocumentationExamples(documentation, request.audience, qualityConfig)
-    }
-    sortDocumentationDeterministically(documentation)
+    let qualityConfig = measureStage("quality.i18n_lint_examples", { =>
+        prepareDocumentationMetadata(documentation)
+        prepareDocumentationLanguages(documentation, request.projectRoot, request.i18n)
+        let loaded = loadDocumentationQualityConfig(request.projectRoot)
+        match (request.lintProfile) {
+            case "off" => resolveDocumentationReferences(documentation)
+            case "standard" => lintDocumentation(documentation, false,
+                qualityConfig: Some(loaded), audience: request.audience)
+            case "strict" => lintDocumentation(documentation, true, missingSymbolDocs: true,
+                qualityConfig: Some(loaded), audience: request.audience)
+            case _ => ()
+        }
+        bindLocalizedDocumentationItems(documentation)
+        // Project comment rules are author policy, not builtin lint: they run only
+        // for the standard and strict profiles, and their severity comes from the
+        // rule itself rather than [lint].
+        match (request.lintProfile) {
+            case "standard" | "strict" => evaluateCommentRules(documentation, request.audience)
+            case _ => ()
+        }
+        if (request.checkExamples) {
+            compileDocumentationExamples(documentation, request.audience, loaded)
+        }
+        sortDocumentationDeterministically(documentation)
+        loaded
+    })
     // Example execution and highlight retries can outlive an edit of cjdoc.toml.
     // Every diagnostic in this generation uses the same quality policy.
-    let captured = publicDocumentation(documentation, request, qualityConfig, capturePages: true)
-    let translated = withTranslationDiagnostics(captured, qualityConfig, request.requiredLanguages)
-    let result = boundGeneratedDocumentation(translated, request)
-    let validated = public_render.decodeDocIr(public_render.encodeDocIr(result))
+    let result = measureStage("projection.public", { =>
+        let captured = publicDocumentation(documentation, request, qualityConfig, capturePages: true)
+        let translated = withTranslationDiagnostics(captured, qualityConfig, request.requiredLanguages)
+        boundGeneratedDocumentation(translated, request)
+    })
+    let validated = measureStage("doc_ir.roundtrip_validate", { =>
+        public_render.decodeDocIr(public_render.encodeDocIr(result))
+    })
     if (validated.schemaVersion != public_model.DOC_IR_SCHEMA_VERSION) {
         throw IllegalStateException("generated Doc IR did not validate as current schema")
     }

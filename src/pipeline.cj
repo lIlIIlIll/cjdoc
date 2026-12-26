@@ -23,14 +23,18 @@ class DocumentationDriver {
     }
 
     public func generate(projectRoot: String): DocumentationSet {
-        let source = sourceProvider.collect(projectRoot)
-        captureDocumentationMetadataInventory(source, projectRoot: projectRoot)
-        filterSourceForCfg(source, cfgProfile)
-        source.cfgProfile = cfgProfile
-        applyCommentSpecs(source)
-        let semantic = semanticProvider.analyze(source)
-        let documentation = DocumentationBinder().bind(source, semantic,
-            expectedProvider: Some(semanticProvider.providerName()))
+        let source = measureStage("source.collect", { => sourceProvider.collect(projectRoot) })
+        measureUnitStage("source.metadata_cfg_comments", { =>
+            captureDocumentationMetadataInventory(source, projectRoot: projectRoot)
+            filterSourceForCfg(source, cfgProfile)
+            source.cfgProfile = cfgProfile
+            applyCommentSpecs(source)
+        })
+        let semantic = measureStage("semantic.analyze", { => semanticProvider.analyze(source) })
+        let documentation = measureStage("binding.bind", { =>
+            DocumentationBinder().bind(source, semantic,
+                expectedProvider: Some(semanticProvider.providerName()))
+        })
         documentation.cfgProfile = cfgProfile
         documentation.apiCollectionState = capturedApiCollectionState(documentation)
         return documentation

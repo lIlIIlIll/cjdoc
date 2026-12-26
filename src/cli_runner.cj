@@ -231,25 +231,32 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
     if (options.command != "check" && !options.stdout) {
         let output = publication.getOrThrow()
         let store = output.begin()
-        documentation = renderArtifactsIntoWithCommandFallback(store, { => output.restart() },
-            documentation, orderedFormats(options), generationRequest, locale: renderLocale,
-            docVersion: options.docVersion, allLanguages: options.allLanguages,
-            agentFull: options.agentFull, reports: capturedCliReports(options),
-            htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
-                mono: options.htmlFontMono), apiOrder: selectedApiOrder(options))
-        match (options.docVersion) {
-            case Some(version) =>
-                appendDocumentVersionArtifactInto(store, version, documentation.project.name)
-            case None => ()
-        }
+        let inputDocumentation = documentation
+        documentation = measureStage("render.artifacts", { =>
+            let rendered = renderArtifactsIntoWithCommandFallback(store, { => output.restart() },
+                inputDocumentation, orderedFormats(options), generationRequest, locale: renderLocale,
+                docVersion: options.docVersion, allLanguages: options.allLanguages,
+                agentFull: options.agentFull, reports: capturedCliReports(options),
+                htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
+                    mono: options.htmlFontMono), apiOrder: selectedApiOrder(options))
+            match (options.docVersion) {
+                case Some(version) =>
+                    appendDocumentVersionArtifactInto(store, version, rendered.project.name)
+                case None => ()
+            }
+            rendered
+        })
     }
     let artifacts = if (options.command != "check" && options.stdout) {
-        let (renderedDocumentation, rendered) = renderArtifactsWithCommandFallback(documentation,
-            orderedFormats(options), generationRequest, locale: renderLocale,
-            docVersion: options.docVersion, allLanguages: options.allLanguages,
-            agentFull: options.agentFull, reports: capturedCliReports(options),
-            htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono),
-            apiOrder: selectedApiOrder(options))
+        let inputDocumentation = documentation
+        let (renderedDocumentation, rendered) = measureStage("render.artifacts", { =>
+            renderArtifactsWithCommandFallback(inputDocumentation,
+                orderedFormats(options), generationRequest, locale: renderLocale,
+                docVersion: options.docVersion, allLanguages: options.allLanguages,
+                agentFull: options.agentFull, reports: capturedCliReports(options),
+                htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono),
+                apiOrder: selectedApiOrder(options))
+        })
         documentation = renderedDocumentation
         rendered
     } else { Array<public_render.RenderArtifact>() }
@@ -308,15 +315,19 @@ func runCli(args: Array<String>): Int64 {
                 else { selectedSourceCacheDirectory(options) }
             let (_, selectedCache) = prepareOutputAndCacheDirectories(
                 selectedOutputDirectory(options), requestedCache)
-            return executeDocumentCommand(options, selectedCache, None<OutputPublication>)
+            return withStageProfiler({ =>
+                executeDocumentCommand(options, selectedCache, None<OutputPublication>)
+            })
         }
         let requestedOutput = selectedOutputDirectory(options)
         let requestedCache: ?String = if (options.command == "render") { None }
             else { selectedSourceCacheDirectory(options) }
         let (output, selectedCache) = prepareOutputAndCacheDirectories(requestedOutput, requestedCache)
-        withOutputPublication(output, options.forceOwned, { publication =>
-            executeDocumentCommand(options, selectedCache, Some(publication))
-        }, afterRelease: { => println("generated ${selectedOutputDirectory(options)}") })
+        withStageProfiler({ =>
+            withOutputPublication(output, options.forceOwned, { publication =>
+                executeDocumentCommand(options, selectedCache, Some(publication))
+            }, afterRelease: { => println("generated ${selectedOutputDirectory(options)}") })
+        })
     } catch (error: Exception) {
         eprintln(cliErrorText(error.message, false))
         2
