@@ -1,0 +1,16 @@
+src/render/codec/doc_ir_documentation_validation.cj
+  h_e6f490028321ea 395,399-403,405-408,412,414-418,427-429,431,433-435,437-445
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14de41bc1ac7b4cd431b22241dcb3f2d75376fb0",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
