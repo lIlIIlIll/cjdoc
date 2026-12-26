@@ -1,0 +1,14 @@
+src/render/codec/doc_ir_documentation_validation.cj
+  h_e6f490028321ea 395,399-403,405-408,412,414-418,427-429,431,433-435,437-445
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a8bb5fdaabb745544d22f181fcd066ef2d4c050",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
