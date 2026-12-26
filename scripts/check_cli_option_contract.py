@@ -218,7 +218,7 @@ def check_live_reload(binary, root, common):
             served_html = stream.read().decode("utf-8")
         css_tag = '<link rel="stylesheet" href="/__cjdoc/reload.css">'
         tag = '<script defer src="/__cjdoc/reload.js" data-generation="1"></script>'
-        assert "connect-src 'self'" in served_html, served_html[:800]
+        assert "form-action &#39;none&#39;; connect-src &#39;self&#39;" in served_html, served_html[:800]
         assert css_tag in served_html and served_html.index(css_tag) < served_html.lower().index("</head>"), served_html[:1200]
         assert tag in served_html and served_html.index(tag) < served_html.lower().index("</body>"), served_html[-400:]
         disk_html = (output / "html" / "index.html").read_text(encoding="utf-8")

@@ -269,7 +269,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
 }
 
 internal func runServeRebuild(options: NewCliOptions, output: String, cache: ?String,
-    writeOnFailure: Bool, aroundCommit: (() -> Unit) -> Unit): Int64 {
+    writeOnFailure: Bool, aroundCommit!: (() -> Unit) -> Unit = { commit => commit() }): Int64 {
     withOutputPublication(output, options.forceOwned, { publication =>
         executeDocumentCommand(options, cache, Some(publication))
     }, writeOnFailure: writeOnFailure, aroundCommit: aroundCommit)
@@ -309,7 +309,11 @@ func runCli(args: Array<String>): Int64 {
         if (options.command == "schema") { return runSchema(options.schemaName) }
         if (options.command == "diff") { return runApiDiff(options) }
         if (options.command == "versions") { return runVersionsCompose(options) }
-        if (options.command == "serve") { return runServeCommand(options, runServeRebuild) }
+        if (options.command == "serve") {
+            return runServeCommand(options, { opts, out, cache, writeOnFailure, aroundCommit =>
+                runServeRebuild(opts, out, cache, writeOnFailure, aroundCommit: aroundCommit)
+            })
+        }
         if (options.command == "check" || options.stdout) {
             let requestedCache: ?String = if (options.command == "render") { None }
                 else { selectedSourceCacheDirectory(options) }

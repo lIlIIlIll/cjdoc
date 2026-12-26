@@ -42,11 +42,11 @@ class ServePreviewSuite {
     @TestCase
     func liveReloadInjectionUpgradesCspAddsStylesheetAndIsIdempotent(): Unit {
         let html = "<!doctype html><html><head>" +
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'\">" +
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src &#39;none&#39;; script-src &#39;self&#39; file:; style-src &#39;self&#39; file:; img-src &#39;self&#39; file:; base-uri &#39;none&#39;; form-action &#39;none&#39;\">" +
             "</head><body><h1>Hi</h1></body></html>"
         let injected = String.fromUtf8(injectServeLiveReload(html.toArray(), generation: 3))
         let expectedTag = serveReloadScriptTag(3)
-        @Expect(injected.contains("connect-src 'self'"), true)
+        @Expect(injected.contains("form-action &#39;none&#39;; connect-src &#39;self&#39;"), true)
         @Expect(injected.contains(SERVE_RELOAD_CSS_TAG), true)
         @Expect(injected.indexOf(SERVE_RELOAD_CSS_TAG).getOrThrow() <
             injected.indexOf("</head>").getOrThrow(), true)

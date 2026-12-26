@@ -294,8 +294,10 @@ private func upgradePreviewCsp(html: String): String {
     }
     let policy = lowered[contentStart..contentEnd]
     if (policy.contains("connect-src")) { return html }
-    let separator = if (policy.trimAscii().endsWith(";")) { " " } else { "; " }
-    html[0..contentEnd] + separator + "connect-src 'self'" + html[contentEnd..html.size]
+    // Always prepend a directive separator: HtmlWriter escapes apostrophes as
+    // `&#39;`, so a trailing `;` in the raw HTML attribute can be an entity
+    // terminator rather than a CSP directive separator.
+    html[0..contentEnd] + "; connect-src &#39;self&#39;" + html[contentEnd..html.size]
 }
 
 internal func injectServeLiveReload(content: Array<Byte>, generation!: Int64 = 0): Array<Byte> {
