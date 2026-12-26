@@ -1,0 +1,26 @@
+src/cli_runner.cj
+  h_e6f490028321ea 26-27,32,53-54,62,71,85-86,94,101,244-245,262
+src/render/html/assemble.cj
+  h_e6f490028321ea 9-79,84-85,110-115,118-126,128-129,131-146,148,150-152,154-162,164-166,168
+src/render/html/html_routing.cj
+  h_e6f490028321ea 211-227
+src/render/markdown/site/assemble.cj
+  h_e6f490028321ea 131-171,174,177-179,193-194,200,202,204,262-263,316-318,323,325,327-329,331,362-363,437-439
+src/render/parallel_render_determinism_test.cj
+  h_e6f490028321ea 1-114
+src/render/renderers_output.cj
+  h_e6f490028321ea 94-95,98-99,103,110-111,134,141-142,190-191,196
+src/render/site_languages.cj
+  h_e6f490028321ea 118-119,134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e62c79950b4bd4706833c272d39ffd6269503c2",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
