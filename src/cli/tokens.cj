@@ -295,6 +295,7 @@ private func parseFlagOption(options: NewCliOptions, args: Array<String>, index:
             options.includeCachedDependenciesExplicit = true
             Some(index + 1)
         case "--open" => options.serveOpen = true; Some(index + 1)
+        case "--live-reload" => options.serveLiveReload = true; Some(index + 1)
         case "--agent-full" => options.agentFull = true; options.agentFullExplicit = true; Some(index + 1)
         case "--no-agent-full" => options.agentFull = false; options.agentFullExplicit = true; Some(index + 1)
 

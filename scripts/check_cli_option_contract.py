@@ -30,7 +30,7 @@ SCOPES = {
     "generate serve": "--repository-url --repository-revision --repository-root",
     "generate": "--stdlib-doc-version --stdlib-doc-base-url",
     "render": "--input",
-    "serve": "--port --open",
+    "serve": "--port --open --live-reload",
     "diff": "--baseline --current --deny-breaking-api --deny-potentially-breaking-api",
     "generate render serve diff": "--format",
     "generate check render serve": "--max-doc-ir-mib",
@@ -124,7 +124,9 @@ def wait_for_listener(process, work):
                     status = json.load(stream)
                 with client.open(url, timeout=1) as stream:
                     html = stream.read().decode("utf-8")
-                assert status["port"] == int(port) and status["successfulBuilds"] == 1 and status["status"] == "ok", status
+                assert (status["port"] == int(port) and status["successfulBuilds"] == 1
+                        and status["generation"] == 1 and status["building"] is False
+                        and status["status"] == "ok"), status
                 assert "<!doctype html>" in html.lower(), html[:300]
                 return url, message
             except (URLError, TimeoutError):
@@ -195,6 +197,36 @@ def check_ports(binary, root, common, highlight, browser_check):
                 assert any(item.get("state") == "complete" and item.get("spans") for item in highlights(docs))
 
 
+def check_live_reload(binary, root, common):
+    work = root / "live-reload"
+    work.mkdir()
+    output = work / "output"
+    command = [binary, "serve", *common, "--port", "0", "--live-reload", "--output", str(output)]
+    client = build_opener(ProxyHandler({}))
+    with start_serve(command, work) as process:
+        url, diagnostic = wait_for_listener(process, work)
+        assert url is not None, diagnostic
+        with client.open(url + "__cjdoc/reload.js", timeout=2) as stream:
+            assert stream.headers.get_content_type() == "text/javascript"
+            script = stream.read().decode("utf-8")
+        assert "/__cjdoc/status.json" in script and "innerHTML" not in script and ".style." not in script, script
+        with client.open(url + "__cjdoc/reload.css", timeout=2) as stream:
+            assert stream.headers.get_content_type() == "text/css"
+            css = stream.read().decode("utf-8")
+        assert ".cjdoc-live-reload-banner" in css, css
+        with client.open(url, timeout=2) as stream:
+            served_html = stream.read().decode("utf-8")
+        css_tag = '<link rel="stylesheet" href="/__cjdoc/reload.css">'
+        tag = '<script defer src="/__cjdoc/reload.js" data-generation="1"></script>'
+        assert "form-action &#39;none&#39;; connect-src &#39;self&#39;" in served_html, served_html[:800]
+        assert css_tag in served_html and served_html.index(css_tag) < served_html.lower().index("</head>"), served_html[:1200]
+        assert tag in served_html and served_html.index(tag) < served_html.lower().index("</body>"), served_html[-400:]
+        disk_html = (output / "html" / "index.html").read_text(encoding="utf-8")
+        assert "__cjdoc/reload.js" not in disk_html, "static output on disk must not contain dev reload script"
+        assert "__cjdoc/reload.css" not in disk_html, "static output on disk must not contain dev reload css"
+        assert "connect-src" not in disk_html, "static output on disk must preserve strict CSP without connect-src"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
@@ -221,7 +253,8 @@ def main():
     highlight = (["--highlight-node", str(args.highlight_node.resolve()), "--highlight-adapter",
                   str(args.highlight_adapter.resolve())] if args.highlight_node else [])
     check_ports(binary, root, common, highlight, args.browser_check)
-    print("verified CLI help and explicit option scopes, paired/valid invocations, and loopback port boundaries")
+    check_live_reload(binary, root, common)
+    print("verified CLI help and explicit option scopes, paired/valid invocations, live-reload isolation, and loopback port boundaries")
 
 
 if __name__ == "__main__":

@@ -8,10 +8,107 @@ import std.collection.*
 import std.fs.*
 import std.net.*
 import std.process.*
+import std.sync.{AtomicBool, Mutex, ReadWriteLock}
 
 internal let SERVE_REQUEST_LIMIT: Int64 = 64 * 1024
 internal let SERVE_FILE_LIMIT: Int64 = DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES
 internal let SERVE_ACCEPT_TIMEOUT = Some(Duration.second / 4)
+internal let SERVE_WATCH_POLL_MS: Int64 = 150
+internal let SERVE_DEBOUNCE_MS: Int64 = 250
+internal let SERVE_MAX_DEBOUNCE_MS: Int64 = 1500
+internal let SERVE_RELOAD_CSS_TAG = "<link rel=\"stylesheet\" href=\"/__cjdoc/reload.css\">"
+internal let SERVE_RELOAD_SCRIPT_PREFIX = "<script defer src=\"/__cjdoc/reload.js\""
+
+internal func serveReloadScriptTag(generation: Int64): String {
+    "${SERVE_RELOAD_SCRIPT_PREFIX} data-generation=\"${generation}\"></script>"
+}
+
+internal let SERVE_RELOAD_STYLESHEET: String = """
+.cjdoc-live-reload-banner {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  background: #1e293b;
+  color: #f8fafc;
+  display: none;
+}
+.cjdoc-live-reload-banner--visible {
+  display: block;
+}
+.cjdoc-live-reload-banner--error {
+  background: #991b1b;
+}
+"""
+
+internal let SERVE_RELOAD_SCRIPT: String = """
+(() => {
+  const STATUS_URL = '/__cjdoc/status.json';
+  const POLL_MS = 500;
+  const scriptEl = document.currentScript || document.querySelector('script[src="/__cjdoc/reload.js"]');
+  const embeddedGen = scriptEl ? Number(scriptEl.getAttribute('data-generation')) : NaN;
+  let baselineGeneration = Number.isFinite(embeddedGen) ? embeddedGen : null;
+  let banner = null;
+
+  function ensureBanner() {
+    if (banner) { return banner; }
+    banner = document.createElement('div');
+    banner.id = 'cjdoc-live-reload-status';
+    banner.className = 'cjdoc-live-reload-banner';
+    banner.setAttribute('aria-live', 'polite');
+    document.body.appendChild(banner);
+    return banner;
+  }
+
+  function showNotice(text, isError) {
+    const el = ensureBanner();
+    el.setAttribute('role', isError ? 'alert' : 'status');
+    el.className = isError
+      ? 'cjdoc-live-reload-banner cjdoc-live-reload-banner--visible cjdoc-live-reload-banner--error'
+      : 'cjdoc-live-reload-banner cjdoc-live-reload-banner--visible';
+    el.textContent = text;
+  }
+
+  function hideNotice() {
+    if (banner) { banner.className = 'cjdoc-live-reload-banner'; }
+  }
+
+  async function poll() {
+    try {
+      const response = await fetch(STATUS_URL, { cache: 'no-store' });
+      if (!response.ok) { return; }
+      const data = await response.json();
+      const generation = typeof data.generation === 'number'
+        ? data.generation : Number(data.successfulBuilds || 0);
+      if (baselineGeneration === null) { baselineGeneration = generation; }
+      if (data.building) {
+        showNotice('cjdoc serve: rebuilding documentation...', false);
+      } else if (data.status === 'error') {
+        const detail = typeof data.lastError === 'string' && data.lastError
+          ? data.lastError : 'documentation build failed';
+        showNotice('cjdoc serve: ' + detail, true);
+      } else if (generation > baselineGeneration) {
+        window.location.reload();
+        return;
+      } else {
+        hideNotice();
+      }
+    } catch (_) {
+      // Preview server may be restarting; retry on next interval.
+    }
+  }
+
+  window.setInterval(poll, POLL_MS);
+  poll();
+})();
+"""
 
 internal class ServeSnapshot {
     let entries: HashMap<String, String>
@@ -24,28 +121,77 @@ internal class ServeSnapshot {
 }
 
 internal class ServeState {
+    private let lock = Mutex()
+    private let siteLock = ReadWriteLock()
     var buildCount: Int64 = 0
     var successfulBuildCount: Int64 = 0
+    var committedGeneration: Int64 = 0
+    var building = false
     var lastError = ""
 
+    func withSiteRead<T>(body: (Int64) -> T): T {
+        synchronized(siteLock.readLock) {
+            let generation = synchronized(lock) { committedGeneration }
+            body(generation)
+        }
+    }
+
+    func withSiteCommit(commit: () -> Unit): Unit {
+        synchronized(siteLock.writeLock) {
+            commit()
+            synchronized(lock) {
+                committedGeneration++
+            }
+        }
+    }
+
+    func beginBuild(): Unit {
+        synchronized(lock) {
+            building = true
+        }
+    }
+
     func markBuild(result: Int64): Unit {
-        buildCount++
-        if (result == 0) {
-            successfulBuildCount++
-            lastError = ""
-        } else {
-            lastError = "documentation build failed"
+        synchronized(lock) {
+            building = false
+            buildCount++
+            if (result == 0) {
+                successfulBuildCount++
+                lastError = ""
+            } else {
+                lastError = "documentation build failed"
+            }
         }
     }
 
     func markException(): Unit {
-        buildCount++
-        lastError = "documentation build failed"
+        synchronized(lock) {
+            building = false
+            buildCount++
+            lastError = "documentation build failed"
+        }
     }
 
     func markFailure(message: String): Unit {
-        buildCount++
-        lastError = message
+        synchronized(lock) {
+            building = false
+            buildCount++
+            lastError = message
+        }
+    }
+
+    func statusJson(port: Int64): Array<Byte> {
+        synchronized(lock) {
+            let status = if (lastError.isEmpty()) { "ok" } else { "error" }
+            let buildingText = if (building) { "true" } else { "false" }
+            let generation = if (committedGeneration > successfulBuildCount) {
+                committedGeneration
+            } else { successfulBuildCount }
+            ("{\"schemaVersion\":\"cjdoc.serve-status/1\",\"status\":\"${status}\",\"port\":${port}," +
+                "\"builds\":${buildCount},\"successfulBuilds\":${successfulBuildCount}," +
+                "\"generation\":${generation},\"building\":${buildingText}," +
+                "\"lastError\":\"${serveJsonEscape(lastError)}\"}\n").toArray()
+        }
     }
 }
 
@@ -119,11 +265,61 @@ private func serveJsonEscape(value: String): String {
 }
 
 private func serveStatusJson(state: ServeState, port: Int64): Array<Byte> {
-    let status = if (state.lastError.isEmpty()) { "ok" } else { "error" }
-    ("{\"schemaVersion\":\"cjdoc.serve-status/1\",\"status\":\"${status}\",\"port\":${port}," +
-        "\"builds\":${state.buildCount},\"successfulBuilds\":${state.successfulBuildCount}," +
-        "\"lastError\":\"${serveJsonEscape(state.lastError)}\"}\n").toArray()
+    state.statusJson(port)
+}
 
+private func upgradePreviewCsp(html: String): String {
+    let lowered = html.toAsciiLower()
+    let marker = "http-equiv=\"content-security-policy\""
+    let metaStart = match (lowered.indexOf(marker)) {
+        case Some(index) => index
+        case None => return html
+    }
+    let tagEnd = match (lowered.indexOf(">", metaStart)) {
+        case Some(index) => index
+        case None => return html
+    }
+    let contentAttr = "content=\""
+    let contentStart = match (lowered.indexOf(contentAttr, metaStart)) {
+        case Some(index) =>
+            if (index >= tagEnd) { return html }
+            index + contentAttr.size
+        case None => return html
+    }
+    let contentEnd = match (lowered.indexOf("\"", contentStart)) {
+        case Some(index) =>
+            if (index >= tagEnd) { return html }
+            index
+        case None => return html
+    }
+    let policy = lowered[contentStart..contentEnd]
+    if (policy.contains("connect-src")) { return html }
+    // Always prepend a directive separator: HtmlWriter escapes apostrophes as
+    // `&#39;`, so a trailing `;` in the raw HTML attribute can be an entity
+    // terminator rather than a CSP directive separator.
+    html[0..contentEnd] + "; connect-src &#39;self&#39;" + html[contentEnd..html.size]
+}
+
+internal func injectServeLiveReload(content: Array<Byte>, generation!: Int64 = 0): Array<Byte> {
+    let original = try { String.fromUtf8(content) } catch (_: Exception) { return content }
+    if (original.contains(SERVE_RELOAD_SCRIPT_PREFIX)) { return content }
+    var text = upgradePreviewCsp(original)
+    if (!text.contains(SERVE_RELOAD_CSS_TAG)) {
+        let cssInjection = "\n" + SERVE_RELOAD_CSS_TAG + "\n"
+        match (text.toAsciiLower().indexOf("</head>")) {
+            case Some(index) =>
+                text = text[0..index] + cssInjection + text[index..text.size]
+            case None =>
+                text = cssInjection + text
+        }
+    }
+    let scriptInjection = "\n" + serveReloadScriptTag(generation) + "\n"
+    match (text.toAsciiLower().lastIndexOf("</body>")) {
+        case Some(index) =>
+            (text[0..index] + scriptInjection + text[index..text.size]).toArray()
+        case None =>
+            (text + scriptInjection).toArray()
+    }
 }
 private func serveContentType(path: String): String {
     if (path.endsWith(".html")) { return "text/html; charset=utf-8" }
@@ -255,14 +451,23 @@ private func serveStaticFile(siteRoot: Path, relative: String): Path {
     canonicalPath
 }
 
-private func serveArtifact(socket: TcpSocket, siteRoot: Path, request: ServeRequestPath): Unit {
+private enum ServeArtifactOutcome {
+    | Served(Array<Byte>)
+    | Redirect(String)
+    | Missing
+}
+
+private func readServeArtifactLocked(siteRoot: Path, request: ServeRequestPath,
+    liveReload: Bool, generation: Int64): (String, ServeArtifactOutcome) {
     let relative = if (request.directory) { request.relative + "index.html" } else { request.relative }
     let file = try { Some(serveStaticFile(siteRoot, relative)) } catch (_: Exception) { None<Path> }
     if (let Some(path) <- file) {
         let body = try { Some(readFileBounded(path, SERVE_FILE_LIMIT)) } catch (_: Exception) { None<Array<Byte>> }
         if (let Some(content) <- body) {
-            serveResponse(socket, "200 OK", serveContentType(relative), content, headOnly: request.headOnly)
-            return
+            let served = if (liveReload && relative.endsWith(".html")) {
+                injectServeLiveReload(content, generation: generation)
+            } else { content }
+            return (relative, ServeArtifactOutcome.Served(served))
         }
     } else if (!request.directory) {
         let hasIndex = try {
@@ -270,24 +475,44 @@ private func serveArtifact(socket: TcpSocket, siteRoot: Path, request: ServeRequ
             true
         } catch (_: Exception) { false }
         if (hasIndex) {
-            serveResponse(socket, "308 Permanent Redirect", "text/plain; charset=utf-8", [],
-                headOnly: request.headOnly, location: request.encodedPath + "/" + request.query)
-            return
+            return (relative, ServeArtifactOutcome.Redirect(request.encodedPath + "/" + request.query))
         }
     }
-    serveError(socket, "404 Not Found", "artifact not found", headOnly: request.headOnly)
+    (relative, ServeArtifactOutcome.Missing)
+}
+
+private func serveArtifact(socket: TcpSocket, siteRoot: Path, state: ServeState,
+    request: ServeRequestPath, liveReload: Bool): Unit {
+    let (relative, outcome) = state.withSiteRead({ generation =>
+        readServeArtifactLocked(siteRoot, request, liveReload, generation)
+    })
+    match (outcome) {
+        case ServeArtifactOutcome.Served(served) =>
+            serveResponse(socket, "200 OK", serveContentType(relative), served, headOnly: request.headOnly)
+        case ServeArtifactOutcome.Redirect(location) =>
+            serveResponse(socket, "308 Permanent Redirect", "text/plain; charset=utf-8", [],
+                headOnly: request.headOnly, location: location)
+        case ServeArtifactOutcome.Missing =>
+            serveError(socket, "404 Not Found", "artifact not found", headOnly: request.headOnly)
+    }
 }
 
 private func serveClient(socket: TcpSocket, siteRoot: Path, state: ServeState,
-    port: Int64): Unit {
+    port: Int64, liveReload: Bool): Unit {
     try {
         socket.readTimeout = Some(Duration.second * 5)
         let request = serveRequestPath(readServeRequest(socket))
         if (!request.directory && request.relative == "__cjdoc/status.json") {
             serveResponse(socket, "200 OK", "application/json; charset=utf-8",
                 serveStatusJson(state, port), headOnly: request.headOnly)
+        } else if (!request.directory && request.relative == "__cjdoc/reload.js") {
+            serveResponse(socket, "200 OK", "text/javascript; charset=utf-8",
+                SERVE_RELOAD_SCRIPT.toArray(), headOnly: request.headOnly)
+        } else if (!request.directory && request.relative == "__cjdoc/reload.css") {
+            serveResponse(socket, "200 OK", "text/css; charset=utf-8",
+                SERVE_RELOAD_STYLESHEET.toArray(), headOnly: request.headOnly)
         } else {
-            serveArtifact(socket, siteRoot, request)
+            serveArtifact(socket, siteRoot, state, request, liveReload)
         }
     } catch (_: SocketTimeoutException) {
         serveError(socket, "408 Request Timeout", "request timed out")
@@ -344,8 +569,11 @@ private func sameServeLocation(output: String, cache: ?String,
 
 private func serveBuild(options: NewCliOptions, output: String, cache: ?String,
     state: ServeState, rebuild: ServeRebuild): Unit {
+    state.beginBuild()
     try {
-        let result = rebuild(options, output, cache, false)
+        let result = rebuild(options, output, cache, false, { commit =>
+            state.withSiteCommit(commit)
+        })
         state.markBuild(result)
         if (result == 0) { eprintln("serve: generated html") }
         else { eprintln("serve: generated html with diagnostics") }
@@ -390,7 +618,45 @@ private func serveSnapshotExclusions(output: String, cache: ?String): ArrayList<
     exclusions
 }
 
-protected type ServeRebuild = (NewCliOptions, String, ?String, Bool) -> Int64
+private func serveDebounceSnapshot(projectRoot: Path, excludedDirectories: ArrayList<String>,
+    initial: ServeSnapshot, stopFlag: AtomicBool): ServeSnapshot {
+    var settled = initial
+    var waitedMs: Int64 = 0
+    while (!stopFlag.load() && waitedMs < SERVE_MAX_DEBOUNCE_MS) {
+        sleep(Duration.millisecond * SERVE_DEBOUNCE_MS)
+        waitedMs += SERVE_DEBOUNCE_MS
+        let next = try {
+            collectServeSnapshot(projectRoot, excludedDirectories)
+        } catch (_: Exception) { return settled }
+        if (serveSnapshotsEqual(settled, next)) { return next }
+        settled = next
+    }
+    settled
+}
+
+private func serveWatchLoop(projectRoot: Path, excludedDirectories: ArrayList<String>,
+    originalArgs: Array<String>, baselineOutput: String, baselineCache: ?String,
+    state: ServeState, rebuild: ServeRebuild, initialSnapshot: ServeSnapshot,
+    stopFlag: AtomicBool): Unit {
+    var snapshot = initialSnapshot
+    while (!stopFlag.load()) {
+        sleep(Duration.millisecond * SERVE_WATCH_POLL_MS)
+        if (stopFlag.load()) { break }
+        let current = try {
+            collectServeSnapshot(projectRoot, excludedDirectories)
+        } catch (_: Exception) { continue }
+        if (!serveSnapshotsEqual(snapshot, current)) {
+            let settled = serveDebounceSnapshot(projectRoot, excludedDirectories, current, stopFlag)
+            if (stopFlag.load()) { break }
+            serveRebuildFromArguments(originalArgs, baselineOutput, baselineCache, state, rebuild)
+            // Keep the pre-build settled snapshot so edits made while the
+            // rebuild was running are detected on the next poll pass.
+            snapshot = settled
+        }
+    }
+}
+
+protected type ServeRebuild = (NewCliOptions, String, ?String, Bool, (() -> Unit) -> Unit) -> Int64
 
 protected func runServeCommand(options: NewCliOptions, rebuild: ServeRebuild): Int64 {
     let originalCommand = options.command
@@ -401,7 +667,10 @@ protected func runServeCommand(options: NewCliOptions, rebuild: ServeRebuild): I
     let (preparedOutput, selectedCache) = prepareOutputAndCacheDirectories(output, requestedCache)
     let siteRoot = Path(preparedOutput).join("html")
     let requestedPort = options.servePort
+    let liveReload = options.serveLiveReload
     let server = TcpServerSocket(bindAt: IPSocketAddress("127.0.0.1", UInt16(requestedPort)))
+    let stopFlag = AtomicBool(false)
+    var watcher: ?Future<Unit> = None
     try {
         server.reuseAddress = true
         try {
@@ -418,20 +687,25 @@ protected func runServeCommand(options: NewCliOptions, rebuild: ServeRebuild): I
         eprintln("serve: ${url}")
         serveBuild(options, preparedOutput, selectedCache, state, rebuild)
         if (options.serveOpen) { launchServeBrowser(url) }
+        let projectRoot = canonicalize(Path(options.project))
         let excludedDirectories = serveSnapshotExclusions(preparedOutput, selectedCache)
-        var snapshot = collectServeSnapshot(canonicalize(Path(options.project)), excludedDirectories)
+        let initialSnapshot = collectServeSnapshot(projectRoot, excludedDirectories)
+        let serveArgs = options.serveArgs
+        watcher = Some(spawn {
+            serveWatchLoop(projectRoot, excludedDirectories, serveArgs, preparedOutput,
+                selectedCache, state, rebuild, initialSnapshot, stopFlag)
+        })
         while (true) {
-            let current = collectServeSnapshot(canonicalize(Path(options.project)), excludedDirectories)
-            if (!serveSnapshotsEqual(snapshot, current)) {
-                serveRebuildFromArguments(options.serveArgs, preparedOutput, selectedCache, state, rebuild)
-                snapshot = current
-            }
             try {
                 let client = server.accept(timeout: SERVE_ACCEPT_TIMEOUT)
-                serveClient(client, siteRoot, state, port)
+                serveClient(client, siteRoot, state, port, liveReload)
             } catch (_: SocketTimeoutException) { () }
         }
     } finally {
+        stopFlag.store(true)
+        if (let Some(handle) <- watcher) {
+            try { handle.get() } catch (_: Exception) { () }
+        }
         try { server.close() } catch (_: Exception) { () }
         options.command = originalCommand
     }

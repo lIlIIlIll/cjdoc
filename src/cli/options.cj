@@ -86,6 +86,7 @@ protected class NewCliOptions {
     var latestVersion: ?String = None
     var servePort: Int64 = 8080
     var serveOpen = false
+    var serveLiveReload = false
     protected let dependencySources = ArrayList<(String, String)>()
     protected let cfgValues = ArrayList<(String, String)>()
 }

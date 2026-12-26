@@ -180,7 +180,7 @@
 
 ## serve
 
-`cjdoc serve --project . --port 8080` 先生成完整站点，再在本机 `127.0.0.1` 监听并监视输入。`--port` 默认 `8080`，接受十进制 `0..65535`。`--open` 在绑定成功后请求 `xdg-open`、`open` 或 `cmd.exe /c start` 打开实际监听地址；打开失败时仍可访问终端显示的地址。
+`cjdoc serve --project . --port 8080` 先生成完整站点，再在本机 `127.0.0.1` 监听并监视输入。`--port` 默认 `8080`，接受十进制 `0..65535`。`--open` 在绑定成功后请求 `xdg-open`、`open` 或 `cmd.exe /c start` 打开实际监听地址；打开失败时仍可访问终端显示的地址。`--live-reload` 仅在预览服务的 HTTP HTML 响应中注入 `/__cjdoc/reload.js`（不改写磁盘上的静态产物），重建成功后自动刷新页面并在构建失败时展示错误横幅。
 
 | 项目 | 规则 |
 |---|---|
@@ -191,7 +191,7 @@
 | 不适用 | `--stdout`、`--build-context`、`--doc-source`、`--doc-inventory-pin`、`--link-language*`、`--link-compatible`、`--doc-version`、`--all-languages`、两个报告附加选项 |
 | 配置来源 | `[output].directory` 决定站点根，`[output].formats` 决定额外产物，`[output].agent-full` 与字体键生效 |
 
-监视范围是项目内的 `.cj`、`.md`、`cjpm.toml`、`cjpm.lock`、`cjdoc.toml`；跳过隐藏项、`target/`、`.git/`、输出目录与缓存目录。保存后重建，浏览器需手动刷新。
+监视范围是项目内的 `.cj`、`.md`、`cjpm.toml`、`cjpm.lock`、`cjdoc.toml`；跳过隐藏项、`target/`、`.git/`、输出目录与缓存目录。文件变更经短暂防抖后在后台线程重建，重建期间 HTTP 服务继续响应上一份成功站点。默认不修改页面，需手动刷新；传 `--live-reload` 后浏览器随成功重建自动刷新。
 
 每次重建都按启动时的命令行重新读取 `cjdoc.toml`：改动的 `[analysis]`、`[semantic]` 等设置会生效，删除的键回到真实默认值，CLI 覆盖仍然优先。输出目录、缓存目录与监听端口在启动时确定，整个会话不变；重建时若解析出不同的输出或缓存位置，服务提示 `output or cache location changed; restart serve`，保留上一份成功站点。
 
@@ -208,6 +208,8 @@
 | `port` | 当前监听端口 |
 | `builds` | 初次生成与重建的累计尝试次数，含失败 |
 | `successfulBuilds` | 其中成功的累计次数 |
+| `generation` | 与 `successfulBuilds` 一致的单调递增成功代次（供 `--live-reload` 判断刷新） |
+| `building` | 当前后台是否正在执行构建（`true` / `false`） |
 | `lastError` | 最近一次失败的提示，下一次成功后重置为 `""`；具体诊断看服务终端 |
 
 ## diff
