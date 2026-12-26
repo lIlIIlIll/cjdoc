@@ -1,0 +1,24 @@
+.github/workflows/ci.yml
+  h_e6f490028321ea 406-407,409-411,433,439-812,819,825-826,835,852,862,901
+scripts/ci_changes.py
+  h_e6f490028321ea 38-45,1826-1828
+scripts/ci_required.py
+  h_e6f490028321ea 20-28
+scripts/measure_paired_samples.py
+  h_e6f490028321ea 503,505-506
+scripts/test_ci_scripts.py
+  h_e6f490028321ea 1654-1656,1660-1663,1676-1679,1681-1683,1687-1688,1694-1697,1700-1703,1756-1758,2348-2350,2354-2358,3210-3215
+scripts/test_release_execution.py
+  h_e6f490028321ea 218,221-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fb2b773df8edcabe947fbf15a1fa7b87f9e16bd3",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
