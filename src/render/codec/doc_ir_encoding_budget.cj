@@ -23,7 +23,7 @@ internal class DocIrEncodingBudget {
 
     func consumeBytes(amount: Int64, path: String): Unit {
         if (amount < 0 || amount > limit - encodedBytes) {
-            domainFail(path, "estimated JSON encoding exceeds ${limit} bytes")
+            domainFail(path, "encoded bytes budget exceeded (${encodedBytes}+${amount} > ${limit} bytes)")
         }
         encodedBytes += amount
     }
@@ -46,7 +46,7 @@ internal class DocIrEncodingBudget {
     func consumeObject(path: String, depth!: Int64 = 0, fields!: Int64 = 32,
         compactBytes!: Int64 = 448): Unit {
         if (schemaObjects >= DOC_IR_MAX_SCHEMA_OBJECTS) {
-            domainFail(path, "JSON object occurrence budget exceeded")
+            domainFail(path, "JSON object occurrence budget exceeded (${schemaObjects + 1} > ${DOC_IR_MAX_SCHEMA_OBJECTS})")
         }
         schemaObjects++
         consumeBytes(compactBytes, path)
@@ -56,10 +56,10 @@ internal class DocIrEncodingBudget {
     func consumeCollection(size: Int64, path: String, depth!: Int64 = 0): Unit {
         consumeBytes(16, path)
         if (size < 0 || size > limit / 8) {
-            domainFail(path, "collection exceeds JSON encoding budget")
+            domainFail(path, "collection size exceeds encoded bytes budget (size=${size} > ${limit / 8})")
         }
         if (size > DOC_IR_MAX_SCHEMA_ARRAY_ITEMS - schemaArrayItems) {
-            domainFail(path, "JSON array item occurrence budget exceeded")
+            domainFail(path, "JSON array item occurrence budget exceeded (${schemaArrayItems}+${size} > ${DOC_IR_MAX_SCHEMA_ARRAY_ITEMS})")
         }
         schemaArrayItems += size
         consumeBytes(size * 8, path)
@@ -68,7 +68,7 @@ internal class DocIrEncodingBudget {
 
     func consumeString(value: String, path: String): Unit {
         if (value.size > DOC_IR_MAX_JSON_STRING_BYTES) {
-            domainFail(path, "JSON string exceeds ${DOC_IR_MAX_JSON_STRING_BYTES} UTF-8 bytes")
+            domainFail(path, "JSON string byte budget exceeded (${value.size} > ${DOC_IR_MAX_JSON_STRING_BYTES} UTF-8 bytes)")
         }
         // Start with the original UTF-8 bytes plus quotes, then charge the exact
         // additional bytes emitted by escapeJsonString for ASCII escapes.
@@ -90,18 +90,22 @@ internal class DocIrEncodingBudget {
     }
 
     func consumeTypeShape(edges: Int64, path: String): Unit {
-        if (typeOccurrences >= DOC_IR_MAX_TYPE_OCCURRENCES || edges < 0 ||
-            edges > DOC_IR_MAX_TYPE_EDGES - typeEdges) {
-            domainFail(path, "TypeRef occurrence/edge budget exceeded")
+        if (typeOccurrences >= DOC_IR_MAX_TYPE_OCCURRENCES) {
+            domainFail(path, "TypeRef occurrence budget exceeded (${typeOccurrences + 1} > ${DOC_IR_MAX_TYPE_OCCURRENCES})")
+        }
+        if (edges < 0 || edges > DOC_IR_MAX_TYPE_EDGES - typeEdges) {
+            domainFail(path, "TypeRef edge budget exceeded (${typeEdges}+${edges} > ${DOC_IR_MAX_TYPE_EDGES})")
         }
         typeOccurrences++
         typeEdges += edges
     }
 
     func consumeMarkdownShape(edges: Int64, path: String): Unit {
-        if (markdownOccurrences >= DOC_IR_MAX_MARKDOWN_OCCURRENCES || edges < 0 ||
-            edges > DOC_IR_MAX_MARKDOWN_EDGES - markdownEdges) {
-            domainFail(path, "Markdown occurrence/edge budget exceeded")
+        if (markdownOccurrences >= DOC_IR_MAX_MARKDOWN_OCCURRENCES) {
+            domainFail(path, "Markdown occurrence budget exceeded (${markdownOccurrences + 1} > ${DOC_IR_MAX_MARKDOWN_OCCURRENCES})")
+        }
+        if (edges < 0 || edges > DOC_IR_MAX_MARKDOWN_EDGES - markdownEdges) {
+            domainFail(path, "Markdown edge budget exceeded (${markdownEdges}+${edges} > ${DOC_IR_MAX_MARKDOWN_EDGES})")
         }
         markdownOccurrences++
         markdownEdges += edges
@@ -657,11 +661,15 @@ private func consumeDocumentDiagnostics(documentation: DocumentationSet, budget:
     }
 }
 
-protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64): Bool {
+protected func docIrEncodingBudgetFailure(documentation: DocumentationSet, limit: Int64): ?String {
     try {
         let _ = validateDocIrEncodingBudget(documentation, limit)
-        true
-    } catch (_: IllegalArgumentException) {
-        false
+        None
+    } catch (error: IllegalArgumentException) {
+        Some(error.message)
     }
+}
+
+protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64): Bool {
+    docIrEncodingBudgetFailure(documentation, limit).isNone()
 }

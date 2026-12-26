@@ -279,11 +279,11 @@ protected func validateDependencyMetadata(documentation: DocumentationSet,
         // built-in module IDs remain valid offline even when dependency source
         // inclusion was not requested.
         if (!value.componentModuleId.isEmpty() &&
-            (!value.componentModuleId.startsWith("cjdoc:module:v1:") ||
+            (!isValidModuleId(value.componentModuleId) ||
             value.kind == "binary" || value.kind == "toolchain")) {
             domainFail("$.dependencies", "invalid selected source component identifier")
         }
-        let graphOwner = value.moduleId.startsWith("cjdoc:module:v1:")
+        let graphOwner = isValidModuleId(value.moduleId)
         if ((!modules.contains(value.moduleId) && !graphOwner) ||
             evidence.dependencies.contains(value.instanceId)) {
             domainFail("$.dependencies", "invalid graph owner or duplicate dependency instance")
@@ -306,7 +306,7 @@ protected func validateDependencyMetadata(documentation: DocumentationSet,
         }
     }
     for (value in documentation.documentSets) {
-        if (!value.moduleId.isEmpty() && !value.moduleId.startsWith("cjdoc:module:v1:")) {
+        if (!value.moduleId.isEmpty() && !isValidModuleId(value.moduleId)) {
             domainFail("$.documentSets", "invalid producer-scoped module identifier")
         }
         if (evidence.documentSets.contains(value.id)) { domainFail("$.documentSets", "duplicate document set identity") }

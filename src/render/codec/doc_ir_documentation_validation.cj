@@ -142,6 +142,7 @@ internal func validatedDocumentationCapacity(documentation: DocumentationSet,
     let assetIds = validateDocumentationAssets(documentation)
     validateDocumentationPages(documentation, assetIds, byId, navigationEvidence)
     validateDocumentationDiagnostics(documentation, byId)
+    validateDocumentationSchemaFields(documentation)
     capacity
 }
 
@@ -152,7 +153,7 @@ private func validateDocumentationModules(documentation: DocumentationSet):
     let modulePackageKeys = HashSet<String>()
     var index: Int64 = 0
     for (module in documentation.modules) {
-        if (!module.id.startsWith("cjdoc:module:v1:") || !moduleIds.add(module.id)) {
+        if (!isValidModuleId(module.id) || !moduleIds.add(module.id)) {
             domainFail("$.modules[${index}].id", "empty or duplicate module id")
         }
         if (!module.sourcePrefix.isEmpty() && !safeRelativePath(module.sourcePrefix)) {
@@ -391,17 +392,30 @@ private func validateDocumentationPackageListings(documentation: DocumentationSe
     }
 }
 
-private func validateDocumentationDiagnostics(documentation: DocumentationSet,
-    byId: HashMap<String, SymbolDoc>): Unit {
+private func validateSourceArtifactRanges(documentation: DocumentationSet): Unit {
     for (orphan in documentation.orphanDocComments) { validateRange(orphan.source, "$.orphanDocComments") }
     for (invocation in documentation.macroInvocations) { validateRange(invocation.source, "$.macroInvocations") }
     for (item in documentation.unsupportedDeclarations) { validateRange(item.source, "$.unsupportedDeclarations") }
+}
+
+private func validateDiagnosticsEntries(documentation: DocumentationSet,
+    byId: HashMap<String, SymbolDoc>): Bool {
+    var hasError = false
     for (diagnostic in documentation.diagnostics) {
-        match (diagnostic.source) { case Some(range) => validateRange(range, "$.diagnostics.source") case None => () }
+        match (diagnostic.source) {
+            case Some(range) => validateRange(range, "$.diagnostics.source")
+            case None => ()
+        }
         if (let Some(symbolId) <- diagnostic.symbolId) {
             if (!byId.contains(symbolId)) { domainFail("$.diagnostics.symbolId", "unknown SymbolId") }
         }
+        if (diagnostic.severity == "error") { hasError = true }
     }
+    hasError
+}
+
+private func validateExternalDocumentationEntries(documentation: DocumentationSet,
+    byId: HashMap<String, SymbolDoc>): Unit {
     let externalKeys = HashSet<String>()
     for (reference in documentation.externalDocumentation) {
         if (!byId.contains(reference.symbolId) || !externalKeys.add(reference.symbolId + ":" + reference.name) ||
@@ -410,27 +424,25 @@ private func validateDocumentationDiagnostics(documentation: DocumentationSet,
             domainFail("$.externalDocumentation", "unknown target, duplicate resolver, state/URL mismatch or unsafe URL")
         }
     }
-    var hasError = false
-    for (diagnostic in documentation.diagnostics) {
-        if (diagnostic.severity == "error") { hasError = true; break }
-    }
-    var hasUnavailableSemantic = false
+}
+
+private func hasIncompleteSemanticState(documentation: DocumentationSet): Bool {
     for (provider in documentation.providers) {
-        if (provider.state == "unavailable" || provider.state == "ambiguous") {
-            hasUnavailableSemantic = true
-            break
-        }
+        if (provider.state == "unavailable" || provider.state == "ambiguous") { return true }
     }
-    if (!hasUnavailableSemantic) {
-        for (declaration in documentation.declarations) {
-            if (declaration.semantic.state == "unavailable" ||
-                declaration.semantic.state == "ambiguous") {
-                hasUnavailableSemantic = true
-                break
-            }
-        }
+    for (declaration in documentation.declarations) {
+        if (declaration.semantic.state == "unavailable" ||
+            declaration.semantic.state == "ambiguous") { return true }
     }
-    if (documentation.status == "complete" && (hasError || hasUnavailableSemantic ||
+    false
+}
+
+private func validateDocumentationDiagnostics(documentation: DocumentationSet,
+    byId: HashMap<String, SymbolDoc>): Unit {
+    validateSourceArtifactRanges(documentation)
+    let hasError = validateDiagnosticsEntries(documentation, byId)
+    validateExternalDocumentationEntries(documentation, byId)
+    if (documentation.status == "complete" && (hasError || hasIncompleteSemanticState(documentation) ||
         !documentation.orphanDocComments.isEmpty() || !documentation.macroInvocations.isEmpty() ||
         !documentation.unsupportedDeclarations.isEmpty() ||
         !documentation.unboundSemanticDeclarations.isEmpty())) {

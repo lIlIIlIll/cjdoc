@@ -63,7 +63,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
         match (generationRequest) {
             case Some(request) =>
                 restartDraft()
-                let fallback = boundGeneratedDocumentation(documentation, request, force: true)
+                let fallback = boundGeneratedDocumentation(documentation, request, force: true,
+                    reason: Some(error.message))
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
                     reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
@@ -92,7 +93,8 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
             case Some(request) =>
-                let fallback = boundGeneratedDocumentation(documentation, request, force: true)
+                let fallback = boundGeneratedDocumentation(documentation, request, force: true,
+                    reason: Some(error.message))
                 (fallback, renderArtifacts(fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
                     htmlFonts: htmlFonts, apiOrder: apiOrder))

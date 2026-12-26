@@ -220,6 +220,9 @@ private func validateReplayComment(declaration: SymbolDoc, comment: DocComment, 
         }
         validateExampleMarkdown(tag, "${tagPath}.exampleMarkdown", declaration.moduleId, navigationEvidence)
         if (let Some(tree) <- tag.descriptionMarkdown) {
+            if (tree.kind != "document") {
+                domainFail(tagPath + ".descriptionMarkdown", "tag description Markdown root must be a document")
+            }
             validateMarkdown(tree, tagPath + ".descriptionMarkdown", 0, declaration.moduleId, navigationEvidence)
         }
         match (tag.targetSymbolId) {

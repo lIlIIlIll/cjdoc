@@ -79,3 +79,28 @@ python3 scripts/profile_generation.py \
    - 在 `projection.public` 结束时，进程 RSS 仅 **233–244 MiB**；进入 `src/public_engine.cj` 中的 `decodeDocIr(encodeDocIr(result))` 后，RSS 瞬间飙升至 **1,021–1,051 MiB 峰值**（阶段结束回落到 610–717 MiB，进入 `render.artifacts` 后 GC 回收回 **213–242 MiB**）。
    - 该步骤在每次正式生成中完整序列化整份 Doc IR 再完整反序列化为一个丢弃的临时对象树，且随后 `render.artifacts` 还要再次编码 `docs.json`。
    - **对 Phase 2 的指导**：#284 在保证 schema/预算校验等价的前提下消除或流式化该整包 round-trip 分配，有望**单点将 `self` 峰值 RSS 从 ~1.05 GiB 压降至 ~350–450 MiB**，并直接节省 ~26–31s 墙钟时间。
+
+## Phase 2 实测复验（#284：消除冗余 Doc IR Round-Trip 与精确 `CJDOC3027` 归因）
+
+在同机同环境（STS 1.2.1 + static stdx，`cjHeapSize=2GB`，`--jobs 4`）对 `main@3649c90e`（Before）与 `#284` 改动（After：内存内补齐完整 typed schema 校验、消除 `encodeDocIr` / `finishGeneratedDocumentation` / `validateTypedDocumentationSet` 中的冗余 `decodeDocIr` 整包解析、拆分 `projectPublicationDocumentation` 释放中间 `JsonNode` DOM）做配对测量：
+
+| 场景（`.`，`jobs=4`） | 指标 | Before (`main@3649c90e`) | After (`#284`) | 变化 |
+|---|---|---:|---:|---:|
+| `formats=json` | Cold Total | 60,340 ms | 25,273 ms | **-58.1% (2.39x)** |
+| `formats=json` | Warm Total | 52,907 ms | 18,384 ms | **-65.3% (2.88x)** |
+| `formats=json` | `doc_ir.validate` | 22,050 ms | 556 ms | **-97.5% (39.7x)** |
+| `formats=json` | Peak RSS (Cold / Warm) | 986.3 / 965.3 MiB | 322.1 / 364.5 MiB | **-67.3% / -62.2%** |
+| `formats=json,html` | Cold Total | 150,777 ms | 99,245 ms | **-34.2%** |
+| `formats=json,html` | Warm Total | 161,239 ms | 94,154 ms | **-41.6%** |
+| `formats=json,html` | `render.artifacts` (Warm) | 58,020 ms | 25,531 ms | **-56.0% (2.27x)** |
+| `formats=json,html` | Peak RSS (Cold / Warm) | 990.5 / 996.3 MiB | 519.8 / 529.6 MiB | **-47.5% / -46.8%** |
+
+### 10k 声明语料 `CJDOC3027` 精确归因
+
+对 `scripts/reader_corpus.py --declarations 10000` 生成的固定 10k 语料执行 `--semantic source --lint-profile off --format json`，细分后的 `CJDOC3027` 明确报告：
+
+```text
+warning[CJDOC3027]: generated documentation exceeded codec or output resource limits and was replaced by a bounded fallback: invalid Doc IR domain at $.declarations[5305].documentation.localizedTexts.markdown.children[0].children[0]: Markdown occurrence budget exceeded (32769 > 32768)
+```
+
+该实测首次确认：10k 语料在不放宽 `DOC_IR_MAX_MARKDOWN_OCCURRENCES = 32768` 硬预算的前提下，触顶的直接原因是 Doc IR v21 对每个带注释声明同时存储了 `comment.markdown` 与 `localizedTexts[*].markdown` 重复 AST 节点（单声明 6–9 个节点，至第 5,305 个声明触顶 32,768）。本阶段严格保持既有 64 MiB / 131,072 / 32,768 硬上限不放宽，将该去重结构优化留待 Phase 3 协调的 **Doc IR v22** 统一处理。

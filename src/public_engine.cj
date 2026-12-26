@@ -65,10 +65,11 @@ private func finishGeneratedDocumentation(documentation: DocumentationSet,
         let translated = withTranslationDiagnostics(captured, qualityConfig, request.requiredLanguages)
         boundGeneratedDocumentation(translated, request)
     })
-    let validated = measureStage("doc_ir.roundtrip_validate", { =>
-        public_render.decodeDocIr(public_render.encodeDocIr(result))
+    let _ = measureStage("doc_ir.validate", { =>
+        public_render.validateDocumentationSet(result, maxDocumentBytes: request.maxDocIrBytes)
+        true
     })
-    if (validated.schemaVersion != public_model.DOC_IR_SCHEMA_VERSION) {
+    if (result.schemaVersion != public_model.DOC_IR_SCHEMA_VERSION) {
         throw IllegalStateException("generated Doc IR did not validate as current schema")
     }
     result

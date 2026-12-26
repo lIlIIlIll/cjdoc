@@ -547,11 +547,12 @@ public func encodeDocIr(documentation: DocumentationSet,
     maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES): String {
     let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes)
     let encoded = prettyJson(compactDocIr(documentation, capacity))
-    let _ = decodeDocIr(encoded, maxDocumentBytes: maxDocumentBytes)
+    if (encoded.size > maxDocumentBytes) {
+        domainFail("$", "encoded Doc IR exceeds ${maxDocumentBytes} UTF-8 bytes")
+    }
     encoded
 }
 
 protected func validateTypedDocumentationSet(documentation: DocumentationSet): Unit {
-    let capacity = validatedDocumentationCapacity(documentation, DOC_IR_MAX_JSON_DOCUMENT_BYTES)
-    let _ = decodeDocIr(prettyJson(compactDocIr(documentation, capacity)))
+    validateDocumentationSet(documentation)
 }

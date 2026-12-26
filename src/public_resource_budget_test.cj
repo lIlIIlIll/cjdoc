@@ -152,6 +152,8 @@ class PublicResourceBudgetTest {
         @Expect(fallback.apiCollectionState, "unavailable")
         @Expect(fallback.documentationRevision, "docs-array-boundary")
         @Expect(fallback.diagnostics[0].code, "CJDOC3027")
+        @Expect(fallback.diagnostics[0].message.contains("JSON array item occurrence budget exceeded"))
+        @Expect(fallback.diagnostics[0].message.contains("147456"))
         @Expect(api_render.decodeDocIr(api_render.encodeDocIr(fallback)).project.name, "resource-limited")
     }
 
@@ -190,6 +192,8 @@ class PublicResourceBudgetTest {
         @Expect(fallback.apiCollectionState, "unavailable")
         @Expect(fallback.documentationRevision, "docs-object-boundary")
         @Expect(fallback.diagnostics[0].code, "CJDOC3027")
+        @Expect(fallback.diagnostics[0].message.contains("JSON object occurrence budget exceeded"))
+        @Expect(fallback.diagnostics[0].message.contains("131072"))
         @Expect(api_render.decodeDocIr(api_render.encodeDocIr(fallback)).diagnostics.size, 1)
     }
 
@@ -221,6 +225,7 @@ class PublicResourceBudgetTest {
         @Expect(fallback.apiCollectionState, "unavailable")
         @Expect(fallback.documentationRevision, "docs-output-boundary")
         @Expect(fallback.diagnostics[0].code, "CJDOC3027")
+        @Expect(fallback.diagnostics[0].message.contains("encoded bytes budget exceeded"))
         @Expect(api_render.decodeDocIr(api_render.encodeDocIr(fallback)).project.name, "resource-limited")
     }
 
@@ -252,6 +257,7 @@ class PublicResourceBudgetTest {
         @Expect(singleFallback.project.name, "resource-limited")
         @Expect(singleFallback.diagnostics.size, 1)
         @Expect(singleFallback.diagnostics[0].code, "CJDOC3027")
+        @Expect(singleFallback.diagnostics[0].message.contains("JSON string byte budget exceeded"))
 
         let escapedRevision = String.fromUtf8(Array<Byte>(
             api_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES / 6 + 1, repeat: 0))
@@ -287,5 +293,152 @@ class PublicResourceBudgetTest {
             "partial", api_model.ProjectInfo("small"),
             api_model.ConfigurationSnapshot(lintProfile: "off"))
         @Expect(boundGeneratedDocumentation(small, request).project.name, "small")
+    }
+
+    @TestCase
+    func budgetDiagnosticsReportMarkdownTypeAndForcedReasonsAndRejectInvalidTypedSchema(): Unit {
+        let request = GenerationRequest("unused", lintProfile: "off")
+        let forced = boundGeneratedDocumentation(
+            api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+                api_model.ProjectInfo("forced"), api_model.ConfigurationSnapshot(lintProfile: "off")),
+            request, force: true, reason: Some("output artifact total limit\nexceeded 512 MiB"))
+        @Expect(forced.diagnostics[0].code, "CJDOC3027")
+        @Expect(forced.diagnostics[0].message.contains("output artifact total limit exceeded 512 MiB"))
+        @Expect(!forced.diagnostics[0].message.contains("\n"))
+
+        let children = ArrayList<api_model.MarkdownNode>()
+        for (_ in 0..32768) { children.add(api_model.MarkdownNode("text", literal: "a")) }
+        let hugeMarkdown = api_model.MarkdownNode("document", children: [
+            api_model.MarkdownNode("paragraph", children: children.toArray())
+        ])
+        let moduleId = "cjdoc:module:v1:md-limit"
+        let source = api_model.SourceRange("src/a.cj", api_model.SourcePosition(1, 1, 0),
+            api_model.SourcePosition(1, 10, 9))
+        let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amd-limit::md.f"
+        let validControlDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("valid-control"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "valid-control", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("ok", "ok", "",
+                    api_model.MarkdownNode("document"))))])
+        @Expect(api_render.encodeDocIr(validControlDoc).contains("valid-control"))
+        let mdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("md-limit"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "md-limit", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("a", "a", "", hugeMarkdown)))])
+        let mdFallback = boundGeneratedDocumentation(mdDoc, request)
+        @Expect(mdFallback.diagnostics[0].code, "CJDOC3027")
+        @Expect(mdFallback.diagnostics[0].message.contains("Markdown"))
+        @Expect(mdFallback.diagnostics[0].message.contains("32768"))
+
+        // Direct typed validation in encodeDocIr must reject schema violations without decodeDocIr.
+        let badDiag = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-diag"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            diagnostics: [api_model.Diagnostic("warning", "INVALID", "bad code")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badDiag))
+
+        let badSeverity = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-sev"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            diagnostics: [api_model.Diagnostic("fatal", "CJDOC3001", "bad severity")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badSeverity))
+
+        let badAudience = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-aud"), api_model.ConfigurationSnapshot(audience: "unknown", lintProfile: "off"))
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badAudience))
+
+        // Regression: semantic_link without metadata must be rejected by encodeDocIr
+        // just as decodeDocIr/JSON Schema requires.
+        let badSemanticLinkDoc = api_model.MarkdownNode("document", children: [
+            api_model.MarkdownNode("paragraph", children: [api_model.MarkdownNode("semantic_link", literal: "Foo")])
+        ])
+        let badMarkdownDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-md"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-md", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("Foo", "Foo", "", badSemanticLinkDoc)))])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badMarkdownDoc))
+
+        // Regression: admonition tag missing descriptionMarkdown/translationState must be rejected.
+        let badAdmonitionTagDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-adm"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-adm", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("note", "note", "",
+                    api_model.MarkdownNode("document"),
+                    tags: [api_model.DocTag("note", "", "body")])))])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badAdmonitionTagDoc))
+
+        // Regression: any tag's descriptionMarkdown (including non-admonition tags) must have a document root.
+        let badTagDescDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-tag-desc"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-tag-desc", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("dep", "dep", "",
+                    api_model.MarkdownNode("document"),
+                    tags: [api_model.DocTag("deprecated", "", "x",
+                        descriptionMarkdown: Some(api_model.MarkdownNode("text", literal: "x")))])))])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badTagDescDoc))
+
+        // Regression: bare moduleId prefix without suffix must be rejected before encoding.
+        let bareModuleId = "cjdoc:module:v1:"
+        let badModuleIdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-mod-id"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", bareModuleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(bareModuleId, "m", "root", "")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badModuleIdDoc))
+
+        // Regression: bare symbolId prefix on externalDocumentation and empty parameter name
+        // must be rejected before encoding.
+        let badExternalSymIdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-ext-sym"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-ext-sym", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"))],
+            externalDocumentation: [api_model.ExternalDocumentationReference("cjdoc:v2:", "ext", "unavailable", "")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badExternalSymIdDoc))
+
+        let badParamNameDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-param"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-param", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                parameters: [api_model.ParameterDoc("", api_model.TypeRef("primitive", "Int64",
+                    api_model.SemanticType("unavailable")))])])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badParamNameDoc))
     }
 }

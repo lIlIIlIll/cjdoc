@@ -28,6 +28,10 @@ func symbolIdModulePrefix(moduleId: String): String {
 
 internal func validateRange(value: SourceRange, path: String): Unit {
     if (!safeRelativePath(value.path)) { domainFail("${path}.path", "unsafe portable path") }
+    if (value.start.line < 1 || value.start.column < 1 || value.start.byteOffset < 0 ||
+        value.end.line < 1 || value.end.column < 1 || value.end.byteOffset < 0) {
+        domainFail(path, "source position coordinates are out of range")
+    }
     if (value.end.byteOffset < value.start.byteOffset || value.end.line < value.start.line ||
         (value.end.line == value.start.line && value.end.column < value.start.column)) {
         domainFail(path, "source range ends before it starts")
@@ -153,7 +157,7 @@ internal func validateMarkdownMetadata(node: MarkdownNode, path: String,
                     let delimiter = value.listDelimiter.getOrThrow()
                     let start = value.listStart.getOrThrow()
                     if ((listKind != "bullet" && listKind != "ordered") ||
-                        start < 0 ||
+                        start < 0 || start > DOC_IR_MAX_ORDERED_LIST_NUMBER ||
                         (listKind == "bullet" && (start != 0 || delimiter != "none")) ||
                         (listKind == "ordered" && start < 1) ||
                         (listKind == "ordered" && delimiter != "period" && delimiter != "parenthesis")) {
@@ -218,6 +222,11 @@ internal func validateMarkdownMetadata(node: MarkdownNode, path: String,
                     if (target.isEmpty() || (state != "resolved" && state != "unresolved" &&
                         state != "ambiguous" && state != "unavailable")) {
                         domainFail("${path}.metadata", "invalid semantic-link metadata")
+                    }
+                    if (let Some(targetId) <- value.semanticTargetSymbolId) {
+                        if (!targetId.startsWith("cjdoc:v2:") || targetId.size <= 9) {
+                            domainFail("${path}.metadata.targetSymbolId", "invalid SymbolId")
+                        }
                     }
                 case _ => domainFail("${path}.metadata", "metadata is not allowed for this Markdown kind")
             }
@@ -287,6 +296,12 @@ internal func validateMarkdown(value: MarkdownNode, path: String, depth: Int64,
         case _ => domainFail("${path}.kind", "unknown Markdown node kind")
     }
     validateMarkdownMetadata(value, path, moduleId, evidence)
+    if (value.children.size > 32767) {
+        domainFail("${path}.children", "Markdown children exceed 32767")
+    }
+    if (value.kind == "semantic_link" && value.metadata.isNone()) {
+        domainFail("${path}.metadata", "semantic_link requires semanticLinkMetadata")
+    }
     if (value.kind == "admonition" &&
         (depth != 1 || value.metadata.isNone() || value.children.isEmpty() || !value.literal.isEmpty())) {
         domainFail(path, "admonition requires metadata and nonempty blocks directly under the document")
