@@ -1,0 +1,22 @@
+src/render/html/assemble.cj
+  h_e6f490028321ea 5,17-24,39-47,61-65,104,113,118,133,144,150
+src/render/parallel_render_determinism_test.cj
+  h_e6f490028321ea 4,6,116-168
+src/render/markdown/site/assemble.cj
+  h_e6f490028321ea 8,133-137
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+src/render/foundation/artifacts.cj
+  h_e6f490028321ea 5,347-507
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b12d681843a26813788b486fd4af8739301a093c",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
