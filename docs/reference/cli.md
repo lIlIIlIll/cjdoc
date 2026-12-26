@@ -2,11 +2,22 @@
 
 `cjdoc` 的命令、选项、取值范围与退出码。命令在项目根执行，除非显式给出输入路径。
 
-`cjdoc --help`（或 `-h`）列出全部命令；`cjdoc <命令> --help` 只列该命令的选项，例如 `cjdoc generate --help`；带子命令的形式同样可用，如 `cjdoc versions compose --help`。子命令帮助是静态文本，不读取 `cjdoc.toml`、不需要项目，也不会启动工作进程，所以项目配置写错时仍可查阅。未知命令加 `--help` 仍按未知命令处理，退出码 `2`。`cjdoc --version` 输出 `cjdoc 0.7.10`，只表示产品版本。
+`cjdoc --help`（或 `-h`）列出全部命令；`cjdoc <命令> --help` 只列该命令的选项，例如 `cjdoc generate --help`；带子命令的形式同样可用，如 `cjdoc versions compose --help`。子命令帮助是静态文本，不读取 `cjdoc.toml`、不需要项目，也不会启动工作进程，所以项目配置写错时仍可查阅。未知命令加 `--help` 仍按未知命令处理，退出码 `2`。`cjdoc --version` 输出当前产品版本（如 `cjdoc 0.7.10`），不代表 SDK 或协议版本。
 
-项目配置的 `[output]`、`[analysis]`、`[semantic]` 提供本文各表的默认值；显式 CLI 值总是覆盖它们，取值规则见[配置参考](configuration.md) 的「常用命令行默认值」一节。
+项目配置的 `[output]`、`[analysis]`、`[semantic]` 提供本文各表的默认值；显式 CLI 值总是覆盖它们，取值规则见[配置参考的「常用命令行默认值」](configuration.md#常用命令行默认值outputanalysis-与-semantic)。
 
 需要按步骤完成的任务，见[生成与发布](../how-to/generate-and-publish.md)、[预览](../how-to/preview.md)、[比较与多版本](../how-to/compare-and-version.md)、[离线重放](../how-to/render-snapshots.md)、[查询与 MCP](../how-to/query-and-mcp.md)。
+
+## 快速索引
+
+| 你要查 | 去看 |
+|---|---|
+| 所有子命令与最小调用 | [命令](#命令) |
+| 参数、默认值和适用命令 | [选项速查（按用途分组）](#选项速查按用途分组) |
+| `--format`、`--stdout`、字体与报告 | [生成和离线渲染的输出选项](#生成和离线渲染的输出选项) |
+| CHIR 语义补充与外部代码高亮 | [可选语义和高亮后端](#可选语义和高亮后端) |
+| 本地预览、API 比较、版本合站、查询与 MCP | [`serve`](#serve) · [`diff`](#diff) · [`versions compose`](#versions-compose) · [`query`、`mcp` 与 `schema`](#querymcp-与-schema) |
+| 环境变量、优先级与退出码 | [环境变量](#环境变量) · [默认值与优先级](#默认值与优先级) · [退出码](#退出码) |
 
 ## 命令
 
@@ -26,9 +37,11 @@
 
 `check` 只写诊断到 stderr：拒绝 `--format`、`--output`、`--stdout`、`--locale`、`--force-owned`。`render` 只接受 `--input`、渲染选项与 `--max-doc-ir-mib`，拒绝项目、缓存、依赖与门槛类选项。
 
-## 选项总表
+## 选项速查（按用途分组）
 
 「适用命令」按解析器实际校验结果列出；命令不在此列时给出该选项会以 `2` 退出。带 `…` 的选项可重复。
+
+### 项目、输出与展示
 
 | 选项 | 取值 | 默认 | 适用命令 |
 |---|---|---|---|
@@ -38,6 +51,20 @@
 | `--stdout` | 标志 | 关闭 | generate、render |
 | `--input FILE` | Doc IR JSON | 无 | render（必填） |
 | `--force-owned` | 标志 | 关闭 | generate、render、serve、compose |
+| `--max-doc-ir-mib N` | 整数 `1..64` | `64`，可被 `[limits]` 覆盖 | generate、check、serve、render |
+| `--doc-version TEXT` | 文本 | 无 | generate、render（要求 `--format html`） |
+| `--agent-full`、`--no-agent-full` | 标志 | 关闭 | generate、render、serve |
+| `--html-font-sans LIST` | 字体族列表 | 无 | generate、render、serve |
+| `--html-font-mono LIST` | 字体族列表 | 无 | generate、render、serve |
+| `--api-order BASE` | `default`、`stdlib` | 见配置 | generate、render、serve；与 `--api-order-config` 互斥 |
+| `--api-order-config FILE` | 只含 `[api-order]` 的 TOML | 无 | generate、render、serve；与 `--api-order` 互斥 |
+| `--validation-report FILE` | JSON 报告 | 无 | generate、render |
+| `--api-diff-report FILE` | JSON 报告 | 无 | generate、render |
+
+### 分析、质量与缓存
+
+| 选项 | 取值 | 默认 | 适用命令 |
+|---|---|---|---|
 | `--jobs N` | 整数 `1..64` | `1` | generate、check、serve |
 | `--audience LEVEL` | `external`、`package`、`all` | `external` | generate、check、serve |
 | `--lint-profile LEVEL` | `off`、`standard`、`strict` | `standard` | generate、check、serve |
@@ -46,21 +73,30 @@
 | `--min-symbol-coverage N` | 整数 `0..100` | 无门槛 | generate、check、serve |
 | `--min-parameter-coverage N` | 整数 `0..100` | 无门槛 | generate、check、serve |
 | `--api-surface-baseline FILE` | 文件 | 无 | generate、check、serve |
-| `--max-doc-ir-mib N` | 整数 `1..64` | `64`，可被 `[limits]` 覆盖 | generate、check、serve、render |
+| `--cfg NAME=VALUE`… | 条件编译键值 | 无 | generate、check、serve |
+| `--cache-dir DIR` | 目录 | `<project>/target/cjdoc/cache/source-v11` | generate、check、serve |
+| `--no-cache` | 标志 | 关闭 | generate、check、serve |
+| `--cache` | 标志 | 关闭 | generate、check、serve（关闭项目配置的 `[analysis].no-cache`，重新使用默认缓存目录） |
+
+### 语义补充与外部高亮
+
+| 选项 | 取值 | 默认 | 适用命令 |
+|---|---|---|---|
 | `--semantic MODE` | `source`、`chir` | `chir` | generate、check、serve |
 | `--cjc PATH` | 可执行文件 | `cjc` | generate、check、serve（要求 `--semantic chir`） |
 | `--chir-worker PATH` | 可执行文件 | 与 cjdoc 同目录的 `chir-worker-main` | generate、check、serve（要求 `--semantic chir`） |
 | `--chir-import-path DIR`… | 目录 | 无 | generate、check、serve（要求 `--semantic chir`） |
 | `--highlight-adapter PATH` | 绝对路径 | 无 | generate、check、serve（与 `--highlight-node` 成对） |
 | `--highlight-node PATH` | 绝对路径 | 无 | generate、check、serve（与 `--highlight-adapter` 成对） |
-| `--cfg NAME=VALUE`… | 条件编译键值 | 无 | generate、check、serve |
+
+### 依赖、源码仓库与外部文档链接
+
+| 选项 | 取值 | 默认 | 适用命令 |
+|---|---|---|---|
 | `--include-path-dependencies`、`--no-include-path-dependencies` | 标志 | 关闭 | generate、check、serve |
 | `--include-cached-dependencies`、`--no-include-cached-dependencies` | 标志 | 关闭 | generate、check、serve |
 | `--cjpm-cache DIR` | 目录 | `$HOME/.cjpm` | generate、check、serve（要求 `--include-cached-dependencies`） |
 | `--dependency-source NAME=PATH`… | 依赖源码 | 无 | generate、check、serve |
-| `--cache-dir DIR` | 目录 | `<project>/target/cjdoc/cache/source-v11` | generate、check、serve |
-| `--no-cache` | 标志 | 关闭 | generate、check、serve |
-| `--cache` | 标志 | 关闭 | generate、check、serve（关闭项目配置的 `[analysis].no-cache`，重新使用默认缓存目录） |
 | `--repository-url URL` | `https://github.com/<owner>/<repo>` | 无 | generate、serve（与 revision 成对） |
 | `--repository-revision REV` | 文本 | 无 | generate、serve（与 URL 成对） |
 | `--repository-root DIR` | 目录 | 项目根 | generate、serve（要求 URL 与 revision） |
@@ -72,17 +108,19 @@
 | `--link-compatible` | 标志 | 关闭 | generate、check |
 | `--stdlib-doc-version VERSION` | 内置目录版本或安全路径段 | 内置目录选择 | generate |
 | `--stdlib-doc-base-url URL` | HTTPS 且以 `/libs/std` 结尾 | 无 | generate |
+
+### 语言
+
+| 选项 | 取值 | 默认 | 适用命令 |
+|---|---|---|---|
 | `--locale LANG` | `zh-CN`、`en` | `zh-CN` | generate、render、serve |
 | `--all-languages` | 标志 | 关闭 | generate、render |
 | `--require-language LANG`… | `zh-CN`、`en` | 无 | generate、check、serve |
-| `--doc-version TEXT` | 文本 | 无 | generate、render（要求 `--format html`） |
-| `--agent-full`、`--no-agent-full` | 标志 | 关闭 | generate、render、serve |
-| `--html-font-sans LIST` | 字体族列表 | 无 | generate、render、serve |
-| `--html-font-mono LIST` | 字体族列表 | 无 | generate、render、serve |
-| `--api-order BASE` | `default`、`stdlib` | 见配置 | generate、render、serve；与 `--api-order-config` 互斥 |
-| `--api-order-config FILE` | 只含 `[api-order]` 的 TOML | 无 | generate、render、serve；与 `--api-order` 互斥 |
-| `--validation-report FILE` | JSON 报告 | 无 | generate、render |
-| `--api-diff-report FILE` | JSON 报告 | 无 | generate、render |
+
+### 专用子命令选项
+
+| 选项 | 取值 | 默认 | 适用命令 |
+|---|---|---|---|
 | `--deny-breaking-api` | 标志 | 关闭 | diff |
 | `--deny-potentially-breaking-api` | 标志 | 关闭 | diff |
 | `--baseline FILE` / `--current FILE` | API 快照 | 无 | diff |
@@ -147,7 +185,7 @@
 | 项目 | 规则 |
 |---|---|
 | 服务根 | 输出目录下的 `html/`，即使还请求了其他格式；`--format html` 总会补上 |
-| 可用的生成类选项 | `--format`、`--output`、`--locale`、`--force-owned`、`--jobs`、`--audience`、`--lint-profile`、`--cfg`、依赖与缓存选项、`--repository-*`、`--require-language`、`--deny-warnings`、`--check-examples`、两个覆盖率门槛、`--api-surface-baseline`、`--max-doc-ir-mib`、`--agent-full`、字体选项 |
+| 可用的生成类选项 | `--format`、`--output`、`--locale`、`--force-owned`、`--jobs`、`--audience`、`--lint-profile`、`--cfg`、依赖与缓存选项、`--repository-*`、`--require-language`、`--deny-warnings`、`--check-examples`、两个覆盖率门槛、`--api-surface-baseline`、`--max-doc-ir-mib`、`--agent-full`、`--api-order`、`--api-order-config`、字体选项 |
 | 语义选项 | `--semantic`、`--cjc`、`--chir-*` 与 generate/check 一致，便于预览与正式站点使用相同设置 |
 | 外部高亮 | 同时给出 `--highlight-adapter` 和 `--highlight-node`；启动与重建均使用这一组合 |
 | 不适用 | `--stdout`、`--build-context`、`--doc-source`、`--doc-inventory-pin`、`--link-language*`、`--link-compatible`、`--doc-version`、`--all-languages`、两个报告附加选项 |

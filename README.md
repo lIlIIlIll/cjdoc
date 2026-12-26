@@ -24,24 +24,15 @@
   </a>
 </p>
 
-<p align="center">由当前源码版 cjdoc 生成的 PocketKit 文档，图中部分功能尚未进入发行包 · 点图查看原图</p>
-
-## 安装
-
-1. 在当前终端加载 v0.7.10 所需的 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，确认 `cjc -v` 和 `cjpm -v` 都报告 `1.2.1`。
-2. 从 [v0.7.10 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.10)下载对应平台的压缩包（Linux x64、macOS ARM64 或 Windows x64），[校验后解压](docs/getting-started/install.md#安装预编译发行包)。不要只下载单独的可执行文件，归档才包含配套 worker。
-3. 把 `cjdoc` 和 `chir-worker-main` 放在同一个目录（Windows 上两者都有 `.exe`），再把该目录加到当前终端的 `PATH`。
-4. 运行 `cjdoc --version`。安装 v0.7.10 后应看到 `cjdoc 0.7.10`。
-
-如果你是在发行归档里打开本文件，请按 `release-manifest.json` 的 `sourceCommit` 在 [GitHub 仓库](https://github.com/lIlIIlIll/cjdoc)查看同版本的 `docs/README.md`。
+<p align="center">由当前源码版 cjdoc 生成的 PocketKit 文档（含部分尚未进入发行包的新特性） · 点图查看原图</p>
 
 ## 快速开始
 
-进入已有 `cjpm` 项目的根目录。下面在一个已有的包里添加函数，不用改 `cjpm.toml`。还没有项目？跟着[第一个站点](docs/tutorials/first-site.md)从空目录开始。
+在已有 `cjpm` 项目的根目录即可开始，不需要修改 `cjpm.toml`。如果手边还没有项目，可跟着[第一个站点](docs/tutorials/first-site.md)从空目录练习。
 
 ### 1. 为一个 API 写注释
 
-在包的源码目录新建 `greet.cj`。把第一行的 `package demo` 换成该目录其他源码文件的 `package` 声明。选一个没有定义同名函数的包。
+在已有包的源码目录新建 `greet.cj`（将首行 `package demo` 改为当前目录的包名，避免与已有函数重名）：
 
 ~~~cangjie
 package demo
@@ -68,9 +59,9 @@ public func greet(name: String): String {
 }
 ~~~
 
-cjdoc 从声明读取签名，从 `/** ... */` 注释读取说明和示例。`output` 中的两行是你写下的预期输出；生成站点并不会运行这段代码。说明和译文也不会自动补齐。
+cjdoc 从源码读取声明签名，从紧邻声明的 `/** ... */` 注释读取说明和示例。`output` 围栏展示作者写下的预期输出；生成站点时不会执行示例代码，也不会自动补写说明或译文。
 
-### 2. 生成并打开站点
+### 2. 生成并打开静态站点
 
 在项目根目录运行：
 
@@ -78,57 +69,62 @@ cjdoc 从声明读取签名，从 `/** ... */` 注释读取说明和示例。`ou
 cjdoc generate --project . --format html
 ```
 
-打开 `target/doc/html/index.html`，在页眉搜索 `greet`。打开结果后，可看到签名、参数与返回值说明，以及示例代码和两行预期输出。如果项目配置了别的输出目录，从该目录的 `html/index.html` 打开。没配置输出格式时，省略 `--format html` 只会生成 JSON。
+用浏览器直接打开 `target/doc/html/index.html`（无需本地服务器），在页眉按 `Ctrl+K`（macOS 为 `⌘K`）搜索 `greet`，即可看到签名、参数与返回值说明、示例代码及预期输出。
 
-### 3. 边改边看
+> [!NOTE]
+> 未在 `cjdoc.toml` 中配置 `[output].formats` 时，省略 `--format html` 默认只生成 `target/doc/docs.json`。
 
-在项目根目录启动本地预览：
+### 3. 边改边看（本地预览）
 
 ```bash
 cjdoc serve --project .
 ```
 
-用浏览器打开 `http://127.0.0.1:8080/`。改一下 `greet.cj` 的摘要并保存，等终端提示重建完成，再刷新 `greet` 页面，应看到新摘要。完成后按 `Ctrl+C` 停止预览。端口被占用或页面没更新时，见[本地预览指南](docs/how-to/preview.md)。
+打开 `http://127.0.0.1:8080/`。修改 `greet.cj` 中的注释并保存，待终端提示重建完成后刷新页面即可看到改动；按 `Ctrl+C` 停止预览。更多选项见[本地预览指南](docs/how-to/preview.md)。
 
-### 4. 检查示例输出
+要验证可信项目里的示例代码能否编译并通过预期输出比对，再运行 `cjdoc check --project . --check-examples`；环境要求与诊断处理见[检查示例](docs/how-to/check-examples.md)。
 
-仅在信任项目中的示例代码、且当前环境能为示例进程施加内存限制时，在项目根目录运行：
+## 安装
 
-```bash
-cjdoc check --project . --check-examples
-```
+支持 Linux x64、macOS ARM64 和 Windows x64，运行前需在当前终端加载匹配版本的仓颉 SDK。
 
-`{must-pass run}` 要求示例编译并运行成功，实际标准输出必须与 `output` 中的两行一致。命令检查整个项目，启用的检查都通过时以 `0` 退出。看到 `CJDOC3072` 时对照诊断中的预期和实际输出；看到 `CJDOC3074` 时，示例未能构建为可执行文件，或当前环境无法施加内存限制。处理方式见[示例检查指南](docs/how-to/check-examples.md)。
+1. 安装并加载 v0.7.10 所需的 [Cangjie STS 1.2.1 SDK](https://cangjie-lang.cn/download/1.2.1)，确认 `cjc -v` 与 `cjpm -v` 均报告 `1.2.1`。
+2. 前往 [v0.7.10 发布页](https://github.com/lIlIIlIll/cjdoc/releases/tag/v0.7.10)下载对应平台的**完整归档压缩包**（内含配套 worker，不要只下载单独的可执行文件），[校验后解压](docs/getting-started/install.md#安装预编译发行包)。
+3. 保持 `cjdoc` 与 `chir-worker-main`（Windows 均带 `.exe`）在同一目录，将该目录加入 `PATH`。
+4. 运行 `cjdoc --version`，确认输出 `cjdoc 0.7.10`。
 
-## 让 Agent 编写 API 注释
-
-先准备 Python 3.11 或更新版本，并[安装 cjdoc、加载匹配的仓颉 SDK](docs/getting-started/install.md)。从包含此技能的源码或解压后的发行包复制整个 `skills/cjdoc-api-comments/` 到下游项目；旧发行包不会补发该目录。如果目标下已有同名目录，不要覆盖。
-
-| Agent | 复制到项目内 | 调用 |
-|---|---|---|
-| Codex | `.agents/skills/` | `$cjdoc-api-comments` |
-| Claude Code | `.claude/skills/` | `/cjdoc-api-comments` |
-
-在下游项目中调用技能，例如：「为 `greet` 补写 cjdoc 注释，说明空名字的结果，并给我 API 详情页链接。」Agent 会检查注释并打开生成的详情页核对字段。预览不覆盖项目已有发布，也不执行注释中的示例。
+需要体验当前源码的新特性，可[从源码构建](docs/getting-started/install.md#从源码构建)。若你在解压后的发行包里阅读本文件，可按 `release-manifest.json` 中的 `sourceCommit` 在 [GitHub 仓库](https://github.com/lIlIIlIll/cjdoc)查阅同版本文档。
 
 ## 用文档完成什么
 
 | 你的任务 | 从这里开始 |
 |---|---|
-| 给 API 站点加项目介绍、包概述或上手指南 | [加入首页和指南](docs/tutorials/add-guides.md) |
-| 把生成的站点发给读者 | [生成与发布](docs/how-to/generate-and-publish.md) |
-| 找漏写的说明，给 CI 加文档覆盖率门槛 | [检查质量](docs/how-to/check-quality.md) |
-| 让读者在中文和英文之间切换 | [发布中英文](docs/tutorials/publish-languages.md) |
-| 查升级会影响哪些 API，发布多个版本 | [比较 API 与发布版本](docs/how-to/compare-and-version.md) |
-| 让编辑器或 Agent 查询已生成的文档 | [命令行查询与 MCP](docs/how-to/query-and-mcp.md) |
+| 给 API 站点加项目首页、包概述或上手指南 | [加入首页和指南](docs/tutorials/add-guides.md) |
+| 把生成的站点发给同事或部署到静态托管 | [生成与发布](docs/how-to/generate-and-publish.md) |
+| 找出漏写的说明，给 CI 加文档覆盖率门槛 | [检查质量](docs/how-to/check-quality.md) |
+| 为同一套 API 和指南发布中英文切换 | [发布中英文](docs/tutorials/publish-languages.md) |
+| 检查升级破坏性变化，发布多版本站点 | [比较 API 与发布版本](docs/how-to/compare-and-version.md) |
+| 让编辑器或 Agent 查询冻结文档快照 | [命令行查询与 MCP](docs/how-to/query-and-mcp.md) |
 
-查命令、配置或注释标签，打开[用户手册](docs/README.md#查规则)。要导出 Markdown、JSON 或 API 报告，查[输出格式](docs/reference/artifacts.md)。扩大 API 展示范围或发布机器可读文件前，先[确认要公开的内容](docs/how-to/select-inputs.md)。
+- 查命令、配置或注释标签：打开[用户手册](docs/README.md#查规则)。
+- 导出 Markdown、JSON、覆盖率或 API 报告：见[产物与格式参考](docs/reference/artifacts.md)。
+- 调整公开范围或包含依赖源码：见[选择输入](docs/how-to/select-inputs.md)。
+- 启动失败或输出不符合预期：见[按症状排错](docs/how-to/troubleshoot.md)。
 
-无法启动或生成结果不符合预期？见[按症状排错](docs/how-to/troubleshoot.md)。
+## 让 Agent 编写 API 注释
+
+仓库随附了 `skills/cjdoc-api-comments/` 技能包（要求 Python 3.11+，以及已安装的 `cjdoc` 与匹配的仓颉 SDK）。将其完整复制到你的仓颉项目中即可让编程助手按源码补写注释并打开预览页核对（如目标目录已有同名技能请先确认避免覆盖）：
+
+| Agent | 复制到项目内 | 调用方式 |
+|---|---|---|
+| Codex | `.agents/skills/` | `$cjdoc-api-comments` |
+| Claude Code | `.claude/skills/` | `/cjdoc-api-comments` |
+
+示例提示词：「为 `greet` 补写 cjdoc 注释，说明空名字的结果，并给我 API 详情页链接。」
 
 ## 参与开发
 
-修改 cjdoc 请读[维护者文档](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/README.md)。升级请查[发布记录](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/release-notes.md)。
+修改或构建 cjdoc 本身请读[维护者文档](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/maintainer/README.md)，版本变化与升级说明见[发布记录](https://github.com/lIlIIlIll/cjdoc/blob/main/docs/release-notes.md)。
 
 <details>
 <summary>仓库流量与发行包下载统计</summary>

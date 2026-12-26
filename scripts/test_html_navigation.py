@@ -8,8 +8,8 @@ import shutil
 import subprocess
 import unittest
 
-from test_validate_html_site import (canonical_api_route_script, canonical_sidebar_script,
-                                     canonical_theme_bootstrap_script)
+from test_validate_html_site import (canonical_api_route_script, canonical_search_script,
+                                     canonical_sidebar_script, canonical_theme_bootstrap_script)
 
 
 DOM_PRELUDE = r"""
@@ -449,6 +449,34 @@ for (const raw of ["{not json", "[]", '[{"codeLines":"wrap"}]', "null", '"wrap"'
 }
 """
         self.run_node(canonical_theme_bootstrap_script(), harness)
+
+    def test_toc_breakable_labels_preserve_empty_delimiters_and_escape_text(self) -> None:
+        harness = r"""
+const match = SOURCE.match(/const appendBreakableLabel = \(link, label\) => \{[\s\S]*?\n\s*\};/);
+assert.ok(match, "expected appendBreakableLabel in canonical reader bundle");
+const render = label => {
+  const children = [];
+  const link = {append: (...items) => children.push(...items)};
+  const document = {createTextNode: text => ({text})};
+  const element = tag => ({tag});
+  const fn = vm.runInNewContext(match[0] + "\nappendBreakableLabel;", {document, element});
+  fn(link, label);
+  return {
+    markup: children.map(node => node.tag ? `<${node.tag}>` : node.text).join(""),
+    text: children.map(node => node.tag ? "" : node.text).join(""),
+    tags: children.filter(node => node.tag).map(node => node.tag),
+  };
+};
+assert.equal(render("equalsEntries(Array<String>)").markup, "equalsEntries(<wbr>Array<<wbr>String>)");
+assert.equal(render("equalsEntries(Array<String>)").text, "equalsEntries(Array<String>)");
+assert.equal(render("toString()").markup, "toString()");
+assert.equal(render("empty<>").markup, "empty<>");
+assert.equal(render("pkg.Type.call(a, b)").markup, "pkg.<wbr>Type.<wbr>call(<wbr>a,<wbr> b)");
+const hostile = render("<script>alert(1)</script>");
+assert.equal(hostile.text, "<script>alert(1)</script>");
+assert.ok(hostile.tags.every(tag => tag === "wbr"));
+"""
+        self.run_node(canonical_search_script(), harness)
 
 
 if __name__ == "__main__":

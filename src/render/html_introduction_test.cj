@@ -337,7 +337,10 @@ class HtmlOwnerDocumentationContextTest {
         @Expect(!unresolvedHtml.contains("data-cjdoc-owner-context-source=\"${target.id}\""))
         @Expect(!unresolvedHtml.contains("Visible target type explanation"))
         let hiddenHtml = ownerContextTestPage(symbols, hiddenMember)
-        @Expect(unresolvedHtml.contains("does not imply the member has no usage responsibilities."))
+        @Expect(unresolvedHtml.contains("The enclosing declaration has no documentation yet; verify usage requirements against the source."))
+        @Expect(resolvedHtml.contains(">From enclosing declaration</h2>"))
+        let zhResolvedHtml = ownerContextTestPage(symbols, extensionMember, locale: "zh-CN")
+        @Expect(zhResolvedHtml.contains(">所属声明说明</h2>"))
         @Expect(!hiddenHtml.contains("Hidden target summary"))
         @Expect(!hiddenHtml.contains("Hidden target secret"))
     }

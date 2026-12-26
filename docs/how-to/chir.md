@@ -19,7 +19,7 @@
 
 worker 按 `cjdoc` 可执行文件的真实位置查找同目录文件，不搜索当前目录或 `PATH`，因此通过软链接调用 `cjdoc` 仍会用到安装目录旁的 worker。
 
-## 第一步：准备一个带注释的函数
+## 1. 准备一个带注释的函数
 
 在自己的练习目录创建 `chirdemo`：
 
@@ -44,7 +44,7 @@ public func greet(name: String): String { "Hello, ${name}!" }
 EOF
 ```
 
-## 第二步：生成文档
+## 2. 生成文档
 
 不需要先单独构建项目，也不用重复传语义开关和 worker 路径：
 
@@ -54,7 +54,7 @@ cjdoc generate --project . --format json --format html --output target/doc-chir
 
 产物是 `target/doc-chir/docs.json` 和 `target/doc-chir/html/index.html`。worker 会分析捕获到的源码；项目无法编译或某条声明无法对应时，终端报告 `CJDOC2101`–`CJDOC2106`，源码声明仍然保留。
 
-## 第三步：查看记录下来的语义结果
+## 3. 查看记录下来的语义结果
 
 读取这次生成的 `docs.json`：
 
@@ -124,7 +124,7 @@ cjdoc generate --project . --semantic chir \
 
 ## 指定另一个 worker
 
-调试或特殊部署可以显式传入另一个 worker，它必须与主程序的产品版本和 worker 协议匹配，不要混用不同构建的安装文件：
+调试或特殊部署时，若你是从源码构建的 cjdoc，可显式传入自己构建的 worker（必须与主程序的产品版本和 worker 协议匹配，不要混用不同构建的文件）：
 
 ```bash
 : "${CJDOC_SOURCE:?请设置为匹配主程序的源码目录}"

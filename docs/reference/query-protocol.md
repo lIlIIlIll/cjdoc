@@ -48,13 +48,16 @@ cjdoc query --snapshot target/doc/docs.json --request request.json
 
 ### 各操作的可用字段
 
-| 操作 | 允许的字段 |
-|---|---|
-| `resolve_docs` | 通用字段 + `query`（≤4096）、`contextSnapshotId`、`contextModuleId`、`dependencyInstanceId`、`documentSetId`、`moduleId`、`packageName`、`apiVersion`、`library`、`target`、`cfg`、`latest`、`compatible`、`limit`、`cursor`、`maxBytes` |
-| `search` | 通用字段 + `query`（≤4096）、`symbolId`、`symbolKey`、`name`、`qualifiedName`、`parameterTypes`（≤1024 项）、`genericArity`（0–1024）、`kind`、`moduleId`、`packageName`、`documentSetId`、`apiVersion`、`library`、`dependencyInstanceId`、`target`、`cfg`、`latest`、`limit`、`cursor`、`mode`、`profile`、`filters`、`tags`、`commentFields`、`commentFieldFacets` |
-| `get_symbol`（范围） | 通用字段 + `moduleId`、`packageName`、`kind`、`documentSetId`、`apiVersion`、`dependencyInstanceId`、`library`、`target`、`cfg` |
-| `get_symbol`（身份） | `symbolId`、`symbolKey`、`pageId` 三者恰好一个 |
-| `get_symbol`（内容） | `preset` 或 `sections`（互斥）、`maxBytes`；`relations`、`relatedSnapshotIds`、`cursor`、`limit` |
+| 操作 | 类别 | 允许的字段 |
+|---|---|---|
+| `resolve_docs` | 范围与定位 | 通用字段 + `query`（≤4096）、`contextSnapshotId`、`contextModuleId`、`dependencyInstanceId`、`documentSetId`、`moduleId`、`packageName`、`apiVersion`、`library`、`target`、`cfg` |
+| | 选择与分页 | `latest`、`compatible`、`limit`、`cursor`、`maxBytes` |
+| `search` | 查询与身份 | 通用字段 + `query`（≤4096）、`symbolId`、`symbolKey`、`name`、`qualifiedName`、`parameterTypes`（≤1024 项）、`genericArity`（0–1024）、`kind` |
+| | 范围 | `moduleId`、`packageName`、`documentSetId`、`apiVersion`、`library`、`dependencyInstanceId`、`target`、`cfg`、`latest` |
+| | 筛选、模式与分页 | `mode`、`profile`、`filters`、`tags`、`commentFields`、`commentFieldFacets`、`limit`、`cursor` |
+| `get_symbol` | 范围 | 通用字段 + `moduleId`、`packageName`、`kind`、`documentSetId`、`apiVersion`、`dependencyInstanceId`、`library`、`target`、`cfg` |
+| | 身份 | `symbolId`、`symbolKey`、`pageId` 三者恰好一个 |
+| | 内容与关系 | `preset` 或 `sections`（互斥）、`maxBytes`；`relations`、`relatedSnapshotIds`、`cursor`、`limit` |
 
 `resolve_docs.query` 只用于匹配库、模块、包；查符号用 `search`。context 字段指向已加载的消费者/依赖快照，不重新解析依赖，也不会自动扩大候选范围。`latest` 只沿输入 catalog 明示的 latest alias 选择；独立快照没有该别名但仍有多个候选时返回 `ambiguous`（退出 `0`），`selection.selected` 为空，不猜最新文件。`compatible` 是显式选择策略。
 
@@ -252,4 +255,4 @@ JSON-RPC 协议层错误码：`-32700` parse error、`-32600` invalid request（
 
 MCP 每条输入最多 1 MiB、JSON 深度 64；工具 schema 最多 8 MiB；响应外层最多 130 MiB（含 `structuredContent`、`content[0].text` 与 JSON-RPC 封装）。正常 `query` 只返回核心 envelope，三者上限互相独立。
 
-客户端还需要正确的 cjdoc 动态运行时库搜索路径；进程不能继承环境时，要在该客户端的 MCP server 配置里显式设置平台运行时路径。客户端自身的调度前提（例如 Codex CLI 0.163 需要的 `codex-code-mode-host`）不属于 cjdoc，也不表示模型已调用 cjdoc。
+客户端还需要正确的 cjdoc 动态运行时库搜索路径；进程不能继承环境时，要在该客户端的 MCP server 配置里显式设置平台运行时路径。

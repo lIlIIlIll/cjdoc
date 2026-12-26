@@ -20,7 +20,7 @@ TASK_ROOT="$(mktemp -d "$HOME/.cache/cjdoc/examples/query.XXXXXX")"
 mkdir -p "$TASK_ROOT/src"
 ```
 
-## 第一步：生成带机器清单的快照
+## 1. 生成带机器清单的快照
 
 三个函数都能匹配 `greet`，便于观察分页：
 
@@ -63,7 +63,7 @@ export MANIFEST="$TASK_ROOT/site/html/agent/manifest.json"
 
 保存或发布时保留完整 `site/html/`：只复制 `agent/` 会丢失清单引用的文档文件。服务读取快照后内容固定，重新生成站点后要重新启动读取它的服务。
 
-## 第二步：搜索并读取下一页
+## 2. 搜索并读取下一页
 
 先看有哪些匹配。从清单取 `snapshotId`，构造每页一项的搜索请求：
 
@@ -125,7 +125,7 @@ cjdoc query --snapshot "$MANIFEST" \
 
 每次查询独立启动进程，结果写入各自的文件；要阅读完整响应结构，可以用 `python3 -m json.tool "$TASK_ROOT/page-2.json"`。
 
-## 第三步：读取单个声明的调用说明
+## 3. 读取单个声明的调用说明
 
 从第一页结果的 `identity` 取 `snapshotId` 与 `symbolId`，请求签名、参数、返回与调用约束：
 
@@ -183,7 +183,7 @@ printf '%s\n' '{"operation":"search","commentFields":[{"id":"owner","value":"pla
 加到原筛选请求后重试。`next` 不为 `null` 时，将它作为 `commentFieldFacets.cursor`
 读下一页；仅请求目录不会返回 API 命中。
 
-## 第四步：把本地 MCP 服务加入客户端
+## 4. 把本地 MCP 服务加入客户端
 
 MCP 服务通过标准输入输出通信，不需要地址或端口。客户端配置需要的字段：
 
@@ -202,9 +202,12 @@ codex mcp add cjdoc --env "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" -- \
 codex mcp list
 ```
 
-**预期结果**：`codex mcp add` 输出 `Added global MCP server 'cjdoc'.`，`codex mcp list` 里出现名为 `cjdoc` 的条目及其命令与参数。这只证明配置已登记，不证明服务已连接。启动客户端并确认 `cjdoc` 已连接、工具列表包含 `resolve_docs`、`search`、`get_symbol`；工具可见之后，才由客户端决定是否调用。
+**预期结果**：`codex mcp add` 输出 `Added global MCP server 'cjdoc'.`，`codex mcp list` 里出现名为 `cjdoc` 的条目及其命令与参数。
 
-其它客户端使用相同的绝对 `command` 和三个 `args`。macOS 传 SDK 环境脚本设置的 `DYLD` 运行库变量；Windows 传原生 `PATH`，可执行文件与清单使用 Windows 原生绝对路径。客户端不继承你的终端环境时，要在服务配置里显式填写这些变量。
+> [!NOTE]
+> 上述输出表示配置已登记，实际生效需启动客户端并确认 `cjdoc` 已连接、工具列表包含 `resolve_docs`、`search`、`get_symbol`。
+
+其它客户端使用相同的绝对 `command` 和三个 `args`。运行库环境变量按平台设置：Linux 传 `LD_LIBRARY_PATH`，macOS 传 SDK 环境脚本设置的 `DYLD` 变量，Windows 传原生 `PATH`（可执行文件与清单使用 Windows 原生绝对路径）。客户端不继承终端环境时，需在 MCP 配置里显式填写这些变量。
 
 不用客户端也可以直接验证协议：服务按行读写 JSON-RPC 2.0，先 `initialize`，再 `notifications/initialized`，之后才能调用工具。
 

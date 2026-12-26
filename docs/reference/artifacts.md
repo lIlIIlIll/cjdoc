@@ -2,6 +2,17 @@
 
 `generate` 与 `render` 的六种 `--format`、每种格式写出的文件、这些文件的 schema 名字与 wire 版本。写文件的操作步骤见[生成与发布](../how-to/generate-and-publish.md)，版本站点见[比较与多版本](../how-to/compare-and-version.md)。
 
+## 快速索引
+
+| 你要查 | 去看 |
+|---|---|
+| `--format` 六种格式与 `--stdout` 规则 | [六种输出格式](#六种输出格式) |
+| `.cjdoc-output.json` 所有权清单 | [输出根与所有权清单](#输出根与所有权清单) |
+| 各格式实际目录与文件树 | [各格式的文件树](#各格式的文件树) |
+| `agent/`、索引与 `llms.txt` 机器产物 | [HTML 机器读取产物](#html-机器读取产物) |
+| 多语言与多版本站点布局 | [多语言产物布局](#多语言产物布局) · [版本站点](#版本站点) |
+| 全部 schema 名、wire 版本与其他命令产物 | [Schema 与 wire 版本](#schema-与-wire-版本) · [其他命令写出的文件](#其他命令写出的文件) |
+
 ## 六种输出格式
 
 | `--format` | 主要路径 | 内容 |
@@ -28,8 +39,8 @@ cjdoc generate --project . \
 ```json
 {
   "schemaVersion": "cjdoc.version/1",
-  "id": "0.7.8",
-  "label": "0.7.8",
+  "id": "0.7.10",
+  "label": "0.7.10",
   "project": "demo"
 }
 ```

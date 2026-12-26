@@ -375,4 +375,18 @@ class HtmlSidebarIndexTest {
         @Expect(script.contains("\"label\":\"Box\\\"quoted\\\"\""))
         @Expect(!script.contains("Box\"quoted\""))
     }
+
+    @TestCase
+    func sidebarLabelTitleAttributeEscapesSpecialCharacters(): Unit {
+        let moduleId = "cjdoc:module:v1:sidebar-title-escape"
+        let owner = SymbolDoc("type-title-escape", "class", "Box\"<script>", "fixture.Box",
+            "fixture", moduleId, "public", sidebarFixtureSource(),
+            "public class Box", SemanticInfo("partial", "ast"))
+        let documentation = sidebarFixtureDocumentation(moduleId, "fixture", [owner])
+        let projection = RenderProjection(documentation, buildApiRoutes: true)
+        let html = renderSidebarHtml(projection, Some("packages/fixture/index.html"),
+            Some(owner), Some(projection.symbolFileHref(owner.id)))
+        @Expect(html.contains("title=\"Box&quot;&lt;script&gt;\""))
+        @Expect(!html.contains("<script>"))
+    }
 }

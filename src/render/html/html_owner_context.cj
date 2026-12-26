@@ -76,12 +76,12 @@ private func appendOwnerContextSource(w: HtmlWriter,
 private func ownerContextResponsibilityNote(targetContext: Bool, locale: String): String {
     if (targetContext) {
         return label(locale,
-            "This is documentation for the explicitly resolved target type, not an additional guarantee for the extension member.",
-            "这是显式解析的目标类型文档，并非扩展成员的额外保证。")
+            "Shared from the resolved target type; not an additional guarantee specific to this extension member.",
+            "以下说明来自已解析的目标类型，并非为当前扩展成员单独补充的保证。")
     }
     label(locale,
-        "This is documentation from the owning declaration's author, not a separate guarantee for this member.",
-        "这是所属声明作者提供的文档上下文，并非该成员单独声明的保证。")
+        "Shared from the enclosing declaration; not an additional guarantee specific to this member.",
+        "以下说明来自所属声明，并非为当前成员单独补充的保证。")
 }
 
 private func appendOwnerContextDocumentation(w: HtmlWriter, source: SymbolDoc,
@@ -110,8 +110,8 @@ private func ownerContextMissingText(targetContext: Bool, locale: String): Strin
             "此已解析目标类型暂无文档。")
     }
     label(locale,
-        "No documentation is available for this owner; that does not imply the member has no usage responsibilities.",
-        "所属声明暂无文档；这并不表示该成员没有使用责任。")
+        "The enclosing declaration has no documentation yet; verify usage requirements against the source.",
+        "所属声明暂无文档，使用约束请结合源码确认。")
 }
 
 protected func appendOwnerDocumentationContext(w: HtmlWriter,
@@ -119,8 +119,8 @@ protected func appendOwnerDocumentationContext(w: HtmlWriter,
     assetLookup: HashMap<String, String>, rootPrefix: String, locale: String): Unit {
     if (owners.isEmpty()) { return }
     w.open("section", attrs: [htmlClass("cj-owner-context"), htmlFlag("data-cjdoc-owner-context")])
-    w.textElement("h2", label(locale, "Documentation context from owning declarations",
-        "所属声明的文档上下文"), attrs: [htmlClass("cj-owner-context__title"),
+    w.textElement("h2", label(locale, "From enclosing declaration",
+        "所属声明说明"), attrs: [htmlClass("cj-owner-context__title"),
         htmlAttr("id", "owner-context-heading")])
     w.open("ol", attrs: [htmlClass("cj-owner-context__list")])
     let sourceIds = HashSet<String>()

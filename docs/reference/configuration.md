@@ -10,39 +10,21 @@
 
 | 你要设置 | 表 | 关键约束 |
 |---|---|---|
-| 产物目录与格式 | `[output]` | 至少一种格式；仅 generate/serve |
-| 受众、并发、规则档、依赖、缓存 | `[analysis]` | `jobs` 为 `1..64`；`cache-dir` 与 `no-cache` 互斥 |
-| 语义模式 | `[semantic]` | `source` 或 `chir`，默认 `chir` |
-| 首页、指南、包概述 | `[docs]`、`[[docs.pages]]`、`[docs.pages.sections]`、`[docs.packages]` | 路由必须在 `concepts/` 下 |
-| 分组与分类标签标题 | `[metadata]`、`[[metadata.groups]]`、`[[metadata.tags]]` | 标题只影响显示 |
-| 发布语言 | `[i18n]` | 只需 `default-language`；最多两种语言 |
-| 质量规则严重级别 | `[lint]` | 规则可单独关闭或升级 |
-| 覆盖率门槛 | `[coverage]` 及包级、翻译门槛 | `0..100` 整数 |
-| 代码高亮 | `[highlight]` | 内置只支持仓颉 |
-| API 分节与顺序 | `[api-order]`、`[api-order.package]`、`[api-order.members.<类型>]` | 只改顺序与分节，不筛掉 API |
-| Doc IR 大小 | `[limits]` | `1..64` MiB |
-| 多仓源码来源 | `[[source.repositories]]` | 必须完整 commit SHA |
-| 旧式外部文档链接 | `[external-docs.<名称>]` | 不产生 `verified` |
-| 已移除的示例执行配置 | `[doctest]` | 出现即报错 |
-
-## 表索引
-
-| 表 | 作用 |
-|---|---|
-| `[output]` | 输出目录、格式、agent 树与 HTML 字体，作用于 generate、serve |
-| `[analysis]` | 受众、并发、规则档、依赖选择与缓存 |
-| `[semantic]` | 语义模式（`source` 或 `chir`） |
-| `[docs]`、`[[docs.pages]]`、`[docs.pages.sections]`、`[docs.packages]` | 概念文档：首页、指南、包概述 |
-| `[metadata]`、`[[metadata.groups]]`、`[[metadata.tags]]` 及其 `titles` 子表 | 分组与分类标签的集中标题 |
-| `[i18n]` | 发布语言与缺译策略 |
-| `[lint]` | 质量规则严重级别 |
-| `[coverage]`、`[coverage.package.<包名>]`、`[coverage.translation]` | 覆盖率门槛 |
-| `[highlight]` | 代码高亮策略 |
-| `[api-order]`、`[api-order.<scope>]`、`[[api-order.<scope>.sections]]` | API 分节与顺序，作用于 generate、serve 与显式传入配置的 render |
-| `[limits]` | Doc IR JSON 大小上限 |
-| `[[source.repositories]]` | 多仓源码来源登记与 receipt 校对 |
-| `[external-docs.<名称>]` | 旧式显式外部文档链接 |
-| `[doctest]` | 已移除，出现即报错 |
+| 产物目录与格式 | [`[output]`](#output产物目录与格式) | 至少一种格式；仅作用于 generate/serve |
+| 受众、并发、规则档、依赖、缓存 | [`[analysis]`](#analysis受众并发依赖与缓存) | `jobs` 为 `1..64`；`cache-dir` 与 `no-cache` 互斥 |
+| 语义模式 | [`[semantic]`](#semantic语义模式) | `source` 或 `chir`，默认 `chir` |
+| 首页、指南、包概述 | [`[docs]`](#docs项目首页与概念文档)、`[[docs.pages]]`、`[docs.packages]` | 路由必须在 `concepts/` 下 |
+| 分组与分类标签标题 | [`[metadata]`](#metadata分组与标签标题)、`[[metadata.groups]]`、`[[metadata.tags]]` | 标题只影响显示 |
+| 标签别名、自定义字段与必填规则 | [`[comments]`](#comments项目注释规范) | 按所属模块独立生效，不跨成员或依赖继承 |
+| 发布语言与缺译策略 | [`[i18n]`](#i18n发布语言) | 只需 `default-language`；最多两种语言 |
+| 质量规则严重级别 | [`[lint]`](#lint质量规则严重级别) | 规则可单独关闭或升级 |
+| 覆盖率门槛 | [`[coverage]`](#coverage覆盖率门槛) 及包级、翻译门槛 | `0..100` 整数 |
+| 代码高亮 | [`[highlight]`](#highlight代码高亮) | 内置只支持仓颉 |
+| API 分节与顺序 | [`[api-order]`](#api-orderapi-分节与顺序)、`[api-order.package]`、`[api-order.members.<类型>]` | 只改顺序与分节，不筛掉 API |
+| Doc IR 大小上限 | [`[limits]`](#limitsdoc-ir-json-大小) | `1..64` MiB |
+| 多仓源码来源登记 | [`[[source.repositories]]`](#sourcerepositories多仓源码来源登记) | 必须完整 commit SHA |
+| 旧式外部文档链接 | [`[external-docs.<名称>]`](#external-docs名称旧式外部文档链接) | 仅作显式参考，不产生 `verified` |
+| 已移除的示例执行配置 | [`[doctest]`](#已移除的-doctest) | 出现即报错 |
 
 `[output]`、`[analysis]`、`[semantic]` 是命令行默认值的项目侧写法，下一节说明它们和 CLI 的优先级；其余各表是既有策略，语义不变。
 
@@ -557,6 +539,18 @@ version = "2.1"
 下面这份 `cjdoc.toml` 与同名项目一起通过 `cjdoc check`（退出码 `0`，只剩该项目的文档内容警告）。它假设项目名 `pocketkit`，含 `src/api.cj`、`docs/index.md`、`docs/guides/start.md`、`docs/packages/pocketkit.md`，以及已用 `sha256sum` 取到摘要的 `evidence/source.json`。
 
 ```toml
+[output]
+formats = ["html", "json"]
+directory = "target/doc"
+
+[analysis]
+audience = "external"
+jobs = 4
+lint-profile = "standard"
+
+[semantic]
+mode = "chir"
+
 [limits]
 max-doc-ir-mib = 32
 

@@ -154,6 +154,8 @@ cjdoc generate --project . --format html --no-cache \
 xdg-open target/troubleshoot-fresh/html/index.html
 ```
 
+macOS 用 `open`，Windows PowerShell 用 `Start-Process` 打开同一路径。
+
 正在使用 `serve` 时，保存文件后等服务终端再次打印生成结果，再手动刷新浏览器；预览不会自动刷新页面。终端显示重建失败时，服务继续提供上一次成功的站点，因此「页面能打开」不代表新修改已生效。
 
 **恢复后**：新页面显示修改后的摘要和签名。`--no-cache` 只跳过这次源码扫描的缓存读写，用来排除旧缓存的影响。
@@ -210,22 +212,16 @@ cjc -v
 cjdoc check --project . --check-examples
 ```
 
-**处理**：按诊断码处理。
+**处理**：按最常见的诊断码定位原因（完整 10 项诊断码及资源上限见[检查示例指南](check-examples.md#4-按诊断码处理失败)）：
 
-| 诊断码 | 含义与处理 |
+| 诊断码 | 常见原因与处理 |
 |---|---|
-| `CJDOC3030` | 示例代码自身编译失败；检查 `@example` 中的代码和指令 |
-| `CJDOC3031` | 失败来自所属源码上下文；也用于超过 256 个示例的上限；先让该文件能在当前输入中编译 |
-| `CJDOC3032` | `@example` 中没有 `cangjie` 代码围栏（warning） |
-| `CJDOC3033` | 指令语法、互斥关系或 `flags` 白名单错误 |
-| `CJDOC3070` | 写了指令但没得到预期检查结果 |
-| `CJDOC3071` | 示例程序以非零状态退出，消息中带 stderr |
-| `CJDOC3072` | 实际 stdout 与 `output` 围栏不一致 |
-| `CJDOC3073` | 单次运行超过 10 秒被终止 |
-| `CJDOC3074` | 无法构建可执行文件或建立运行所需的内存限制 |
-| `CJDOC3075` | stdout 或 stderr 超过 64 KiB |
+| `CJDOC3030` / `CJDOC3031` | 示例代码编译失败（`3030`），或错误来自所属项目/超过 256 例上限（`3031`）；先让 `cjpm build` 通过再检查片段 |
+| `CJDOC3033` | `@example` 指令冲突或 `flags` 超出白名单；核对指令组合规则 |
+| `CJDOC3071` / `CJDOC3072` | 示例运行非零退出（`3071`），或实际 stdout 与 `output` 围栏不一致（`3072`）；对照诊断输出修正实现或预期文本 |
+| `CJDOC3073` / `CJDOC3074` / `CJDOC3075` | 超出 10 秒限时（`3073`）、无法建立 2048 MiB 内存限制或构建可执行文件（`3074`，如 macOS 需去掉 `run`）、或输出超 64 KiB（`3075`） |
 
-示例代码只能是函数体内的片段，需要的 `import` 写在所属源码文件中。每个示例最多运行 10 秒，stdout 和 stderr 各 64 KiB，内存上限 2048 MiB，单次检查最多 256 个示例。完整步骤见[检查示例](check-examples.md)。
+示例代码只写函数体内语句，所需 `import` 写在所属源码文件顶部。
 
 **想给别的平台出文档时**：`--cfg os=Windows` 只改变文档的条件选择，不会切换编译目标。在 Linux 上同时传 `--check-examples` 和 `--cfg os=Windows`，如果有示例需要编译，就会报告 `CJDOC3031`（`cfg 'os=Windows' does not match compiler target 'os=Linux'`），退出码为 `1`。把两项操作分开：先按目标平台生成文档，再不带非宿主条件值地检查示例。见[选择输入与依赖](select-inputs.md)中的内建条件一节。
 
@@ -324,7 +320,7 @@ cjdoc generate --help
 
 若管道收到的内容不是完整 JSON，检查是否只选了一个 `json`、`api-surface`、`coverage` 或 `symbol-index` 格式。诊断始终写到标准错误，重定向时只保留标准输出才能得到单个 JSON 文档。
 
-**处理**：按提示修正命令或配置。不要用关闭质量检查来绕过真实的输入错误。
+**处理**：按报错修正对应选项或配置项即可；若同时出现质量诊断，建议逐项修正而非直接关闭质量检查。
 
 **恢复后**：修改后的命令不再报用法错误，并按预期执行。完整选项、默认值和退出码见 [CLI 参考](../reference/cli.md)，配置键见[配置参考](../reference/configuration.md)。
 

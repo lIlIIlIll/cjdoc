@@ -10,11 +10,25 @@
 
 只想给一个普通库生成站点、没有依赖和条件编译时，不需要这里的任何选项，直接按[生成与发布](generate-and-publish.md)操作。
 
+## 速查：该打开哪个开关
+
+| 目标 | 命令行选项 | `cjdoc.toml` 的 `[analysis]` 键 |
+|---|---|---|
+| 让路径依赖源码出现在站点里 | `--include-path-dependencies` | `include-path-dependencies` |
+| 让 cjpm 已下载的 Git/中心仓依赖出现在站点里 | `--include-cached-dependencies`（配 `--cjpm-cache`） | `include-cached-dependencies`、`cjpm-cache` |
+| 指定一个确切的依赖源码目录 | `--dependency-source NAME=PATH` | `dependency-sources` |
+| 选中条件编译分支 | `--cfg NAME=VALUE` | `cfg` |
+| 展示私有或全部声明 | `--audience package` 或 `--audience all` | `audience` |
+| 用构建实际选择替换「观察到」的依赖 | `--build-context FILE` | 无（仅在 `generate` / `check` 命令行指定） |
+
+这些选项相互独立且可组合：受众只影响展示范围，不改收集范围；`--cfg` 不改依赖选择；缓存依赖目录（`--cjpm-cache`）与源码缓存目录（`--cache-dir`）互不相同。配置键详情见[配置参考](../reference/configuration.md#analysis受众并发依赖与缓存)。
+
 ## 前提条件
 
 - 已按[安装 cjdoc](../getting-started/install.md)安装 `cjdoc` 并在当前终端加载对应的仓颉 SDK，`cjc` 与 `cjpm` 可用。
 - Bash 与 Python 3；下面用 Python 读取生成出来的 JSON。
-- 练习目录放在磁盘文件系统上，`$HOME/.cache` 用 `df -T "$HOME/.cache"` 确认不是 tmpfs。
+- 练习目录放在常规磁盘文件系统上，避免放在内存盘（Linux 可用 `df -T "$HOME/.cache"` 确认不是 tmpfs）。
+- 第 5 步演示 Git 缓存依赖时需要联网拉取示例依赖；第 6 步的可选脚本需要仓库源码副本（预编译发行包用户可跳过第 6 步）。
 
 生成不要求先编译项目：cjdoc 直接读 `cjpm.toml` 和源码。整个练习只读你自己的练习目录：
 
@@ -87,7 +101,7 @@ public func sharedApi(): String { "shared" }
 EOF
 ```
 
-## 第一步：确认默认收集范围
+## 1. 确认默认收集范围
 
 先不加任何输入选项生成一次，得到基线：
 
@@ -134,7 +148,7 @@ unsupported: [('featureApi', "it references undefined condition 'feature'; pass 
 - `featureApi` 缺席，因为它依赖没有给出的 `feature` 值，并被记进 `unsupportedDeclarations` 与 `CJDOC1019`。`status` 因此是 `partial`，生成本身没有失败。
 - `docs.json` 是完整快照，不是按受众过滤后的清单；不要把整个目录当作已脱敏的导出发布。
 
-## 第二步：加入路径依赖并给出条件编译值
+## 2. 加入路径依赖并给出条件编译值
 
 `--include-path-dependencies` 把清单里的本地路径依赖一起扫描，`--cfg NAME=VALUE` 提供条件值：
 
@@ -195,7 +209,7 @@ warning[CJDOC1019]: conditional declaration omitted because no os condition valu
 
 用 `--cfg os=Windows` 可以为其它平台生成文档。示例仍按真实编译目标编译：如果同次 `--check-examples` 有示例需要编译，而 `--cfg` 与目标不一致，就会报告 `CJDOC3031`（例如 `cfg 'os=Windows' does not match compiler target 'os=Linux'`）。没有示例需要编译时不会触发这项报错。要检查示例，请不传非宿主条件值，或在对应平台上运行。
 
-## 第三步：选择受众
+## 3. 选择受众
 
 `--audience` 只改变文档视图，不改变收集范围：
 
@@ -221,7 +235,7 @@ PY
 
 **预期结果**：搜索索引此时包含 `hiddenApi`。改成 `--audience package` 时它仍不出现，因为它是 `private`。受众不是访问控制：三种取值下 `docs.json` 都保留全部已捕获声明，发布前自己确认输出目录里放了什么。
 
-## 第四步：显式指定依赖源码
+## 4. 显式指定依赖源码
 
 依赖源码不在自动发现的位置，或项目里有多个候选目录而这次只想选一个时，用 `--dependency-source NAME=PATH` 直接指向一个含 `cjpm.toml` 的 Cangjie 包：
 
@@ -244,7 +258,7 @@ PY
 
 选项可以重复。`NAME` 只能由 ASCII 字母、数字、`_`、`-` 组成并用点分段，会成为该模块的逻辑前缀 `dependencies/<NAME>`；`PATH` 按 cjdoc 进程的当前工作目录解析，跨目录运行时用绝对路径。不要指向压缩包、二进制目录或不含 `cjpm.toml` 的目录。
 
-## 第五步：读取 cjpm 已准备好的缓存依赖
+## 5. 读取 cjpm 已准备好的缓存依赖
 
 Git 依赖和中心仓依赖的源码不在你的项目里，需要 cjpm 先取到本地缓存，再由 cjdoc 读取。缓存位置由 cjpm 的 `cangjie-repo.toml` 决定，不是 cjdoc 的选项：
 
@@ -326,9 +340,9 @@ PY
 
 `--cjpm-cache` 与 `--cache-dir` 是两件事：前者是 cjpm 存放依赖源码的目录，后者是 cjdoc 解析源码时用的缓存（默认 `<项目>/target/cjdoc/cache/source-v11`，用 `--no-cache` 关闭）。不要让两者指向同一个目录。
 
-## 第六步：用构建记录固定实际依赖选择
+## 6. 用构建记录固定实际依赖选择（可选）
 
-默认情况下 cjdoc 记录的是它自己观察到的依赖，状态为 `observed`。如果你有构建系统实际选中的依赖清单，可以用 `cjdoc.build-context/1` 记录把它标成 `verified`。仓库脚本根据目录里现成的源码与清单生成这份记录，不编译、不联网：
+默认情况下 cjdoc 记录的是它自己观察到的依赖，状态为 `observed`。如果你有构建系统实际选中的依赖清单，可以用 `cjdoc.build-context/1` 记录把它标成 `verified`。下面借助仓库里的辅助脚本从目录中现成的源码与清单生成该记录（不编译、不联网；若你是预编译发行包用户且没有源码目录，可先克隆对应版本 tag 的仓库或跳过本节）：
 
 ```bash
 : "${CJDOC_SOURCE:?请设置为 cjdoc 源码目录}"
@@ -358,21 +372,6 @@ PY
 ```
 
 **预期结果**：`status: complete`，每个源码依赖的状态是 `verified`，并带上记录中的 `target` 与 `cfg`。记录里的 target 只有在它非空时才替换本次目标；给出的 `--cfg` 与记录不一致时，记录被忽略并报告 `CJDOC2300` 与 `CJDOC2301`，生成继续按观察到的依赖进行。
-
-## 该打开哪个开关
-
-| 目标 | 命令行选项 | `cjdoc.toml` 的 `[analysis]` 键 |
-|---|---|---|
-| 让路径依赖源码出现在站点里 | `--include-path-dependencies` | `include-path-dependencies` |
-| 让 cjpm 已下载的 Git/中心仓依赖出现在站点里 | `--include-cached-dependencies`（配 `--cjpm-cache`） | `include-cached-dependencies`、`cjpm-cache` |
-| 指定一个确切的依赖源码目录 | `--dependency-source NAME=PATH` | `dependency-sources` |
-| 选中条件编译分支 | `--cfg NAME=VALUE` | `cfg` |
-| 展示私有或全部声明 | `--audience package` 或 `--audience all` | `audience` |
-| 用构建实际选择替换“观察到”的依赖 | `--build-context FILE` | 无；只能在 `generate` 或 `check` 的命令行指定 |
-
-这些选项可以组合，但每个只负责一件事：受众不改收集范围，`--cfg` 不改依赖选择，缓存依赖和源码缓存使用不同的目录。
-
-配置键的取值和合并规则见[配置参考](../reference/configuration.md)。
 
 ## 失败时怎么办
 

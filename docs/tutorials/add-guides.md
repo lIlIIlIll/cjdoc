@@ -36,9 +36,14 @@ Hello, Cangjie!
 
 下一步创建图片；`start.md` 链接指向本页稍后编写的指南。相对路径从 `docs/index.md` 算起。登记为页面的 Markdown 链接会指向生成的网页。
 
-### 生成一张可随站点发布的图片
+### 准备一张可随站点发布的图片
 
-仍在项目根执行。以下脚本用标准库直接写出一个 240×64 的纯色 PNG，不需要额外 Python 包，也不依赖网络：
+放任意一张小尺寸 PNG（如项目 Logo 或示意图）到 `docs/images/hello.png`。
+
+<details>
+<summary>手边没有现成图片？用 Python 生成一张 240×64 纯色 PNG</summary>
+
+仍在项目根执行（仅用标准库，不依赖网络）：
 
 ```bash
 python3 - <<'PY'
@@ -60,7 +65,9 @@ Path("docs/images/hello.png").write_bytes(png)
 PY
 ```
 
-生成站点时，cjdoc 会从 `docs/images/hello.png` 读取图片并随页面发布。Windows 上如果看到 `CJDOC4026`，图片被省略，替代文本仍会保留。支持的图片格式和大小见[状态与限制](../reference/states-and-limits.md)。
+</details>
+
+生成站点时，cjdoc 会从 `docs/images/hello.png` 读取图片并随页面发布。Windows 上目前不嵌入本地图片（报 `CJDOC4026`，保留替代文本）。支持的图片格式和大小见[状态与限制](../reference/states-and-limits.md)。
 
 ## 2. 写包概述
 
@@ -116,7 +123,7 @@ Hello, !
 <!-- cjdoc-bind target="docdemo.greet" -->
 ~~~
 
-`[!NOTE]` 要单独写在引用块第一行，后面空一行再写正文。这里的代码供阅读；要编译它，请把片段放进 API 注释的 `@example`，再用[示例检查](../how-to/check-examples.md)。重载绑定和提示的写法见[指南 Markdown 参考](../reference/doc-comments.md#指南-markdown-与-api-绑定)。
+`[!NOTE]` 须单独占引用块第一行，正文另起一行（中间可空一行也可直接续写）。这里的代码供阅读；要编译它，请把片段放进 API 注释的 `@example`，再用[示例检查](../how-to/check-examples.md)。重载绑定和提示的写法见[指南 Markdown 参考](../reference/doc-comments.md#指南-markdown-与-api-绑定)。
 
 ## 4. 在配置里登记页面
 

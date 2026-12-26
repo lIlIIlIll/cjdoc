@@ -140,9 +140,9 @@ internal let HTML_SEARCH_CONTROLLER_SETUP_SCRIPT = """
     pages.append(previous, next);
     node.append(pages);
     node.append(createElement("p", "cj-search__note", text(
-      "Search covers names, structured fields and up to 2,000 characters of body text " +
-        "per entry. No match does not prove absence from the full documentation.",
-      "检索覆盖名称、结构化字段及每项最多 2,000 字符的正文摘录；没有命中不代表完整文档中不存在。")));
+      "Searches names, structured fields, and the first 2,000 characters of each entry's body; " +
+        "full pages may contain additional text.",
+      "搜索涵盖名称、结构化字段及每项前 2,000 字符的正文摘录；完整页面可能包含更多内容。")));
     return {node, field, close, list, status, pages, previous, next, facets, kind, pack, replacement,
       commentFields};
   };

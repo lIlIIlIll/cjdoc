@@ -73,6 +73,21 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
         else if (child.nodeName === "WBR") link.append(element("wbr"));
       }
     };
+    // Insert safe break hints after signature delimiters so narrow TOC columns
+    // wrap between tokens instead of splitting type names mid-word.
+    const appendBreakableLabel = (link, label) => {
+      let start = 0;
+      for (let i = 0; i < label.length; i++) {
+        const ch = label[i];
+        const next = label[i + 1];
+        if (ch === "," || ch === "." || ((ch === "(" || ch === "<") && next && next !== ")" && next !== ">")) {
+          link.append(document.createTextNode(label.slice(start, i + 1)));
+          link.append(element("wbr"));
+          start = i + 1;
+        }
+      }
+      if (start < label.length) link.append(document.createTextNode(label.slice(start)));
+    };
     const targetId = heading => roleOf(heading) === "member"
       ? heading.closest("details.cj-member")?.id || heading.id : heading.id;
     const depthOf = heading => {
@@ -84,9 +99,12 @@ internal let HTML_READING_OUTLINE_SCRIPT = """
     };
     const createLink = heading => {
       const id = targetId(heading);
-      const entry = roleOf(heading) === "entry";
-      const link = element("a", "cj-toc__link", entry ? undefined : headingLabel(heading));
+      const role = roleOf(heading);
+      const entry = role === "entry";
+      const codeLike = role === "member" || role === "api" || role === "api-root" || role === "overload";
+      const link = element("a", "cj-toc__link", (entry || codeLike) ? undefined : headingLabel(heading));
       if (entry) appendEntryLabel(link, heading);
+      else if (codeLike) appendBreakableLabel(link, headingLabel(heading));
       link.setAttribute("href", "#" + id);
       link.dataset.tocTarget = id;
       return link;

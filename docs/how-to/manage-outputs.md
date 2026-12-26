@@ -45,15 +45,9 @@ cjdoc generate --project . --format html --output "$OUT"
 
 ## 2. 处理输出冲突
 
-目录不是 cjdoc 生成的，或已登记的产物被手工改过时，生成会拒绝写入。先看是哪一种：
+当 `--output` 指向非 cjdoc 创建的目录，或已登记的产物被手工修改过时，生成会以退出码 `2` 拒绝写入（具体报错与处理见文末[失败时怎么办](#失败时怎么办)）。
 
-| 现象 | 含义 | 处理 |
-|---|---|---|
-| 退出码 `2`，`error: bounded read could not access file: '<目录>/.cjdoc-output.json'` | `--output` 指向一个已存在但不是 cjdoc 生成的目录 | 换一个尚不存在的目录；先手工创建空目录也会得到同样结果 |
-| 退出码 `2`，`error: owned output artifact 'html/style.css' was modified; use --force-owned to replace it` | 你改过 cjdoc 登记过的文件 | 换新目录保留旧内容，或确认可以丢弃修改后加 `--force-owned` |
-| 退出码 `2`，`error: render artifact directory '…' is unowned; use --force-owned to adopt it` | 本次产物要写入的普通子目录已存在但不归 cjdoc 所有 | 换新目录，或确认该目录内容可以并入后加 `--force-owned` |
-
-确认不再需要手工修改后，让 cjdoc 用本次内容替换：
+确认可以丢弃对已登记文件的手工修改，或允许接管所需普通子目录时，加上 `--force-owned`：
 
 ```bash
 cjdoc generate --project . --format html --output "$OUT" --force-owned
@@ -61,7 +55,7 @@ cjdoc generate --project . --format html --output "$OUT" --force-owned
 
 **预期结果**：打印 `generated target/doc-site`，退出码 `0`，被改过的登记文件恢复为生成内容。
 
-`--force-owned` 只放宽两类检查：已登记文件被手工修改，以及本次产物需要的普通子目录已经存在。它不会接管未登记的产物同名文件、其它未知内容、锁状态或事务状态。
+`--force-owned` 只放宽「已登记文件被改过」和「目标普通子目录已存在」两项检查；未登记的同名文件、未知目录或锁状态仍受保护。
 
 ## 3. 把源码缓存放到别处
 
@@ -82,7 +76,11 @@ cjdoc generate --project . --format html --output "$OUT" --cache-dir "$OUT/cache
 
 **预期结果**：写入前即以退出码 `2` 拒绝，提示形如 `output directory '/…/target/doc-site' and source cache directory '/…/target/doc-site/cache' overlap`。把 `--cache-dir` 移到输出根之外即可。
 
-缓存只用于源码分析：`render` 读取已保存的 Doc IR，不扫描源码，也不使用源码缓存。单个源码缓存最多 64 MiB、100,000 个条目，超限或内容无效时 cjdoc 会拒绝或重建；缓存键包含源码内容、路径和工具链信息，SDK 变化后旧条目可能不命中。`--jobs` 控制扫描并行度，取值 `1..64`、默认 `1`；内存或磁盘紧张时保持较低值，并行不会扩大总扫描预算，`--no-cache` 也不会解除源码扫描自身的上限。
+关于缓存与并行度的关键约束：
+
+- **适用范围**：缓存只用于源码分析；`render` 离线读取 Doc IR，不使用源码缓存。
+- **容量与失效**：单个源码缓存上限 64 MiB / 100,000 条目，超限或失效时会自动拒绝或重建；缓存键含源码内容、路径与工具链指纹，切换 SDK 后旧条目可能未命中。
+- **并行扫描**：`--jobs` 取值 `1..64`（默认 `1`），资源紧张时保持较低值；提高并行度或开启 `--no-cache` 均不改变源码扫描总预算。
 
 ## 输出仍被锁定时怎么办
 
@@ -105,7 +103,10 @@ xdg-open "$RECOVERY_PARENT/site/html/index.html"
 
 macOS 用 `open`，Windows PowerShell 用 `Start-Process` 打开同一路径。
 
-**预期结果**：打印 `generated …/site`，退出码 `0`，`$RECOVERY_PARENT/site/html/index.html` 可正常阅读。这只是一份独立的完整产物，不会修复或接管旧输出；旧输出、旧锁和事务状态全部保持原样，手工删锁不是受支持的恢复方式。
+**预期结果**：打印 `generated …/site`，退出码 `0`，`$RECOVERY_PARENT/site/html/index.html` 可正常阅读。
+
+> [!NOTE]
+> 上述命令生成的是独立产物，旧输出、旧锁和事务状态会保持原样，不会借此修复或接管旧目录；请勿通过手工删锁目录来恢复。
 
 ## 失败时怎么办
 
@@ -114,6 +115,7 @@ macOS 用 `open`，Windows PowerShell 用 `Start-Process` 打开同一路径。
 | `error: … is locked by process <pid>` | 同父目录下还有生成或预览在运行 | 等它结束，或在预览终端按 `Ctrl+C`，再重试 |
 | `error: unable to verify output lock owner process <pid>; refusing unsafe recovery` | 旧锁的属主进程状态无法验证 | 换一个不重叠的新父目录生成独立产物，见上一节 |
 | `error: owned output artifact '<相对路径>' was modified; use --force-owned to replace it` | 登记过的产物被手工改动 | 换新目录，或确认可丢弃改动后加 `--force-owned` |
+| `error: render artifact directory '…' is unowned; use --force-owned to adopt it` | 本次产物要写入的普通子目录已存在但不归 cjdoc 所有 | 换新目录，或确认该目录内容可以并入后加 `--force-owned` |
 | 提示找不到 `.cjdoc-output.json` | 输出目录存在但不是 cjdoc 生成的 | 换尚不存在的目录 |
 | `error: render artifact '…' collides with unowned output content` | 同名文件已存在且不归 cjdoc 管理 | 换新目录；不要手工删除后重试来掩盖冲突 |
 | `error: output directory '…' and source cache directory '…' overlap` | 缓存落在输出根内或反之 | 把 `--cache-dir` 移到输出根之外 |
