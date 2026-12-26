@@ -690,7 +690,7 @@ class StagedGateAndReceiptTest(unittest.TestCase):
 
     def test_linux_gate_runs_preflight_before_python_tools(self) -> None:
         ci = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        linux = ci.split("Run the remaining acceptance stages", 1)[1].split("\n      - name:", 1)[0]
+        linux = ci.split("Run Linux Python tools stage", 1)[1].split("\n      - name:", 1)[0]
         # `python-tools` excludes the SDK-installer and stdx tests because
         # preflight owns them, so preflight must run in this job too.
         self.assertIn("check.sh preflight", linux)

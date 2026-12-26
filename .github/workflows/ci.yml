@@ -501,6 +501,9 @@ jobs:
           set -euo pipefail
           export CANGJIE_STDX_PATH="${CJDOC_STDX_PATH}"
           . scripts/with_sts_cjpm.sh
+          # `python-tools` excludes the SDK-installer and stdx unit tests because
+          # preflight owns them, so run preflight before python-tools in this shard.
+          bash scripts/check.sh preflight --repo .
           bash scripts/check.sh python-tools --repo . \
             --identity target/ci-build/build-manifest.json
 
