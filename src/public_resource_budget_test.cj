@@ -392,5 +392,41 @@ class PublicResourceBudgetTest {
                     tags: [api_model.DocTag("deprecated", "", "x",
                         descriptionMarkdown: Some(api_model.MarkdownNode("text", literal: "x")))])))])
         @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badTagDescDoc))
+
+        // Regression: bare moduleId prefix without suffix must be rejected before encoding.
+        let bareModuleId = "cjdoc:module:v1:"
+        let badModuleIdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-mod-id"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", bareModuleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(bareModuleId, "m", "root", "")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badModuleIdDoc))
+
+        // Regression: bare symbolId prefix on externalDocumentation and empty parameter name
+        // must be rejected before encoding.
+        let badExternalSymIdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-ext-sym"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-ext-sym", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"))],
+            externalDocumentation: [api_model.ExternalDocumentationReference("cjdoc:v2:", "ext", "unavailable", "")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badExternalSymIdDoc))
+
+        let badParamNameDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-param"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-param", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                parameters: [api_model.ParameterDoc("", api_model.TypeRef("primitive", "Int64",
+                    api_model.SemanticType("unavailable")))])])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badParamNameDoc))
     }
 }

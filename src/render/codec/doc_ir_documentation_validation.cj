@@ -153,7 +153,7 @@ private func validateDocumentationModules(documentation: DocumentationSet):
     let modulePackageKeys = HashSet<String>()
     var index: Int64 = 0
     for (module in documentation.modules) {
-        if (!module.id.startsWith("cjdoc:module:v1:") || !moduleIds.add(module.id)) {
+        if (!isValidModuleId(module.id) || !moduleIds.add(module.id)) {
             domainFail("$.modules[${index}].id", "empty or duplicate module id")
         }
         if (!module.sourcePrefix.isEmpty() && !safeRelativePath(module.sourcePrefix)) {

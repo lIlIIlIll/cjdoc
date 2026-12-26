@@ -48,11 +48,11 @@ private func isValidSemanticState(state: String): Bool {
     state == "resolved" || state == "partial" || state == "unavailable" || state == "ambiguous"
 }
 
-private func isValidSymbolId(id: String): Bool {
+internal func isValidSymbolId(id: String): Bool {
     id.startsWith("cjdoc:v2:") && id.size > 9
 }
 
-private func isValidModuleId(id: String): Bool {
+internal func isValidModuleId(id: String): Bool {
     id.startsWith("cjdoc:module:v1:") && id.size > 16
 }
 
@@ -282,6 +282,11 @@ private func validateCommentSchemaFields(comment: DocComment, path: String): Uni
 }
 
 private func validateDeclarationSchemaFields(declaration: SymbolDoc, path: String): Unit {
+    if (!isValidSymbolId(declaration.id)) { domainFail("${path}.id", "invalid SymbolId") }
+    if (!isValidModuleId(declaration.moduleId)) { domainFail("${path}.moduleId", "invalid moduleId") }
+    if (let Some(ownerId) <- declaration.ownerId) {
+        if (!isValidSymbolId(ownerId)) { domainFail("${path}.ownerId", "invalid ownerId") }
+    }
     if (declaration.kind.isEmpty()) { domainFail("${path}.kind", "must not be empty") }
     if (declaration.qualifiedName.isEmpty()) { domainFail("${path}.qualifiedName", "must not be empty") }
     if (declaration.packageName.isEmpty()) { domainFail("${path}.packageName", "must not be empty") }
@@ -295,7 +300,23 @@ private func validateDeclarationSchemaFields(declaration: SymbolDoc, path: Strin
     if (declaration.semantic.provider.isEmpty()) {
         domainFail("${path}.semantic.provider", "provider must not be empty")
     }
+    if (let Some(sig) <- declaration.semantic.canonicalSignature) {
+        if (sig.trimAscii().isEmpty()) {
+            domainFail("${path}.semantic.canonicalSignature", "canonicalSignature must not be blank")
+        }
+    }
     if (declaration.origin.kind.isEmpty()) { domainFail("${path}.origin.kind", "must not be empty") }
+    if (let Some(macroId) <- declaration.origin.macroSymbolId) {
+        if (!isValidSymbolId(macroId)) { domainFail("${path}.origin.macroSymbolId", "invalid SymbolId") }
+    }
+    for (param in declaration.parameters) {
+        if (param.name.isEmpty()) { domainFail("${path}.parameters.name", "parameter name must not be empty") }
+    }
+    if (let Some(highlight) <- declaration.signatureHighlight) {
+        if (!isLowerHexOfLength(highlight.sourceHash, 64)) {
+            domainFail("${path}.signatureHighlight.sourceHash", "sourceHash must be 64 lowercase hex characters")
+        }
+    }
     let sigState = declaration.sourceApiSignature.state
     if (sigState == "available") {
         if (declaration.sourceApiSignature.tokens.isEmpty()) {
@@ -329,6 +350,11 @@ private func validateDeclarationSchemaFields(declaration: SymbolDoc, path: Strin
     for (rel in declaration.symbolRelationships) {
         if (rel.kind.isEmpty()) { domainFail("${path}.symbolRelationships.kind", "must not be empty") }
         if (!isValidSemanticState(rel.state)) { domainFail("${path}.symbolRelationships.state", "invalid state") }
+        if (let Some(targetId) <- rel.targetSymbolId) {
+            if (!isValidSymbolId(targetId)) {
+                domainFail("${path}.symbolRelationships.targetSymbolId", "invalid SymbolId")
+            }
+        }
     }
     if (let Some(comment) <- declaration.documentation) {
         validateCommentSchemaFields(comment, "${path}.documentation")
@@ -384,6 +410,7 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
         if (!isValidSemanticState(provider.state)) { domainFail("$.providers.state", "invalid semantic state") }
     }
     for (module in documentation.modules) {
+        if (!isValidModuleId(module.id)) { domainFail("$.modules.id", "invalid module id") }
         if (module.name.isEmpty()) { domainFail("$.modules.name", "must not be empty") }
         if (module.role != "root" && module.role != "workspace" &&
             module.role != "pathDependency" && module.role != "externalDependency") {
@@ -391,6 +418,7 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
         }
     }
     for (pkg in documentation.packages) {
+        if (!isValidModuleId(pkg.moduleId)) { domainFail("$.packages.moduleId", "invalid moduleId") }
         if (pkg.name.isEmpty()) { domainFail("$.packages.name", "must not be empty") }
         if (pkg.reExports.size > 100000) { domainFail("$.packages.reExports", "reExports exceeds 100000") }
         for (reExport in pkg.reExports) {
@@ -410,6 +438,11 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
                 if (binding.exposedName.isEmpty() || binding.importedName.isEmpty() ||
                     binding.targetSymbolIds.isEmpty()) {
                     domainFail("$.packages.reExports.bindings", "invalid reExport binding")
+                }
+                for (targetId in binding.targetSymbolIds) {
+                    if (!isValidSymbolId(targetId)) {
+                        domainFail("$.packages.reExports.bindings.targetSymbolIds", "invalid SymbolId")
+                    }
                 }
             }
         }
@@ -444,8 +477,10 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
         }
     }
     for (reference in documentation.externalDocumentation) {
-        if (reference.name.isEmpty() || (reference.state != "available" &&
-            reference.state != "unavailable" && reference.state != "ambiguous")) {
+        if (!isValidSymbolId(reference.symbolId) || reference.name.isEmpty() ||
+            (reference.state != "available" && reference.state != "unavailable" &&
+                reference.state != "ambiguous") ||
+            (reference.state == "available" && reference.url.isEmpty())) {
             domainFail("$.externalDocumentation", "invalid external documentation reference")
         }
     }
