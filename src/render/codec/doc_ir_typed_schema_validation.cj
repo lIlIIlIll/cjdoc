@@ -48,6 +48,18 @@ private func isValidSemanticState(state: String): Bool {
     state == "resolved" || state == "partial" || state == "unavailable" || state == "ambiguous"
 }
 
+private func isValidSymbolId(id: String): Bool {
+    id.startsWith("cjdoc:v2:") && id.size > 9
+}
+
+private func isValidModuleId(id: String): Bool {
+    id.startsWith("cjdoc:module:v1:") && id.size > 16
+}
+
+private func isAdmonitionDocumentShape(markdown: MarkdownNode): Bool {
+    markdown.kind == "document" && markdown.children.size == 1 && markdown.children[0].kind == "admonition"
+}
+
 private func isValidDocLanguage(language: String): Bool {
     language == "zh-CN" || language == "en"
 }
@@ -180,11 +192,36 @@ private func validateCommentSchemaFields(comment: DocComment, path: String): Uni
         if (let Some(entryId) <- tag.entryId) {
             if (!validReplayAuthorEntryId(entryId)) { domainFail("${tagPath}.entryId", "invalid author entry id") }
         }
+        if (let Some(targetId) <- tag.targetSymbolId) {
+            if (!isValidSymbolId(targetId)) { domainFail("${tagPath}.targetSymbolId", "invalid SymbolId") }
+        }
+        if (tag.name == "note" || tag.name == "warning" || tag.name == "danger") {
+            let descMd = match (tag.descriptionMarkdown) {
+                case Some(md) => md
+                case None => domainFail("${tagPath}.descriptionMarkdown", "admonition tag requires descriptionMarkdown")
+            }
+            if (!isAdmonitionDocumentShape(descMd)) {
+                domainFail("${tagPath}.descriptionMarkdown", "admonition tag requires single admonition child")
+            }
+            if (tag.translationState.isEmpty()) {
+                domainFail("${tagPath}.translationState", "admonition tag requires translationState")
+            }
+            if (tag.fieldId.isEmpty()) {
+                if (tag.translationState != "unpaired") {
+                    domainFail("${tagPath}.translationState", "unpaired admonition tag requires translationState 'unpaired'")
+                }
+            } else if (tag.entryId.isNone()) {
+                domainFail("${tagPath}.entryId", "paired admonition tag requires entryId")
+            }
+        }
         tagIndex++
     }
     var textIndex: Int64 = 0
     for (text in comment.localizedTexts) {
         let textPath = "${path}.localizedTexts[${textIndex}]"
+        if (text.markdown.kind != "document") {
+            domainFail("${textPath}.markdown", "localized text Markdown root must be a document")
+        }
         if (comment.localizationScope == "admonitions" &&
             text.kind != "note" && text.kind != "warning" && text.kind != "danger") {
             domainFail("${textPath}.kind", "admonitions scope permits only admonition kinds")
@@ -201,6 +238,39 @@ private func validateCommentSchemaFields(comment: DocComment, path: String): Uni
         }
         if (let Some(entryId) <- text.entryId) {
             if (!validReplayAuthorEntryId(entryId)) { domainFail("${textPath}.entryId", "invalid author entry id") }
+        }
+        if (let Some(targetId) <- text.targetSymbolId) {
+            if (!isValidSymbolId(targetId)) { domainFail("${textPath}.targetSymbolId", "invalid SymbolId") }
+        }
+        if (text.kind == "note" || text.kind == "warning" || text.kind == "danger") {
+            if (text.state == "conflict") {
+                domainFail("${textPath}.state", "admonition localized text cannot use conflict state")
+            }
+            if (text.state == "valid" || text.state == "unpaired") {
+                if (!isAdmonitionDocumentShape(text.markdown)) {
+                    domainFail("${textPath}.markdown", "valid/unpaired admonition requires single admonition child")
+                }
+            } else if (!text.markdown.children.isEmpty()) {
+                domainFail("${textPath}.markdown", "empty/invalid admonition must have empty children")
+            }
+            if (text.state == "unpaired" || text.state == "invalid") {
+                if (!text.fieldId.isEmpty()) {
+                    domainFail("${textPath}.fieldId", "unpaired/invalid admonition must have empty fieldId")
+                }
+            } else if (text.entryId.isNone()) {
+                domainFail("${textPath}.entryId", "paired admonition requires entryId")
+            }
+        }
+        if ((text.state == "valid" || text.state == "empty" || text.state == "conflict") &&
+            text.fieldId.isEmpty()) {
+            domainFail("${textPath}.fieldId", "paired localized text requires non-empty fieldId")
+        }
+        if (text.referenceState == "resolved" && text.targetSymbolId.isNone()) {
+            domainFail("${textPath}.targetSymbolId", "resolved localized text requires targetSymbolId")
+        }
+        if ((text.kind == "see" || text.kind == "throws") && text.referenceState != "resolved" &&
+            text.targetSymbolId.isSome()) {
+            domainFail("${textPath}.targetSymbolId", "unresolved see/throws cannot carry targetSymbolId")
         }
         textIndex++
     }
@@ -326,6 +396,11 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
             if (!isValidSemanticState(reExport.state) || reExport.targetPackageName.isEmpty()) {
                 domainFail("$.packages.reExports", "invalid reExport state or targetPackageName")
             }
+            if (let Some(targetModuleId) <- reExport.targetModuleId) {
+                if (!isValidModuleId(targetModuleId)) {
+                    domainFail("$.packages.reExports.targetModuleId", "invalid targetModuleId")
+                }
+            }
             for (binding in reExport.bindings) {
                 if (binding.exposedName.isEmpty() || binding.importedName.isEmpty() ||
                     binding.targetSymbolIds.isEmpty()) {
@@ -370,6 +445,9 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
         }
     }
     for (page in documentation.pages) {
+        if (page.markdown.kind != "document") {
+            domainFail("$.pages.markdown", "page Markdown root must be a document")
+        }
         if (page.id.isEmpty() || (page.kind != "project" && page.kind != "package" &&
             page.kind != "module" && page.kind != "guide")) {
             domainFail("$.pages", "invalid documentation page id or kind")
@@ -382,13 +460,18 @@ internal func validateDocumentationSchemaFields(documentation: DocumentationSet)
         }
         let targetIds = HashSet<String>()
         for (id in page.targetSymbolIds) {
-            if (!targetIds.add(id)) { domainFail("$.pages.targetSymbolIds", "duplicate targetSymbolId") }
+            if (!isValidSymbolId(id) || !targetIds.add(id)) {
+                domainFail("$.pages.targetSymbolIds", "invalid or duplicate targetSymbolId")
+            }
         }
         for (binding in page.bindings) {
             if (binding.sourceLine < 1) { domainFail("$.pages.bindings.sourceLine", "sourceLine must be >= 1") }
             if (binding.state != "resolved" && binding.state != "unresolved" &&
                 binding.state != "ambiguous" && binding.state != "unavailable" && binding.state != "conflict") {
                 domainFail("$.pages.bindings.state", "invalid page binding state")
+            }
+            if (let Some(id) <- binding.targetSymbolId) {
+                if (!isValidSymbolId(id)) { domainFail("$.pages.bindings.targetSymbolId", "invalid SymbolId") }
             }
         }
     }
