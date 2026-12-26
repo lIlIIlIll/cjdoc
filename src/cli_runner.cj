@@ -23,12 +23,13 @@ private func renderArtifacts(documentation: public_model.DocumentationSet,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1):
     Array<public_render.RenderArtifact> {
     public_render.renderDocumentationFormatsWithOptions(documentation, formats,
         locale: locale, docVersion: docVersion, allLanguages: allLanguages,
         agentFull: agentFull, reports: reports, htmlFonts: htmlFonts,
-        apiOrder: apiOrder)
+        apiOrder: apiOrder, jobs: jobs)
 }
 
 
@@ -49,7 +50,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1):
         public_model.DocumentationSet {
     try {
         if (injectResourceLimitForTest) {
@@ -57,7 +59,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
         }
         public_render.renderDocumentationInto(store, documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
+            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
         documentation
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
@@ -67,7 +69,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
                     reason: Some(error.message))
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
+                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
                 fallback
             case None => throw error
         }
@@ -81,7 +83,8 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1):
         (public_model.DocumentationSet, Array<public_render.RenderArtifact>) {
     try {
         if (injectResourceLimitForTest) {
@@ -89,7 +92,7 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
         }
         (documentation, renderArtifacts(documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
-            htmlFonts: htmlFonts, apiOrder: apiOrder))
+            htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs))
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
             case Some(request) =>
@@ -97,7 +100,7 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
                     reason: Some(error.message))
                 (fallback, renderArtifacts(fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
-                    htmlFonts: htmlFonts, apiOrder: apiOrder))
+                    htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs))
             case None => throw error
         }
     }
@@ -240,7 +243,8 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 docVersion: options.docVersion, allLanguages: options.allLanguages,
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
-                    mono: options.htmlFontMono), apiOrder: selectedApiOrder(options))
+                    mono: options.htmlFontMono), apiOrder: selectedApiOrder(options),
+                jobs: options.jobs)
             match (options.docVersion) {
                 case Some(version) =>
                     appendDocumentVersionArtifactInto(store, version, rendered.project.name)
@@ -257,7 +261,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 docVersion: options.docVersion, allLanguages: options.allLanguages,
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono),
-                apiOrder: selectedApiOrder(options))
+                apiOrder: selectedApiOrder(options), jobs: options.jobs)
         })
         documentation = renderedDocumentation
         rendered

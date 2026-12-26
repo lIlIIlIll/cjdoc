@@ -208,6 +208,23 @@ protected class RenderProjection {
         }
     }
 
+    /**
+     * Pre-populate all lazily computed indexes before worker threads read
+     * this projection concurrently. After this call, page rendering performs
+     * only read-only lookups on the projection.
+     */
+    protected func prepareForConcurrentRendering(documentation: DocumentationSet, locale: String): Unit {
+        let _ = deprecations()
+        let _ = apiGuides(documentation, locale)
+        for (pkg in packages) {
+            let _ = sidebarPackageOrder(this, pkg.source.moduleId, pkg.source.name)
+            let _ = sidebarPackageLabels(this, pkg.source.moduleId, pkg.source.name)
+        }
+        for (symbol in visibleSymbols) {
+            let _ = members(symbol)
+        }
+    }
+
     protected init(documentation: DocumentationSet, snapshotId!: String = "",
         buildApiRoutes!: Bool = false,
         routeProjection!: ApiRouteProjection = ApiRouteProjection.ReadablePackages,

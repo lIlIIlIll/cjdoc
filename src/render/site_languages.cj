@@ -115,7 +115,8 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
     documentation: DocumentationSet, formats: Array<String>, version: ?String,
     agentFull!: Bool = false, reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1): Unit {
     let options = match (documentation.languageOptions) {
         case Some(value) => value
         case None => throw IllegalArgumentException("--all-languages requires explicit [i18n] languages")
@@ -130,7 +131,7 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
             Some(localized)
         } else { None }
         renderDocumentationLocaleInto(localized, documentation, formats, language,
-            version, agentFull, reports, htmlFonts, apiOrder, mountedApi: mounted)
+            version, agentFull, reports, htmlFonts, apiOrder, mountedApi: mounted, jobs: jobs)
         firstLanguage = false
     }
     if (formats.contains("html")) {

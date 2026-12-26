@@ -91,21 +91,24 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1): Unit {
     if (allLanguages) {
         renderAllDocumentationLanguagesInto(artifacts, documentation, formats, docVersion,
-            agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
+            agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder,
+            jobs: jobs)
         return
     }
     renderDocumentationLocaleInto(artifacts, documentation, formats, locale, docVersion,
-        agentFull, reports, htmlFonts, apiOrder)
+        agentFull, reports, htmlFonts, apiOrder, jobs: jobs)
 }
 
 internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, formats: Array<String>, locale: String, docVersion: ?String,
     agentFull: Bool, reports: Array<DocumentationReportAttachment>, htmlFonts: HtmlFontOptions,
     apiOrder: ApiOrderOptions,
-    mountedApi!: ?LanguageArtifactStore = None): Unit {
+    mountedApi!: ?LanguageArtifactStore = None,
+    jobs!: Int64 = 1): Unit {
     if (locale != "zh-CN" && locale != "en") {
         throw IllegalArgumentException("locale must be zh-CN or en")
     }
@@ -128,14 +131,15 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
         match (format) {
             case "json" => appendJsonArtifacts(artifacts, documentation)
             case "markdown" => appendMarkdownSiteArtifacts(artifacts, localized, locale,
-                apiOrder: apiOrder)
+                apiOrder: apiOrder, jobs: jobs)
             case "html" => match (htmlSnapshot) {
                 case Some(context) =>
                     let mountPage = mountedApi.map({ store => { file: String, content: String => store.addMountedApiPage(file, content) } })
                     appendHtmlArtifacts(artifacts, localized,
                         { => buildDocumentationSearchProjection(context, searchStaticProfileName()) },
                         htmlProjection.getOrThrow(),
-                        locale: locale, docVersion: docVersion, htmlFonts: htmlFonts, mountPage: mountPage)
+                        locale: locale, docVersion: docVersion, htmlFonts: htmlFonts, mountPage: mountPage,
+                        jobs: jobs)
                 case None => throw IllegalArgumentException(
                     "HTML rendering requires its captured reader snapshot")
             }
@@ -183,12 +187,13 @@ public func renderDocumentationFormatsWithOptions(documentation: DocumentationSe
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()):
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1):
     Array<RenderArtifact> {
     let collected = RenderArtifactCollector()
     renderDocumentationInto(collected, documentation, formats, locale: locale,
         docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
-        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder)
+        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs)
     collected.toArray()
 }
 
