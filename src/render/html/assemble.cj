@@ -2,7 +2,7 @@ protected package cjdoc.render.html
 
 import cjdoc.model.*
 import cjdoc.render.search.DocumentationSearchProjection
-import cjdoc.render.foundation.RenderArtifactStore
+import cjdoc.render.foundation.{RenderArtifactStore, renderInBoundedWaves}
 import cjdoc.render.routes.{
     historicalPackagePagePath, selectedDocumentationPages, symbolPagePath, symbolReadablePagePath}
 import cjdoc.render.browser.{HTML_THEME_BOOTSTRAP_SCRIPT, htmlReaderBundle}
@@ -13,6 +13,14 @@ private class RenderedPackageBatchItem {
 
     init(entries: Array<(String, String)>) {
         this.entries = entries
+    }
+
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = 0
+            for ((file, html) in entries) { total += file.size + html.size }
+            total
+        }
     }
 }
 
@@ -28,6 +36,15 @@ private class RenderedSymbolBatchItem {
         this.pageHtml = pageHtml
         this.mountedHtml = mountedHtml
     }
+
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = pageFile.size + pageHtml.size
+            for ((alias, html) in aliases) { total += alias.size + html.size }
+            if (let Some(html) <- mountedHtml) { total += html.size }
+            total
+        }
+    }
 }
 
 private class RenderedSelectionBatchItem {
@@ -40,41 +57,13 @@ private class RenderedSelectionBatchItem {
         this.html = html
         this.mountedHtml = mountedHtml
     }
-}
 
-private func renderHtmlInWaves<T, R>(items: Array<T>, jobs: Int64, chunkSize: Int64,
-    renderItem: (T) -> R, consume: (R) -> Unit): Unit {
-    if (items.isEmpty()) { return }
-    let workerCount = if (jobs < 1) { 1 } else { jobs }
-    if (workerCount == 1 || items.size <= 1) {
-        for (item in items) { consume(renderItem(item)) }
-        return
-    }
-    let perWorker = if (chunkSize < 1) { 1 } else { chunkSize }
-    let waveSize = workerCount * perWorker
-    var waveStart: Int64 = 0
-    while (waveStart < items.size) {
-        let waveEnd = if (waveStart + waveSize < items.size) { waveStart + waveSize } else { items.size }
-        let futures = ArrayList<Future<ArrayList<R>>>()
-        var cursor = waveStart
-        while (cursor < waveEnd) {
-            let chunkStart = cursor
-            let chunkEnd = if (cursor + perWorker < waveEnd) { cursor + perWorker } else { waveEnd }
-            futures.add(spawn {
-                let batch = ArrayList<R>()
-                var index = chunkStart
-                while (index < chunkEnd) {
-                    batch.add(renderItem(items[index]))
-                    index++
-                }
-                batch
-            })
-            cursor = chunkEnd
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = file.size + html.size
+            if (let Some(mounted) <- mountedHtml) { total += mounted.size }
+            total
         }
-        for (future in futures) {
-            for (rendered in future.get()) { consume(rendered) }
-        }
-        waveStart = waveEnd
     }
 }
 
@@ -112,7 +101,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         if (jobs > 1) {
             projection.prepareForConcurrentRendering(documentation, locale)
         }
-        renderHtmlInWaves(projection.packages.toArray(), jobs, 4, { pkg =>
+        renderInBoundedWaves(projection.packages.toArray(), jobs, 4, { pkg =>
             let canonical = projection.packageFile(pkg.source.moduleId, pkg.source.name)
             let legacy = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
             RenderedPackageBatchItem([
@@ -121,12 +110,12 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
                 (legacy, renderPackagePage(documentation, projection, pkg, legacy,
                     locale: locale, docVersion: docVersion))
             ])
-        }, { rendered =>
+        }, { rendered => rendered.byteSize }, { rendered =>
             for ((file, html) in rendered.entries) {
                 let _ = artifacts.addText("html/" + file, "text/html; charset=utf-8", html)
             }
         })
-        renderHtmlInWaves(projection.visibleSymbols.toArray(), jobs, 16, { symbol =>
+        renderInBoundedWaves(projection.visibleSymbols.toArray(), jobs, 16, { symbol =>
             let pageFile = routes.filePath(symbol.id).getOrThrow()
             let aliasA = symbolPagePath(symbol)
             let aliasB = symbolReadablePagePath(symbol)
@@ -141,7 +130,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
                     assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true))
             } else { None }
             RenderedSymbolBatchItem(aliases, pageFile, pageHtml, mountedHtml)
-        }, { rendered =>
+        }, { rendered => rendered.byteSize }, { rendered =>
             for ((alias, html) in rendered.aliases) {
                 let _ = artifacts.addText("html/" + alias, "text/html; charset=utf-8", html)
             }
@@ -152,13 +141,13 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
                 }
             }
         })
-        renderHtmlInWaves(routes.selectionPages.toArray(), jobs, 8, { choice =>
+        renderInBoundedWaves(routes.selectionPages.toArray(), jobs, 8, { choice =>
             let html = renderApiSelectionPage(documentation, projection, choice, locale, docVersion)
             let mountedHtml: ?String = if (shouldMount) {
                 Some(renderApiSelectionPage(documentation, projection, choice, locale, docVersion, mounted: true))
             } else { None }
             RenderedSelectionBatchItem(choice.file, html, mountedHtml)
-        }, { rendered =>
+        }, { rendered => rendered.byteSize }, { rendered =>
             let _ = artifacts.addText("html/" + rendered.file, "text/html; charset=utf-8", rendered.html)
             if (let Some(mount) <- mountPage) {
                 if (let Some(html) <- rendered.mountedHtml) {

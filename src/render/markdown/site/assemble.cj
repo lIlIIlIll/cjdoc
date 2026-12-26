@@ -5,7 +5,7 @@ import cjdoc.render.agent.appendDeclarationClassificationMarkdown
 import cjdoc.render.codec.validateTypedDocumentationSet
 import cjdoc.render.foundation.{
     RenderArtifactStore, RenderTextBuffer, appendEscapedMarkdownText, appendMarkdownCodeBlock,
-    appendMarkdownCodeSpan, escapeHtml, markdownLinkDestination}
+    appendMarkdownCodeSpan, escapeHtml, markdownLinkDestination, renderInBoundedWaves}
 import cjdoc.render.html.{
     MEMBER_SECTION_TITLES, RenderProjection, apiOrderExpandsDeclarationBlock, apiOrderFor,
     appendAssetArtifacts, appendCapturedPageMarkdownNavigation,
@@ -130,43 +130,11 @@ private func appendMarkdownExposureSource(out: RenderTextBuffer,
 
 private func renderMarkdownInWaves<T>(items: Array<T>, jobs: Int64, chunkSize: Int64,
     renderItem: (T) -> (String, String), artifacts: RenderArtifactStore): Unit {
-    if (items.isEmpty()) { return }
-    let workerCount = if (jobs < 1) { 1 } else { jobs }
-    if (workerCount == 1 || items.size <= 1) {
-        for (item in items) {
-            let (path, content) = renderItem(item)
-            let _ = artifacts.addText(path, "text/markdown; charset=utf-8", content)
-        }
-        return
-    }
-    let perWorker = if (chunkSize < 1) { 1 } else { chunkSize }
-    let waveSize = workerCount * perWorker
-    var waveStart: Int64 = 0
-    while (waveStart < items.size) {
-        let waveEnd = if (waveStart + waveSize < items.size) { waveStart + waveSize } else { items.size }
-        let futures = ArrayList<Future<ArrayList<(String, String)>>>()
-        var cursor = waveStart
-        while (cursor < waveEnd) {
-            let chunkStart = cursor
-            let chunkEnd = if (cursor + perWorker < waveEnd) { cursor + perWorker } else { waveEnd }
-            futures.add(spawn {
-                let batch = ArrayList<(String, String)>()
-                var index = chunkStart
-                while (index < chunkEnd) {
-                    batch.add(renderItem(items[index]))
-                    index++
-                }
-                batch
-            })
-            cursor = chunkEnd
-        }
-        for (future in futures) {
-            for ((path, content) in future.get()) {
-                let _ = artifacts.addText(path, "text/markdown; charset=utf-8", content)
-            }
-        }
-        waveStart = waveEnd
-    }
+    renderInBoundedWaves(items, jobs, chunkSize, renderItem, { pair =>
+        pair[0].size + pair[1].size
+    }, { pair =>
+        let _ = artifacts.addText(pair[0], "text/markdown; charset=utf-8", pair[1])
+    })
 }
 
 protected func appendMarkdownSiteArtifacts(artifacts: RenderArtifactStore,
