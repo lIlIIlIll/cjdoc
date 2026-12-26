@@ -43,17 +43,6 @@ private func appendGlobalContextDigestInput(out: StringBuilder,
     for (module in documentation.modules) {
         out.append("${escapeJsonString(module.id)}:${escapeJsonString(module.name)}:${escapeJsonString(module.role)}:${escapeJsonString(module.sourcePrefix)}:${nullableString(module.organization)};")
     }
-    out.append("]|files=[")
-    for (file in documentation.files) {
-        out.append("${escapeJsonString(file.moduleId)}:${escapeJsonString(file.packageName)}:${escapeJsonString(file.path)}:")
-        out.append("${escapeJsonString(file.provenance.state)}:${escapeJsonString(file.provenance.reason)}:")
-        out.append("${nullableString(file.provenance.repositoryPath)}:${nullableString(file.provenance.sourceDigest)}:")
-        match (file.provenance.repository) {
-            case Some(repo) => out.append("${escapeJsonString(repo.url)}@${escapeJsonString(repo.revision)}")
-            case None => out.append("null")
-        }
-        out.append(";")
-    }
     out.append("]|syms=[")
     let routes = projection.apiRoutes.getOrThrow()
     for (symbol in projection.visibleSymbols) {
@@ -97,6 +86,24 @@ private func appendGlobalContextDigestInput(out: StringBuilder,
     }
     out.append("]|pages=")
     appendDocumentationPages(out, documentation.pages)
+    out.append("|pageDiags=[")
+    for (diagnostic in documentation.diagnostics where diagnostic.code == "CJDOC3026") {
+        if (let Some(source) <- diagnostic.source) {
+            out.append("${escapeJsonString(source.path)};")
+        }
+    }
+    out.append("]|hiddenTypes=[")
+    let hiddenTypeKeys = ArrayList<String>()
+    for (symbol in projection.allIndex.values()) {
+        if (projection.visibleIndex.contains(symbol.id)) { continue }
+        hiddenTypeKeys.add("${escapeJsonString(symbol.id)}|${escapeJsonString(symbol.kind)}|${escapeJsonString(symbol.qualifiedName)}|${escapeJsonString(symbol.packageName)}|${escapeJsonString(symbol.moduleId)}")
+    }
+    sort(hiddenTypeKeys)
+    for (key in hiddenTypeKeys) {
+        out.append(key)
+        out.append(";")
+    }
+    out.append("]")
 }
 
 internal class HtmlRenderCacheContext {
@@ -181,10 +188,23 @@ internal class HtmlRenderCacheContext {
             if (!projection.catalog.classificationFor(entry.symbol).tags.isEmpty()) { usesSnapshotId = true }
             out.append("${escapeJsonString(entry.origin)}:")
             if (let Some(declaredBy) <- entry.declaredBy) {
-                out.append("${escapeJsonString(declaredBy.id)}:")
+                out.append("${escapeJsonString(declaredBy.id)}|${escapeJsonString(declaredBy.qualifiedName)}|${escapeJsonString(declaredBy.headerSpelling)}:")
             }
             appendSymbol(out, entry.symbol)
-            out.append(",")
+            out.append("|mrels=[")
+            for (rel in entry.symbol.symbolRelationships) {
+                if (let Some(targetId) <- rel.targetSymbolId) {
+                    if (let Some(target) <- index.get(targetId)) {
+                        let summary = target.documentation.map({ d => d.summary }).getOrDefault({ => "" })
+                        out.append("${escapeJsonString(rel.kind)}:${escapeJsonString(target.id)}:${escapeJsonString(summary)};")
+                    }
+                }
+            }
+            out.append("]|musages=[")
+            for (usage in typeLinkIndex.reverseUsages(entry.symbol.id)) {
+                out.append("${escapeJsonString(usage.source.id)}:${escapeJsonString(usage.kind)};")
+            }
+            out.append("],")
         }
         out.append("]|rels=[")
         for (rel in symbol.symbolRelationships) {

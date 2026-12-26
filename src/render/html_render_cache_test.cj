@@ -3,6 +3,7 @@ package cjdoc.render
 import cjdoc.model.*
 import cjdoc.render.foundation.RenderPageCache
 import cjdoc.render.html.HtmlFontOptions
+import cjdoc.render.routes.historicalSymbolPagePath
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -261,5 +262,66 @@ class HtmlRenderCacheTest {
         let cachedV3 = renderDocumentationFormatsWithOptions(v3, ["html"], locale: "en",
             pageCache: Some(cache))
         expectArtifactArraysEqual(cleanV3, cachedV3)
+    }
+
+    @TestCase
+    func inlineMemberReverseUsageChangeInvalidatesEnclosingTypeCache(): Unit {
+        let cache = MemoryRenderPageCache()
+        let makeDoc = { linkConsumerToNested: Bool =>
+            let moduleId = "cjdoc:module:v1:member-usage"
+            let idPrefix = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amember-usage::"
+            let source = SourceRange("src/a.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19))
+            let outerId = "${idPrefix}demo.Outer"
+            let nestedId = "${idPrefix}demo.Outer.Nested"
+            let consumerId = "${idPrefix}demo.useNested"
+            let nestedTypeRef = if (linkConsumerToNested) {
+                TypeRef("named", "Nested", SemanticType("unavailable"),
+                    navigation: Some(TypeNavigation("resolved", "exact", "captured target",
+                        symbolKey: nestedId, url: historicalSymbolPagePath(nestedId))))
+            } else {
+                TypeRef("named", "Nested", SemanticType("unavailable"))
+            }
+            DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("member-usage"),
+                ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                    SemanticCapabilities(true, false, false, false, false))],
+                modules: [ModuleDoc(moduleId, "member-usage", "root", "", packageNames: ["demo"])],
+                packages: [PackageDoc("demo", moduleId, sourceFiles: ["src/a.cj"],
+                    symbolIds: [outerId, nestedId, consumerId])],
+                files: [FileDoc("src/a.cj", moduleId, "demo")],
+                declarations: [
+                    SymbolDoc(outerId, "class", "Outer", "demo.Outer", "demo", moduleId, "public",
+                        source, "public class Outer", SemanticInfo("resolved", "source-ast")),
+                    SymbolDoc(nestedId, "struct", "Nested", "demo.Outer.Nested", "demo", moduleId, "public",
+                        source, "public struct Nested", SemanticInfo("resolved", "source-ast"),
+                        ownerId: Some(outerId)),
+                    SymbolDoc(consumerId, "func", "useNested", "demo.useNested", "demo", moduleId, "public",
+                        source, "public func useNested(): Nested", SemanticInfo("resolved", "source-ast"),
+                        returnType: Some(nestedTypeRef))
+                ])
+        }
+
+        let v1 = makeDoc(false)
+        let cleanV1 = renderDocumentationFormatsWithOptions(v1, ["html"], locale: "en")
+        let cachedV1 = renderDocumentationFormatsWithOptions(v1, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanV1, cachedV1)
+
+        // Adding resolved navigation on consumer without changing any headerSpelling
+        // adds a reverse usage to Nested, which renders inline on Outer's page.
+        let v2 = makeDoc(true)
+        let cleanV2 = renderDocumentationFormatsWithOptions(v2, ["html"], locale: "en")
+        let cachedV2 = renderDocumentationFormatsWithOptions(v2, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanV2, cachedV2)
+        var outerContainsUsedBy = false
+        for (artifact in cachedV2) {
+            if (artifact.path.endsWith(".html") && artifact.content.contains("demo.Outer") &&
+                artifact.content.contains("Used by") && artifact.content.contains("demo.useNested")) {
+                outerContainsUsedBy = true
+            }
+        }
+        @Expect(outerContainsUsedBy)
     }
 }
