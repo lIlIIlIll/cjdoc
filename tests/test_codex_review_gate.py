@@ -389,6 +389,92 @@ class IntegrationTests(unittest.TestCase):
         # Only revocations run; nothing is ever granted.
         self.assertNotIn("success", [s.state for _, s in api.statuses])
         self.assertEqual(api.statuses[-1][1].state, "pending")
+        self.assertEqual(api.statuses[-1][1].description, "Unverified test merge for current PR")
+
+    def test_stale_pr_base_after_main_advances_reports_actionable_pending(self):
+        import os
+        import tempfile
+
+        new_main = "9" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.get_merge_parents = lambda: [new_main, HEAD]
+        api.get_branch_head_sha = lambda branch: new_main if branch == "main" else None
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file = Path(tmp) / "summary.md"
+            previous = os.environ.get("GITHUB_STEP_SUMMARY")
+            os.environ["GITHUB_STEP_SUMMARY"] = str(summary_file)
+            try:
+                result = gate.evaluate_pr(api, 133)
+            finally:
+                if previous is None:
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                else:
+                    os.environ["GITHUB_STEP_SUMMARY"] = previous
+            summary_text = summary_file.read_text(encoding="utf-8")
+
+        self.assertEqual(result.state, "pending")
+        self.assertEqual(
+            result.description,
+            "PR base is behind main; rebase or update branch to refresh",
+        )
+        self.assertNotIn("success", [s.state for _, s in api.statuses])
+        self.assertEqual(api.statuses[-2], ("b" * 40, result))
+        self.assertEqual(api.statuses[-1], (HEAD, result))
+        self.assertIn(OLD_HEAD, summary_text)
+        self.assertIn(new_main, summary_text)
+        self.assertIn("Current `main` HEAD", summary_text)
+
+    def test_stale_pr_base_branch_lookup_failure_stays_fail_closed(self):
+        new_main = "9" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.get_merge_parents = lambda: [new_main, HEAD]
+
+        def failing_lookup(_branch):
+            raise RuntimeError("API unavailable")
+
+        api.get_branch_head_sha = failing_lookup
+        result = gate.evaluate_pr(api, 133)
+        self.assertEqual(result.state, "pending")
+        self.assertEqual(result.description, "Unverified test merge for current PR")
+        self.assertNotIn("success", [s.state for _, s in api.statuses])
+        self.assertEqual(api.statuses[-1][1].description, "Unverified test merge for current PR")
+
+    def test_wrong_head_parent_never_misclassified_as_stale_base(self):
+        new_main = "9" * 40
+        other_head = "8" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.get_merge_parents = lambda: [new_main, other_head]
+        api.get_branch_head_sha = lambda _branch: new_main
+        result = gate.evaluate_pr(api, 133)
+        self.assertEqual(result.state, "pending")
+        self.assertEqual(result.description, "Unverified test merge for current PR")
+        self.assertNotIn("success", [s.state for _, s in api.statuses])
+
+    def test_stale_pr_base_long_branch_name_keeps_actionable_hint_within_limit(self):
+        new_main = "9" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.base_ref = "release/" + ("x" * 90)
+        api.get_merge_parents = lambda: [new_main, HEAD]
+        api.get_branch_head_sha = lambda _branch: new_main
+        result = gate.evaluate_pr(api, 133)
+        self.assertEqual(result.state, "pending")
+        self.assertLessEqual(len(result.description), 140)
+        self.assertIn("rebase or update branch to refresh", result.description)
+
+    def test_github_api_get_branch_head_sha_encodes_branch_and_validates_sha(self):
+        api = gate.GitHubAPI("lIlIIlIll/cjdoc", "token")
+        seen = []
+
+        def fake_request(path, payload=None):
+            seen.append(path)
+            if path == "git/ref/heads/release/1.0%20rc":
+                return {"object": {"sha": "a" * 40}}
+            return {"object": {"sha": "not-a-sha"}}
+
+        api._request = fake_request
+        self.assertEqual(api.get_branch_head_sha("release/1.0 rc"), "a" * 40)
+        self.assertIsNone(api.get_branch_head_sha("broken"))
+        self.assertEqual(seen[0], "git/ref/heads/release/1.0%20rc")
 
     def test_shared_head_different_base_prs_cannot_cross_pass(self):
         a = FakeAPI(other_open_prs=[{

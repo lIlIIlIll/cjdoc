@@ -461,6 +461,92 @@ def _report_decision(target: _ReviewTarget, decision: GateDecision, head_status:
         ) from error
 
 
+def _classify_unverified_test_merge(
+    api: GitHubAPI, target: _ReviewTarget, base_ref: str | None, parents: list[dict]
+) -> tuple[GateDecision, str, str | None]:
+    """Distinguish a stale PR base after base-branch push from other mismatches.
+
+    This helper is strictly diagnostic and fail-closed: it only ever returns a
+    `pending` decision, never `success`. When GitHub has already rebuilt the
+    test merge on the new base-branch tip while `pr.base.sha` still points to
+    the older base, the PR must be rebased or updated so Codex reviews the
+    current base+head pair.
+    """
+    parent0 = parents[0].get("sha") if len(parents) >= 1 and isinstance(parents[0], dict) else None
+    parent1 = parents[1].get("sha") if len(parents) >= 2 and isinstance(parents[1], dict) else None
+    if (
+        len(parents) == 2
+        and parent1 == target.head_sha
+        and isinstance(parent0, str)
+        and SHA_PATTERN.fullmatch(parent0)
+        and parent0 != target.base_sha
+        and isinstance(base_ref, str)
+        and base_ref
+    ):
+        branch_head: str | None = None
+        lookup = getattr(api, "get_branch_head_sha", None)
+        if callable(lookup):
+            try:
+                candidate = lookup(base_ref)
+                if isinstance(candidate, str) and SHA_PATTERN.fullmatch(candidate):
+                    branch_head = candidate
+            except Exception:  # noqa: BLE001 - diagnostic lookup must stay fail-closed
+                branch_head = None
+        if branch_head == parent0:
+            label = base_ref if len(base_ref) <= 48 else base_ref[:45] + "..."
+            decision = GateDecision(
+                "pending",
+                f"PR base is behind {label}; rebase or update branch to refresh",
+                target.pr_url,
+            )
+            detail = (
+                f"candidate test merge parent[0] ({parent0[:10]}) matches {base_ref} HEAD, "
+                f"but PR base.sha is still {target.base_sha[:10]}; rebase or update branch"
+            )
+            return decision, detail, branch_head
+    return (
+        GateDecision("pending", "Unverified test merge for current PR", target.pr_url),
+        "candidate test merge does not match current base/head",
+        None,
+    )
+
+
+def _write_unverified_merge_summary(
+    target: _ReviewTarget, decision: GateDecision, base_ref: str | None,
+    parents: list[dict], branch_head: str | None,
+) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    parent_shas = [
+        str(item.get("sha")) for item in parents
+        if isinstance(item, dict) and item.get("sha")
+    ]
+    lines = [
+        "### Codex review gate",
+        "",
+        f"- PR: #{target.number}",
+        f"- HEAD: `{target.head_sha}`",
+        f"- PR base SHA: `{target.base_sha}`",
+        f"- Test merge: `{target.merge_sha}`",
+        f"- Test merge parents: `{', '.join(parent_shas) if parent_shas else 'none'}`",
+    ]
+    if base_ref and branch_head:
+        lines.append(f"- Current `{base_ref}` HEAD: `{branch_head}`")
+    lines.extend([
+        f"- Status: **{decision.state}**",
+        f"- Result: {decision.description}",
+        "",
+        "This check remains pending (fail-closed) until the PR test merge matches the current PR base and HEAD.",
+        "",
+    ])
+    try:
+        with open(summary_path, "a", encoding="utf-8") as file:
+            file.write("\n".join(lines))
+    except OSError:
+        pass
+
+
 def _evaluate_once(api: GitHubAPI, number: int, *, deleted_summary: bool = False,
                    deleted_comment: dict | None = None,
                    published: "PublishedStatuses | None" = None) -> GateDecision | None:
@@ -469,7 +555,9 @@ def _evaluate_once(api: GitHubAPI, number: int, *, deleted_summary: bool = False
         print(f"PR #{number} is not open; no commit status to publish")
         return None
     head_sha = (pr.get("head") or {}).get("sha")
-    base_sha = (pr.get("base") or {}).get("sha")
+    base_info = pr.get("base") or {}
+    base_sha = base_info.get("sha")
+    base_ref = base_info.get("ref")
     merge_sha = pr.get("merge_commit_sha")
     pr_url = pr["html_url"]
     if not isinstance(head_sha, str) or not SHA_PATTERN.fullmatch(head_sha):
@@ -528,8 +616,14 @@ def _evaluate_once(api: GitHubAPI, number: int, *, deleted_summary: bool = False
         and parents[0].get("sha") == base_sha
         and parents[1].get("sha") == head_sha
     ):
-        print(f"PR #{number}: candidate test merge does not match current base/head")
-        return GateDecision("pending", "Unverified test merge for current PR", pr_url)
+        decision, detail, branch_head = _classify_unverified_test_merge(
+            api, target, base_ref, parents
+        )
+        print(f"PR #{number}: {detail}")
+        _publish(api, merge_sha, decision, published)
+        revoke_head_status(api, head_sha, decision)
+        _write_unverified_merge_summary(target, decision, base_ref, parents, branch_head)
+        return decision
 
     def decide() -> GateDecision:
         # Use the same current-evidence query both before and after publication.
