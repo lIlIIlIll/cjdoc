@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 if __package__:
-    from .codex_review_evidence import GateDecision
+    from .codex_review_evidence import SHA_PATTERN, GateDecision
 else:
-    from codex_review_evidence import GateDecision
+    from codex_review_evidence import SHA_PATTERN, GateDecision
 
 STATUS_CONTEXT = "codex-review-current-head"
 
@@ -52,6 +52,14 @@ class GitHubAPI:
 
     def get_commit(self, sha: str) -> dict:
         return self._request(f"commits/{sha}")
+
+    def get_branch_head_sha(self, branch: str) -> str | None:
+        encoded = quote(branch, safe="/")
+        ref = self._request(f"git/ref/heads/{encoded}")
+        sha = ((ref.get("object") or {}).get("sha")) if isinstance(ref, dict) else None
+        if isinstance(sha, str) and SHA_PATTERN.fullmatch(sha):
+            return sha
+        return None
 
     def list_open_pull_requests(self) -> list[dict]:
         """Exhaustively check concurrent PRs before publishing scoped success.
