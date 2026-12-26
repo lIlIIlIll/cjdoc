@@ -376,5 +376,21 @@ class PublicResourceBudgetTest {
                     api_model.MarkdownNode("document"),
                     tags: [api_model.DocTag("note", "", "body")])))])
         @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badAdmonitionTagDoc))
+
+        // Regression: any tag's descriptionMarkdown (including non-admonition tags) must have a document root.
+        let badTagDescDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-tag-desc"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "bad-tag-desc", "root", "", packageNames: ["md"])],
+            packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
+            files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
+            declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
+                documentation: Some(api_model.DocComment("dep", "dep", "",
+                    api_model.MarkdownNode("document"),
+                    tags: [api_model.DocTag("deprecated", "", "x",
+                        descriptionMarkdown: Some(api_model.MarkdownNode("text", literal: "x")))])))])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badTagDescDoc))
     }
 }

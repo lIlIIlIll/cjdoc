@@ -195,6 +195,11 @@ private func validateCommentSchemaFields(comment: DocComment, path: String): Uni
         if (let Some(targetId) <- tag.targetSymbolId) {
             if (!isValidSymbolId(targetId)) { domainFail("${tagPath}.targetSymbolId", "invalid SymbolId") }
         }
+        if (let Some(descMd) <- tag.descriptionMarkdown) {
+            if (descMd.kind != "document") {
+                domainFail("${tagPath}.descriptionMarkdown", "tag descriptionMarkdown root must be a document")
+            }
+        }
         if (tag.name == "note" || tag.name == "warning" || tag.name == "danger") {
             let descMd = match (tag.descriptionMarkdown) {
                 case Some(md) => md
