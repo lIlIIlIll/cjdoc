@@ -1,0 +1,16 @@
+scripts/measure_paired_samples.py
+  h_e6f490028321ea 384,388-391,393-402
+scripts/test_ci_scripts.py
+  h_e6f490028321ea 2488-2528,3070-3071
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "35d9ff865692337af8a56d470c7523ef372756e5",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
