@@ -11,7 +11,7 @@ import cjdoc.schema_data as schemas
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let REVIEW_FINGERPRINT = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 

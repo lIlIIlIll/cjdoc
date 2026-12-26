@@ -1,7 +1,7 @@
 protected package cjdoc.render.publication
 
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 private func publicationSourceKey(moduleId: String, path: String): String {
     "${moduleId}\n${path}"

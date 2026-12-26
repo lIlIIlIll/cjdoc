@@ -46,7 +46,7 @@ def run_doc_ir_render(binary: Path, source: Path) -> bytes:
 
 
 def verify_current_goldens(repo: Path, binary_value: Path) -> list[str]:
-    """Exercise the repository's real yjson-backed Doc IR decoder on every current golden."""
+    """Exercise the repository's real Oros-backed Doc IR decoder on every current golden."""
     binary = resolve_binary(binary_value)
     verified: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cjdoc-current-golden-") as temporary:
@@ -80,5 +80,5 @@ def verify_current_goldens(repo: Path, binary_value: Path) -> list[str]:
         except subprocess.TimeoutExpired as error:
             raise ValueError("corrupt current Doc IR rejection timed out") from error
         if result.returncode == 0:
-            raise ValueError("yjson-backed Doc IR validation accepted a missing required field")
+            raise ValueError("Oros-backed Doc IR validation accepted a missing required field")
     return verified

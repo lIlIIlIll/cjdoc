@@ -6,7 +6,7 @@ import cjdoc.dependency.navigation.{
 import cjdoc.model as query_model
 import cjdoc.render as query_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 protected class QueryDocumentScope {
     let original: query_model.DocumentSetIdentity

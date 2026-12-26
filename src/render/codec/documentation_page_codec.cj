@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 protected func appendDocumentationPages(out: StringBuilder, pages: ReadOnlyList<DocumentationPage>): Unit {
     out.append("[")

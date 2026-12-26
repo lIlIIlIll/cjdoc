@@ -1,7 +1,7 @@
 protected package cjdoc.render.codec
 
 import cjdoc.model.*
-import yjson.*
+import oros.json.*
 
 /** Decode strict Doc IR with an optional UTF-8 document budget, at most 64 MiB. */
 public func decodeDocIr(text: String,

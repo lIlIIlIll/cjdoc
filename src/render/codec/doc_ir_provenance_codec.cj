@@ -1,7 +1,7 @@
 protected package cjdoc.render.codec
 
 import cjdoc.model.*
-import yjson.*
+import oros.json.*
 
 internal func appendSourceProvenance(out: StringBuilder, value: SourceProvenance): Unit {
     out.append("{\"state\":${escapeJsonString(value.state)},\"reason\":${escapeJsonString(value.reason)},\"repository\":")

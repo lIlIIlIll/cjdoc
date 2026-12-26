@@ -4,7 +4,7 @@ import cjdoc.model.*
 import cjdoc.schema_data.documentationSearchContract
 import cjdoc.render.publication.{DeclarationClassification, EMPTY_DECLARATION_CLASSIFICATION}
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 /** All profile and display budgets are read from documentationSearchContract(). */
 

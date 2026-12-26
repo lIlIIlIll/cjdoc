@@ -6,7 +6,7 @@ import std.collection.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func admonitionOnlyProject(comment: String): Path {
     let project = i18nTestProject(comment)

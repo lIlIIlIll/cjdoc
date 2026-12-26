@@ -68,7 +68,7 @@ def verify_repository_inputs(repo: Path, require_tracked: bool = False) -> dict[
     if require_tracked:
         tracked = list(required)
         tracked.extend(
-            f"vendor/yjson_algorithms/{relative}"
+            f"vendor/oros/{relative}"
             for relative in vendor["sourceSha256"].keys()
         )
         verify_tracked(repo, tuple(dict.fromkeys(tracked)))

@@ -8,7 +8,7 @@ import std.collection.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 internal func i18nTestProject(comment: String, extra!: String = ""): Path {
     let directory = Directory.createTemp(getTempDirectory())

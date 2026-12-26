@@ -6,7 +6,7 @@ import cjdoc.query.{
     loadDocumentationQuerySources, parseDocumentationQueryRequest, queryEncodeResponse, queryExitCode}
 import cjdoc.render as query_render
 import cjdoc.schema_data as query_schema
-import yjson.*
+import oros.json.*
 
 /**
  * One frozen, read-only documentation query session over already loaded

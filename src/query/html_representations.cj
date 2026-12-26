@@ -3,7 +3,7 @@ protected package cjdoc.query
 import cjdoc.filesystem.{ensureNoSymbolicLinkAncestors, ensureRegularNonSymlink, hostPathIsWithin}
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 
 // Agent payload bytes have manifest digests. HTML chrome belongs to the
 // existing site/version transaction, so record its actual in-bundle availability

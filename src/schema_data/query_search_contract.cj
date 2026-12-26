@@ -1,6 +1,6 @@
 package cjdoc.schema_data
 
-import yjson.*
+import oros.json.*
 
 private func querySearchRuleRows(values: Array<(String, Int64, Int64, String)>): JsonArray {
     let rows = JsonArray()

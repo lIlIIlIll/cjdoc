@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.ExternalDocumentationReference
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 protected func appendExternalDocumentation(out: StringBuilder,
     values: ReadOnlyList<ExternalDocumentationReference>, includeSymbolId!: Bool = true): Unit {

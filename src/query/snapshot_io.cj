@@ -7,7 +7,7 @@ import cjdoc.model as query_model
 import cjdoc.render as query_render
 import std.collection.*
 import std.fs.*
-import yjson.*
+import oros.json.*
 
 private let QUERY_SOURCE_COUNT: Int64 = 64
 private let QUERY_SOURCE_TOTAL_BYTES: Int64 = 512 * 1024 * 1024

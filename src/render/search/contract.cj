@@ -2,7 +2,7 @@ protected package cjdoc.render.search
 
 import std.collection.*
 import cjdoc.schema_data as search_schema
-import yjson.*
+import oros.json.*
 
 // The shared JSON contract is parsed once, then compiled into immutable native
 // lookup tables. Matchers contain only these fixed primitive names.

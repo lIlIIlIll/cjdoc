@@ -4,7 +4,7 @@ import cjdoc.query.queryDecodeResponse
 import cjdoc.schema_data.{documentationQueryOperationSchema, documentationQueryResultSchema}
 import std.collection.*
 import std.env.*
-import yjson.*
+import oros.json.*
 import cjdoc_chir_protocol.CJDOC_PRODUCT_VERSION
 
 @When[os != "Windows"]

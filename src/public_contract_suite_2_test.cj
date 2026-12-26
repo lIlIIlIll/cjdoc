@@ -135,9 +135,13 @@ class PublicApiContractsSuite2 {
         @Expect(htmlBinary)
         @Expect(markdownBinary)
 
-        let invalidBase64 = rendererFixture(markdown, "ignored",
-            assets: [api_model.AssetDoc("bad", "image/png", "images/bad.png", "!!!!")])
-        @ExpectThrows(api_render.HtmlDocumentationRenderer().render(invalidBase64))
+        // Nonzero unused bits would decode to the same PNG with a permissive decoder.
+        let nonCanonical = png.base64[..png.base64.size - 2] + "J="
+        for (value in ["", "!!!!", "A===", "AA==AAAA", nonCanonical]) {
+            let invalidBase64 = rendererFixture(markdown, "ignored",
+                assets: [api_model.AssetDoc(png.id, png.mediaType, png.sourcePath, value)])
+            @ExpectThrows[IllegalArgumentException](api_render.HtmlDocumentationRenderer().render(invalidBase64))
+        }
         let invalidMagic = rendererFixture(markdown, "ignored",
             assets: [api_model.AssetDoc("bad", "image/png", "images/bad.png", "AAAA")])
         @ExpectThrows(api_render.MarkdownDocumentationRenderer().render(invalidMagic))

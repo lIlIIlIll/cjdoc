@@ -8,8 +8,8 @@ import cjdoc.schema_data as query_schema
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 // Consumer-visible contract tests for the query operation surface and the
 // resolve_docs selection path. They run the public session, assert the machine

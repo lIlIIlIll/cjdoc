@@ -3,8 +3,8 @@ protected package cjdoc.render.codec
 import cjdoc.render.foundation.RenderResourceLimitException
 import cjdoc.model.*
 import cjdoc.schema_data.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 /** Validate a versioned reading artifact without accessing any external schema or source. */
 public func validateDocumentationArtifactJson(text: String, schemaName: String): Unit {

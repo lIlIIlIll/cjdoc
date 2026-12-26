@@ -1,7 +1,7 @@
 protected package cjdoc.query
 
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func queryChapterBytes(chapter: QueryChapter): Int64 {
     let structured = chapter.value.toJson().size

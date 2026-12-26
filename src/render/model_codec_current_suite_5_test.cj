@@ -9,7 +9,7 @@ import cjdoc.model.*
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 // Primary reader pages; machine representations are checked separately.
 private func suite5ReaderText(artifacts: Array<RenderArtifact>): String {

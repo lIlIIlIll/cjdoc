@@ -141,7 +141,8 @@ REPOSITORY_PAYLOAD = {
     "LICENSE": "LICENSE",
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
     "licenses/markdown-MIT.txt": "third_party/licenses/markdown-LICENSE",
-    "licenses/yjson-Apache-2.0.txt": "vendor/yjson_algorithms/LICENSE",
+    "licenses/oros-Apache-2.0.txt": "vendor/oros/LICENSE",
+    "licenses/yjson-Apache-2.0.txt": "vendor/oros/third_party/yjson/LICENSE",
     **{name: name for name in SCHEMA_PAYLOAD},
     **{name: name for name in API_COMMENT_SKILL_FILES},
 }

@@ -6,7 +6,7 @@ import std.collection.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func sectionAnchorHeading(title: String, level: Int64): api_model.MarkdownNode {
     api_model.MarkdownNode("heading", api_model.MarkdownNodeMetadata.forHeading(level),

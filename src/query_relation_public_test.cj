@@ -6,7 +6,7 @@ import cjdoc.render as relation_render
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let RELATION_MODULE = "cjdoc:module:v1:root"
 private let RELATION_TARGET = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::fixture::class:Target#g0()"

@@ -131,6 +131,7 @@ class ReleaseArchiveTest(ReleaseToolsTestSupport, unittest.TestCase):
             files = evidence["manifest"]["files"]
             self.assertIn("THIRD_PARTY_NOTICES.md", files)
             self.assertIn("licenses/markdown-MIT.txt", files)
+            self.assertIn("licenses/oros-Apache-2.0.txt", files)
             self.assertIn("licenses/yjson-Apache-2.0.txt", files)
             if os.name != "nt":
                 self.assertEqual(evidence["smoke"]["version"], "cjdoc 0.7.0")

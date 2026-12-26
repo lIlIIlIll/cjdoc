@@ -8,7 +8,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let EXTERNAL_SNAPSHOT_URL = "https://docs.example.test/support-v1/symbols/box.html"
 

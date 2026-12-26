@@ -6,7 +6,7 @@ import cjdoc.model.*
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let DOC_IR_METADATA_TEST_MODULE = "cjdoc:module:v1:metadata-transport"
 private let DOC_IR_METADATA_TEST_OWNER =

@@ -3,7 +3,7 @@ protected package cjdoc.query
 import cjdoc.model as query_model
 import cjdoc.render as query_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 private func queryCapturedSourceRange(node: JsonNode): query_model.SourceRange {
     let object = node.asObject()
     let start = object.get("start").getOrThrow().asObject()

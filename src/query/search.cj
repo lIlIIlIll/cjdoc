@@ -7,7 +7,7 @@ import cjdoc.render.search as search_engine
 import cjdoc.model as query_model
 import cjdoc.render as query_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Search ranks only with evidence the projection already holds: stable symbol
 // identity, source spellings, re-export exposure, owner and literal author text.

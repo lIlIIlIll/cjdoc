@@ -20,7 +20,7 @@ import sys
 sys.dont_write_bytecode = True
 
 CACHE_SCHEMA = "cjdoc.cjpm-product-cache/4"
-PATH_DEPENDENCIES = (Path("vendor/yjson_algorithms"), Path("tools/chir-protocol"))
+PATH_DEPENDENCIES = (Path("vendor/oros"), Path("tools/chir-protocol"))
 CACHE_MANIFESTS = (Path("cjpm.toml"), Path("cjpm.lock"),
                    Path("tools/chir-worker/cjpm.toml"),
                    Path("tools/chir-worker/cjpm.lock"),

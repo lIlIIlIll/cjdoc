@@ -1,31 +1,10 @@
 from __future__ import annotations
 
-import re
-
-COMMIT = re.compile(r"^[0-9a-f]{40}$")
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MARKDOWN_COMMIT = "db4f9527944b589db8436669f1d255192388cee2"
 MARKDOWN_LICENSE_SHA256 = "0d52dcdcb50af1bfd2c06821c888bdec9683830f79c78863173e3d0b12f2ac19"
 MARKDOWN_UPSTREAM = "https://github.com/lIlIIlIll/markdown.git"
-YJSON_UPSTREAM = "https://github.com/lIlIIlIll/yjson.git"
-YJSON_COMMIT = "54b4965dee0f0b96710cbc678ec5ec9a126b055c"
-YJSON_MACROS_COMMIT = "fec0adce41f73d037d876cbac7a28aee8108bb5c"
-YJSON_LICENSE_SHA256 = "ff2bfac16f9884d002e66b1b2c75c20c626bc41ff31cdf411c5acdf224288295"
-YJSON_PACKAGE_MANIFEST_SHA256 = "b5500422a100a4bbfa44ec2bd93494a1b8ca545c51ebff37fce1719d484f1e95"
-YJSON_UPSTREAM_NOTICE_SHA256 = "e995c491fdc79fc8e90d25bc82e4455ceedd7cb1d7f39a29606f0aaca1f79804"
-YJSON_SOURCE_SHA256 = {
-    "src/lib_json_patch.cj": "82115f63f01807f3e7057518579cea4e058baf51c0e767e93e867a3a9c34a5de",
-    "src/lib_json_pointer.cj": "ac5ffe300745a4123fbf0f6ecfb73aa2fc3743c89945dda4bc56c11d1fadf012",
-    "src/lib_json_schema.cj": "ef7d2f872b8ed1557d10ae9e4f5a60931138ab2cef8002795892e7b694ea1091",
-    "src/linear_regex.cj": "21a233eb8915bf9b78f4881093e30e007626e23c8be59bcac7282cf6ad62e3c5",
-    "src/work_limits.cj": "6af3af0f970f47e87ab045ceaf9d9c4675ef7cdc23f27df2870a275b3f057e21",
-}
-YJSON_VENDOR_PATCHES = (
-    {
-        "path": "src/lib_json_schema.cj",
-        "reason": "Avoid large RuneArray allocation while counting JSON Schema string length; reuse private compiled-schema pointer targets without per-reference deep copies.",
-    },
-)
+OROS_COMMIT = "798e8f11709ee062b01bc3b25cf111cc0c6e3e55"
+OROS_MANIFEST_SHA256 = "961882ff94045e656eaa0c5479a668bd6c17db1a2acd7a2b6c234b82b755be26"
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 GOLDEN_NAMES = (

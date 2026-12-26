@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func appendDocumentationLanguageOptions(out: StringBuilder, value: DocumentationLanguageOptions): Unit {
     out.append("{\"defaultLanguage\":${escapeJsonString(value.defaultLanguage)},\"languages\":")

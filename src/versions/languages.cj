@@ -4,7 +4,7 @@ import cjdoc.output.isSafeOutputPath
 import cjdoc.model as public_model
 import cjdoc.render as public_render
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // A package compatibility body keeps the full package content but carries no
 // generated page identity: it is one physical address of the package, not a

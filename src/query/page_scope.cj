@@ -2,7 +2,7 @@ protected package cjdoc.query
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 internal func queryCapturedPageModules(documentation: query_model.DocumentationSet,
     pages: Array<query_model.DocumentationPage>): HashMap<String, ?String> {

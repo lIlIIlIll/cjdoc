@@ -170,7 +170,7 @@ def verify_repository(repo: Path, tag: str | None,
               repo / "README.md", repo / "LICENSE"]
     inputs.extend(repo / relative for relative in required_repository_paths())
     inputs.extend(
-        repo / "vendor/yjson_algorithms" / relative
+        repo / "vendor/oros" / relative
         for relative in repository_inputs["vendor"]["sourceSha256"]
     )
     unique_inputs = {path.resolve(): path for path in inputs}
@@ -184,7 +184,7 @@ def verify_repository(repo: Path, tag: str | None,
         "performanceGateKind": "hard-ceiling",
         "pinnedGitDependencies": pinned_dependencies,
         "vendoredDependencies": {
-            "yjson_algorithms": repository_inputs["vendor"],
+            "oros": repository_inputs["vendor"],
         },
         "inputSha256": {
             str(path.relative_to(repo)).replace(os.sep, "/"): sha256(path)

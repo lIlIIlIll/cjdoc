@@ -12,7 +12,7 @@ import std.env.*
 import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private func externalTestResponse(source: String, spans: String): String {
     "{\"protocol\":\"cjdoc-highlight/1\",\"id\":\"test\",\"language\":\"python\"," +

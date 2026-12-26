@@ -2,7 +2,7 @@ protected package cjdoc.render.codec
 
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 protected func appendDependencyInstance(out: StringBuilder, value: DependencyInstance): Unit {
     out.append("{\"moduleId\":${escapeJsonString(value.moduleId)},\"componentModuleId\":${escapeJsonString(value.componentModuleId)},\"name\":${escapeJsonString(value.name)},\"instanceId\":${escapeJsonString(value.instanceId)},\"kind\":${escapeJsonString(value.kind)},\"identity\":${escapeJsonString(value.identity)},\"state\":${escapeJsonString(value.state)},\"evidence\":${escapeJsonString(value.evidence)},\"version\":${escapeJsonString(value.version)},\"revision\":${escapeJsonString(value.revision)},\"target\":${escapeJsonString(value.target)},\"cfg\":${escapeJsonString(value.cfg)}")

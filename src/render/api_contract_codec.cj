@@ -9,7 +9,7 @@ import cjdoc.render.foundation.RenderTextBuffer
 import cjdoc.model.*
 import std.collection.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 private let API_CONTRACT_MAX_INPUT: Int64 = 64 * 1024 * 1024
 private let API_CONTRACT_MAX_ENTRIES: Int64 = 100000

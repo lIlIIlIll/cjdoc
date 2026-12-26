@@ -18,7 +18,6 @@ from scripts.repository_inputs.contracts import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MARKDOWN_COMMIT = "db4f9527944b589db8436669f1d255192388cee2"
-YJSON_COMMIT = "54b4965dee0f0b96710cbc678ec5ec9a126b055c"
 SDK_SHA256 = "1" * 64
 
 
@@ -39,16 +38,12 @@ class ReleaseToolsTestSupport:
         (root / "tests/perf").mkdir(parents=True)
         (root / "tests/fixtures").mkdir(parents=True)
         (root / "third_party/licenses").mkdir(parents=True)
-        (root / "vendor/yjson_algorithms/src").mkdir(parents=True)
+        shutil.copytree(PROJECT_ROOT / "vendor/oros", root / "vendor/oros")
         (root / "README.md").write_text("# fixture\n", encoding="utf-8")
         (root / "LICENSE").write_text("fixture project license\n", encoding="utf-8")
         for relative in (
             "THIRD_PARTY_NOTICES.md",
             "third_party/licenses/markdown-LICENSE",
-            "vendor/yjson_algorithms/LICENSE",
-            "vendor/yjson_algorithms/UPSTREAM.md",
-            "vendor/yjson_algorithms/cjpm.toml",
-            "vendor/yjson_algorithms/vendor-manifest.toml",
             "cjdoc.toml",
             "site/showcase-baseline.json",
             "scripts/requirements-showcase.txt",
@@ -58,23 +53,19 @@ class ReleaseToolsTestSupport:
             destination = root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(PROJECT_ROOT / relative, destination)
-        for source in (PROJECT_ROOT / "vendor/yjson_algorithms/src").glob("*.cj"):
-            shutil.copyfile(source, root / "vendor/yjson_algorithms/src" / source.name)
 
         (root / "cjpm.toml").write_text(
             "[package]\nname=\"cjdoc\"\nversion=\"0.7.0\"\n"
             "[dependencies]\n"
             f"markdown={{git=\"https://github.com/lIlIIlIll/markdown.git\",commitId=\"{MARKDOWN_COMMIT}\",output-type=\"static\"}}\n"
-            f"yjson={{git=\"https://github.com/lIlIIlIll/yjson.git\",commitId=\"{YJSON_COMMIT}\",output-type=\"static\"}}\n"
-            "yjson_algorithms={path=\"vendor/yjson_algorithms\",output-type=\"static\"}\n"
+            "oros={path=\"vendor/oros/core\",output-type=\"static\"}\n"
+            "oros_json_algorithms={path=\"vendor/oros/json_algorithms\",output-type=\"static\"}\n"
             "cjdoc_chir_protocol={path=\"tools/chir-protocol\",output-type=\"static\"}\n",
             encoding="utf-8",
         )
         (root / "cjpm.lock").write_text(
             "version=0\n[requires]\n"
-            f"markdown={{git=\"https://github.com/lIlIIlIll/markdown.git\",commitId=\"{MARKDOWN_COMMIT}\",output-type=\"static\"}}\n"
-            f"yjson={{git=\"https://github.com/lIlIIlIll/yjson.git\",commitId=\"{YJSON_COMMIT}\",output-type=\"static\"}}\n"
-            "yjson_macros={git=\"https://github.com/lIlIIlIll/yjson_macros.git\",commitId=\"fec0adce41f73d037d876cbac7a28aee8108bb5c\"}\n",
+            f"markdown={{git=\"https://github.com/lIlIIlIll/markdown.git\",commitId=\"{MARKDOWN_COMMIT}\",output-type=\"static\"}}\n",
             encoding="utf-8",
         )
         for name in SCHEMA_NAMES:

@@ -4,7 +4,7 @@ import cjdoc.render.agent as agent_render
 
 import cjdoc.model as query_model
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 private let QUERY_PAGE_SECTIONS: Array<String> = ["description", "source", "validation", "diff"]
 

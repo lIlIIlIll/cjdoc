@@ -5,7 +5,7 @@ import cjdoc.render.agent as agent_render
 import cjdoc.render as query_render
 import cjdoc.render.routes.ApiHtmlRoutes
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Select a reproduced producer layout without trusting captured paths.
 // The entire inventory and representation graph are still checked below.

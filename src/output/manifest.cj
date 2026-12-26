@@ -7,7 +7,7 @@ import cjdoc.render.foundation.RenderTextBuffer
 import std.collection.*
 import std.fs.*
 import std.sort.*
-import yjson.*
+import oros.json.*
 
 private func jsonArrayValues(value: JsonArray): Array<JsonNode> {
     let result = ArrayList<JsonNode>()

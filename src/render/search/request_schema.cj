@@ -1,7 +1,7 @@
 protected package cjdoc.render.search
 
 import cjdoc.render.codec.required
-import yjson.*
+import oros.json.*
 
 // Strict structural matching against the subset of JSON schema that the
 // published search contract uses for request fields.

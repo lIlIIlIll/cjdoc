@@ -2,8 +2,8 @@ package cjdoc
 
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 @Test
 class SchemaReferenceRegressionTest {

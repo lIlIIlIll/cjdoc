@@ -4,7 +4,7 @@ import cjdoc.render.codec.{decodeDocIr, encodeDocIr, DOC_IR_CODEC_MAX_NESTING_DE
 import cjdoc.render.foundation.renderabilityIndex
 import cjdoc.model.*
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // Publication projection is one bounded, deterministic transform of captured
 // Doc IR. It never introduces a second documentation schema: the result is

@@ -47,7 +47,10 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             self.assertEqual(evidence["docIrSchemaVersion"], f"cjdoc.doc-ir/{CURRENT_GOLDEN_VERSION}")
             self.assertEqual(evidence["performanceGateKind"], "hard-ceiling")
             self.assertIn(
-                "vendor/yjson_algorithms/src/work_limits.cj", evidence["inputSha256"]
+                "vendor/oros/json_algorithms/src/work_limits.cj", evidence["inputSha256"]
+            )
+            self.assertIn(
+                "vendor/oros/core/src/encoding/encoding.cj", evidence["inputSha256"]
             )
 
             (repo / "README.md").write_text("dirty\n", encoding="utf-8")
@@ -93,7 +96,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
                 verify_repository_inputs.verify_repository_inputs(repo)
             extra.unlink()
 
-            vendor = repo / "vendor/yjson_algorithms/src/work_limits.cj"
+            vendor = repo / "vendor/oros/json_algorithms/src/work_limits.cj"
             vendor.write_text(vendor.read_text(encoding="utf-8") + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 verify_repository_inputs.verify_repository_inputs(repo)
@@ -118,13 +121,13 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             repo, _ = self.make_release_repo(Path(temporary))
-            (repo / "vendor/yjson_algorithms/native.o").write_bytes(b"native")
+            (repo / "vendor/oros/native.o").write_bytes(b"native")
             with self.assertRaisesRegex(ValueError, "inventory mismatch"):
                 verify_repository_inputs.verify_repository_inputs(repo)
 
         with tempfile.TemporaryDirectory() as temporary:
             repo, _ = self.make_release_repo(Path(temporary))
-            manifest = repo / "vendor/yjson_algorithms/cjpm.toml"
+            manifest = repo / "vendor/oros/json_algorithms/cjpm.toml"
             manifest.write_text(
                 manifest.read_text(encoding="utf-8") + "\n[script-dependencies]\n",
                 encoding="utf-8",

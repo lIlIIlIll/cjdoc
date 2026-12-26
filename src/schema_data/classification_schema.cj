@@ -1,6 +1,6 @@
 package cjdoc.schema_data
 
-import yjson.*
+import oros.json.*
 
 private let DOCUMENTATION_CLASSIFICATION_DEFINITIONS = """
 {

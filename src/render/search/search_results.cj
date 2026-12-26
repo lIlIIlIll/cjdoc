@@ -3,7 +3,7 @@ protected package cjdoc.render.search
 import cjdoc.render.publication.DeclarationClassification
 import std.collection.*
 
-import yjson.JsonObject
+import oros.json.JsonObject
 
 /** One internal search hit; the native bridge maps this to QueryOutcome. */
 protected class SearchHit {

@@ -8,7 +8,7 @@ import cjdoc.model.*
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
-import yjson.*
+import oros.json.*
 
 private let FROZEN_PAGE_MODULE = "cjdoc:module:v1:frozen-page"
 private let FROZEN_PAGE_PREFIX = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Afrozen-page::fixture::"

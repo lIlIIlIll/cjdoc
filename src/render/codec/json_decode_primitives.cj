@@ -3,8 +3,8 @@ protected package cjdoc.render.codec
 import cjdoc.model.*
 import cjdoc.schema_data.*
 import std.collection.*
-import yjson.*
-import yjson_algorithms.*
+import oros.json.*
+import oros_json_algorithms.*
 
 
 // A domain-depth-64 TypeRef or Markdown chain adds at most two JSON container

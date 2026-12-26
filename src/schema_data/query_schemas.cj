@@ -1,7 +1,7 @@
 package cjdoc.schema_data
 
 import std.collection.*
-import yjson.*
+import oros.json.*
 
 // One declarative source of the `cjdoc.query-request/4` contract: the field
 // schemas plus, per operation, the fields that operation actually honours and
