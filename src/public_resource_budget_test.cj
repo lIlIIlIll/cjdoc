@@ -318,12 +318,12 @@ class PublicResourceBudgetTest {
         let mdDoc = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
             api_model.ProjectInfo("md-limit"), api_model.ConfigurationSnapshot(lintProfile: "off"),
             providers: [api_model.ProviderInfo("source-ast", "1.0", moduleId, "resolved",
-                api_model.SemanticCapabilities(sourceBinding: true))],
-            modules: [api_model.ModuleDoc(moduleId, "md-limit", "root", packageNames: ["md"])],
+                api_model.SemanticCapabilities(true, false, false, false, false))],
+            modules: [api_model.ModuleDoc(moduleId, "md-limit", "root", "", packageNames: ["md"])],
             packages: [api_model.PackageDoc("md", moduleId, sourceFiles: ["src/a.cj"], symbolIds: [symbolId])],
             files: [api_model.FileDoc("src/a.cj", moduleId, "md")],
             declarations: [api_model.SymbolDoc(symbolId, "func", "f", "md.f", "md", moduleId, "public", source,
-                semantic: api_model.SemanticInfo("resolved", "source-ast"),
+                "public func f(): Unit", api_model.SemanticInfo("resolved", "source-ast"),
                 documentation: Some(api_model.DocComment("a", "a", "", hugeMarkdown)))])
         let mdFallback = boundGeneratedDocumentation(mdDoc, request)
         @Expect(mdFallback.diagnostics[0].code, "CJDOC3027")
@@ -331,22 +331,18 @@ class PublicResourceBudgetTest {
         @Expect(mdFallback.diagnostics[0].message.contains("32768"))
 
         // Direct typed validation in encodeDocIr must reject schema violations without decodeDocIr.
-        let badRepo = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
-            api_model.ProjectInfo("bad-repo",
-                repository: Some(api_model.RepositoryInfo("http://example.com/a/b", "abc"))),
-            api_model.ConfigurationSnapshot(lintProfile: "off"))
-        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badRepo))
-
         let badDiag = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
             api_model.ProjectInfo("bad-diag"), api_model.ConfigurationSnapshot(lintProfile: "off"),
             diagnostics: [api_model.Diagnostic("warning", "INVALID", "bad code")])
         @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badDiag))
 
-        let badRange = api_model.SourceRange("src/a.cj", api_model.SourcePosition(0, 1, 0),
-            api_model.SourcePosition(1, 1, 1))
-        let badPos = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
-            api_model.ProjectInfo("bad-pos"), api_model.ConfigurationSnapshot(lintProfile: "off"),
-            diagnostics: [api_model.Diagnostic("warning", "CJDOC3001", "zero line", source: Some(badRange))])
-        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badPos))
+        let badSeverity = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-sev"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            diagnostics: [api_model.Diagnostic("fatal", "CJDOC3001", "bad severity")])
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badSeverity))
+
+        let badAudience = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("bad-aud"), api_model.ConfigurationSnapshot(audience: "unknown", lintProfile: "off"))
+        @ExpectThrows[IllegalArgumentException](api_render.encodeDocIr(badAudience))
     }
 }
