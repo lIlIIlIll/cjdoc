@@ -12,13 +12,13 @@ cjdoc serve --project . --port 8080
 
 终端打印 `serve: http://127.0.0.1:8080/`。等到出现 `serve: generated html` 后，在浏览器打开这个地址。本地服务只监听 `127.0.0.1`，不能当作公开托管。
 
-加 `--open` 可以请求系统打开浏览器。如果终端提示无法打开，手动访问打印的地址即可。端口已占用时，用 `--port 0` 让系统选择空闲端口；终端与 `--open` 都使用实际地址。
+加 `--open` 可以请求系统打开浏览器。如果终端提示无法打开，手动访问打印的地址即可。端口已占用时，用 `--port 0` 让系统选择空闲端口；终端与 `--open` 都使用实际地址。加 `--live-reload` 可在保存并重建完成后自动刷新浏览器（仅在预览 HTTP 响应中注入 `/__cjdoc/reload.js`，不改动磁盘上的静态站点产物）。
 
 ## 2. 修改注释并刷新
 
-保持终端里的服务运行。改一个公开声明的摘要并保存；如果在做[第一个站点](../tutorials/first-site.md)，可以修改 `src/api.cj` 中 `greet` 的第一段注释。等终端打印新一轮生成结果，再刷新浏览器，确认摘要已变。
+保持终端里的服务运行。改一个公开声明的摘要并保存；如果在做[第一个站点](../tutorials/first-site.md)，可以修改 `src/api.cj` 中 `greet` 的第一段注释。等终端打印新一轮生成结果，再刷新浏览器（若启用 `--live-reload` 则会自动刷新），确认摘要已变。
 
-服务会监视 `.cj`、`.md`、`cjpm.toml`、`cjpm.lock` 和 `cjdoc.toml` 的变化。浏览器不会自动刷新。改了输出或缓存位置则要重启预览服务。
+服务会监视 `.cj`、`.md`、`cjpm.toml`、`cjpm.lock` 和 `cjdoc.toml` 的变化，经短暂防抖后在后台重建；重建期间仍可正常浏览上一份成功站点。改了输出或缓存位置则要重启预览服务。
 
 ## 3. 检查最近一次构建状态
 
@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:8080/__cjdoc/status.json
 一次成功生成后的响应示例：
 
 ```json
-{"schemaVersion":"cjdoc.serve-status/1","status":"ok","port":8080,"builds":1,"successfulBuilds":1,"lastError":""}
+{"schemaVersion":"cjdoc.serve-status/1","status":"ok","port":8080,"builds":1,"successfulBuilds":1,"generation":1,"building":false,"lastError":""}
 ```
 
 `builds` 计入失败尝试，`successfulBuilds` 只计成功。`status: "error"` 表示最近一轮失败；根据 `lastError` 和预览终端的诊断修正输入，再保存。下一次成功后 `lastError` 会清空。字段及其他选项见 [`serve` 参考](../reference/cli.md#serve)。

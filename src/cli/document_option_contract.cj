@@ -16,6 +16,7 @@ private let documentOptionContract: Array<(String, UInt8, String)> = [
     ("--project", PROJECT, " <dir>  Project root (default: current directory)"),
     ("--port", SERVE, " <0..65535>  Loopback port (default: 8080; 0 selects a free port)"),
     ("--open", SERVE, "  Open a browser after the first build"),
+    ("--live-reload", SERVE, "  Inject preview live-reload script into served HTML responses"),
     ("--input", RENDER, " <docs.json>  Captured Doc IR (required)"),
     ("--baseline", DIFF, " <file>  Previous API surface snapshot"),
     ("--current", DIFF, " <file>  Current API surface snapshot"),
