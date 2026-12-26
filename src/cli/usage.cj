@@ -33,7 +33,7 @@ protected func newUsage(): String {
     "               [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "               [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "               [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
-    "  cjdoc serve [--project <dir>] [--port <port>] [--open] [--agent-full] [--max-doc-ir-mib 1..64]\n" +
+    "  cjdoc serve [--project <dir>] [--port <port>] [--open] [--live-reload] [--agent-full] [--max-doc-ir-mib 1..64]\n" +
     "              [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "              [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
     "  cjdoc versions compose --version ID=PATH... [--label ID=TEXT] [--channel ID=TEXT] [--status ID=TEXT]\n" +

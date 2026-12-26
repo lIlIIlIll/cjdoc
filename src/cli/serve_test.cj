@@ -1,0 +1,79 @@
+protected package cjdoc.cli
+
+import std.unittest.*
+import std.unittest.testmacro.*
+
+@Test
+class ServePreviewSuite {
+    @TestCase
+    func serveStateTracksBuildingAndGenerationAcrossTransitions(): Unit {
+        let state = ServeState()
+        let initial = String.fromUtf8(state.statusJson(8080))
+        @Expect(initial.contains("\"schemaVersion\":\"cjdoc.serve-status/1\""), true)
+        @Expect(initial.contains("\"status\":\"ok\""), true)
+        @Expect(initial.contains("\"building\":false"), true)
+        @Expect(initial.contains("\"generation\":0"), true)
+
+        state.beginBuild()
+        let during = String.fromUtf8(state.statusJson(8080))
+        @Expect(during.contains("\"building\":true"), true)
+        @Expect(during.contains("\"generation\":0"), true)
+
+        state.markBuild(0)
+        let ready = String.fromUtf8(state.statusJson(8080))
+        @Expect(ready.contains("\"status\":\"ok\""), true)
+        @Expect(ready.contains("\"building\":false"), true)
+        @Expect(ready.contains("\"builds\":1"), true)
+        @Expect(ready.contains("\"successfulBuilds\":1"), true)
+        @Expect(ready.contains("\"generation\":1"), true)
+
+        state.beginBuild()
+        state.markFailure("bad \"toml\"\n<script>")
+        let failed = String.fromUtf8(state.statusJson(8080))
+        @Expect(failed.contains("\"status\":\"error\""), true)
+        @Expect(failed.contains("\"building\":false"), true)
+        @Expect(failed.contains("\"builds\":2"), true)
+        @Expect(failed.contains("\"successfulBuilds\":1"), true)
+        @Expect(failed.contains("\"generation\":1"), true)
+        @Expect(failed.contains("\"lastError\":\"bad \\\"toml\\\"\\n<script>\""), true)
+    }
+
+    @TestCase
+    func liveReloadInjectionTargetsBodyCloseAndIsIdempotent(): Unit {
+        let html = "<!doctype html><html><body><h1>Hi</h1></body></html>"
+        let injected = String.fromUtf8(injectServeLiveReload(html.toArray()))
+        @Expect(injected.contains(SERVE_RELOAD_TAG), true)
+        let tagPos = injected.indexOf(SERVE_RELOAD_TAG).getOrThrow()
+        let closePos = injected.indexOf("</body>").getOrThrow()
+        @Expect(tagPos < closePos, true)
+        // Re-injecting does not duplicate the script tag.
+        @Expect(String.fromUtf8(injectServeLiveReload(injected.toArray())), injected)
+
+        let upper = "<html><BODY><p>ok</p></BODY></html>"
+        let injectedUpper = String.fromUtf8(injectServeLiveReload(upper.toArray()))
+        @Expect(injectedUpper.indexOf(SERVE_RELOAD_TAG).getOrThrow() <
+            injectedUpper.indexOf("</BODY>").getOrThrow(), true)
+
+        let fragment = "<h1>No body tag</h1>"
+        let injectedFragment = String.fromUtf8(injectServeLiveReload(fragment.toArray()))
+        @Expect(injectedFragment.endsWith("\n" + SERVE_RELOAD_TAG + "\n"), true)
+    }
+
+    @TestCase
+    func liveReloadOptionIsScopedToServeCommand(): Unit {
+        let options = parseNewCli(["serve", "--port", "0", "--live-reload"])
+        @Expect(options.serveLiveReload, true)
+        let defaults = parseNewCli(["serve"])
+        @Expect(defaults.serveLiveReload, false)
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--live-reload"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["check", "--live-reload"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["render", "--input", "docs.json", "--live-reload"]))
+    }
+
+    @TestCase
+    func liveReloadScriptUsesTextContentWithoutInnerHtml(): Unit {
+        @Expect(SERVE_RELOAD_SCRIPT.contains("/__cjdoc/status.json"), true)
+        @Expect(SERVE_RELOAD_SCRIPT.contains("el.textContent = text"), true)
+        @Expect(SERVE_RELOAD_SCRIPT.contains("innerHTML"), false)
+    }
+}
