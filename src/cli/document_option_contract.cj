@@ -107,7 +107,7 @@ internal func documentOptionHelp(command: String): String {
         help.append(name)
         if (name == "--format") {
             if (command == "diff") {
-                help.append(" <text|json>  Report format (default: text)")
+                help.append(" <text|json|markdown>  Report format (default: text)")
             } else {
                 help.append(" <name>  json, markdown, html, api-surface, coverage, symbol-index; repeatable")
             }

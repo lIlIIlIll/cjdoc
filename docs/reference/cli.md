@@ -213,11 +213,11 @@
 ## diff
 
 ```text
-cjdoc diff OLD NEW [--format text|json] [--deny-breaking-api|--deny-potentially-breaking-api]
-cjdoc diff --baseline OLD --current NEW [--format text|json] [--deny-breaking-api|--deny-potentially-breaking-api]
+cjdoc diff OLD NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]
+cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]
 ```
 
-两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 只接受 `text`（默认）与 `json`。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/21'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
+两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 接受 `text`（默认）、`json` 与 `markdown`（输出适合发布说明或 PR 评论的分组 Markdown 表格）。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/21'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
 
 ## versions compose
 

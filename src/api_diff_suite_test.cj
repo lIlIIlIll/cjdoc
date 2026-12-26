@@ -309,4 +309,52 @@ class ApiDiffSuite {
         @Expect(report.summary.metadataOnly, 0)
     }
 
+    @TestCase
+    func markdownDiffRendersNoChangesCleanly(): Unit {
+        let declaration = apiTestDeclaration("cjdoc:test:one", "one")
+        let report = compareApiContracts(apiTestSnapshot([declaration]), apiTestSnapshot([declaration]))
+        let markdown = renderApiDiffMarkdown(report)
+        @Expect(markdown.contains("# API Diff: api-diff-test"), true)
+        @Expect(markdown.contains("- Comparison: `resolved`"), true)
+        @Expect(markdown.contains("> [!WARNING]"), false)
+        @Expect(markdown.contains("| Unchanged | 1 |"), true)
+        @Expect(markdown.contains("No API changes detected."), true)
+        @Expect(markdown.contains("## Breaking"), false)
+    }
+
+    @TestCase
+    func markdownDiffOrdersSectionsWarnsOnPartialAndEscapesCells(): Unit {
+        let baseline = ApiContractSnapshot("demo|proj<1>", "external", "default",
+            collectionState: "partial", declarations: [])
+        let current = ApiContractSnapshot("demo|proj<1>", "external", "default",
+            collectionState: "resolved", declarations: [])
+        let entries: Array<ApiDiffEntry> = [
+            ApiDiffEntry("function", "additive", "added", newId: Some("pkg::add"),
+                reasons: ["added function"]),
+            ApiDiffEntry("function", "breaking", "fallback",
+                oldId: Some("pkg::old`id|a"), newId: Some("pkg::new\nid"),
+                reasons: ["removed <script>|tag\nline2"]),
+            ApiDiffEntry("function", "documentation-only", "exact",
+                oldId: Some("pkg::doc"), newId: Some("pkg::doc"),
+                reasons: ["documentation changed"])
+        ]
+        let report = ApiDiffReport(baseline, current, comparisonState: "partial",
+            summary: ApiDiffSummary(breaking: 1, additive: 1, documentationOnly: 1),
+            entries: entries)
+        let markdown = renderApiDiffMarkdown(report)
+        @Expect(markdown.contains("# API Diff: demo\\|proj&lt;1&gt;"), true)
+        @Expect(markdown.contains("> [!WARNING]"), true)
+        @Expect(markdown.contains("Comparison state is `partial`"), true)
+        @Expect(markdown.contains("``pkg::old`id\\|a`` -> `pkg::new id`"), true)
+        @Expect(markdown.contains("removed &lt;script&gt;\\|tag line2"), true)
+        let breakingPos = markdown.indexOf("## Breaking").getOrThrow()
+        let additivePos = markdown.indexOf("## Additive").getOrThrow()
+        let docPos = markdown.indexOf("## Documentation only").getOrThrow()
+        @Expect(breakingPos < additivePos, true)
+        @Expect(additivePos < docPos, true)
+        @Expect(markdown.contains("## Potentially breaking"), false)
+        @Expect(markdown.contains("## Metadata only"), false)
+        @Expect(renderApiDiffMarkdown(report), markdown)
+    }
+
 }

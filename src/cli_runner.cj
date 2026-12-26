@@ -274,6 +274,8 @@ private func runApiDiff(options: NewCliOptions): Int64 {
     let report = compareApiContracts(baseline, current)
     if (options.diffFormat == "json") {
         getStdOut().write(public_render.encodeApiDiffReport(report).toArray())
+    } else if (options.diffFormat == "markdown") {
+        getStdOut().write(renderApiDiffMarkdown(report).toArray())
     } else {
         print(renderApiDiffText(report))
     }

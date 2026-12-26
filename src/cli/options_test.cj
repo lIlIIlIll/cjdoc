@@ -31,6 +31,10 @@ class CliOptionsTest {
             "--deny-breaking-api", "--format", "json"])
         @Expect(strict.denyBreakingApi, true)
         @Expect(strict.diffFormat, "json")
+        let markdown = parseNewCli(["diff", "old.json", "new.json", "--format", "markdown"])
+        @Expect(markdown.diffFormat, "markdown")
+        @ExpectThrows[IllegalArgumentException](parseNewCli([
+            "diff", "old.json", "new.json", "--format", "html"]))
         let potential = parseNewCli(["diff", "old.json", "new.json",
             "--deny-potentially-breaking-api"])
         @Expect(potential.denyPotentiallyBreakingApi, true)
