@@ -476,6 +476,46 @@ class IntegrationTests(unittest.TestCase):
         self.assertIsNone(api.get_branch_head_sha("broken"))
         self.assertEqual(seen[0], "git/ref/heads/release/1.0%20rc")
 
+    def test_pr_base_catching_up_during_branch_lookup_retries_and_converges_on_success(self):
+        new_main = "9" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.get_merge_parents = lambda: [new_main, HEAD]
+        triggered = {"done": False}
+
+        def lookup_with_concurrent_catchup(branch):
+            if not triggered["done"]:
+                triggered["done"] = True
+                api.base_sha = new_main
+                nested = gate.evaluate_pr(api, 133)
+                self.assertEqual(nested.state, "success")
+            return new_main
+
+        api.get_branch_head_sha = lookup_with_concurrent_catchup
+        result = gate.evaluate_pr(api, 133)
+        self.assertEqual(result.state, "success")
+        self.assertEqual(api.statuses[-1], (HEAD, result))
+        self.assertEqual(api.statuses[-2], ("b" * 40, result))
+
+    def test_pr_base_catching_up_during_unverified_write_retries_and_converges(self):
+        new_main = "9" * 40
+        api = FakeAPI(base_sha=OLD_HEAD)
+        api.get_merge_parents = lambda: [new_main, HEAD]
+        api.get_branch_head_sha = lambda _branch: new_main
+        original_create = api.create_commit_status
+        switched = {"done": False}
+
+        def create_with_concurrent_catchup(sha, decision):
+            original_create(sha, decision)
+            if not switched["done"] and "behind main" in decision.description and sha == HEAD:
+                switched["done"] = True
+                api.base_sha = new_main
+
+        api.create_commit_status = create_with_concurrent_catchup
+        result = gate.evaluate_pr(api, 133)
+        self.assertEqual(result.state, "success")
+        self.assertEqual(api.statuses[-1], (HEAD, result))
+        self.assertEqual(api.statuses[-2], ("b" * 40, result))
+
     def test_shared_head_different_base_prs_cannot_cross_pass(self):
         a = FakeAPI(other_open_prs=[{
             "number": 134, "head": {"sha": HEAD}, "base": {"sha": "a" * 40},

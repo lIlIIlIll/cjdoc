@@ -619,9 +619,28 @@ def _evaluate_once(api: GitHubAPI, number: int, *, deleted_summary: bool = False
         decision, detail, branch_head = _classify_unverified_test_merge(
             api, target, base_ref, parents
         )
-        print(f"PR #{number}: {detail}")
+        # Re-read before and after writing the diagnostic `pending` status: a
+        # concurrent run may have validated a refreshed base/head while
+        # `get_branch_head_sha()` or status publication was in flight. Raising
+        # `PrChangedDuringEvaluation` hands control back to `evaluate_pr` so it
+        # re-evaluates the current snapshot instead of stranding a stale pending.
+        before_write = api.get_pull_request(number)
+        if before_write.get("state") != "open":
+            return None
+        if not target.matches(before_write):
+            raise PrChangedDuringEvaluation(
+                "the PR changed during unverified test-merge classification"
+            )
         _publish(api, merge_sha, decision, published)
         revoke_head_status(api, head_sha, decision)
+        after_write = api.get_pull_request(number)
+        if after_write.get("state") != "open":
+            return None
+        if not target.matches(after_write):
+            raise PrChangedDuringEvaluation(
+                "the PR changed while publishing unverified test-merge status"
+            )
+        print(f"PR #{number}: {detail}")
         _write_unverified_merge_summary(target, decision, base_ref, parents, branch_head)
         return decision
 
