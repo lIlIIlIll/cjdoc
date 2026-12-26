@@ -537,19 +537,34 @@ JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Retired monolithic timing-artifact stems kept only as fallbacks so paired-sample
+# reports over historical pre-sharding runs still resolve downloaded evidence
+# without weakening the strict current-workflow contract on `JOB_ARTIFACT_STEMS`.
+HISTORICAL_JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ci.yml": (
+        ("macos", "ci-macos-arm64"),
+        ("windows", "ci-windows-x64"),
+    ),
+}
+
+
+def _workflow_key(workflow: str) -> str:
+    candidates = [workflow, workflow.rsplit("/", 1)[-1], f"{workflow}.yml"]
+    for key in candidates:
+        if key in JOB_ARTIFACT_STEMS:
+            return key
+    raise SystemExit(f"measure_paired_samples.py: no artifact mapping for workflow "
+                     f"{workflow!r} (known: {', '.join(sorted(JOB_ARTIFACT_STEMS))}); add "
+                     "one rather than reporting its evidence as unknown")
+
+
 def stems_for(workflow: str) -> tuple[tuple[str, str], ...]:
     """The job->artifact mapping for a workflow, refusing one with no mapping.
 
     A silent empty mapping would report every job as `unknown` while looking like a
     legitimate "no samples" result, so an unsupported workflow is an error.
     """
-    candidates = [workflow, workflow.rsplit("/", 1)[-1], f"{workflow}.yml"]
-    for key in candidates:
-        if key in JOB_ARTIFACT_STEMS:
-            return JOB_ARTIFACT_STEMS[key]
-    raise SystemExit(f"measure_paired_samples.py: no artifact mapping for workflow "
-                     f"{workflow!r} (known: {', '.join(sorted(JOB_ARTIFACT_STEMS))}); add "
-                     "one rather than reporting its evidence as unknown")
+    return JOB_ARTIFACT_STEMS[_workflow_key(workflow)]
 
 
 def job_artifact_stem(job_name: str, workflow: str = "ci.yml") -> str | None:
@@ -558,8 +573,12 @@ def job_artifact_stem(job_name: str, workflow: str = "ci.yml") -> str | None:
     `None` means the job records no stage evidence (the orchestration gates), which is
     a different thing from a cache-bearing job whose state was not recorded.
     """
+    key = _workflow_key(workflow)
     lowered = job_name.lower()
-    for token, stem in stems_for(workflow):
+    for token, stem in JOB_ARTIFACT_STEMS[key]:
+        if token in lowered:
+            return stem
+    for token, stem in HISTORICAL_JOB_ARTIFACT_STEMS.get(key, ()):
         if token in lowered:
             return stem
     return None

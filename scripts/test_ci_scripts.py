@@ -3296,6 +3296,10 @@ class PairedSampleTests(unittest.TestCase):
                          "ci-windows-python")
         self.assertEqual(paired.job_artifact_stem("windows-x64 / CLI & provider", "ci.yml"),
                          "ci-windows-cli")
+        self.assertEqual(paired.job_artifact_stem("macos-arm64 / Cangjie STS + stdx", "ci.yml"),
+                         "ci-macos-arm64")
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / Cangjie STS + stdx", "ci.yml"),
+                         "ci-windows-x64")
         self.assertEqual(paired.job_artifact_stem("Assemble final site", "pages.yml"),
                          "pages-assemble")
         # A shard records the browser it rendered with, so it is its own sample -- and
