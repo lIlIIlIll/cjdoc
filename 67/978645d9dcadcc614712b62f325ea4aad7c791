@@ -1,0 +1,14 @@
+src/public_resource_budget_test.cj
+  h_e6f490028321ea 321-322,326,339-346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "67978645d9dcadcc614712b62f325ea4aad7c791",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
