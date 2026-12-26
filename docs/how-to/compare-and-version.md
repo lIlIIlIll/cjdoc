@@ -12,17 +12,26 @@
 
 - 已按[安装 cjdoc](../getting-started/install.md)安装，当前终端已加载仓颉 SDK 环境。
 - Bash 与 `cp`；输出放在常规磁盘文件系统上（避免内存盘；Linux 可用 `df -T "$HOME/.cache"` 确认不是 tmpfs）。
-- **如果使用自己的两份源码**：直接将下面的 `V1`、`V2` 换成你自己的两个目录，从[第 2 步](#2-为两个版本生成快照)开始，不需要 `CJDOC_SOURCE`。
-- **如果照着 PocketKit 教学样例练习**：需要指向 cjdoc 源码目录的 `CJDOC_SOURCE`（预编译发行包用户可先执行 `git clone --branch v0.7.10 --depth 1 https://github.com/lIlIIlIll/cjdoc.git && export CJDOC_SOURCE="$PWD/cjdoc"`）。
+
+先准备共用输出目录 `WORK`（无论使用自有源码还是 PocketKit 样例都需要这一步）：
+
+```bash
+mkdir -p "$HOME/.cache/cjdoc/examples"
+VERSIONS_ROOT="$(mktemp -d "$HOME/.cache/cjdoc/examples/versions.XXXXXX")"
+WORK="$VERSIONS_ROOT/output"
+mkdir -p "$WORK"
+```
+
+接着按你的输入二选一：
+
+- **使用自己的两份源码**：把 `V1`、`V2` 设为两份源码目录（例如 `V1=/path/to/v1 V2=/path/to/v2`），然后直接跳到[第 2 步](#2-为两个版本生成快照)（不需要 `CJDOC_SOURCE`，第 4 步也不用复制 PocketKit 的 `support` 依赖页面）。
+- **照着 PocketKit 教学样例练习**：需要指向 cjdoc 源码目录的 `CJDOC_SOURCE`（预编译发行包用户可先执行 `git clone --branch v0.7.10 --depth 1 https://github.com/lIlIIlIll/cjdoc.git && export CJDOC_SOURCE="$PWD/cjdoc"`），再复制样例源码：
 
 ```bash
 : "${CJDOC_SOURCE:?请先按安装页保存 CJDOC_SOURCE}"
 test -d "$CJDOC_SOURCE/examples/pocketkit"
-mkdir -p "$HOME/.cache/cjdoc/examples"
-VERSIONS_ROOT="$(mktemp -d "$HOME/.cache/cjdoc/examples/versions.XXXXXX")"
 INPUT="$VERSIONS_ROOT/input"
-WORK="$VERSIONS_ROOT/output"
-mkdir -p "$INPUT" "$WORK"
+mkdir -p "$INPUT"
 cp -R "$CJDOC_SOURCE/examples/pocketkit/demo-v1" \
       "$CJDOC_SOURCE/examples/pocketkit/demo-v2" \
       "$CJDOC_SOURCE/examples/pocketkit/support-v1" "$INPUT"
