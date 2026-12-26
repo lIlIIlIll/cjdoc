@@ -1,0 +1,24 @@
+src/render/codec/dependency_identity_codec.cj
+  h_e6f490028321ea 40
+src/render/codec/doc_ir_metadata_codec.cj
+  h_e6f490028321ea 7
+src/render/codec/doc_ir_provenance_codec.cj
+  h_e6f490028321ea 6
+src/render/html/assemble.cj
+  h_e6f490028321ea 49
+src/render/html/render_cache.cj
+  h_e6f490028321ea 4-7,86-95,98-99,117,121,124,133,141-143,152,162,184-186
+src/render/html_render_cache_test.cj
+  h_e6f490028321ea 32-34,41-45,49,54-66,91-93,155-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0aa3ae253a99bc695d8167e301a1953dbe0ffe54",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
