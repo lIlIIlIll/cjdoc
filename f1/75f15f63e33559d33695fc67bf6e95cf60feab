@@ -1,0 +1,18 @@
+src/public_resource_budget_test.cj
+  h_e6f490028321ea 347-378
+src/render/codec/doc_ir_model_validation.cj
+  h_e6f490028321ea 160,226-230,299-304
+src/render/codec/doc_ir_typed_schema_validation.cj
+  h_e6f490028321ea 51-62,195-216,222-224,242-274,399-403,448-450,463-465,473-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f175f15f63e33559d33695fc67bf6e95cf60feab",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
