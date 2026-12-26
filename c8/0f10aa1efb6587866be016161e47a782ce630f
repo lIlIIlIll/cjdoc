@@ -1,0 +1,14 @@
+.github/workflows/ci.yml
+  h_e6f490028321ea 487-488,643,756
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c80f10aa1efb6587866be016161e47a782ce630f",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
