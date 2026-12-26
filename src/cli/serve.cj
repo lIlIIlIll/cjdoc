@@ -17,7 +17,11 @@ internal let SERVE_WATCH_POLL_MS: Int64 = 150
 internal let SERVE_DEBOUNCE_MS: Int64 = 250
 internal let SERVE_MAX_DEBOUNCE_MS: Int64 = 1500
 internal let SERVE_RELOAD_CSS_TAG = "<link rel=\"stylesheet\" href=\"/__cjdoc/reload.css\">"
-internal let SERVE_RELOAD_TAG = "<script defer src=\"/__cjdoc/reload.js\"></script>"
+internal let SERVE_RELOAD_SCRIPT_PREFIX = "<script defer src=\"/__cjdoc/reload.js\""
+
+internal func serveReloadScriptTag(generation: Int64): String {
+    "${SERVE_RELOAD_SCRIPT_PREFIX} data-generation=\"${generation}\"></script>"
+}
 
 internal let SERVE_RELOAD_STYLESHEET: String = """
 .cjdoc-live-reload-banner {
@@ -48,7 +52,9 @@ internal let SERVE_RELOAD_SCRIPT: String = """
 (() => {
   const STATUS_URL = '/__cjdoc/status.json';
   const POLL_MS = 500;
-  let baselineGeneration = null;
+  const scriptEl = document.currentScript || document.querySelector('script[src="/__cjdoc/reload.js"]');
+  const embeddedGen = scriptEl ? Number(scriptEl.getAttribute('data-generation')) : NaN;
+  let baselineGeneration = Number.isFinite(embeddedGen) ? embeddedGen : null;
   let banner = null;
 
   function ensureBanner() {
@@ -119,18 +125,23 @@ internal class ServeState {
     private let siteLock = ReadWriteLock()
     var buildCount: Int64 = 0
     var successfulBuildCount: Int64 = 0
+    var committedGeneration: Int64 = 0
     var building = false
     var lastError = ""
 
-    func withSiteRead<T>(body: () -> T): T {
+    func withSiteRead<T>(body: (Int64) -> T): T {
         synchronized(siteLock.readLock) {
-            body()
+            let generation = synchronized(lock) { committedGeneration }
+            body(generation)
         }
     }
 
     func withSiteCommit(commit: () -> Unit): Unit {
         synchronized(siteLock.writeLock) {
             commit()
+            synchronized(lock) {
+                committedGeneration++
+            }
         }
     }
 
@@ -173,9 +184,12 @@ internal class ServeState {
         synchronized(lock) {
             let status = if (lastError.isEmpty()) { "ok" } else { "error" }
             let buildingText = if (building) { "true" } else { "false" }
+            let generation = if (committedGeneration > successfulBuildCount) {
+                committedGeneration
+            } else { successfulBuildCount }
             ("{\"schemaVersion\":\"cjdoc.serve-status/1\",\"status\":\"${status}\",\"port\":${port}," +
                 "\"builds\":${buildCount},\"successfulBuilds\":${successfulBuildCount}," +
-                "\"generation\":${successfulBuildCount},\"building\":${buildingText}," +
+                "\"generation\":${generation},\"building\":${buildingText}," +
                 "\"lastError\":\"${serveJsonEscape(lastError)}\"}\n").toArray()
         }
     }
@@ -284,9 +298,9 @@ private func upgradePreviewCsp(html: String): String {
     html[0..contentEnd] + separator + "connect-src 'self'" + html[contentEnd..html.size]
 }
 
-internal func injectServeLiveReload(content: Array<Byte>): Array<Byte> {
+internal func injectServeLiveReload(content: Array<Byte>, generation!: Int64 = 0): Array<Byte> {
     let original = try { String.fromUtf8(content) } catch (_: Exception) { return content }
-    if (original.contains(SERVE_RELOAD_TAG)) { return content }
+    if (original.contains(SERVE_RELOAD_SCRIPT_PREFIX)) { return content }
     var text = upgradePreviewCsp(original)
     if (!text.contains(SERVE_RELOAD_CSS_TAG)) {
         let cssInjection = "\n" + SERVE_RELOAD_CSS_TAG + "\n"
@@ -297,7 +311,7 @@ internal func injectServeLiveReload(content: Array<Byte>): Array<Byte> {
                 text = cssInjection + text
         }
     }
-    let scriptInjection = "\n" + SERVE_RELOAD_TAG + "\n"
+    let scriptInjection = "\n" + serveReloadScriptTag(generation) + "\n"
     match (text.toAsciiLower().lastIndexOf("</body>")) {
         case Some(index) =>
             (text[0..index] + scriptInjection + text[index..text.size]).toArray()
@@ -442,14 +456,14 @@ private enum ServeArtifactOutcome {
 }
 
 private func readServeArtifactLocked(siteRoot: Path, request: ServeRequestPath,
-    liveReload: Bool): (String, ServeArtifactOutcome) {
+    liveReload: Bool, generation: Int64): (String, ServeArtifactOutcome) {
     let relative = if (request.directory) { request.relative + "index.html" } else { request.relative }
     let file = try { Some(serveStaticFile(siteRoot, relative)) } catch (_: Exception) { None<Path> }
     if (let Some(path) <- file) {
         let body = try { Some(readFileBounded(path, SERVE_FILE_LIMIT)) } catch (_: Exception) { None<Array<Byte>> }
         if (let Some(content) <- body) {
             let served = if (liveReload && relative.endsWith(".html")) {
-                injectServeLiveReload(content)
+                injectServeLiveReload(content, generation: generation)
             } else { content }
             return (relative, ServeArtifactOutcome.Served(served))
         }
@@ -467,8 +481,8 @@ private func readServeArtifactLocked(siteRoot: Path, request: ServeRequestPath,
 
 private func serveArtifact(socket: TcpSocket, siteRoot: Path, state: ServeState,
     request: ServeRequestPath, liveReload: Bool): Unit {
-    let (relative, outcome) = state.withSiteRead({ =>
-        readServeArtifactLocked(siteRoot, request, liveReload)
+    let (relative, outcome) = state.withSiteRead({ generation =>
+        readServeArtifactLocked(siteRoot, request, liveReload, generation)
     })
     match (outcome) {
         case ServeArtifactOutcome.Served(served) =>

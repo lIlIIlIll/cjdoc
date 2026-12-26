@@ -44,26 +44,27 @@ class ServePreviewSuite {
         let html = "<!doctype html><html><head>" +
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'\">" +
             "</head><body><h1>Hi</h1></body></html>"
-        let injected = String.fromUtf8(injectServeLiveReload(html.toArray()))
+        let injected = String.fromUtf8(injectServeLiveReload(html.toArray(), generation: 3))
+        let expectedTag = serveReloadScriptTag(3)
         @Expect(injected.contains("connect-src 'self'"), true)
         @Expect(injected.contains(SERVE_RELOAD_CSS_TAG), true)
         @Expect(injected.indexOf(SERVE_RELOAD_CSS_TAG).getOrThrow() <
             injected.indexOf("</head>").getOrThrow(), true)
-        @Expect(injected.contains(SERVE_RELOAD_TAG), true)
-        let tagPos = injected.indexOf(SERVE_RELOAD_TAG).getOrThrow()
+        @Expect(injected.contains(expectedTag), true)
+        let tagPos = injected.indexOf(expectedTag).getOrThrow()
         let closePos = injected.indexOf("</body>").getOrThrow()
         @Expect(tagPos < closePos, true)
         // Re-injecting does not duplicate tags or CSP directives.
-        @Expect(String.fromUtf8(injectServeLiveReload(injected.toArray())), injected)
+        @Expect(String.fromUtf8(injectServeLiveReload(injected.toArray(), generation: 4)), injected)
 
         let upper = "<html><BODY><p>ok</p></BODY></html>"
-        let injectedUpper = String.fromUtf8(injectServeLiveReload(upper.toArray()))
-        @Expect(injectedUpper.indexOf(SERVE_RELOAD_TAG).getOrThrow() <
+        let injectedUpper = String.fromUtf8(injectServeLiveReload(upper.toArray(), generation: 1))
+        @Expect(injectedUpper.indexOf(serveReloadScriptTag(1)).getOrThrow() <
             injectedUpper.indexOf("</BODY>").getOrThrow(), true)
 
         let fragment = "<h1>No body tag</h1>"
-        let injectedFragment = String.fromUtf8(injectServeLiveReload(fragment.toArray()))
-        @Expect(injectedFragment.endsWith("\n" + SERVE_RELOAD_TAG + "\n"), true)
+        let injectedFragment = String.fromUtf8(injectServeLiveReload(fragment.toArray(), generation: 2))
+        @Expect(injectedFragment.endsWith("\n" + serveReloadScriptTag(2) + "\n"), true)
     }
 
     @TestCase
@@ -80,6 +81,7 @@ class ServePreviewSuite {
     @TestCase
     func liveReloadScriptUsesTextContentWithoutInlineStylesOrInnerHtml(): Unit {
         @Expect(SERVE_RELOAD_SCRIPT.contains("/__cjdoc/status.json"), true)
+        @Expect(SERVE_RELOAD_SCRIPT.contains("data-generation"), true)
         @Expect(SERVE_RELOAD_SCRIPT.contains("el.textContent = text"), true)
         @Expect(SERVE_RELOAD_SCRIPT.contains("innerHTML"), false)
         @Expect(SERVE_RELOAD_SCRIPT.contains(".style."), false)
@@ -90,8 +92,11 @@ class ServePreviewSuite {
     func serveStateCoordinatesSiteReadsAndCommits(): Unit {
         let state = ServeState()
         let committed = AtomicBool(false)
+        @Expect(state.withSiteRead({ gen => gen }), 0)
         state.withSiteCommit({ => committed.store(true) })
-        let observed = state.withSiteRead({ => committed.load() })
-        @Expect(observed, true)
+        let observed = state.withSiteRead({ gen =>
+            if (committed.load()) { gen } else { -1 }
+        })
+        @Expect(observed, 1)
     }
 }
