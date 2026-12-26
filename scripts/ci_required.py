@@ -24,6 +24,7 @@ PLANNED_JOBS = (
     "candidate-other",
     "candidate-windows",
     "windows-native",
+    "windows-python",
     "windows-cli",
 )
 

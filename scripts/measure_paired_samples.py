@@ -503,6 +503,7 @@ JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
         ("windows candidate", "ci-windows-candidate"),
         ("candidate", "build-linux-candidate"),
         ("windows-x64 / native", "ci-windows-native"),
+        ("windows-x64 / python", "ci-windows-python"),
         ("windows-x64 / cli", "ci-windows-cli"),
         ("macos", "ci-macos-arm64"),
         ("linux", "ci-linux-x64"),

@@ -222,7 +222,7 @@ class ReleaseRunnerTest(unittest.TestCase):
         ci, release = matrix_runners("ci.yml"), matrix_runners("release.yml")
         self.assertIn("macos-arm64", ci)
         self.assertEqual(release["macos-arm64"], ci["macos-arm64"])
-        for job in ("candidate-windows", "windows-native", "windows-cli"):
+        for job in ("candidate-windows", "windows-native", "windows-python", "windows-cli"):
             with self.subTest(job=job):
                 body = ci_text.split(f"\n  {job}:\n", 1)[1]
                 ends = [match.start() for match in re.finditer(r"\n {2}\S", body)]

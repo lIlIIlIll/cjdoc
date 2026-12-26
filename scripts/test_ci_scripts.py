@@ -1653,13 +1653,14 @@ class RequiredGateTest(unittest.TestCase):
         ok = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
               "linux-acceptance": {"result": "success"}, "candidate-other": {"result": "success"},
               "candidate-windows": {"result": "success"}, "windows-native": {"result": "success"},
-              "windows-cli": {"result": "success"}}
+              "windows-python": {"result": "success"}, "windows-cli": {"result": "success"}}
         self.assertEqual(self.evaluate(ok, ""), 0)
         for mutation in ({"candidate-linux": {"result": "failure"}},
                          {"linux-acceptance": {"result": "skipped"}},
                          {"candidate-other": {"result": "cancelled"}},
                          {"candidate-windows": {"result": "failure"}},
                          {"windows-native": {"result": "skipped"}},
+                         {"windows-python": {"result": "failure"}},
                          {"windows-cli": {"result": "cancelled"}}):
             with self.subTest(mutation=mutation):
                 broken = {**ok, **mutation}
@@ -1676,11 +1677,12 @@ class RequiredGateTest(unittest.TestCase):
                                             "candidate-other": False,
                                             "candidate-windows": False,
                                             "windows-native": False,
+                                            "windows-python": False,
                                             "windows-cli": False}})
         skipped = {"changes": {"result": "success"}, "candidate-linux": {"result": "skipped"},
                    "linux-acceptance": {"result": "skipped"}, "candidate-other": {"result": "skipped"},
                    "candidate-windows": {"result": "skipped"}, "windows-native": {"result": "skipped"},
-                   "windows-cli": {"result": "skipped"}}
+                   "windows-python": {"result": "skipped"}, "windows-cli": {"result": "skipped"}}
         self.assertEqual(self.evaluate(skipped, light_plan), 0)
         broken = {**skipped, "candidate-other": {"result": "failure"}}
         self.assertEqual(self.evaluate(broken, light_plan), 1)
@@ -1694,12 +1696,14 @@ class RequiredGateTest(unittest.TestCase):
                                             "candidate-other": False,
                                             "candidate-windows": False,
                                             "windows-native": False,
+                                            "windows-python": False,
                                             "windows-cli": False}})
         without_changes = {"candidate-linux": {"result": "skipped"},
                            "linux-acceptance": {"result": "skipped"},
                            "candidate-other": {"result": "skipped"},
                            "candidate-windows": {"result": "skipped"},
                            "windows-native": {"result": "skipped"},
+                           "windows-python": {"result": "skipped"},
                            "windows-cli": {"result": "skipped"}}
         self.assertEqual(self.evaluate(without_changes, light_plan), 1)
 
@@ -1755,6 +1759,7 @@ class RequiredGateTest(unittest.TestCase):
                     "candidate-other": {"result": "success"},
                     "candidate-windows": {"result": "success"},
                     "windows-native": {"result": "success"},
+                    "windows-python": {"result": "success"},
                     "windows-cli": {"result": "success"},
                     "surprise-job": {"result": "success"}}
         self.assertEqual(self.evaluate(outcomes, ""), 1)
@@ -2347,6 +2352,7 @@ class PairedSampleTests(unittest.TestCase):
         states = {"ci-timing-ci-linux-x64-1-1": "hit",
                   "ci-timing-ci-windows-candidate-1-1": "miss",
                   "ci-timing-ci-windows-native-1-1": "hit",
+                  "ci-timing-ci-windows-python-1-1": "hit",
                   "ci-timing-ci-windows-cli-1-1": "miss"}
         # The job name carries `Cangjie`/`STS`/`stdx`, which the artifact name does not.
         self.assertEqual(paired._job_state_for("linux-x64 / Cangjie 1.2.0 STS + stdx", states),
@@ -2355,7 +2361,9 @@ class PairedSampleTests(unittest.TestCase):
                          "miss")
         self.assertEqual(paired._job_state_for("windows-x64 / native tests", states),
                          "hit")
-        self.assertEqual(paired._job_state_for("windows-x64 / CLI, provider & worker", states),
+        self.assertEqual(paired._job_state_for("windows-x64 / Python tools", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("windows-x64 / CLI & provider", states),
                          "miss")
 
     def test_an_unrecorded_state_is_unknown_not_assumed(self) -> None:
@@ -3211,7 +3219,9 @@ class PairedSampleTests(unittest.TestCase):
                          "ci-windows-candidate")
         self.assertEqual(paired.job_artifact_stem("windows-x64 / native tests", "ci.yml"),
                          "ci-windows-native")
-        self.assertEqual(paired.job_artifact_stem("windows-x64 / CLI, provider & worker", "ci.yml"),
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / Python tools", "ci.yml"),
+                         "ci-windows-python")
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / CLI & provider", "ci.yml"),
                          "ci-windows-cli")
         self.assertEqual(paired.job_artifact_stem("Assemble final site", "pages.yml"),
                          "pages-assemble")

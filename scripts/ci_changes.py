@@ -41,6 +41,7 @@ ALL_JOBS = (
     "candidate-other",
     "candidate-windows",
     "windows-native",
+    "windows-python",
     "windows-cli",
 )
 # path prefix -> flags it turns on. Missing prefixes are `native`, so an
@@ -1825,6 +1826,7 @@ def _classify_paths(paths: list[str], inputs: frozenset[str]) -> dict[str, bool]
         "candidate-other": native,
         "candidate-windows": native,
         "windows-native": native,
+        "windows-python": native,
         "windows-cli": native,
     }
     return {"native": native, "site": site, "docs": docs,
