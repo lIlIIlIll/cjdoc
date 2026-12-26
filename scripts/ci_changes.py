@@ -35,7 +35,14 @@ sys.dont_write_bytecode = True
 
 CHANGES_SCHEMA = "cjdoc.ci-changes/1"
 # Every gated job name. `required` and `docs-only` are gates, not build work.
-ALL_JOBS = ("candidate-linux", "linux-acceptance", "candidate-other")
+ALL_JOBS = (
+    "candidate-linux",
+    "linux-acceptance",
+    "candidate-other",
+    "candidate-windows",
+    "windows-native",
+    "windows-cli",
+)
 # path prefix -> flags it turns on. Missing prefixes are `native`, so an
 # unclassified path is impossible to overlook.
 RULES: tuple[tuple[str, frozenset[str]], ...] = (
@@ -1816,6 +1823,9 @@ def _classify_paths(paths: list[str], inputs: frozenset[str]) -> dict[str, bool]
         "candidate-linux": native or site,
         "linux-acceptance": native,
         "candidate-other": native,
+        "candidate-windows": native,
+        "windows-native": native,
+        "windows-cli": native,
     }
     return {"native": native, "site": site, "docs": docs,
             "jobSet": {name: jobs[name] for name in ALL_JOBS}}

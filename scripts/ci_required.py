@@ -17,7 +17,15 @@ import sys
 
 sys.dont_write_bytecode = True
 
-PLANNED_JOBS = ("changes", "candidate-linux", "linux-acceptance", "candidate-other")
+PLANNED_JOBS = (
+    "changes",
+    "candidate-linux",
+    "linux-acceptance",
+    "candidate-other",
+    "candidate-windows",
+    "windows-native",
+    "windows-cli",
+)
 
 
 def workflow_problems(document: object) -> list[str]:

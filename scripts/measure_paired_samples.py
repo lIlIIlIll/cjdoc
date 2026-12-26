@@ -500,8 +500,10 @@ def _attempt_samples(repository: str, run: dict, run_id: int, attempt: int,
 # reports real evidence as `unknown`.
 JOB_ARTIFACT_STEMS: dict[str, tuple[tuple[str, str], ...]] = {
     "ci.yml": (
+        ("windows candidate", "ci-windows-candidate"),
         ("candidate", "build-linux-candidate"),
-        ("windows", "ci-windows-x64"),
+        ("windows-x64 / native", "ci-windows-native"),
+        ("windows-x64 / cli", "ci-windows-cli"),
         ("macos", "ci-macos-arm64"),
         ("linux", "ci-linux-x64"),
     ),

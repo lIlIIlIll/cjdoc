@@ -1651,11 +1651,16 @@ class RequiredGateTest(unittest.TestCase):
 
     def test_every_planned_job_must_succeed(self) -> None:
         ok = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
-              "linux-acceptance": {"result": "success"}, "candidate-other": {"result": "success"}}
+              "linux-acceptance": {"result": "success"}, "candidate-other": {"result": "success"},
+              "candidate-windows": {"result": "success"}, "windows-native": {"result": "success"},
+              "windows-cli": {"result": "success"}}
         self.assertEqual(self.evaluate(ok, ""), 0)
         for mutation in ({"candidate-linux": {"result": "failure"}},
                          {"linux-acceptance": {"result": "skipped"}},
-                         {"candidate-other": {"result": "cancelled"}}):
+                         {"candidate-other": {"result": "cancelled"}},
+                         {"candidate-windows": {"result": "failure"}},
+                         {"windows-native": {"result": "skipped"}},
+                         {"windows-cli": {"result": "cancelled"}}):
             with self.subTest(mutation=mutation):
                 broken = {**ok, **mutation}
                 self.assertEqual(self.evaluate(broken, ""), 1)
@@ -1668,21 +1673,34 @@ class RequiredGateTest(unittest.TestCase):
         light_plan = json.dumps({"mode": "classified",
                                  "jobSet": {"candidate-linux": False,
                                             "linux-acceptance": False,
-                                            "candidate-other": False}})
+                                            "candidate-other": False,
+                                            "candidate-windows": False,
+                                            "windows-native": False,
+                                            "windows-cli": False}})
         skipped = {"changes": {"result": "success"}, "candidate-linux": {"result": "skipped"},
-                   "linux-acceptance": {"result": "skipped"}, "candidate-other": {"result": "skipped"}}
+                   "linux-acceptance": {"result": "skipped"}, "candidate-other": {"result": "skipped"},
+                   "candidate-windows": {"result": "skipped"}, "windows-native": {"result": "skipped"},
+                   "windows-cli": {"result": "skipped"}}
         self.assertEqual(self.evaluate(skipped, light_plan), 0)
         broken = {**skipped, "candidate-other": {"result": "failure"}}
         self.assertEqual(self.evaluate(broken, light_plan), 1)
+        broken_win = {**skipped, "windows-cli": {"result": "failure"}}
+        self.assertEqual(self.evaluate(broken_win, light_plan), 1)
 
     def test_the_classifier_cannot_be_skipped(self) -> None:
         light_plan = json.dumps({"mode": "classified",
                                  "jobSet": {"candidate-linux": False,
                                             "linux-acceptance": False,
-                                            "candidate-other": False}})
+                                            "candidate-other": False,
+                                            "candidate-windows": False,
+                                            "windows-native": False,
+                                            "windows-cli": False}})
         without_changes = {"candidate-linux": {"result": "skipped"},
                            "linux-acceptance": {"result": "skipped"},
-                           "candidate-other": {"result": "skipped"}}
+                           "candidate-other": {"result": "skipped"},
+                           "candidate-windows": {"result": "skipped"},
+                           "windows-native": {"result": "skipped"},
+                           "windows-cli": {"result": "skipped"}}
         self.assertEqual(self.evaluate(without_changes, light_plan), 1)
 
     def test_a_plan_that_does_not_cover_the_routable_jobs_is_rejected(self) -> None:
@@ -1735,6 +1753,9 @@ class RequiredGateTest(unittest.TestCase):
         outcomes = {"changes": {"result": "success"}, "candidate-linux": {"result": "success"},
                     "linux-acceptance": {"result": "success"},
                     "candidate-other": {"result": "success"},
+                    "candidate-windows": {"result": "success"},
+                    "windows-native": {"result": "success"},
+                    "windows-cli": {"result": "success"},
                     "surprise-job": {"result": "success"}}
         self.assertEqual(self.evaluate(outcomes, ""), 1)
 
@@ -2324,11 +2345,17 @@ class PairedSampleTests(unittest.TestCase):
 
     def test_a_job_name_matches_its_own_artifact_toolchain_words_included(self) -> None:
         states = {"ci-timing-ci-linux-x64-1-1": "hit",
-                  "ci-timing-ci-windows-x64-1-1": "miss"}
+                  "ci-timing-ci-windows-candidate-1-1": "miss",
+                  "ci-timing-ci-windows-native-1-1": "hit",
+                  "ci-timing-ci-windows-cli-1-1": "miss"}
         # The job name carries `Cangjie`/`STS`/`stdx`, which the artifact name does not.
         self.assertEqual(paired._job_state_for("linux-x64 / Cangjie 1.2.0 STS + stdx", states),
                          "hit")
-        self.assertEqual(paired._job_state_for("windows-x64 / Cangjie 1.2.0 STS + stdx", states),
+        self.assertEqual(paired._job_state_for("Windows candidate / Cangjie STS + stdx", states),
+                         "miss")
+        self.assertEqual(paired._job_state_for("windows-x64 / native tests", states),
+                         "hit")
+        self.assertEqual(paired._job_state_for("windows-x64 / CLI, provider & worker", states),
                          "miss")
 
     def test_an_unrecorded_state_is_unknown_not_assumed(self) -> None:
@@ -3180,6 +3207,12 @@ class PairedSampleTests(unittest.TestCase):
         """`ci.yml`, `pages.yml` and `daily.yml` name their timing artifacts differently."""
         self.assertEqual(paired.job_artifact_stem("linux-x64 / Cangjie 1.2.0 STS + stdx", "ci.yml"),
                          "ci-linux-x64")
+        self.assertEqual(paired.job_artifact_stem("Windows candidate / Cangjie STS + stdx", "ci.yml"),
+                         "ci-windows-candidate")
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / native tests", "ci.yml"),
+                         "ci-windows-native")
+        self.assertEqual(paired.job_artifact_stem("windows-x64 / CLI, provider & worker", "ci.yml"),
+                         "ci-windows-cli")
         self.assertEqual(paired.job_artifact_stem("Assemble final site", "pages.yml"),
                          "pages-assemble")
         # A shard records the browser it rendered with, so it is its own sample -- and
