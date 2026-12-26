@@ -3,7 +3,7 @@ protected package cjdoc.render.codec
 import cjdoc.model.*
 import yjson.*
 
-internal func appendSourceProvenance(out: StringBuilder, value: SourceProvenance): Unit {
+protected func appendSourceProvenance(out: StringBuilder, value: SourceProvenance): Unit {
     out.append("{\"state\":${escapeJsonString(value.state)},\"reason\":${escapeJsonString(value.reason)},\"repository\":")
     match (value.repository) {
         case Some(repository) => out.append("{\"url\":${escapeJsonString(repository.url)},\"revision\":${escapeJsonString(repository.revision)}}")

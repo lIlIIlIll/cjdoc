@@ -29,21 +29,41 @@ private class MemoryRenderPageCache <: RenderPageCache {
 }
 
 private func renderCacheFixture(alphaSummary: String, betaSummary: String,
-    betaHeader!: String = "public func beta(): Unit"): DocumentationSet {
+    betaHeader!: String = "public func beta(): Unit",
+    guideParagraph!: ?String = None,
+    tagAlpha!: Bool = false): DocumentationSet {
     let moduleId = "cjdoc:module:v1:cache-fixture"
     let idPrefix = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acache-fixture::"
     let sourceA = SourceRange("src/a.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19))
     let sourceB = SourceRange("src/b.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19))
     let alphaId = "${idPrefix}demo.alpha.alpha"
     let betaId = "${idPrefix}demo.beta.beta"
+    let alphaTags: Array<DocTag> = if (tagAlpha) {
+        [DocTag("tag", "core", "")]
+    } else {
+        []
+    }
     let alphaDoc = DocComment(alphaSummary, alphaSummary, "",
         MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: alphaSummary)])
-        ]))
+        ]), tags: alphaTags)
     let betaDoc = DocComment(betaSummary, betaSummary, "",
         MarkdownNode("document", children: [
             MarkdownNode("paragraph", children: [MarkdownNode("text", literal: betaSummary)])
         ]))
+    let metadata = if (tagAlpha) {
+        DocumentationMetadata(tags: [DocumentationTagDefinition(moduleId, "core", "Core")])
+    } else {
+        DocumentationMetadata()
+    }
+    let pages: Array<DocumentationPage> = match (guideParagraph) {
+        case Some(body) => [DocumentationPage("pkg-overview", "docs/alpha.md",
+            "packages/demo-alpha-overview.html", "Alpha Overview", "package", body,
+            MarkdownNode("document", children: [
+                MarkdownNode("paragraph", children: [MarkdownNode("text", literal: body)])
+            ]), packageName: "demo.alpha")]
+        case None => []
+    }
     DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
         ProjectInfo("cache-fixture"),
         ConfigurationSnapshot(audience: "external", lintProfile: "off"),
@@ -68,7 +88,9 @@ private func renderCacheFixture(alphaSummary: String, betaSummary: String,
                 sourceB, betaHeader, SemanticInfo("resolved", "source-ast"),
                 returnType: Some(TypeRef("named", "Unit", SemanticType("unavailable"))),
                 documentation: Some(betaDoc))
-        ])
+        ],
+        pages: pages,
+        metadata: metadata)
 }
 
 private func expectArtifactArraysEqual(expected: Array<RenderArtifact>,
@@ -130,5 +152,38 @@ class HtmlRenderCacheTest {
             htmlFonts: customFonts, pageCache: Some(cache))
         expectArtifactArraysEqual(cleanFont, cachedFont)
         @Expect(cache.hits, hitsBeforeFont)
+
+        // Regression: editing only a conceptual page's Markdown body must invalidate
+        // cached HTML pages that embed excerpts or guide links from it.
+        let pageV1 = renderCacheFixture("Alpha v1.", "Beta v1.",
+            guideParagraph: Some("Conceptual paragraph v1."))
+        let cleanPageV1 = renderDocumentationFormatsWithOptions(pageV1, ["html"], locale: "en")
+        let cachedPageV1 = renderDocumentationFormatsWithOptions(pageV1, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanPageV1, cachedPageV1)
+
+        let hitsBeforePageEdit = cache.hits
+        let pageV2 = renderCacheFixture("Alpha v1.", "Beta v1.",
+            guideParagraph: Some("Conceptual paragraph v2 edited."))
+        let cleanPageV2 = renderDocumentationFormatsWithOptions(pageV2, ["html"], locale: "en")
+        let cachedPageV2 = renderDocumentationFormatsWithOptions(pageV2, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanPageV2, cachedPageV2)
+        @Expect(cache.hits, hitsBeforePageEdit)
+
+        // Regression: changing another symbol shifts the read snapshotId, which must
+        // invalidate pages carrying classification tag links (so snapshotId= updates)
+        // without serving stale snapshot links from cache.
+        let taggedV1 = renderCacheFixture("Alpha tagged.", "Beta v1.", tagAlpha: true)
+        let cleanTaggedV1 = renderDocumentationFormatsWithOptions(taggedV1, ["html"], locale: "en")
+        let cachedTaggedV1 = renderDocumentationFormatsWithOptions(taggedV1, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanTaggedV1, cachedTaggedV1)
+
+        let taggedV2 = renderCacheFixture("Alpha tagged.", "Beta v2 changed snapshot.", tagAlpha: true)
+        let cleanTaggedV2 = renderDocumentationFormatsWithOptions(taggedV2, ["html"], locale: "en")
+        let cachedTaggedV2 = renderDocumentationFormatsWithOptions(taggedV2, ["html"], locale: "en",
+            pageCache: Some(cache))
+        expectArtifactArraysEqual(cleanTaggedV2, cachedTaggedV2)
     }
 }

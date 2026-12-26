@@ -1,7 +1,10 @@
 protected package cjdoc.render.html
 
 import cjdoc.model.*
-import cjdoc.render.codec.{appendPackage, appendSymbol, appendTypeNavigation, escapeJsonString, nullableString}
+import cjdoc.render.codec.{
+    appendDependencyMetadata, appendDocumentationMetadata, appendDocumentationPages,
+    appendExternalDocumentation, appendPackage, appendSourceProvenance, appendSymbol,
+    appendTypeNavigation, escapeJsonString, nullableString}
 import cjdoc.render.foundation.RenderPageCache
 import std.collection.*
 import std.sort.*
@@ -80,34 +83,20 @@ private func appendGlobalContextDigestInput(out: StringBuilder,
             case None => out.append("none;")
         }
     }
-    out.append("]|ext=[")
-    for (ext in documentation.externalDocumentation) {
-        out.append("${escapeJsonString(ext.symbolId)}|${escapeJsonString(ext.name)}|${escapeJsonString(ext.state)}|${escapeJsonString(ext.url)}|${escapeJsonString(ext.reason)}|${escapeJsonString(ext.version)};")
-    }
-    out.append("]|meta=[")
-    for (group in documentation.metadata.groups) {
-        out.append("g:${escapeJsonString(group.moduleId)}:${escapeJsonString(group.packageName)}:${nullableString(group.ownerId)}:${escapeJsonString(group.id)}:${escapeJsonString(group.title)};")
-    }
-    for (tag in documentation.metadata.tags) {
-        out.append("t:${escapeJsonString(tag.moduleId)}:${escapeJsonString(tag.id)}:${escapeJsonString(tag.title)};")
-    }
-    for (field in documentation.metadata.fields) {
-        out.append("f:${escapeJsonString(field.moduleId)}:${escapeJsonString(field.id)}:${escapeJsonString(field.title)}:${field.repeatable}:")
-        for (use in field.uses) {
-            out.append("${escapeJsonString(use.symbolId)}=")
-            for (v in use.values) { out.append("${escapeJsonString(v)},") }
-            out.append(";")
-        }
-    }
-    out.append("]|pages=[")
-    for (page in documentation.pages) {
-        out.append("${escapeJsonString(page.id)}|${escapeJsonString(page.route)}|${escapeJsonString(page.title)}|${escapeJsonString(page.kind)}|${escapeJsonString(page.packageName)}|${nullableString(page.language)}:")
-        for (binding in page.bindings) {
-            out.append("${escapeJsonString(binding.target)}|${escapeJsonString(binding.state)}|${nullableString(binding.targetSymbolId)},")
-        }
+    out.append("]|ext=")
+    appendExternalDocumentation(out, documentation.externalDocumentation)
+    out.append("|meta=")
+    appendDocumentationMetadata(out, documentation.metadata)
+    out.append("|deps={")
+    appendDependencyMetadata(out, documentation)
+    out.append("}|files=[")
+    for (file in documentation.files) {
+        out.append("${escapeJsonString(file.path)}|${escapeJsonString(file.moduleId)}|${escapeJsonString(file.packageName)}|")
+        appendSourceProvenance(out, file.provenance)
         out.append(";")
     }
-    out.append("]")
+    out.append("]|pages=")
+    appendDocumentationPages(out, documentation.pages)
 }
 
 internal class HtmlRenderCacheContext {
@@ -125,12 +114,14 @@ internal class HtmlRenderCacheContext {
     }
 
     func packagePageKey(pkg: ProjectedPackage, file: String,
-        index: HashMap<String, SymbolDoc>): String {
+        projection: RenderProjection, index: HashMap<String, SymbolDoc>): String {
         let out = StringBuilder()
         out.append("${globalDigest}|pkg|${escapeJsonString(file)}|")
         appendPackage(out, pkg.source)
+        var usesSnapshotId = false
         out.append("|syms=[")
         for (symbol in pkg.symbols) {
+            if (!projection.catalog.classificationFor(symbol).tags.isEmpty()) { usesSnapshotId = true }
             appendSymbol(out, symbol)
             out.append(",")
         }
@@ -139,6 +130,7 @@ internal class HtmlRenderCacheContext {
             for (binding in reExport.bindings) {
                 for (targetId in binding.targetSymbolIds) {
                     if (let Some(target) <- index.get(targetId)) {
+                        if (!projection.catalog.classificationFor(target).tags.isEmpty()) { usesSnapshotId = true }
                         appendSymbol(out, target)
                         out.append(",")
                     }
@@ -146,6 +138,9 @@ internal class HtmlRenderCacheContext {
             }
         }
         out.append("]")
+        if (usesSnapshotId) {
+            out.append("|snap=${escapeJsonString(projection.snapshotId)}")
+        }
         contractFingerprint(out.toString())
     }
 
@@ -154,6 +149,7 @@ internal class HtmlRenderCacheContext {
         typeLinkIndex: HtmlTypeLinkIndex): String {
         let out = StringBuilder()
         out.append("${globalDigest}|sym|${escapeJsonString(pageFile)}|m=${mounted}|")
+        var usesSnapshotId = !projection.catalog.classificationFor(symbol).tags.isEmpty()
         appendSymbol(out, symbol)
         if (let Some(ownerId) <- symbol.ownerId) {
             if (let Some(owner) <- index.get(ownerId)) {
@@ -163,6 +159,7 @@ internal class HtmlRenderCacheContext {
         }
         out.append("|members=[")
         for (entry in projection.members(symbol).entries) {
+            if (!projection.catalog.classificationFor(entry.symbol).tags.isEmpty()) { usesSnapshotId = true }
             out.append("${escapeJsonString(entry.origin)}:")
             if (let Some(declaredBy) <- entry.declaredBy) {
                 out.append("${escapeJsonString(declaredBy.id)}:")
@@ -184,6 +181,9 @@ internal class HtmlRenderCacheContext {
             out.append("${escapeJsonString(usage.source.id)}:${escapeJsonString(usage.kind)};")
         }
         out.append("]")
+        if (usesSnapshotId) {
+            out.append("|snap=${escapeJsonString(projection.snapshotId)}")
+        }
         contractFingerprint(out.toString())
     }
 

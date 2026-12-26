@@ -111,7 +111,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
             let renderPkgFile = { file: String =>
                 match (cacheContext) {
                     case Some(ctx) =>
-                        let key = ctx.packagePageKey(pkg, file, index)
+                        let key = ctx.packagePageKey(pkg, file, projection, index)
                         ctx.getOrRender(key, { =>
                             renderPackagePage(documentation, projection, pkg, file,
                                 locale: locale, docVersion: docVersion)
