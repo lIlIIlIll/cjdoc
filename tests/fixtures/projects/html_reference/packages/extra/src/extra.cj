@@ -23,7 +23,7 @@ public interface ExtraReader {
 }
 
 /** A public implementation with a member row. */
-public struct ExtraBox {
+public struct ExtraBox <: ExtraReader {
     /** The stored count. */
     public let count: Int64
 
@@ -32,4 +32,10 @@ public struct ExtraBox {
 
     /** Read the stored count. */
     public func read(): Int64 { count }
+}
+
+/** A second reader for the interface's implementation list. */
+public class EmptyReader <: ExtraReader {
+    /** No items are available. */
+    public func read(): Int64 { 0 }
 }
