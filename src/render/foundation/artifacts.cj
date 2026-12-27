@@ -2,6 +2,7 @@ protected package cjdoc.render.foundation
 
 import cjdoc.model.*
 import std.collection.*
+import std.sync.AtomicInt64
 
 public class RenderResourceLimitException <: Exception {
     public init(message: String) { super(message) }
@@ -342,4 +343,165 @@ protected func escapeHtmlWithRenderLimitForTest(value: String, limit: Int64): St
     let out = RenderTextBuffer(limit: limit)
     appendHtmlEscapedValue(out, value)
     out.toString()
+}
+
+protected let PARALLEL_RENDER_PENDING_BYTE_LIMIT: Int64 = 16 * 1024 * 1024
+protected let PARALLEL_RENDER_WORKER_CHUNK_BYTE_LIMIT: Int64 = 4 * 1024 * 1024
+
+private class RenderWaveSliceResult<R> {
+    let batch: ArrayList<R>
+    let renderedEnd: Int64
+    let chunkEnd: Int64
+
+    init(batch: ArrayList<R>, renderedEnd: Int64, chunkEnd: Int64) {
+        this.batch = batch
+        this.renderedEnd = renderedEnd
+        this.chunkEnd = chunkEnd
+    }
+}
+
+/**
+ * Render independent items across bounded parallel waves while enforcing a
+ * byte budget on pending in-flight results and cumulative artifact size.
+ *
+ * Results are always delivered to `consume` in exact ascending index order.
+ * If pages are large enough to threaten heap headroom, chunk sizes shrink via
+ * backpressure and subsequent waves drop to serial streaming directly into the
+ * caller's store.
+ */
+protected func renderInBoundedWaves<T, R>(items: Array<T>, jobs: Int64, maxChunkSize: Int64,
+    renderItem: (T) -> R, itemBytes: (R) -> Int64, consume: (R) -> Unit,
+    maxPendingBytes!: Int64 = PARALLEL_RENDER_PENDING_BYTE_LIMIT,
+    maxWorkerChunkBytes!: Int64 = PARALLEL_RENDER_WORKER_CHUNK_BYTE_LIMIT,
+    totalByteLimit!: Int64 = RENDER_ARTIFACT_TOTAL_LIMIT): Unit {
+    if (items.isEmpty()) { return }
+    let workerCap = if (jobs < 1) { 1 } else if (jobs > 8) { 8 } else { jobs }
+    if (workerCap == 1 || items.size <= 1) {
+        for (item in items) { consume(renderItem(item)) }
+        return
+    }
+    let chunkCap = if (maxChunkSize < 1) { 1 } else { maxChunkSize }
+    let pendingLimit = if (maxPendingBytes < 1) { 1 } else { maxPendingBytes }
+    let workerByteLimit = if (maxWorkerChunkBytes < 1) { 1 } else { maxWorkerChunkBytes }
+    let totalBudget = AtomicInt64(0)
+    let pendingBytes = AtomicInt64(0)
+    var maxItemBytesSeen: Int64 = 0
+    var waveStart: Int64 = 0
+
+    while (waveStart < items.size) {
+        let remaining = items.size - waveStart
+        // Probe item 0 serially to measure actual page size before launching
+        // parallel chunks, and stream serially whenever pages are large.
+        if (waveStart == 0 || maxItemBytesSeen >= workerByteLimit || remaining == 1) {
+            let rendered = renderItem(items[waveStart])
+            let bytes = itemBytes(rendered)
+            if (bytes > maxItemBytesSeen) { maxItemBytesSeen = bytes }
+            let previous = totalBudget.fetchAdd(bytes)
+            if (bytes < 0 || bytes > totalByteLimit || previous > totalByteLimit - bytes) {
+                throw RenderResourceLimitException(
+                    "render artifacts exceed ${totalByteLimit} UTF-8 bytes")
+            }
+            consume(rendered)
+            waveStart++
+            continue
+        }
+
+        let scaledFloor = pendingLimit / 16
+        let minEstimate = if (scaledFloor > 65536) { 65536 } else if (scaledFloor > 1) { scaledFloor } else { 1 }
+        let estBytes = if (maxItemBytesSeen > minEstimate) { maxItemBytesSeen } else { minEstimate }
+        let budgetSlots = pendingLimit / estBytes
+        let safeSlots = if (budgetSlots < 1) { 1 } else { budgetSlots }
+        let workers = if (safeSlots < workerCap) { safeSlots } else { workerCap }
+        let waveWorkers = if (workers < remaining) { workers } else { remaining }
+        let workerSlots = workerByteLimit / estBytes
+        let safePerWorker = if (workerSlots < 1) { 1 } else if (workerSlots > chunkCap) {
+            chunkCap
+        } else { workerSlots }
+        let balanced = safeSlots / waveWorkers
+        let perWorker = if (balanced < 1) { 1 } else if (balanced < safePerWorker) {
+            balanced
+        } else { safePerWorker }
+
+        if (waveWorkers <= 1) {
+            let rendered = renderItem(items[waveStart])
+            let bytes = itemBytes(rendered)
+            if (bytes > maxItemBytesSeen) { maxItemBytesSeen = bytes }
+            let previous = totalBudget.fetchAdd(bytes)
+            if (bytes < 0 || bytes > totalByteLimit || previous > totalByteLimit - bytes) {
+                throw RenderResourceLimitException(
+                    "render artifacts exceed ${totalByteLimit} UTF-8 bytes")
+            }
+            consume(rendered)
+            waveStart++
+            continue
+        }
+
+        let waveSize = waveWorkers * perWorker
+        let waveEnd = if (waveStart + waveSize < items.size) { waveStart + waveSize } else { items.size }
+        pendingBytes.store(0)
+        let futures = ArrayList<Future<RenderWaveSliceResult<R>>>()
+        var cursor = waveStart
+        while (cursor < waveEnd) {
+            let chunkStart = cursor
+            let chunkEnd = if (cursor + perWorker < waveEnd) { cursor + perWorker } else { waveEnd }
+            futures.add(spawn {
+                let batch = ArrayList<R>()
+                var chunkBytes: Int64 = 0
+                var index = chunkStart
+                while (index < chunkEnd) {
+                    if (index > chunkStart && (chunkBytes >= workerByteLimit ||
+                        pendingBytes.load() >= pendingLimit)) {
+                        break
+                    }
+                    let rendered = renderItem(items[index])
+                    let bytes = itemBytes(rendered)
+                    let previous = totalBudget.fetchAdd(bytes)
+                    if (bytes < 0 || bytes > totalByteLimit || previous > totalByteLimit - bytes) {
+                        throw RenderResourceLimitException(
+                            "render artifacts exceed ${totalByteLimit} UTF-8 bytes")
+                    }
+                    let _ = pendingBytes.fetchAdd(bytes)
+                    chunkBytes += bytes
+                    batch.add(rendered)
+                    index++
+                }
+                RenderWaveSliceResult<R>(batch, index, chunkEnd)
+            })
+            cursor = chunkEnd
+        }
+
+        var firstError: ?Exception = None
+        let results = ArrayList<RenderWaveSliceResult<R>>()
+        for (future in futures) {
+            try {
+                results.add(future.get())
+            } catch (error: Exception) {
+                if (firstError.isNone()) { firstError = Some(error) }
+            }
+        }
+        if (let Some(error) <- firstError) { throw error }
+
+        for (slice in results) {
+            for (rendered in slice.batch) {
+                let bytes = itemBytes(rendered)
+                if (bytes > maxItemBytesSeen) { maxItemBytesSeen = bytes }
+                consume(rendered)
+            }
+            // Stream any backpressure-deferred tail items directly in order.
+            var index = slice.renderedEnd
+            while (index < slice.chunkEnd) {
+                let rendered = renderItem(items[index])
+                let bytes = itemBytes(rendered)
+                if (bytes > maxItemBytesSeen) { maxItemBytesSeen = bytes }
+                let previous = totalBudget.fetchAdd(bytes)
+                if (bytes < 0 || bytes > totalByteLimit || previous > totalByteLimit - bytes) {
+                    throw RenderResourceLimitException(
+                        "render artifacts exceed ${totalByteLimit} UTF-8 bytes")
+                }
+                consume(rendered)
+                index++
+            }
+        }
+        waveStart = waveEnd
+    }
 }

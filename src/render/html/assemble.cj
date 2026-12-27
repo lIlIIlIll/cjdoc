@@ -2,15 +2,76 @@ protected package cjdoc.render.html
 
 import cjdoc.model.*
 import cjdoc.render.search.DocumentationSearchProjection
-import cjdoc.render.foundation.RenderArtifactStore
+import cjdoc.render.foundation.{RenderArtifactStore, renderInBoundedWaves}
 import cjdoc.render.routes.{
     historicalPackagePagePath, selectedDocumentationPages, symbolPagePath, symbolReadablePagePath}
 import cjdoc.render.browser.{HTML_THEME_BOOTSTRAP_SCRIPT, htmlReaderBundle}
+import std.collection.*
+
+private class RenderedPackageBatchItem {
+    let entries: Array<(String, String)>
+
+    init(entries: Array<(String, String)>) {
+        this.entries = entries
+    }
+
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = 0
+            for ((file, html) in entries) { total += file.size + html.size }
+            total
+        }
+    }
+}
+
+private class RenderedSymbolBatchItem {
+    let aliases: Array<(String, String)>
+    let pageFile: String
+    let pageHtml: String
+    let mountedHtml: ?String
+
+    init(aliases: Array<(String, String)>, pageFile: String, pageHtml: String, mountedHtml: ?String) {
+        this.aliases = aliases
+        this.pageFile = pageFile
+        this.pageHtml = pageHtml
+        this.mountedHtml = mountedHtml
+    }
+
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = pageFile.size + pageHtml.size
+            for ((alias, html) in aliases) { total += alias.size + html.size }
+            if (let Some(html) <- mountedHtml) { total += html.size }
+            total
+        }
+    }
+}
+
+private class RenderedSelectionBatchItem {
+    let file: String
+    let html: String
+    let mountedHtml: ?String
+
+    init(file: String, html: String, mountedHtml: ?String) {
+        this.file = file
+        this.html = html
+        this.mountedHtml = mountedHtml
+    }
+
+    prop byteSize: Int64 {
+        get() {
+            var total: Int64 = file.size + html.size
+            if (let Some(mounted) <- mountedHtml) { total += mounted.size }
+            total
+        }
+    }
+}
 
 protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, buildSearch: () -> DocumentationSearchProjection, projection: RenderProjection,
     locale!: String = "en", docVersion!: ?String = None,
-    htmlFonts!: HtmlFontOptions = HtmlFontOptions(), mountPage!: Option<(String, String) -> Unit> = None): Unit {
+    htmlFonts!: HtmlFontOptions = HtmlFontOptions(), mountPage!: Option<(String, String) -> Unit> = None,
+    jobs!: Int64 = 1): Unit {
         let index = projection.visibleIndex
         let typeLinkIndex = HtmlTypeLinkIndex(documentation, projection)
         let projectedAssets = projectAssets(documentation, projection,
@@ -35,36 +96,64 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
             HTML_SYMBOL_ALIAS_SCRIPT)
         let _ = artifacts.addText("html/style.css", "text/css; charset=utf-8",
             renderHtmlStylesheet(htmlFonts))
-        for (pkg in projection.packages) {
+        let routes = projection.apiRoutes.getOrThrow()
+        let shouldMount = mountPage.isSome()
+        if (jobs > 1) {
+            projection.prepareForConcurrentRendering(documentation, locale)
+        }
+        renderInBoundedWaves(projection.packages.toArray(), jobs, 4, { pkg =>
             let canonical = projection.packageFile(pkg.source.moduleId, pkg.source.name)
             let legacy = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
-            for (file in [canonical, legacy]) {
-                let _ = artifacts.addText("html/" + file, "text/html; charset=utf-8",
-                    renderPackagePage(documentation, projection, pkg, file, locale: locale, docVersion: docVersion))
+            RenderedPackageBatchItem([
+                (canonical, renderPackagePage(documentation, projection, pkg, canonical,
+                    locale: locale, docVersion: docVersion)),
+                (legacy, renderPackagePage(documentation, projection, pkg, legacy,
+                    locale: locale, docVersion: docVersion))
+            ])
+        }, { rendered => rendered.byteSize }, { rendered =>
+            for ((file, html) in rendered.entries) {
+                let _ = artifacts.addText("html/" + file, "text/html; charset=utf-8", html)
             }
-        }
-        let routes = projection.apiRoutes.getOrThrow()
-        for (symbol in projection.visibleSymbols) {
+        })
+        renderInBoundedWaves(projection.visibleSymbols.toArray(), jobs, 16, { symbol =>
             let pageFile = routes.filePath(symbol.id).getOrThrow()
-            for (alias in [symbolPagePath(symbol), symbolReadablePagePath(symbol)]) {
-                let _ = artifacts.addText("html/" + alias, "text/html; charset=utf-8",
-                    renderSymbolAlias(symbol, locale, alias, pageFile, projection.unprefixedApiLocale))
-            }
-            let _ = artifacts.addText("html/" + pageFile, "text/html; charset=utf-8",
-                renderSymbolPage(documentation, projection, index, symbol, assetLookup,
-                    typeLinkIndex, locale: locale, docVersion: docVersion))
-            if (let Some(mount) <- mountPage) {
-                mount(pageFile, renderSymbolPage(documentation, projection, index, symbol,
+            let aliasA = symbolPagePath(symbol)
+            let aliasB = symbolReadablePagePath(symbol)
+            let aliases = [
+                (aliasA, renderSymbolAlias(symbol, locale, aliasA, pageFile, projection.unprefixedApiLocale)),
+                (aliasB, renderSymbolAlias(symbol, locale, aliasB, pageFile, projection.unprefixedApiLocale))
+            ]
+            let pageHtml = renderSymbolPage(documentation, projection, index, symbol, assetLookup,
+                typeLinkIndex, locale: locale, docVersion: docVersion)
+            let mountedHtml: ?String = if (shouldMount) {
+                Some(renderSymbolPage(documentation, projection, index, symbol,
                     assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true))
+            } else { None }
+            RenderedSymbolBatchItem(aliases, pageFile, pageHtml, mountedHtml)
+        }, { rendered => rendered.byteSize }, { rendered =>
+            for ((alias, html) in rendered.aliases) {
+                let _ = artifacts.addText("html/" + alias, "text/html; charset=utf-8", html)
             }
-        }
-        for (choice in routes.selectionPages) {
-            let _ = artifacts.addText("html/" + choice.file, "text/html; charset=utf-8",
-                renderApiSelectionPage(documentation, projection, choice, locale, docVersion))
+            let _ = artifacts.addText("html/" + rendered.pageFile, "text/html; charset=utf-8", rendered.pageHtml)
             if (let Some(mount) <- mountPage) {
-                mount(choice.file,
-                    renderApiSelectionPage(documentation, projection, choice, locale, docVersion, mounted: true))
+                if (let Some(html) <- rendered.mountedHtml) {
+                    mount(rendered.pageFile, html)
+                }
             }
-        }
+        })
+        renderInBoundedWaves(routes.selectionPages.toArray(), jobs, 8, { choice =>
+            let html = renderApiSelectionPage(documentation, projection, choice, locale, docVersion)
+            let mountedHtml: ?String = if (shouldMount) {
+                Some(renderApiSelectionPage(documentation, projection, choice, locale, docVersion, mounted: true))
+            } else { None }
+            RenderedSelectionBatchItem(choice.file, html, mountedHtml)
+        }, { rendered => rendered.byteSize }, { rendered =>
+            let _ = artifacts.addText("html/" + rendered.file, "text/html; charset=utf-8", rendered.html)
+            if (let Some(mount) <- mountPage) {
+                if (let Some(html) <- rendered.mountedHtml) {
+                    mount(rendered.file, html)
+                }
+            }
+        })
         appendAssetArtifacts(artifacts, projectedAssets, "html")
 }

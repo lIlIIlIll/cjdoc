@@ -5,7 +5,7 @@ import cjdoc.render.agent.appendDeclarationClassificationMarkdown
 import cjdoc.render.codec.validateTypedDocumentationSet
 import cjdoc.render.foundation.{
     RenderArtifactStore, RenderTextBuffer, appendEscapedMarkdownText, appendMarkdownCodeBlock,
-    appendMarkdownCodeSpan, escapeHtml, markdownLinkDestination}
+    appendMarkdownCodeSpan, escapeHtml, markdownLinkDestination, renderInBoundedWaves}
 import cjdoc.render.html.{
     MEMBER_SECTION_TITLES, RenderProjection, apiOrderExpandsDeclarationBlock, apiOrderFor,
     appendAssetArtifacts, appendCapturedPageMarkdownNavigation,
@@ -128,11 +128,23 @@ private func appendMarkdownExposureSource(out: RenderTextBuffer,
     }
 }
 
+private func renderMarkdownInWaves<T>(items: Array<T>, jobs: Int64, chunkSize: Int64,
+    renderItem: (T) -> (String, String), artifacts: RenderArtifactStore): Unit {
+    renderInBoundedWaves(items, jobs, chunkSize, renderItem, { pair =>
+        pair[0].size + pair[1].size
+    }, { pair =>
+        let _ = artifacts.addText(pair[0], "text/markdown; charset=utf-8", pair[1])
+    })
+}
+
 protected func appendMarkdownSiteArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, locale: String,
-    apiOrder!: ApiOrderOptions = ApiOrderOptions()): Unit {
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(), jobs!: Int64 = 1): Unit {
     validateTypedDocumentationSet(documentation)
     let projection = RenderProjection(documentation, apiOrder: apiOrder)
+    if (jobs > 1) {
+        projection.prepareForConcurrentRendering(documentation, locale)
+    }
     let projectedAssets = projectAssets(documentation, projection,
         pages: selectedDocumentationPages(documentation, locale))
     let assetLookup = nestedAssetLookup(projectedAssets)
@@ -146,17 +158,18 @@ protected func appendMarkdownSiteArtifacts(artifacts: RenderArtifactStore,
     }
     appendCapturedPageMarkdownNavigation(index, documentation, locale)
     let _ = artifacts.addText("markdown/index.md", "text/markdown; charset=utf-8", index.toString())
-    appendMarkdownPackageArtifacts(artifacts, documentation, locale, projection, assetLookup)
-    appendMarkdownContainerArtifacts(artifacts, documentation, locale, projection, assetLookup)
+    appendMarkdownPackageArtifacts(artifacts, documentation, locale, projection, assetLookup, jobs: jobs)
+    appendMarkdownContainerArtifacts(artifacts, documentation, locale, projection, assetLookup, jobs: jobs)
     appendAssetArtifacts(artifacts, projectedAssets, "markdown")
 }
 
 private func appendMarkdownPackageArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, locale: String,
-    projection: RenderProjection, assetLookup: HashMap<String, String>): Unit {
+    projection: RenderProjection, assetLookup: HashMap<String, String>, jobs!: Int64 = 1): Unit {
     let topLevelByPackage = groupTopLevelByPackage(projection)
-    for (pkg in projection.packages) {
+    renderMarkdownInWaves(projection.packages.toArray(), jobs, 4, { pkg =>
         let out = RenderTextBuffer()
+        let path = "markdown/${markdownPackagePagePath(pkg.source.moduleId, pkg.source.name)}"
         out.append("# ${label(locale, "Package", "包")} "); appendMarkdownCodeSpan(out, pkg.source.name)
         out.append("\n\n[${label(locale, "Home", "首页")}](../index.md)\n\n")
         if (!pkg.source.reExports.isEmpty()) {
@@ -214,11 +227,8 @@ private func appendMarkdownPackageArtifacts(artifacts: RenderArtifactStore,
         if (apiOrderFor(projection).has("package")) {
             appendConfiguredMarkdownPackage(out, projection, pkg.source.moduleId,
                 pkg.source.name, locale, assetLookup, documentation)
-            let _ = artifacts.addText("markdown/${markdownPackagePagePath(pkg.source.moduleId, pkg.source.name)}",
-                "text/markdown; charset=utf-8", out.toString())
-            continue
-        }
-        match (topLevelByPackage.get(routeKey(pkg.source.moduleId, pkg.source.name))) {
+        } else {
+            match (topLevelByPackage.get(routeKey(pkg.source.moduleId, pkg.source.name))) {
             case Some(symbols) =>
                 let roles = partitionDeclarationGroups(symbols, projection.catalog)
                 let grouped = hasGroupedDeclarations(roles)
@@ -271,17 +281,22 @@ private func appendMarkdownPackageArtifacts(artifacts: RenderArtifactStore,
                 }
             case None => out.append("${label(locale, "No direct declarations.", "没有直接声明。")}\n")
         }
-        let _ = artifacts.addText("markdown/${markdownPackagePagePath(pkg.source.moduleId, pkg.source.name)}",
-            "text/markdown; charset=utf-8", out.toString())
-    }
+        }
+        (path, out.toString())
+    }, artifacts)
 }
 
 private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, locale: String,
-    projection: RenderProjection, assetLookup: HashMap<String, String>): Unit {
+    projection: RenderProjection, assetLookup: HashMap<String, String>, jobs!: Int64 = 1): Unit {
     let membersByOwner = groupMembersByOwner(projection)
+    let containers = ArrayList<SymbolDoc>()
     for (symbol in projection.visibleSymbols where isContainerDeclaration(symbol)) {
+        containers.add(symbol)
+    }
+    renderMarkdownInWaves(containers.toArray(), jobs, 8, { symbol =>
         let out = RenderTextBuffer()
+        let path = "markdown/${markdownSymbolPagePath(symbol)}"
         out.append("<a id=\"${symbolAnchor(symbol)}\"></a>\n")
         out.append("# "); appendMarkdownCodeSpan(out, symbol.qualifiedName)
         out.append("\n\n[${label(locale, "Package", "包")} ")
@@ -312,11 +327,8 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
         if (apiOrderFor(projection).has(apiOrderMemberScope(symbol))) {
             appendConfiguredMarkdownMembers(out, projection, documentation, symbol, locale,
                 assetLookup)
-            let _ = artifacts.addText("markdown/${markdownSymbolPagePath(symbol)}",
-                "text/markdown; charset=utf-8", out.toString())
-            continue
-        }
-        match (membersByOwner.get(symbol.id)) {
+        } else {
+            match (membersByOwner.get(symbol.id)) {
             case Some(members) => if (!members.isEmpty()) {
                 out.append("## ${label(locale, "Members", "成员")}\n\n")
                 let roles = partitionDeclarationGroups(members, projection.catalog)
@@ -390,9 +402,9 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
             }
             case None => ()
         }
-        let _ = artifacts.addText("markdown/${markdownSymbolPagePath(symbol)}",
-            "text/markdown; charset=utf-8", out.toString())
-    }
+        }
+        (path, out.toString())
+    }, artifacts)
 }
 
 private func appendConfiguredMarkdownPackage(out: RenderTextBuffer, projection: RenderProjection,
