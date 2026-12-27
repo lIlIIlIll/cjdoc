@@ -1,0 +1,42 @@
+src/cli_runner.cj
+  h_e6f490028321ea 10,14,53,240,247,282,340-341
+src/output/commit.cj
+  h_e6f490028321ea 15,68,74,103,110,128-138,141-142,145-149,153,162,177-179,181-187,195,201-202,216,236,245,261,272,275,283-284,290,292
+src/output/manifest.cj
+  h_e6f490028321ea 20-21,28-31,43-46,69-76
+src/output/preflight.cj
+  h_e6f490028321ea 9-54,56,61-62,66-112,152-153,155,157,160-162,164-169,179-181,295-296,302,304,306-309,368-369,391,393,395
+src/output/publication.cj
+  h_e6f490028321ea 21,23,32-33,39,41
+src/output/render_cache.cj
+  h_e6f490028321ea 1-114
+src/output/spool.cj
+  h_e6f490028321ea 241,244,250,255-301,305,307,320,325,327,330
+src/output/spool_transaction_test.cj
+  h_e6f490028321ea 84-125
+src/render/foundation/artifacts.cj
+  h_e6f490028321ea 122-127
+src/render/html/assemble.cj
+  h_e6f490028321ea 73,84-85,91,98,104-107,113-122,130,141-151,154-162,174
+src/render/html/render_cache.cj
+  h_e6f490028321ea 1-198
+src/render/html_render_cache_test.cj
+  h_e6f490028321ea 1-134
+src/render/reading/api_order.cj
+  h_e6f490028321ea 43,49-50,54-62,64
+src/render/renderers_output.cj
+  h_e6f490028321ea 8,94,98,110,141,190
+src/render/site_languages.cj
+  h_e6f490028321ea 12,118,134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dc7a9937f68a5449fc5ffe996e64bffe43f095f5",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
