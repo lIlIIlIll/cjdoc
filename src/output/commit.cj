@@ -138,7 +138,6 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         }
         let backupBudget = OutputHashBudget()
         let movedBackupBudget = OutputHashBudget()
-        let backupDirs = HashSet<String>()
         let unchangedVerify = ArrayList<(Path, String, String)>()
         for (path in orderedPrevious) {
             let previous = previousByPath[path]
@@ -150,7 +149,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
             verifiedDigest(root.join(path), previous.rollbackDigest,
                 "owned output artifact before backup", backupBudget)
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(backup, path, ignored, lock, verifiedDirs: Some(backupDirs))
+            ensureParentDirectories(backup, path, ignored, lock)
             if (exists(backup.join(path))) {
                 throw IllegalStateException("output backup target already exists for '${path}'")
             }
@@ -174,7 +173,6 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         }
         let stageBudget = OutputHashBudget()
         let installedBudget = OutputHashBudget()
-        let rootDirs = HashSet<String>()
         let unchangedStageVerify = ArrayList<(Path, String, String)>()
         let unchangedRootVerify = ArrayList<(Path, String, String)>()
         for (file in plan.next.files) {
@@ -192,7 +190,7 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
                     "output target '${file.path}' appeared after transaction preflight")
             }
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(root, file.path, ignored, lock, verifiedDirs: Some(rootDirs))
+            ensureParentDirectories(root, file.path, ignored, lock)
             lockedRename(stage.join(file.path), root.join(file.path), lock)
             verifiedDigest(root.join(file.path), file.digest,
                 "output artifact after install move", installedBudget)

@@ -324,10 +324,9 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         // Prove the entire inventory before moving even its first payload.
         verifyInventory(jobs: jobs)
         let stageBudget = OutputHashBudget()
-        let verifiedDirs = HashSet<String>()
         for (entry in entries) {
             let ignored = ArrayList<Path>()
-            ensureParentDirectories(stage, entry.path, ignored, lock, verifiedDirs: Some(verifiedDirs))
+            ensureParentDirectories(stage, entry.path, ignored, lock)
             let target = stage.join(entry.path)
             lockedRename(path.join(entry.storageName), target, lock)
             if (digestRegularFile(target, "staged output artifact", stageBudget) != entry.digest) {

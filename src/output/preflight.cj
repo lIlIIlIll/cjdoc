@@ -149,24 +149,13 @@ internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
 }
 
 internal func ensureParentDirectories(root: Path, relativePath: String,
-    created: ArrayList<Path>, lock: OutputLockHandle,
-    verifiedDirs!: ?HashSet<String> = None): Unit {
+    created: ArrayList<Path>, lock: OutputLockHandle): Unit {
     let parts = relativePath.split("/")
     if (parts.size <= 1) { return }
     var current = root
-    let prefix = StringBuilder()
     var index: Int64 = 0
     while (index + 1 < parts.size) {
-        if (index > 0) { prefix.append("/") }
-        prefix.append(parts[index])
-        let key = prefix.toString()
         current = current.join(parts[index])
-        if (let Some(verified) <- verifiedDirs) {
-            if (verified.contains(key)) {
-                index++
-                continue
-            }
-        }
         if (!exists(current)) {
             lockedDirectoryCreate(current, lock)
             created.add(current)
@@ -175,9 +164,6 @@ internal func ensureParentDirectories(root: Path, relativePath: String,
             if (info.isSymbolicLink() || !info.isDirectory()) {
                 throw IllegalStateException("unsafe output parent '${current}' during commit")
             }
-        }
-        if (let Some(verified) <- verifiedDirs) {
-            let _ = verified.add(key)
         }
         index++
     }
