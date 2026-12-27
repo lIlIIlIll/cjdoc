@@ -1,0 +1,16 @@
+cjdoc.toml
+  h_e6f490028321ea 1-6
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e44939d9b6db2f57eb5651d50673a625410b6c2c",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
