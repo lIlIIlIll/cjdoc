@@ -245,20 +245,23 @@ private func documentationLanguageFingerprints(symbol: SymbolDoc): Array<ApiDocu
     if (comment.localizedTexts.isEmpty()) { return [ApiDocumentationFingerprint(None, documentationValue(symbol))] }
     let languages = ArrayList<String>()
     for (text in comment.localizedTexts) {
-        let language = text.language.getOrDefault({ => "unknown" })
-        if (!languages.contains(language)) { languages.add(language) }
+        let language = text.language.getOrDefault({ => "" })
+        if (!languages.contains(language)) {
+            if (languages.size >= 3) { throw IllegalArgumentException("too many documentation language fingerprints") }
+            languages.add(language)
+        }
     }
     sort(languages)
     let result = ArrayList<ApiDocumentationFingerprint>()
     for (language in languages) {
         let out = StringBuilder()
-        for (text in comment.localizedTexts where text.language.getOrDefault({ => "unknown" }) == language) {
+        for (text in comment.localizedTexts where text.language.getOrDefault({ => "" }) == language) {
             for ((kind, value) in [("field", text.fieldId), ("kind", text.kind), ("subject", text.subject),
                 ("text", text.text), ("state", text.state), ("directives", text.directives)]) { appendFingerprintPart(out, kind, value) }
             appendFingerprintPart(out, "reference-state", text.referenceState)
             appendOptionalFingerprintString(out, "reference-target", text.targetSymbolId)
         }
-        let normalized: ?String = if (language == "unknown") { None } else { Some(language) }
+        let normalized: ?String = if (language.isEmpty()) { None } else { Some(language) }
         result.add(ApiDocumentationFingerprint(normalized, contractFingerprint(out.toString())))
     }
     result.toArray()
@@ -452,7 +455,7 @@ private func decodeContractDocumentationLanguages(object: JsonObject, path: Stri
     for (item in jsonArrayValues(node.getOrThrow().asArray())) {
         let language = strictObject(item, path + ".documentationLanguages", ["language", "fingerprint"])
         let selected = optionalDocumentationLanguage(Some(required(language, "language", path)), path)
-        if (!seen.add(selected.getOrDefault({ => "unknown" }))) { fail(path, "duplicate documentation language fingerprint") }
+        if (!seen.add(selected.getOrDefault({ => "" }))) { fail(path, "duplicate documentation language fingerprint") }
         result.add(ApiDocumentationFingerprint(selected, contractFingerprint(language, "fingerprint", path)))
     }
     result.toArray()

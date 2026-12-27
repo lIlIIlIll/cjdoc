@@ -269,7 +269,9 @@ for (const [item, link] of [[alphaItem, alphaLink], [copperItem, copperLink]]) {
   row.append(toggle, link);
   item.append(row);
 }
-alphaModule.append(alphaItem);
+const lazyList = build("ul", "cj-tree__list", {"data-cjdoc-package-ordinals": "2 0"});
+lazyList.append(alphaItem);
+alphaModule.append(lazyList);
 copperModule.append(copperItem);
 tree.append(alphaModule, copperModule);
 const data = {
@@ -279,6 +281,7 @@ const data = {
       types: ["type-alpha"]},
     {id: "packages/copper.html", label: "copper", href: "packages/copper.html",
       types: ["type-copper"]},
+    {id: "packages/zinc.html", label: "zinc", href: "packages/zinc.html", types: ["type-alpha"]},
   ],
   types: {
     "type-alpha": {label: "Alpha", kind: "class", kindLabel: "class",
@@ -310,6 +313,10 @@ const document = {
 };
 const window = {location: {hash: ""}, matchMedia: () => ({matches: false})};
 bootSidebar(document, window, {__CJDOC_SIDEBAR_INDEX__: data});
+assert.equal(lazyList.children[1], alphaItem, "retain the current branch in module order");
+const zinc = lazyList.children[0];
+assert.equal(zinc.querySelector("a").getAttribute("href"), "packages/zinc.html");
+assert.equal(zinc.querySelector(".cj-tree__count").textContent, "1");
 assert.equal(alphaItem.hidden, false);
 assert.equal(copperItem.hidden, false);
 filterInput.value = "Copper";
@@ -332,6 +339,7 @@ assert.equal(more.hidden, false, "filtering keeps the full member-index entry re
 filterInput.value = "wire";
 filterInput.events.input();
 assert.equal(alphaItem.hidden, true, "packages without a match are hidden");
+assert.equal(zinc.hidden, true, "the filter includes packages loaded from the shared index");
 assert.equal(copperItem.hidden, false);
 const copperTypes = copperItem.querySelector(":scope > ul");
 assert(copperTypes, "a matching package expands its materialized children");

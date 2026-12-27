@@ -83,6 +83,7 @@ private func deserializeAndSummarizeChir(bytes: Array<Byte>, packageName: String
         try {
             let chirPackage = deserializePackage(handle.pointer, bytes.size)
             let summary = ChirWorkerSummary()
+            let methodIndices = HashMap<Function, Int64>()
             for (value in chirPackage.functions) {
                 if (value.isCompilerAdd() || value.isImported() || value.packageName != packageName) { continue }
                 summary.functionCount++
@@ -126,6 +127,9 @@ private func deserializeAndSummarizeChir(bytes: Array<Byte>, packageName: String
                 // The signature record carries the same owner shape as the
                 // function record, including the extension target, so the
                 // provider can match it to its declaration the same way.
+                if (ownerKind == "type" && value.isInstanceMemberMethod()) {
+                    methodIndices[value] = summary.signatureRecords.size
+                }
                 summary.signatureRecords.add(ChirWorkerSignatureRecord(
                     value.packageName, value.srcCodeName, ownerKind, ownerPackageName, ownerName,
                     targetPackageName, targetName, value.genericTypeParams.size,
@@ -133,12 +137,9 @@ private func deserializeAndSummarizeChir(bytes: Array<Byte>, packageName: String
             }
             for (value in chirPackage.allCustomTypeDefs) {
                 if (value.isImported() || value.packageName != packageName) { continue }
+                appendChirRelations(summary, value, methodIndices)
                 match (value) {
-                    case extendDef: ExtendDef =>
-                        summary.extendCount++
-                        let target = chirCustomTypeIdentity(extendDef.extendedType)
-                        summary.extendRecords.add(ChirWorkerExtendRecord(
-                            extendDef.packageName, target[0], target[1]))
+                    case _: ExtendDef => summary.extendCount++
                     case _ =>
                         summary.typeCount++
                         if (!value.srcCodeName.isEmpty()) {
@@ -191,9 +192,76 @@ private func deserializeAndSummarizeChir(bytes: Array<Byte>, packageName: String
 }
 
 
+private func appendChirRelations(summary: ChirWorkerSummary, owner: CustomTypeDef,
+    indices: HashMap<Function, Int64>): Unit {
+    let identity = match (owner) {
+        case ext: ExtendDef => chirCustomTypeIdentity(ext.extendedType)
+        case _ => (owner.packageName, owner.srcCodeName)
+    }
+    if (identity[1].isEmpty() || identity[1] == "-") { return }
+    let parents = ArrayList<CustomTypeDef>()
+    if (let Some(ext) <- (owner as ExtendDef)) {
+        appendChirRelation(summary, owner.packageName, identity, "extensionTarget", ext.extendedType)
+    }
+    if (let Some(cls) <- (owner as ClassLikeDef)) {
+        if (let Some(base) <- cls.superClass) {
+            appendChirRelation(summary, owner.packageName, identity, "inherits", base)
+            if (!base.def.isImported()) { parents.add(base.def) }
+        }
+    }
+    for (base in owner.implementedInterfaceTypes where base.def.isInterface()) {
+        let kind = if (owner is ExtendDef) { "extendConformsTo" } else { "conformsTo" }
+        appendChirRelation(summary, owner.packageName, identity, kind, base)
+        if (!base.def.isImported()) { parents.add(base.def) }
+    }
+    if (!parents.isEmpty() && !(owner is ExtendDef)) {
+        appendOverrideCandidates(summary, owner, parents, indices)
+    }
+}
+
+private func appendChirRelation(summary: ChirWorkerSummary, packageName: String,
+    owner: (String, String), kind: String, target: Type): Unit {
+    let identity = chirCustomTypeIdentity(target)
+    if (identity[1].isEmpty() || identity[1] == "-") { return }
+    let nodes = ArrayList<ChirTypeNode>()
+    appendChirTypeNodes(nodes, target, 0)
+    summary.relationRecords.add(ChirWorkerRelationRecord(packageName, owner[0], owner[1],
+        kind, identity[0], identity[1], nodes))
+}
+
+// STS has no Function.isOverride. Only a source override may consume this
+// candidate, after both signature records bind to unique declarations.
+private func appendOverrideCandidates(summary: ChirWorkerSummary, owner: CustomTypeDef,
+    parents: ArrayList<CustomTypeDef>, indices: HashMap<Function, Int64>): Unit {
+    let methods = HashMap<String, ArrayList<Function>>()
+    for (parent in parents) {
+        for (method in parent.methods where (method.isOpen() || method.isAbstract()) &&
+            indices.contains(method)) {
+            if (!methods.contains(method.srcCodeName)) { methods[method.srcCodeName] = ArrayList<Function>() }
+            methods[method.srcCodeName].add(method)
+        }
+    }
+    for (method in owner.methods where indices.contains(method)) {
+        let candidates = match (methods.get(method.srcCodeName)) {
+            case Some(values) => values
+            case None => continue
+        }
+        var target: ?Int64 = None
+        for (parent in candidates where parent.funcSrcCodeType == method.funcSrcCodeType &&
+            parent.genericTypeParams.size == method.genericTypeParams.size) {
+            if (target.isSome()) { target = None; break }
+            target = Some(indices[parent])
+        }
+        if (let Some(index) <- target) { summary.overrideCandidates[indices[method]] = index }
+    }
+}
+
 // Pre-order flattening of a resolved CHIR type, keeping each node's depth so the
 // consumer can rebuild the argument tree without re-parsing any spelling.
 private func appendChirTypeNodes(nodes: ArrayList<ChirTypeNode>, value: Type, depth: Int64): Unit {
+    if (depth > MAX_CHIR_SIGNATURE_DEPTH) {
+        throw IllegalArgumentException("CHIR type exceeds the model depth limit")
+    }
     // RefType carries the same qualified identity as its wrapped type. Its
     // representation is not an authored generic argument.
     let sourceType = match (value) {

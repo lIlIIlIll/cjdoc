@@ -90,7 +90,7 @@ internal func validateDocumentationPages(documentation: DocumentationSet, assetI
     }
     for (page in documentation.pages) {
         if (!safeRelativePath(page.source) || !safeDocumentationPageRoute(page.route) || !page.route.endsWith(".html") ||
-            !pageIds.add(page.id + ":" + page.language.getOrDefault({ => "unknown" }))) {
+            !pageIds.add(page.id + ":" + page.language.getOrDefault({ => "" }))) {
             domainFail("$.pages", "unsafe page path or duplicate logical language variant")
         }
         var pageModuleId = ""

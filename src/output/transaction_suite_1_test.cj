@@ -126,6 +126,29 @@ class OutputTransactionSuite1 {
     }
 
     @TestCase
+    func oldOrAmbiguousOwnershipCannotAuthorizeOverwrite(): Unit {
+        let parent = createOutputTestTempDirectory()
+        let output = parent.join("site")
+        try {
+            writeOwnedArtifacts(output.toString(), [outputArtifact("docs.json", "first")])
+            let digest = Sha256Digest.digest("first")
+            let v3 = "{\"schemaVersion\":\"cjdoc.output/3\",\"digestAlgorithm\":\"sha256\",\"directories\":[]," +
+                "\"files\":[{\"path\":\"docs.json\",\"sha256\":\"${digest}\"}]}"
+            let prefix = "{\"schemaVersion\":\"cjdoc.output/4\",\"digestAlgorithm\":\"sha256\",\"files\":{"
+            for (text in [v3, prefix + "\"docs.json\":\"${digest}\",\"docs.json\":\"${digest}\"}}",
+                prefix + "\"docs.json\":\"${digest}\",\"docs.json/file\":\"${digest}\"}}",
+                prefix + "\"docs.json/file\":\"${digest}\",\"docs.json\":\"${digest}\"}}",
+                prefix + "\"../escape\":\"${digest}\"}}", prefix + "\"docs.json\":\"bad\"}}"]) {
+                File.writeTo(output.join(OUTPUT_MANIFEST_NAME), text.toArray())
+                @ExpectThrows(writeOwnedArtifacts(output.toString(), [outputArtifact("docs.json", "second")],
+                    forceOwned: true))
+                @Expect(String.fromUtf8(File.readFrom(output.join("docs.json"))), "first")
+                @Expect(String.fromUtf8(File.readFrom(output.join(OUTPUT_MANIFEST_NAME))), text)
+            }
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+
+    @TestCase
     func forcedRollbackRestoresActualBytesAndExactNoncanonicalManifest(): Unit {
         let parent = createOutputTestTempDirectory()
         let output = parent.join("site")

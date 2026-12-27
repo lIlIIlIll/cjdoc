@@ -99,7 +99,7 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
             jobs: jobs, pageCache: pageCache)
         return
     }
-    renderDocumentationLocaleInto(artifacts, documentation, formats, locale, docVersion,
+    renderDocumentationLocaleInto(artifacts, documentation, formats, documentationLanguage(locale), docVersion,
         agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache)
 }
 
@@ -109,9 +109,6 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     apiOrder: ApiOrderOptions,
     mountedApi!: ?LanguageArtifactStore = None,
     jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
-    if (locale != "zh-CN" && locale != "en") {
-        throw IllegalArgumentException("locale must be zh-CN or en")
-    }
     let localized = projectDocumentationLanguage(documentation, locale)
     if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
         throw RenderResourceLimitException(

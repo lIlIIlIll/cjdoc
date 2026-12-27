@@ -26,7 +26,7 @@
 | `generate` | 项目 | 读取项目并生成选定格式 | `cjdoc generate --project . --format html` |
 | `check` | 项目 | 读取项目、检查诊断与门槛，不写出站点 | `cjdoc check --project .` |
 | `serve` | 项目 | 生成预览站点并监听输入变化 | `cjdoc serve --project . --port 8080` |
-| `render` | Doc IR 文件 | 只读 `cjdoc.doc-ir/21`，离线重新渲染 | `cjdoc render --input docs.json --format html --output replay` |
+| `render` | Doc IR 文件 | 只读 `cjdoc.doc-ir/22`，离线重新渲染 | `cjdoc render --input docs.json --format html --output replay` |
 | `diff` | 两个 API 快照 | 比较两个 `cjdoc.api-surface/3` 快照 | `cjdoc diff old.json new.json --format json` |
 | `versions compose` | 已生成的版本站点 | 组合版本站点并注入选择器 | `cjdoc versions compose --version v1=old/html --version v2=new/html --latest v2 --output versions` |
 | `query` | 冻结快照 | 执行一个 JSON 查询请求 | `cjdoc query --snapshot docs.json --request request.json` |
@@ -97,13 +97,13 @@
 | `--include-cached-dependencies`、`--no-include-cached-dependencies` | 标志 | 关闭 | generate、check、serve |
 | `--cjpm-cache DIR` | 目录 | `$HOME/.cjpm` | generate、check、serve（要求 `--include-cached-dependencies`） |
 | `--dependency-source NAME=PATH`… | 依赖源码 | 无 | generate、check、serve |
-| `--repository-url URL` | `https://github.com/<owner>/<repo>` | 无 | generate、serve（与 revision 成对） |
+| `--repository-url URL` | 可[自动识别的 HTTPS 仓库根地址](configuration.md#sourcerepositories多仓源码来源登记)，自建域名用 `[[source.repositories]]` | 无 | generate、serve（与 revision 成对） |
 | `--repository-revision REV` | 文本 | 无 | generate、serve（与 URL 成对） |
 | `--repository-root DIR` | 目录 | 项目根 | generate、serve（要求 URL 与 revision） |
 | `--build-context FILE` | JSON | 无 | generate、check |
 | `--doc-source PATH`… | catalog 文件或目录 | 无 | generate、check |
 | `--doc-inventory-pin PATH=SHA256`… | 库存字节摘要 | 无 | generate、check |
-| `--link-language LANG` | `zh-CN`、`en` | 未指定 | generate、check |
+| `--link-language LANG` | BCP 47 语言标签 | 未指定 | generate、check |
 | `--link-language-fallback` | 标志 | 关闭 | generate、check |
 | `--link-compatible` | 标志 | 关闭 | generate、check |
 | `--stdlib-doc-version VERSION` | 内置目录版本或安全路径段 | 内置目录选择 | generate |
@@ -113,9 +113,9 @@
 
 | 选项 | 取值 | 默认 | 适用命令 |
 |---|---|---|---|
-| `--locale LANG` | `zh-CN`、`en` | `zh-CN` | generate、render、serve |
+| `--locale LANG` | BCP 47 语言标签 | 见下文 | generate、render、serve |
 | `--all-languages` | 标志 | 关闭 | generate、render |
-| `--require-language LANG`… | `zh-CN`、`en` | 无 | generate、check、serve |
+| `--require-language LANG`… | BCP 47 语言标签 | 无 | generate、check、serve |
 
 ### 专用子命令选项
 
@@ -132,7 +132,7 @@
 | `--label ID=TEXT`、`--channel ID=TEXT`、`--status ID=TEXT`、`--base-path ID=PATH`、`--release ID=TEXT`、`--diff ID=PATH` | 版本元数据 | 见 `versions compose` 一节 | versions compose |
 | `--latest ID` | 版本 ID | 首个 `--version` 的 ID | versions compose |
 
-`--locale` 选择界面语言与已有作者译文，不翻译正文；它不改写 `zh-Hans`、`en-US` 之类的区域别名，非法值报 `--locale must be zh-CN or en`。省略时 generate 与 serve 使用 `[i18n]` 的 `default-language`（没有该表时为 `zh-CN`）；render 不读配置，始终从 `zh-CN` 开始，除非显式给出该选项。
+`--locale` 选择已有的作者正文与指南，不翻译正文。`zh-CN` 和 `en` 提供对应界面，其他语言（如 `ja`、`zh-TW`、`fr`）显示英文界面和回退提示。标签最长 64 个 ASCII 字节，不推断区域别名；非法值报 `unsupported documentation language '<值>'`。省略时 generate 与 serve 使用 `[i18n]` 的 `default-language`（没有该表时为 `zh-CN`）；render 不读配置，默认 `zh-CN`。
 
 `--port` 与 `--open` 仅适用于 serve；其他命令不会忽略它们。命令帮助 `cjdoc <command> --help` 列出该命令可接受的选项。
 
@@ -219,7 +219,7 @@ cjdoc diff OLD NEW [--format text|json|markdown] [--deny-breaking-api|--deny-pot
 cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]
 ```
 
-两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 接受 `text`（默认）、`json` 与 `markdown`（输出适合发布说明或 PR 评论的分组 Markdown 表格）。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/21'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
+两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 接受 `text`（默认）、`json` 与 `markdown`（输出适合发布说明或 PR 评论的分组 Markdown 表格）。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/22'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
 
 ## versions compose
 
@@ -276,7 +276,7 @@ cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-br
 | generate、check、diff、versions compose、schema | 0 | 完成且所选策略未失败 |
 | 同上 | 1 | 文档 error、`--deny-warnings` 遇到的 warning、覆盖率或 API 门槛失败、示例检查失败 |
 | 同上 | 2 | 用法、配置或输入错误（含选项互斥、取值范围、配置文件语法） |
-| render | 同上三条 | 输入不是 `cjdoc.doc-ir/21`、无法读取或超出 `--max-doc-ir-mib` 时为 `2` |
+| render | 同上三条 | 输入不是 `cjdoc.doc-ir/22`、无法读取或超出 `--max-doc-ir-mib` 时为 `2` |
 | query | 0 | `ok`、`ambiguous`、`not_found`、`source_incomplete` |
 | query | 2 | `invalid_request`、`scope_mismatch`、`stale_cursor` |
 | query | 3 | `budget_exceeded`、`resource_limit`、`unavailable` |

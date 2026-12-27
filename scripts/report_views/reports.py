@@ -18,7 +18,7 @@ from .localization import (DIFF_CLASSIFICATIONS, DIFF_MATCH_STATES, DIFF_RAW_LAB
 
 from showcase_contract.site import ContractError, canonical_json, load_json, relative_path
 
-IR = "cjdoc.doc-ir/21"
+IR = "cjdoc.doc-ir/22"
 COVERAGE = "cjdoc.documentation-coverage/2"
 DIFF = "cjdoc.api-diff/2"
 QUALITY = "cjdoc.documentation-quality/1"
@@ -364,9 +364,11 @@ def diagnostics_view(ir: dict, root: Path, mapping: dict) -> str:
         symbol_id = diagnostic.get("symbolId")
         entry = mapping.get(symbol_id)
         name = entry["qualifiedName"] if entry else "Project diagnostic"
-        source = diagnostic.get("source") or {}
+        source = diagnostic.get("source", diagnostic) or {}
         location = source.get("path", "")
-        if source.get("start"):
+        if "startLine" in source:
+            location += ':' + str(source["startLine"])
+        elif source.get("start"):
             location += ':' + str(source["start"]["line"])
         search = ' '.join(str(value) for value in (name, location, diagnostic["code"], diagnostic["severity"], diagnostic["message"]))
         output += '<article class="report-diagnostic" data-report-diagnostic data-search="' + escaped(search) + '" id="diagnostic-' + str(number) + '" aria-labelledby="diagnostic-title-' + str(number) + '">'

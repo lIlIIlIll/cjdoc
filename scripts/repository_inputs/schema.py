@@ -272,6 +272,9 @@ def validate_artifact_schema(name: str, value: dict, properties: dict,
 
 
 def validate_doc_ir_collection_shapes(name: str, properties: dict) -> None:
+    if properties["diagnostics"] != {"type": "array", "items": {"anyOf": [
+            {"$ref": "#/$defs/locatedDiagnostic"}, {"$ref": "#/$defs/diagnostic"}]}}:
+        raise ValueError(f"{name} schema collection shape is invalid: diagnostics")
     for property_name, definition_name in DOC_IR_ARRAY_REFS.items():
         property_schema = properties[property_name]
         if not isinstance(property_schema, dict) or \
@@ -296,9 +299,27 @@ def validate_doc_ir_collection_shapes(name: str, properties: dict) -> None:
         raise ValueError(f"{name} API collection state shape is invalid")
 
 
+def validate_repository_schema(name: str, repository: dict, *, frozen: bool) -> None:
+    properties = repository.get("properties", {})
+    providers = ["github", "gitcode", "gitlab", "gitea", "gitee"]
+    required = {"url", "revision", "provider"} if frozen else {"url", "revision"}
+    pattern = (r"^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+"
+               r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:/[A-Za-z0-9._-]+){2,}$")
+    branches = [{"properties": {"url": {"pattern": f"^https://{provider}[.]com/"},
+                                "provider": {"const": provider}}} for provider in providers]
+    branches.append({"required": ["provider"], "properties": {"url": {
+        "not": {"pattern": "^https://(" + "|".join(providers) + ")[.]com/"}}}})
+    if (repository.get("type") != "object" or repository.get("additionalProperties") is not False
+            or set(repository.get("required", [])) != required
+            or not isinstance(properties, dict) or set(properties) != {"url", "revision", "provider"}
+            or properties.get("provider") != {"enum": providers}
+            or not isinstance(properties["url"], dict) or properties["url"].get("pattern") != pattern
+            or repository.get("oneOf") != branches):
+        raise ValueError(f"{name} repository schema shape is invalid")
+
+
 def validate_doc_ir_provenance(name: str, value: dict, definitions: dict) -> None:
-    if "repository" not in definitions:
-        raise ValueError(f"{name} repository definition is missing")
+    validate_repository_schema(name, definition(value, "repository"), frozen=True)
     file_schema = definition(value, "file")
     provenance = definition(value, "sourceProvenance")
     provenance_fields = {
@@ -359,7 +380,13 @@ def validate_doc_ir_metadata(name: str, value: dict, properties: dict) -> None:
     title = definition(value, "documentationTitle")
     group = definition(value, "documentationGroupDefinition")
     tag = definition(value, "documentationTagDefinition")
-    if title.get("properties", {}).get("language") != {"enum": ["zh-CN", "en"]} or \
+    language = definition(value, "documentationLanguage")
+    pattern = language.get("pattern", "")
+    if language.get("type") != "string" or language.get("maxLength") != 64 or \
+            not all(re.fullmatch(pattern, tag) for tag in ("zh-CN", "en", "ja", "zh-Hant-TW", "es-419")) or \
+            any(re.search(pattern, tag) for tag in ("", "en_US", "../de", "zh-cn", "fr--FR", "en-u")):
+        raise ValueError(f"{name} documentation language contract is invalid")
+    if title.get("properties", {}).get("language") != {"$ref": "#/$defs/documentationLanguage"} or \
             title.get("properties", {}).get("title") != {
                 "$ref": "#/$defs/metadataTitleText"} or \
             group.get("properties", {}).get("moduleId") != {
@@ -428,7 +455,7 @@ def validate_doc_ir_schema(name: str, value: dict, properties: dict) -> None:
         raise ValueError(f"{name} schema critical definitions are missing")
     validate_doc_ir_collection_shapes(name, properties)
     validate_doc_ir_provenance(name, value, definitions)
-    if name in ("doc-ir", "doc-ir-v21"):
+    if name in ("doc-ir", "doc-ir-v22"):
         validate_doc_ir_metadata(name, value, properties)
         validate_doc_ir_markdown(name, definitions)
 
@@ -438,20 +465,12 @@ def validate_source_provenance_schema(value: dict, properties: dict) -> None:
     files = properties.get("files")
     item = local_schema(value, files.get("items") if isinstance(files, dict) else None,
                         "source-provenance file")
-    repository_properties = repository.get("properties", {})
+    validate_repository_schema("source-provenance", repository, frozen=False)
     item_properties = item.get("properties", {})
-    repository_url = repository_properties.get("url")
-    repository_revision = repository_properties.get("revision")
+    repository_revision = repository["properties"]["revision"]
     file_path = local_schema(value, item_properties.get("path"), "source-provenance file path")
     file_digest = item_properties.get("sha256")
-    if repository.get("type") != "object" or \
-            repository.get("additionalProperties") is not False or \
-            set(repository.get("required", [])) != {"url", "revision"} or \
-            set(repository_properties) != {"url", "revision"} or \
-            not isinstance(repository_url, dict) or \
-            repository_url.get("pattern") != \
-                "^https://github.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" or \
-            not isinstance(repository_revision, dict) or \
+    if not isinstance(repository_revision, dict) or \
             repository_revision.get("pattern") != "^[0-9a-f]{40}$" or \
             not isinstance(files, dict) or files.get("type") != "array" or \
             files.get("maxItems") != 100000 or \
@@ -745,9 +764,9 @@ def validate_schema_version(name: str, value: dict, properties: dict) -> None:
 
 
 def validate_graph_binding(name: str, value: dict, properties: dict) -> None:
-    if name in ("doc-ir", "doc-ir-v21") and properties["documentationRevision"] != {"type": "string"}:
+    if name in ("doc-ir", "doc-ir-v22") and properties["documentationRevision"] != {"type": "string"}:
         raise ValueError(f"{name} schema documentation revision shape is invalid")
-    if name in ("doc-ir", "doc-ir-v21", "symbol-index"):
+    if name in ("doc-ir", "doc-ir-v22", "symbol-index"):
         definitions = value.get("$defs")
         for definition_name, graph_field in (
             ("dependencyInstance", "componentModuleId"), ("documentSetIdentity", "moduleId"),

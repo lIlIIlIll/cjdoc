@@ -139,6 +139,21 @@ class OutputTransactionSuite3 {
     }
 
     @TestCase
+    func stagedTreeChargesSharedDirectoriesAndManifestOnce(): Unit {
+        let budget = OutputArtifactPathBudget()
+        for (index in 0..(OUTPUT_ENTRY_LIMIT - 4)) {
+            let path = "html/api/${index}.html"
+            budget.commit(path, budget.check(path))
+        }
+        // One slot remains: a new parent and file need two, a sibling only one.
+        @ExpectThrows(budget.check("html/other/a.html"))
+        let finalPath = "html/api/final.html"
+        budget.commit(finalPath, budget.check(finalPath))
+        @ExpectThrows(budget.check("another.html"))
+        @Expect(budget.orderedPaths().size, OUTPUT_ENTRY_LIMIT - 3)
+    }
+
+    @TestCase
     func oversizedManifestAndTransactionPlanFailBeforeParsing(): Unit {
         let parent = createOutputTestTempDirectory()
         let output = parent.join("site")

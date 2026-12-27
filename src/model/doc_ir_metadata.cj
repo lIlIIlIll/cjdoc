@@ -14,8 +14,8 @@ public class DocumentationTitle {
     public let title: String
 
     public init(language: String, title: String) {
-        if (language != "en" && language != "zh-CN") {
-            throw IllegalArgumentException("documentation title language must be en or zh-CN")
+        if (parsedDocumentationLanguage(language) != Some(language)) {
+            throw IllegalArgumentException("documentation title language must be a normalized BCP 47 tag")
         }
         if (!isDocumentationMetadataTitle(title)) {
             throw IllegalArgumentException("documentation title must be nonblank, single-line text of 1-256 UTF-8 bytes without C0 or DEL controls")

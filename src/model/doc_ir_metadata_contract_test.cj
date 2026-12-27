@@ -73,9 +73,10 @@ class DocumentationMetadataContractTest {
     }
 
     @TestCase
-    func translatedTitlesRejectUnknownAndDuplicateLanguages(): Unit {
+    func translatedTitlesRejectMalformedAndDuplicateLanguages(): Unit {
         let english = DocumentationTitle("en", "Query")
-        @ExpectThrows[IllegalArgumentException](DocumentationTitle("fr", "Recherche"))
+        @Expect(DocumentationTitle("fr", "Recherche").language, "fr")
+        @ExpectThrows[IllegalArgumentException](DocumentationTitle("fr-FR-", "Recherche"))
         @ExpectThrows[IllegalArgumentException](
             DocumentationGroupDefinition("module", "package", "query", "Query",
                 titles: [english, DocumentationTitle("en", "Another query")]))

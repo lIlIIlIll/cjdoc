@@ -254,6 +254,10 @@ internal func consumeTagEncoding(value: DocTag, path: String,
 
 internal func consumeCommentEncoding(value: DocComment, path: String, jsonDepth: Int64,
     budget: DocIrEncodingBudget): Unit {
+    if (isPlainSummary(value)) {
+        consumePlainSummary(value, path, jsonDepth, budget)
+        return
+    }
     budget.consumeObject(path, depth: jsonDepth, fields: 6)
     budget.consumeString(value.localizationScope, "${path}.localizationScope")
     budget.consumeString(value.rawText, "${path}.rawText")
@@ -368,18 +372,20 @@ internal func consumeSymbolEncoding(value: SymbolDoc, path: String,
     }
     budget.consumeOptionalString(value.ownerId, "${path}.ownerId")
     consumeRangeEncoding(value.source, "${path}.source", budget, jsonDepth: 3)
-    budget.consumeObject("${path}.semantic")
+    budget.consumeObject("${path}.semantic", depth: 3, fields: 3, compactBytes: 48)
     budget.consumeString(value.semantic.state, "${path}.semantic.state")
     budget.consumeString(value.semantic.provider, "${path}.semantic.provider")
     budget.consumeOptionalString(value.semantic.canonicalSignature,
         "${path}.semantic.canonicalSignature")
-    budget.consumeObject("${path}.origin")
+    if (value.origin.kind != "source" || value.origin.macroSymbolId.isSome()) {
+        budget.consumeObject("${path}.origin", depth: 3, fields: 2, compactBytes: 32)
+        budget.consumeOptionalString(value.origin.macroSymbolId, "${path}.origin.macroSymbolId")
+    }
     budget.consumeString(value.origin.kind, "${path}.origin.kind")
-    budget.consumeOptionalString(value.origin.macroSymbolId, "${path}.origin.macroSymbolId")
-    budget.consumeObject("${path}.sourceApiSignature")
+    budget.consumeObject("${path}.sourceApiSignature", depth: 3, fields: 2, compactBytes: 22)
     budget.consumeString(value.sourceApiSignature.state, "${path}.sourceApiSignature.state")
     budget.consumeCollection(value.sourceApiSignature.tokens.size,
-        "${path}.sourceApiSignature.tokens")
+        "${path}.sourceApiSignature.tokens", depth: 4)
     var signatureIndex: Int64 = 0
     for (token in value.sourceApiSignature.tokens) {
         budget.consumeString(token, "${path}.sourceApiSignature.tokens[${signatureIndex}]")
@@ -494,7 +500,8 @@ private func consumeDocumentHeader(documentation: DocumentationSet, budget: DocI
     budget.consumeString(documentation.project.kind, "$.project.kind")
     match (documentation.project.repository) {
         case Some(repository) =>
-            budget.consumeObject("$.project.repository", fields: 2)
+            budget.consumeObject("$.project.repository", fields: 3)
+            budget.consumeString(repository.provider, "$.project.repository.provider")
             budget.consumeString(repository.url, "$.project.repository.url")
             budget.consumeString(repository.revision, "$.project.repository.revision")
         case None => budget.consumeBytes(4, "$.project.repository")
@@ -649,14 +656,20 @@ private func consumeDocumentDiagnostics(documentation: DocumentationSet, budget:
     index = 0
     for (diagnostic in documentation.diagnostics) {
         let path = "$.diagnostics[${index}]"
-        budget.consumeObject(path); budget.consumeString(diagnostic.severity, "${path}.severity")
+        if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
+            budget.consumeObject(path, depth: 2, fields: 11, compactBytes: 272)
+            budget.consumeString(diagnostic.source.getOrThrow().path, "${path}.path")
+        } else {
+            budget.consumeObject(path, depth: 2, fields: 5, compactBytes: 64)
+            match (diagnostic.source) {
+                case Some(source) => consumeRangeEncoding(source, "${path}.source", budget,
+                    jsonDepth: 3)
+                case None => budget.consumeBytes(4, "${path}.source")
+            }
+        }
+        budget.consumeString(diagnostic.severity, "${path}.severity")
         budget.consumeString(diagnostic.code, "${path}.code")
         budget.consumeString(diagnostic.message, "${path}.message")
-        match (diagnostic.source) {
-            case Some(source) => consumeRangeEncoding(source, "${path}.source", budget,
-                jsonDepth: 3)
-            case None => budget.consumeBytes(4, "${path}.source")
-        }
         budget.consumeOptionalString(diagnostic.symbolId, "${path}.symbolId"); index++
     }
 }

@@ -8,7 +8,7 @@ internal let HTML_SEARCH_CONTROLLER_SETUP_SCRIPT = """
   const kernel = globalThis.cjdocSearch;
   const index = globalThis.__CJDOC_SEARCH_INDEX__;
   const trigger = document.querySelector("[data-cjdoc-search-trigger]");
-  const isChinese = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
+  const isChinese = document.documentElement.lang === "zh-CN";
   const text = (english, chinese) => isChinese ? chinese : english;
   const kindLabels = {__proto__: null, function: "函数", constructor: "构造器", property: "属性", variable: "变量",
     class: "类", struct: "结构体", interface: "接口", enum: "枚举", enumCase: "枚举项",

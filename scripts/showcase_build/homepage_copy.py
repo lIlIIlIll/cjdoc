@@ -9,7 +9,7 @@ GROUPS = (
 # (Chinese action, English action, Chinese task description, English task description)
 TASKS = {
     "compact-members": ("比较 add 重载", "Compare add overloads", "筛出 add，展开两个重载，对照参数、返回值与异常。", "Filter add and expand both overloads to compare parameters, returns and exceptions."),
-    "type-navigation": ("跟随返回类型", "Follow a return type", "从 openText 的返回类型进入 TextReader，再打开它实现的 Readable。", "Follow openText to its TextReader return type, then open the Readable interface."),
+    "type-navigation": ("从接口找实现", "Find an implementor", "从 openText 的返回类型进入 TextReader，打开 Readable 接口，再从「已知实现者」返回 TextReader。", "Follow openText to TextReader, open Readable, then choose TextReader under Implementors."),
     "chinese-contracts": ("查看参数与边界", "Read parameters and boundaries", "查看 window 的命名参数、默认值、可选数组和越界异常。", "Inspect window's named parameters, defaults, optional arrays and out-of-range exception."),
     "resource-lifetime": ("了解关闭责任", "Read the close contract", "确认阅读会话归谁拥有、何时关闭，以及关闭后读取会怎样。", "Check who owns the session, when to close it, and what reading after close does."),
     "guide-association": ("阅读入门指南", "Read the getting-started guide", "从指南的关联跳到 String 重载，再从声明页返回同一小节。", "Follow the guide's link to the String overload, then return to the same section."),
@@ -28,7 +28,7 @@ TASKS = {
 }
 
 LIMITS = {
-    "type-navigation": ("关系保留源码来源和现有 AST 状态，不推断未知继承。", "Relations retain source provenance and current AST states; unknown inheritance is not inferred."),
+    "type-navigation": ("只列出文档收录的直接关系，部分解析的条目会单独标明。", "Only documented direct relationships appear. Partial matches are marked."),
     "guide-association": ("支持精确重载的页面关联，尚不合并完整外置契约。", "Exact-overload page association is supported; full external contracts are not merged."),
     "native-example-checks": ("报告记录整次命令的退出状态，不逐例声明结果。", "The report records the whole command's exit status, not a result per example."),
     "api-diff": ("分类与比较状态来自原生 diff；未知语义保持未知。", "Classifications and comparison states come from native diff; unknown semantics remain unknown."),

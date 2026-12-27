@@ -105,7 +105,7 @@ internal func appendBreadcrumbs(w: HtmlWriter, ariaLabel: String,
 }
 
 protected func renderHtmlIndex(documentation: DocumentationSet, projection: RenderProjection,
-    locale!: String = "en", docVersion!: ?String = None): String {
+    locale!: String = "en", docVersion!: ?String = None): Array<String> {
     let w = HtmlWriter(apiRoutes: projection.apiRoutes, unprefixedApiLocale: projection.unprefixedApiLocale)
     let pageTitle = documentation.project.name + " " + label(locale, "API documentation", "API 文档")
     appendPageStart(w, pageTitle, "", documentation, projection, locale: locale,
@@ -116,7 +116,7 @@ protected func renderHtmlIndex(documentation: DocumentationSet, projection: Rend
     appendHomePackageIndex(w, projection, locale)
     appendHomeGenerationDetails(w, documentation, projection, locale)
     appendPageEnd(w, documentation, locale: locale)
-    w.toString()
+    w.completedBuffer().parts()
 }
 
 internal func renderUtilityHtmlPage(documentation: DocumentationSet, projection: RenderProjection,

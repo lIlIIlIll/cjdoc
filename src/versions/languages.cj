@@ -73,6 +73,16 @@ private func versionPackageJsonField(object: JsonObject, key: String): ?String {
     }
 }
 
+private func manifestLanguage(site: VersionSite, language: String): String {
+    if (site.languages.contains(language)) { return language }
+    if (site.languages.size >= public_model.MAX_PUBLICATION_LANGUAGES ||
+        public_model.parsedDocumentationLanguage(language) != Some(language)) {
+        throw IllegalArgumentException("invalid site manifest language or too many languages")
+    }
+    site.languages.add(language)
+    language
+}
+
 internal func loadVersionLanguageRoutes(site: VersionSite, files: ArrayList<VersionSourceFile>, paths: HashSet<String>): Unit {
     let anchors = HashMap<String, HashSet<String>>()
     for (file in files where file.path.endsWith(".html")) {
@@ -90,10 +100,12 @@ internal func loadVersionLanguageRoutes(site: VersionSite, files: ArrayList<Vers
             maxInputBytes: VERSION_FILE_MAX_BYTES, maxBufferedValueBytes: VERSION_FILE_MAX_BYTES)).asObject()
         if (object["schemaVersion"].asString() != "cjdoc.site-manifest/1") { throw IllegalArgumentException("unsupported site manifest") }
         let languageNode = object.get("defaultLanguage")
-        if (languageNode.isSome() && !languageNode.getOrThrow().isNull) { site.defaultLanguage = public_model.documentationLanguage(languageNode.getOrThrow().asString()) }
+        if (languageNode.isSome() && !languageNode.getOrThrow().isNull) {
+            site.defaultLanguage = manifestLanguage(site, languageNode.getOrThrow().asString())
+        }
         for (node in versionJsonArrayValues(object["routes"].asArray())) {
             let route = node.asObject()
-            let language = public_model.documentationLanguage(route["language"].asString())
+            let language = manifestLanguage(site, route["language"].asString())
             let href = route["href"].asString()
             let parts = href.split("#", 2)
             if (!isSafeOutputPath(parts[0]) || !paths.contains(parts[0])) { throw IllegalArgumentException("site manifest points outside emitted files") }
@@ -221,7 +233,14 @@ private func loadMonolingualPackageRepresentations(site: VersionSite,
 internal func loadMonolingualVersionRoutes(site: VersionSite, files: ArrayList<VersionSourceFile>): Unit {
     for (file in files where file.path == "index.html") {
         let html = String.fromUtf8(file.bytes)
-        site.defaultLanguage = if (html.contains("<html lang=\"zh-CN\"")) { "zh-CN" } else { "en" }
+        site.defaultLanguage = "en"
+        let prefix = "<html lang=\""
+        if (let Some(position) <- html.indexOf(prefix)) {
+            let start = position + prefix.size
+            if (let Some(end) <- html.indexOf("\"", start)) {
+                site.defaultLanguage = public_model.documentationLanguage(html[start..end])
+            }
+        }
     }
     let compatibility = HashSet<String>()
     // Only pages that can carry an identity: generated directories, the

@@ -338,8 +338,56 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     assert "languageOptions" not in json.loads((page_only / "docs.json").read_text())
     for name, options in (("locale-conflict", ["--all-languages", "--locale", "en"]),
                           ("stdout-conflict", ["--all-languages", "--stdout"]),
-                          ("unsupported-locale", ["--locale", "en-US"])):
+                          ("malformed-locale", ["--locale", "en_US"])):
         run(name, ["generate", "--project", str(project), *options], expected=2)
+
+    # A regional Chinese tag is an independent author language, not a request
+    # for Simplified Chinese UI. Replay must not rely on the source directory.
+    regional = work / "regional-project"
+    (regional / "src").mkdir(parents=True)
+    shutil.copyfile(project / "cjpm.toml", regional / "cjpm.toml")
+    (regional / "src/api.cj").write_text(
+        "package language_fixture\n/**\n * 整数を返す。\n * @summary[lang=zh-TW] 回傳整數。\n"
+        " * @return 元の値。\n * @tag stable\n * @owner core\n */\n"
+        "public func value(): Int64 { 1 }\n", encoding="utf-8")
+    (regional / "cjdoc.toml").write_text(
+        '[i18n]\ndefault-language = "ja"\nlanguages = ["JA", "zh-tw"]\n'
+        '[[metadata.tags]]\nid = "stable"\ntitle = "安定"\n'
+        '[metadata.tags.titles]\nzh-TW = "穩定"\n'
+        '[[comments.fields]]\nid = "owner"\ntitle = "担当者"\n'
+        '[comments.fields.titles]\nzh-TW = "負責人"\n'
+        '[[docs.pages]]\nid = "start"\nlanguage = "ja"\nsource = "start.md"\n'
+        'route = "concepts/guides/start.html"\n'
+        '[[docs.pages]]\nid = "start"\nlanguage = "zh-TW"\nsource = "start-tw.md"\n'
+        'route = "concepts/guides/start.html"\n', encoding="utf-8")
+    (regional / "start.md").write_text("# はじめに\n\n日本語の手引き。\n", encoding="utf-8")
+    (regional / "start-tw.md").write_text("# 入門\n\n繁體中文指南。\n", encoding="utf-8")
+    native, replay = work / "regional", work / "regional-replay"
+    run("regional-generate", ["generate", "--project", str(regional), "--semantic", "source",
+        "--no-cache", "--lint-profile", "off", *formats, "--all-languages", "--output", str(native)])
+    shutil.rmtree(regional)
+    run("regional-replay", ["render", "--input", str(native / "docs.json"), *formats,
+        "--all-languages", "--output", str(replay)])
+    assert artifacts(native) == artifacts(replay)
+    assert json.loads((replay / "site-manifest.json").read_text())["defaultLanguage"] == "ja"
+    for tag, body in (("ja", "日本語の手引き。"), ("zh-TW", "繁體中文指南。")):
+        root = replay / "html" / tag
+        guide = (root / "concepts/guides/start.html").read_text(encoding="utf-8")
+        assert f'<html lang="{tag}"' in guide and 'data-cjdoc-ui-fallback="en"' in guide
+        assert 'hreflang="ja"' in guide and 'hreflang="zh-TW"' in guide
+        assert "Search docs" in guide and body in guide
+        assert body in (replay / "markdown" / tag / "concepts/guides/start.md").read_text(encoding="utf-8")
+        index = json.loads((root / "search-index.json").read_text(encoding="utf-8"))
+        assert index["scope"]["language"] == tag
+        assert index["tags"][0]["title"] == ("安定" if tag == "ja" else "穩定")
+        assert index["commentFields"][0]["title"] == ("担当者" if tag == "ja" else "負責人")
+    regional_versions = work / "regional-versions"
+    run("regional-compose", ["versions", "compose", "--version", "v1=" + str(native),
+        "--version", "v2=" + str(replay), "--output", str(regional_versions)])
+    for version in json.loads((regional_versions / "versions.json").read_text())["versions"]:
+        assert [row["language"] for row in version["languages"]] == ["ja", "zh-TW"]
+    home = (regional_versions / "v1/index.html").read_text(encoding="utf-8")
+    assert all(f'html/{tag}/index.html' in home for tag in ("ja", "zh-TW"))
 
     run("serve-multilingual-rejected", ["serve", "--project", str(project), "--all-languages"], expected=2)
     validation_project = work / "validation-project"

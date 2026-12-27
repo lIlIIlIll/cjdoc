@@ -1,5 +1,6 @@
 protected package cjdoc.query
 
+import cjdoc.render.codec.{appendDiagnostic, appendExpandedComment}
 import cjdoc.render.reading as reading_render
 
 import cjdoc.model as query_model
@@ -57,7 +58,7 @@ private func queryCapturedChapter(name: String, symbol: query_model.SymbolDoc,
         case "contracts" | "examples" =>
             let tags = queryCapturedTags(raw, name)
             (if (tags.size() > 0) { "available" } else { "missing" }, tags)
-        case "description" => queryCapturedDescription(raw)
+        case "description" => queryCapturedDescription(raw, symbol)
         case "relations" =>
             let value = queryCapturedRelations(input, symbol)
             let references = queryCapturedTags(raw, "relations")
@@ -147,10 +148,15 @@ private func queryCapturedTags(raw: JsonObject, section: String): JsonArray {
     values
 }
 
-private func queryCapturedDescription(raw: JsonObject): (String, JsonNode) {
+private func queryCapturedDescription(raw: JsonObject, symbol: query_model.SymbolDoc): (String, JsonNode) {
     let comment = raw.get("documentation").getOrDefault({ => JsonNode.nullValue })
     if (comment.isNull) { return ("missing", JsonNode.nullValue) }
-    let captured = comment.asObject()
+    // The query contract exposes the full field and tree, not the compact Doc IR record.
+    let captured = if (comment.asObject().contains("plainSummary")) {
+        let out = StringBuilder()
+        appendExpandedComment(out, symbol.documentation.getOrThrow())
+        querySnapshotJson(out.toString())
+    } else { comment.asObject() }
     let node = queryCopyCapturedFields(captured,
         ["summary", "description", "markdown", "defaultLanguage"])
     let localized = JsonNode.array()
@@ -195,7 +201,12 @@ private func queryCapturedDiagnostics(input: QuerySnapshotInput, symbolId: Strin
     let diagnostics = input.raw.get("diagnostics").getOrDefault({ => JsonNode.array() }).asArray()
     for (index in 0..diagnostics.size()) {
         let diagnostic = diagnostics[index].asObject()
-        if (queryString(diagnostic, "symbolId") == symbolId) { values.add(diagnostic) }
+        if (queryString(diagnostic, "symbolId") != symbolId) { continue }
+        if (diagnostic.contains("path")) {
+            let out = StringBuilder()
+            appendDiagnostic(out, input.documentation.diagnostics[index])
+            values.add(querySnapshotJson(out.toString()))
+        } else { values.add(diagnostic) }
     }
     (if (values.size() > 0) { "available" } else { "missing" }, values)
 }

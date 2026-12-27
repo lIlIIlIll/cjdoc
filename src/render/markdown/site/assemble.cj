@@ -9,7 +9,7 @@ import cjdoc.render.foundation.{
 import cjdoc.render.html.{
     MEMBER_SECTION_TITLES, RenderProjection, apiOrderExpandsDeclarationBlock, apiOrderFor,
     appendAssetArtifacts, appendCapturedPageMarkdownNavigation,
-    appendExternalDocumentationMarkdown, appendGroupedDeclarationMarkdown, assetOutputPath,
+    appendExternalDocumentationMarkdown, appendGroupedDeclarationMarkdown, appendReverseTypesMarkdown, assetOutputPath,
     configuredDeclarationBlockLines, configuredMemberSections, configuredPackageSections,
     declarationGroupLayout, groupMembersByOwner, groupTopLevelByPackage, hasGroupedDeclarations,
     memberSectionAnchor, memberSectionLabel, memberSectionTitle, packageDeclarationCategories,
@@ -18,7 +18,8 @@ import cjdoc.render.html.{
 import cjdoc.render.markdown.{appendDocumentationMarkdown, appendMarkdownTypeDetails, markdownRelativeDestination}
 import cjdoc.render.publication.{SourceReferenceProjection, appendSourceReferenceEvidenceMarkdown, isContainerDeclaration}
 import cjdoc.render.reading.{ApiOrderOptions, apiOrderMemberScope}
-import cjdoc.render.routes.{label, markdownPackagePagePath, markdownSymbolPagePath, routeKey, selectedDocumentationPages, symbolAnchor}
+import cjdoc.render.routes.{label, markdownPackagePagePath, markdownSymbolPagePath, routeKey,
+    selectedDocumentationPages, symbolAnchor, uiLanguage}
 import std.collection.*
 
 /**
@@ -151,6 +152,9 @@ protected func appendMarkdownSiteArtifacts(artifacts: RenderArtifactStore,
     let index = RenderTextBuffer()
     index.append("# "); appendEscapedMarkdownText(index, documentation.project.name)
     index.append(" "); appendEscapedMarkdownText(index, label(locale, "API documentation", "API 文档"))
+    if (uiLanguage(locale) != locale) {
+        index.append("\n\nDocumentation: `${locale}`. Interface: English (fallback).")
+    }
     index.append("\n\n## ${label(locale, "Packages", "包")}\n\n")
     for (pkg in projection.packages) {
         index.append("- ["); appendEscapedMarkdownText(index, pkg.source.name)
@@ -324,6 +328,7 @@ private func appendMarkdownContainerArtifacts(artifacts: RenderArtifactStore,
             projection.sourceReferences.project(symbol.moduleId, symbol.source), locale)
         out.append("\n")
         appendExternalDocumentationMarkdown(out, documentation, symbol, locale, markdownSymbolPagePath(symbol))
+        appendReverseTypesMarkdown(out, projection, symbol, markdownSymbolPagePath(symbol), locale)
         if (apiOrderFor(projection).has(apiOrderMemberScope(symbol))) {
             appendConfiguredMarkdownMembers(out, projection, documentation, symbol, locale,
                 assetLookup)

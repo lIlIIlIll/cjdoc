@@ -182,7 +182,7 @@ private func appendSidebarDeprecations(out: RenderTextBuffer, projection: Render
  * declaration pages, signatures, documentation and the complete member indexes
  * remain server-rendered HTML.
  */
-protected func renderSidebarIndexScript(projection: RenderProjection, locale: String): String {
+protected func renderSidebarIndexScript(projection: RenderProjection, locale: String): RenderTextBuffer {
     let inventory = SidebarIndexInventory()
     inventory.collect(projection)
     let out = RenderTextBuffer()
@@ -225,5 +225,5 @@ protected func renderSidebarIndexScript(projection: RenderProjection, locale: St
     out.append("}")
     appendSidebarDeprecations(out, projection)
     out.append("};\n")
-    out.toString()
+    out
 }

@@ -6,7 +6,7 @@ protected package cjdoc.render.browser
 // Settings, copy and member filtering share this scope.
 internal let HTML_READING_OUTLINE_SCRIPT = """
 (() => {
-  const isChinese = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
+  const isChinese = document.documentElement.lang === "zh-CN";
   const text = (english, chinese) => isChinese ? chinese : english;
   const find = selector => document.querySelector(selector);
   const all = selector => document.querySelectorAll(selector);

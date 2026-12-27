@@ -107,6 +107,57 @@ private func sourceReferenceMultiModuleDocument(): DocumentationSet {
 @Test
 class SourceReferenceProjectionTest {
     @TestCase
+    func repositoryHostsSelectProviderSpecificSourceRoutes(): Unit {
+        let revision = SOURCE_REFERENCE_TEST_REVISION
+        for ((url, provider, route, anchor) in [
+            ("https://github.com/team/repo", "github", "/blob/", "#L4-L5"),
+            ("https://gitcode.com/team/repo", "gitcode", "/blob/", "#L4"),
+            ("https://gitlab.com/team/sub/unit/repo", "gitlab", "/-/blob/", "#L4-5"),
+            ("https://gitea.com/team/repo", "gitea", "/src/commit/", "#L4-L5"),
+            ("https://gitee.com/team/repo", "gitee", "/blob/", "#L4")
+        ]) {
+            let repository = RepositoryInfo(url, revision)
+            @Expect(repository.provider, provider)
+            let provenance = verifiedSourceProvenance("src/a #.cj", repository: repository)
+            let source = SourceReferenceProjection(sourceReferenceFixture(provenance))
+                .project(SOURCE_REFERENCE_TEST_MODULE, sourceReferenceRange())
+            @Expect(source.url, Some("${url}${route}${revision}/src/a%20%23.cj${anchor}"))
+            @Expect(source.evidenceKind, "caller_pinned_receipt")
+        }
+    }
+
+    @TestCase
+    func customDomainsNeedExplicitProvidersAndCannotOverrideTrustedHosts(): Unit {
+        let url = "https://git.example.test/team/repo"
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo(url, "main"))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://github.com.example.test/a/b", "main"))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo(url, "main", provider: Some("other")))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://github.com/a/b", "main",
+            provider: Some("gitlab")))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://gitlab.com/a/b", "main",
+            provider: Some("")))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://gitcode.com/group/sub/repo", "main"))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://github.com/a/b", ".."))
+        @ExpectThrows[IllegalArgumentException](RepositoryInfo("https://github.com/a/b", "release/../main"))
+        for (invalid in [
+            "http://git.example.test/a/b", "https://user@git.example.test/a/b",
+            "https://git.example.test/a/b?x", "https://git.example.test/a/b#x",
+            "https://git.example.test/a/../b", "https://git.example.test/./a/b",
+            "https://git.example.test/a/%2e%2e/b", "https://git.example.test/a//b",
+            "https://git.example.test/a/b/", "https://git.example.test/a/b/-/blob/main",
+            "https://git.example.test/a\\b/c", "https://git..test/a/b", "https://-bad.test/a/b",
+            "https://git.example.test:443/a/b", "https://git.example.test/a/b\n"
+        ]) {
+            @ExpectThrows[IllegalArgumentException](RepositoryInfo(invalid, "main", provider: Some("gitlab")))
+        }
+        let repository = RepositoryInfo(url, SOURCE_REFERENCE_TEST_REVISION, provider: Some("gitea"))
+        let provenance = verifiedSourceProvenance("src/api.cj", repository: repository)
+        let source = SourceReferenceProjection(sourceReferenceFixture(provenance))
+            .project(SOURCE_REFERENCE_TEST_MODULE, sourceReferenceRange(endLine: 4, endColumn: 20))
+        @Expect(source.url, Some("${url}/src/commit/${SOURCE_REFERENCE_TEST_REVISION}/src/api.cj#L4"))
+    }
+
+    @TestCase
     func verifiedPathsAreEncodedPerRepositoryPathSegmentAndRespectHalfOpenRanges(): Unit {
         let documentation = sourceReferenceFixture(verifiedSourceProvenance(
             "packages/main/src/中文 #?%.cj"))

@@ -233,7 +233,7 @@ class HtmlSidebarNavigationTest {
         @Expect(!html.contains("data-cjdoc-tree-key=\"${member.id}\""))
 
         // The lazy payload expands in that same order, not a second sort.
-        let script = renderSidebarIndexScript(projection, "en")
+        let script = renderSidebarIndexScript(projection, "en").toString()
         @Expect(script.contains("\"types\":[\"${application.id}\",\"${generated.id}\"]"))
     }
 
@@ -314,7 +314,7 @@ class HtmlSidebarIndexTest {
         let documentation = sidebarFixtureDocumentation(moduleId, "fixture",
             [owner, second, run, stop])
         let projection = RenderProjection(documentation, buildApiRoutes: true)
-        let script = renderSidebarIndexScript(projection, "en")
+        let script = renderSidebarIndexScript(projection, "en").toString()
         let packagePath = "packages/fixture/index.html"
 
         @Expect(script.startsWith("globalThis.__CJDOC_SIDEBAR_INDEX__={\"version\":3,"))
@@ -357,7 +357,7 @@ class HtmlSidebarIndexTest {
                 "${visibility} func ${name}(): Unit", SemanticInfo("partial", "ast"), annotations: annotation))
         }
         let documentation = sidebarFixtureDocumentation(moduleId, "fixture", declarations.toArray())
-        let script = renderSidebarIndexScript(RenderProjection(documentation, buildApiRoutes: true), "en")
+        let script = renderSidebarIndexScript(RenderProjection(documentation, buildApiRoutes: true), "en").toString()
         @Expect(script.endsWith("\"deprecated\":{\"cjdoc:v2:sidebar:alpha\":null,\"cjdoc:v2:sidebar:zed\":null}};\n"))
         @Expect(!script.contains("cjdoc:v2:sidebar:hidden"))
     }
@@ -370,7 +370,7 @@ class HtmlSidebarIndexTest {
             "public class Box", SemanticInfo("partial", "ast"))
         let documentation = sidebarFixtureDocumentation(moduleId, "fixture", [owner])
         let script = renderSidebarIndexScript(
-            RenderProjection(documentation, buildApiRoutes: true), "en")
+            RenderProjection(documentation, buildApiRoutes: true), "en").toString()
         // The payload is an external JSON literal: quotes are escaped, never raw.
         @Expect(script.contains("\"label\":\"Box\\\"quoted\\\"\""))
         @Expect(!script.contains("Box\"quoted\""))

@@ -43,6 +43,11 @@ from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 
+if __package__:
+    from .doc_ir_records import expanded_declaration, expanded_diagnostic
+else:
+    from doc_ir_records import expanded_declaration, expanded_diagnostic
+
 SCHEMA_NAMES = {
     "navigation": "navigation-index-v2",
     "full": "agent-full-index",
@@ -58,7 +63,7 @@ SNAPSHOT_PREFIX = "cjdoc:snapshot:v1:"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SCHEMA_EXPORTS = (
     ("doc-ir", "doc-ir.schema.json"),
-    ("doc-ir-v21", "doc-ir-v21.schema.json"),
+    ("doc-ir-v22", "doc-ir-v22.schema.json"),
     ("navigation-index", "navigation-index-v2.schema.json"),
     ("navigation-index-v1", "navigation-index.schema.json"),
     ("agent-full-index", "agent-full-index.schema.json"),
@@ -595,7 +600,7 @@ def check_manifest(root: Path, schema: dict, navigation: dict) -> dict:
         raise ContractError("packaged inventory is not a versioned symbol index")
 
     doc_ir = load_json(root / manifest["docIr"]["path"])
-    if doc_ir.get("schemaVersion") != "cjdoc.doc-ir/21":
+    if doc_ir.get("schemaVersion") != "cjdoc.doc-ir/22":
         raise ContractError("packaged Doc IR is not the current version")
     declarations = {item["id"]: item for item in doc_ir.get("declarations", [])}
     pages = selected_documentation_pages(doc_ir.get("pages", []), manifest["scope"]["readingLanguage"])
@@ -657,8 +662,12 @@ def captured_declaration_source(symbol: dict, file: dict) -> dict:
         last = source_range["end"]["line"]
         if last > first and source_range["end"]["column"] == 1:
             last -= 1
-        anchor = f"#L{first}" + (f"-L{last}" if last != first else "")
-        url = f'{repository["url"]}/blob/{quote(revision, safe="")}/{path}{anchor}'
+        provider = repository["provider"]
+        route = {"gitlab": "-/blob", "gitea": "src/commit"}.get(provider, "blob")
+        anchor = f"#L{first}"
+        if last != first and provider in {"github", "gitea", "gitlab"}:
+            anchor += f"-{last}" if provider == "gitlab" else f"-L{last}"
+        url = f'{repository["url"]}/{route}/{quote(revision, safe="")}/{path}{anchor}'
     return {
         "url": url, "range": source_range, "state": provenance["state"],
         "reason": provenance["reason"], "repository": repository,
@@ -696,10 +705,10 @@ def check_declaration_artifacts(root: Path, schema: dict, graph: dict) -> int:
         if symbol["id"] != representation["id"]:
             raise ContractError(f"{name}: symbol identity differs from its representation")
         recorded = graph["declarations"][representation["id"]]
-        if symbol != recorded:
+        if symbol != expanded_declaration(recorded):
             raise ContractError(f"{name}: embedded symbol differs from the packaged Doc IR")
         expected = graph["diagnostics"].get(symbol["id"], [])
-        if value["diagnostics"] != expected:
+        if value["diagnostics"] != [expanded_diagnostic(item) for item in expected]:
             raise ContractError(f"{name}: diagnostics differ from the packaged Doc IR")
         available = recorded["documentation"] is not None
         if value["documentationState"] != ("available" if available else "missing"):

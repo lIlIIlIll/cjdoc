@@ -129,6 +129,45 @@ def exercise_receipt_record_limits(binary: Path, output: Path) -> None:
         assert source["url"] == expected_url
 
 
+def exercise_self_hosted_replay(binary: Path, output: Path) -> None:
+    project = output / "gitlab-project"
+    shutil.copytree(FIXTURE, project)
+    url = "https://git.example.test/group/sub/team/repo"
+    repository = {"url": url, "revision": EXPECTED_REVISION, "provider": "gitlab"}
+    receipt = project / "evidence/source.json"
+    document = read_json(receipt)
+    document["repository"] = repository
+    payload = json.dumps(document).encode()
+    receipt.write_bytes(payload)
+    pin = hashlib.sha256(payload).hexdigest()
+    (project / "cjdoc.toml").write_text(
+        '[[source.repositories]]\nroot = "src"\nrepository-path = "src"\n'
+        f'provider = "gitlab"\nurl = "{url}"\nrevision = "{EXPECTED_REVISION}"\n'
+        f'receipt = "evidence/source.json"\nreceipt-sha256 = "{pin}"\n', encoding="utf-8")
+    captured = output / "gitlab-captured"
+    run(binary, "generate", "--project", project, "--format", "json", "--no-cache",
+        "--semantic", "source", "--output", captured)
+    snapshot = captured / "docs.json"
+    origin = read_json(snapshot)["files"][0]["provenance"]
+    assert origin["repository"] == repository and origin["state"] == "verified"
+    assert origin["evidenceIdentity"] == "sha256:" + pin
+    shutil.rmtree(project)
+    replay = output / "gitlab-replay"
+    run(binary, "render", "--input", snapshot, "--format", "json", "--format", "html",
+        "--format", "markdown", "--agent-full", "--output", replay)
+    assert read_json(replay / "docs.json")["files"][0]["provenance"] == origin
+    agent = find_agent_declaration(replay, "inspectSnapshot")
+    expected = f"{url}/-/blob/{EXPECTED_REVISION}/src/api.cj#L4"
+    source = agent["source"]
+    assert source["url"] == expected and source["repository"] == repository
+    assert source["state"] == "verified" and source["evidenceKind"] == "caller_pinned_receipt"
+    assert source["evidenceIdentity"] == origin["evidenceIdentity"]
+    page = replay / "html" / agent["representations"]["html"]
+    assert f'href="{expected}"' in page.read_text(encoding="utf-8")
+    assert any(expected in path.read_text(encoding="utf-8")
+               for path in (replay / "markdown/packages").glob("*.md"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
@@ -144,13 +183,14 @@ def main() -> None:
     run(binary, "generate", "--project", FIXTURE, "--format", "json", "--format", "html",
         "--format", "markdown", "--agent-full", "--output", captured, "--no-cache")
     document = read_json(captured / "docs.json")
-    assert document.get("schemaVersion") == "cjdoc.doc-ir/21"
+    assert document.get("schemaVersion") == "cjdoc.doc-ir/22"
     assert all("repositoryPath" not in module for module in document["modules"])
     declaration = find_declaration(document, "inspectSnapshot")
     file_doc = next(file for file in document["files"] if file["path"] == "src/api.cj")
     provenance = file_doc["provenance"]
     assert provenance["state"] == "verified" and provenance["reason"] == "receipt_matched"
     assert provenance["repositoryPath"] == "src/api.cj"
+    assert provenance["repository"]["provider"] == "github"
     assert provenance["sourceDigest"] == f"sha256:{EXPECTED_SOURCE_DIGEST}"
     assert provenance["normalizedDigest"] == provenance["sourceDigest"]
     assert provenance["evidenceKind"] == "caller_pinned_receipt"
@@ -234,6 +274,7 @@ def main() -> None:
     mismatch_markdown = (mismatch / "markdown" / markdown_route).read_text(encoding="utf-8")
     assert EXPECTED_URL not in mismatch_markdown
     assert "unavailable/digest_mismatch" in mismatch_markdown
+    exercise_self_hosted_replay(binary, output)
     exercise_receipt_record_limits(binary, output)
     print("PASS: pinned source capture, source-free replay, and digest-mismatch link denial")
 

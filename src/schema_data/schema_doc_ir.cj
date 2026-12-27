@@ -4,13 +4,13 @@ package cjdoc.schema_data
 private let DOC_IR_ROOT = """
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v21.schema.json",
-  "title": "cjdoc Doc IR v21",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v22.schema.json",
+  "title": "cjdoc Doc IR v22",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "generator", "status", "apiCollectionState", "documentationRevision", "project", "configuration", "metadata", "providers", "modules", "packages", "files", "declarations", "assets", "orphanDocComments", "macroInvocations", "unsupportedDeclarations", "unboundSemanticDeclarations", "diagnostics", "dependencies", "documentSets"],
   "properties": {
-    "schemaVersion": {"const": "cjdoc.doc-ir/21"},
+    "schemaVersion": {"const": "cjdoc.doc-ir/22"},
     "generator": {"$ref": "#/$defs/generator"},
     "status": {"enum": ["complete", "partial"]},
     "apiCollectionState": {"enum": ["resolved", "partial", "unavailable"]},
@@ -30,10 +30,10 @@ private let DOC_IR_ROOT = """
     "macroInvocations": {"type": "array", "items": {"$ref": "#/$defs/macroInvocation"}},
     "unsupportedDeclarations": {"type": "array", "items": {"$ref": "#/$defs/unsupportedDeclaration"}},
     "unboundSemanticDeclarations": {"type": "array", "items": {"$ref": "#/$defs/unboundSemanticDeclaration"}},
-    "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}},
+    "diagnostics": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/locatedDiagnostic"}, {"$ref": "#/$defs/diagnostic"}]}},
     "languageOptions": {"$ref": "#/$defs/documentationLanguageOptions"},
     "pages": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/documentationPage"}},
-    "readingLanguage": {"enum": ["zh-CN", "en"]},
+    "readingLanguage": {"$ref": "#/$defs/documentationLanguage"},
     "externalDocumentation": {"type": "array", "items": {"$ref": "#/$defs/externalDocumentationReference"}}
   },
   "$defs": {
@@ -50,19 +50,36 @@ private let DOC_IR_ROOT = """
     },
     "repository": {
       "type": "object", "additionalProperties": false,
-      "required": ["url", "revision"],
+      "required": ["url", "revision", "provider"],
       "properties": {
-        "url": {"type": "string", "minLength": 1,
-          "pattern": "^https://github.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
-        "revision": {"type": "string", "minLength": 1}
-      }
+        "url": {"type": "string",
+          "pattern": "^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:/[A-Za-z0-9._-]+){2,}$",
+          "not": {"anyOf": [{"pattern": "^https://[^/]{254}"}, {"pattern": "/[.]{1,2}(/|$)"},
+            {"pattern": "[\\u0000-\\u001f\\u007f]"}]}},
+        "provider": {"enum": ["github", "gitcode", "gitlab", "gitea", "gitee"]},
+        "revision": {"type": "string", "minLength": 1,
+          "not": {"anyOf": [{"pattern": "(^|/)[.]{1,2}(/|$)"}, {"pattern": "[\\u0000-\\u0020\\u007f]"}]}}
+      },
+      "oneOf": [
+        {"properties": {"url": {"pattern": "^https://github[.]com/"}, "provider": {"const": "github"}}},
+        {"properties": {"url": {"pattern": "^https://gitcode[.]com/"}, "provider": {"const": "gitcode"}}},
+        {"properties": {"url": {"pattern": "^https://gitlab[.]com/"}, "provider": {"const": "gitlab"}}},
+        {"properties": {"url": {"pattern": "^https://gitea[.]com/"}, "provider": {"const": "gitea"}}},
+        {"properties": {"url": {"pattern": "^https://gitee[.]com/"}, "provider": {"const": "gitee"}}},
+        {"required": ["provider"], "properties": {"url": {
+          "not": {"pattern": "^https://(github|gitcode|gitlab|gitea|gitee)[.]com/"}}}}
+      ],
+      "if": {"anyOf": [{"properties": {"url": {"pattern": "^https://gitlab[.]com/"}}},
+        {"required": ["provider"], "properties": {"provider": {"const": "gitlab"}}}]},
+      "then": {"properties": {"url": {"not": {"pattern": "/-(/|$)"}}}},
+      "else": {"properties": {"url": {"pattern": "^https://[^/]+/[^/]+/[^/]+$"}}}
     },
     "documentationText": {
       "type": "object", "additionalProperties": false,
       "required": ["fieldId", "kind", "subject", "language", "text", "markdown", "source", "state", "referenceState", "targetSymbolId", "directives", "navigation", "entryId"],
       "properties": {
         "fieldId": {"type": "string"}, "kind": {"type": "string"}, "subject": {"type": "string"},
-        "language": {"enum": ["zh-CN", "en", null]}, "text": {"type": "string"},
+        "language": {"$ref": "#/$defs/nullableDocumentationLanguage"}, "text": {"type": "string"},
         "markdown": {"$ref": "#/$defs/markdownDocument"},
         "source": {"anyOf": [{"$ref": "#/$defs/sourceRange"}, {"type": "null"}]},
         "state": {"enum": ["valid", "empty", "conflict", "unpaired", "invalid"]},
@@ -90,12 +107,14 @@ private let DOC_IR_ROOT = """
           "then": {"properties": {"targetSymbolId": {"type": "null"}}}}
       ]
     },
+    "documentationLanguage": ${DOCUMENTATION_LANGUAGE_SCHEMA},
+    "nullableDocumentationLanguage": {"anyOf": [{"$ref": "#/$defs/documentationLanguage"}, {"type": "null"}]},
     "documentationLanguageOptions": {
       "type": "object", "additionalProperties": false,
       "required": ["defaultLanguage", "languages", "missingTranslation"],
       "properties": {
-        "defaultLanguage": {"enum": ["zh-CN", "en"]},
-        "languages": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["zh-CN", "en"]}},
+        "defaultLanguage": {"$ref": "#/$defs/documentationLanguage"},
+        "languages": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/documentationLanguage"}},
         "missingTranslation": {"enum": ["warn", "deny"]}
       }
     },
@@ -105,8 +124,8 @@ private let DOC_IR_ROOT = """
       "properties": {
         "id": {"type": "string", "minLength": 1}, "source": {"type": "string"}, "route": {"type": "string"},
         "title": {"type": "string"}, "kind": {"enum": ["project", "package", "module", "guide"]},
-        "packageName": {"type": "string"}, "language": {"enum": ["zh-CN", "en", null]},
-        "defaultLanguage": {"enum": ["zh-CN", "en", null]}, "text": {"type": "string"},
+        "packageName": {"type": "string"}, "language": {"$ref": "#/$defs/nullableDocumentationLanguage"},
+        "defaultLanguage": {"$ref": "#/$defs/nullableDocumentationLanguage"}, "text": {"type": "string"},
         "markdown": {"$ref": "#/$defs/markdownDocument"},
         "targetSymbolIds": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/symbolId"}},
         "bindings": {"type": "array", "items": {"type": "object", "additionalProperties": false,
@@ -273,7 +292,7 @@ private let DOC_IR_ASSETS_AND_METADATA = """
       "type": "object", "additionalProperties": false,
       "required": ["language", "title"],
       "properties": {
-        "language": {"enum": ["zh-CN", "en"]},
+        "language": {"$ref": "#/$defs/documentationLanguage"},
         "title": {"$ref": "#/$defs/metadataTitleText"}
       }
     },
@@ -333,6 +352,18 @@ private let DOC_IR_ASSETS_AND_METADATA = """
         "fields": {"type": "array", "maxItems": 2048, "items": {"$ref": "#/$defs/documentationFieldDefinition"}}
       }
     },
+    "positiveCoordinate": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+    "byteOffset": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "locatedDiagnostic": {
+      "type": "object", "additionalProperties": false,
+      "required": ["severity", "code", "message", "symbolId",
+        "path", "startLine", "startColumn", "startByte", "endLine", "endColumn", "endByte"],
+      "properties": {
+        "severity": {"enum": ["warning", "error"]}, "code": {"type": "string", "pattern": "^CJDOC[0-9]{4}$"},
+        "message": {"type": "string", "minLength": 1}, "symbolId": {"$ref": "#/$defs/symbolId"},
+        ${FLAT_RANGE_PROPERTIES}
+      }
+    },
     "diagnostic": {
       "type": "object", "additionalProperties": false,
       "required": ["severity", "code", "message", "source", "symbolId"],
@@ -362,5 +393,5 @@ private func buildDocIrSchema(): String {
     out.toString()
 }
 
-public let DOC_IR_V21_SCHEMA = buildDocIrSchema()
-public let DOC_IR_SCHEMA = DOC_IR_V21_SCHEMA.replace("doc-ir-v21.schema.json", "doc-ir.schema.json")
+public let DOC_IR_V22_SCHEMA = buildDocIrSchema()
+public let DOC_IR_SCHEMA = DOC_IR_V22_SCHEMA.replace("doc-ir-v22.schema.json", "doc-ir.schema.json")

@@ -10,7 +10,7 @@ import cjdoc.render.codec.{
     escapeJsonString, nullableString, appendSymbol, appendDiagnostic, appendDocumentSetIdentity}
 import cjdoc.render.foundation.{
     RENDER_ARTIFACT_LIMIT, RENDER_ARTIFACT_TOTAL_LIMIT, RENDER_ARTIFACT_ENTRY_LIMIT,
-    RenderArtifactStore}
+    RenderArtifactStore, RenderTextBuffer}
 import cjdoc.model.*
 import std.collection.*
 
@@ -46,7 +46,7 @@ internal func renderAgentDeclarationJson(context: DocumentationReadSnapshot, sym
     appendAgentReadingScope(out, context, Some(symbol.moduleId))
     out.append(",\"symbolKey\":${escapeJsonString(symbolInventoryKey(symbol))}," +
         "\"dependencyInstanceId\":${nullableString(declarationDependencyInstance(context, symbol))},\"symbol\":")
-    appendSymbol(out, symbol)
+    appendSymbol(out, symbol, expanded: true)
     out.append(",\"classification\":")
     appendDeclarationClassificationJson(out, capturedDeclarationClassification(context, Some(symbol)))
     out.append(",\"representations\":{\"pathBase\":\"document-root\",\"html\":" +
@@ -76,14 +76,20 @@ internal func renderAgentDeclarationJson(context: DocumentationReadSnapshot, sym
     result
 }
 
-internal func appendAgentRepresentation(out: StringBuilder, kind: String, id: String,
+internal func appendAgentRepresentation(out: RenderTextBuffer, kind: String, id: String,
     html: String, markdown: String, json: String): Unit {
     out.append("{\"kind\":${escapeJsonString(kind)},\"id\":${escapeJsonString(id)}," +
         "\"html\":${escapeJsonString(html)},\"markdown\":${escapeJsonString(markdown)},\"json\":${escapeJsonString(json)}}")
 }
 
 protected func agentRepresentationMappings(context: DocumentationReadSnapshot): String {
-    let out = StringBuilder()
+    let out = RenderTextBuffer()
+    appendRepresentationMappings(out, context)
+    out.toString()
+}
+
+private func appendRepresentationMappings(out: RenderTextBuffer, context: DocumentationReadSnapshot): Unit {
+    out.append("[")
     var first = true
     for (symbol in context.projection.visibleSymbols) {
         if (!first) { out.append(",") }; first = false
@@ -106,7 +112,7 @@ protected func agentRepresentationMappings(context: DocumentationReadSnapshot): 
     if (!first) { out.append(",") }
     appendAgentRepresentation(out, "project", "cjdoc:page:index", "index.html",
         "agent/pages/index.md", "agent/pages/index.json")
-    "[" + out.toString() + "]"
+    out.append("]")
 }
 
 /**
@@ -152,6 +158,15 @@ internal class AgentManifestStore <: RenderArtifactStore {
         entry
     }
 
+    public override func addTextParts(path: String, mediaType: String, parts: Array<String>): Int64 {
+        let digest = knownDigests.get(path).getOrDefault({ => digestTextParts(parts) })
+        let entry = target.addTextParts(path, mediaType, parts)
+        var size: Int64 = 0
+        for (part in parts) { size += part.size }
+        resources.add(AgentManifestResource(path, mediaType, size, digest))
+        entry
+    }
+
     public func addOwnedBytes(path: String, mediaType: String, bytes: Array<Byte>): Int64 {
         let digest = contractFingerprintBytes(bytes)
         let entry = target.addOwnedBytes(path, mediaType, bytes)
@@ -167,7 +182,7 @@ internal class AgentManifestStore <: RenderArtifactStore {
         target.replaceText(entry, content)
     }
 
-    func appendResourceRows(out: StringBuilder): Unit {
+    func appendResourceRows(out: RenderTextBuffer): Unit {
         var first = true
         for (resource in resources) {
             if (!first) { out.append(",") }
@@ -182,16 +197,15 @@ internal class AgentManifestStore <: RenderArtifactStore {
 internal func appendAgentDeclarationArtifacts(artifacts: RenderArtifactStore,
     context: DocumentationReadSnapshot, includeFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = []): Unit {
-    let docIrText = context.encodedDocumentation
-    let docIrDigest = contractFingerprint(docIrText)
-    let inventoryText = context.renderSymbolInventory()
-    let inventoryDigest = contractFingerprint(inventoryText)
+    let docIrDigest = digestTextParts(context.encodedParts)
+    let inventory = context.symbolInventoryBuffer().parts()
+    let inventoryDigest = digestTextParts(inventory)
     let knownDigests = HashMap<String, String>()
     knownDigests["html/agent/docs.json"] = docIrDigest
     knownDigests["html/symbol-index.json"] = inventoryDigest
     let machine = AgentManifestStore(artifacts, knownDigests: knownDigests)
-    let _ = machine.addText("html/agent/docs.json", "application/json", docIrText)
-    let _ = machine.addText("html/symbol-index.json", "application/json", inventoryText)
+    let _ = machine.addTextParts("html/agent/docs.json", "application/json", context.encodedParts)
+    let _ = machine.addTextParts("html/symbol-index.json", "application/json", inventory)
     for (symbol in context.projection.visibleSymbols) {
         let markdownPath = agentDeclarationMarkdownPath(symbol)
         let jsonPath = agentDeclarationJsonPath(symbol)
@@ -217,13 +231,17 @@ internal func appendAgentDeclarationArtifacts(artifacts: RenderArtifactStore,
             appendDocumentSetIdentity(out, identity)
         }
     }
-    out.append("],\"representations\":${agentRepresentationMappings(context)},\"resources\":[")
-    machine.appendResourceRows(out)
-    out.append("],\"reports\":[${reportRows}],\"fullReference\":" +
+    let manifest = RenderTextBuffer()
+    manifest.append(out.toString())
+    manifest.append("],\"representations\":")
+    appendRepresentationMappings(manifest, context)
+    manifest.append(",\"resources\":[")
+    machine.appendResourceRows(manifest)
+    manifest.append("],\"reports\":[${reportRows}],\"fullReference\":" +
         if (includeFull) { "\"agent-full-index.json\"" } else { "null" })
-    out.append(",\"limits\":{\"navigationPartBytes\":${AGENT_NAVIGATION_LIMIT}," +
+    manifest.append(",\"limits\":{\"navigationPartBytes\":${AGENT_NAVIGATION_LIMIT}," +
         "\"fullPartBytes\":${AGENT_FULL_LIMIT},\"summaryBytes\":${AGENT_FIELD_LIMIT}," +
         "\"artifactBytes\":${RENDER_ARTIFACT_LIMIT},\"totalArtifactBytes\":${RENDER_ARTIFACT_TOTAL_LIMIT}," +
         "\"artifactCount\":${RENDER_ARTIFACT_ENTRY_LIMIT}}}\n")
-    let _ = artifacts.addText("html/agent/manifest.json", "application/json", out.toString())
+    let _ = artifacts.addTextParts("html/agent/manifest.json", "application/json", manifest.parts())
 }

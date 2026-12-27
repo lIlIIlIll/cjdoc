@@ -495,7 +495,7 @@ public func completeDocumentationSchema(template: String): String {
         case Some(node) => node.asObject()
         case None => throw IllegalArgumentException("artifact schema template has no $defs")
     }
-    let frozen = JsonNode.parse(DOC_IR_V21_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
+    let frozen = JsonNode.parse(DOC_IR_V22_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
     for (index in 0..frozen.size()) {
         let name = frozen.nameAt(index)
         if (definitions.contains(name)) {
@@ -503,6 +503,8 @@ public func completeDocumentationSchema(template: String): String {
         }
         if (name == "reExportBinding") {
             definitions.put(name, JsonNode.parse(PUBLISHED_REEXPORT_BINDING_SCHEMA))
+        } else if (name == "repository") {
+            definitions.put(name, publishedRepositorySchema(frozen.valueAt(index)))
         } else {
             definitions.put(name, frozen.valueAt(index))
         }

@@ -38,6 +38,7 @@ protected func renderSymbolAlias(symbol: SymbolDoc, locale: String, aliasFile: S
     w.close("head")
     w.open("body", attrs: [htmlAttr("data-cjdoc-route", "symbol-alias")])
     w.open("main")
+    appendUiFallback(w, locale)
     // The redirect body is still a document: it carries exactly one page
     // heading, which also keeps a reader without script oriented.
     w.open("h1")
@@ -93,6 +94,7 @@ protected class ProjectedPackage {
 protected class ProjectedModule {
     protected let source: ModuleDoc
     protected let packages = ArrayList<ProjectedPackage>()
+    let sidebarOrdinals = StringBuilder()
 
     init(source: ModuleDoc) { this.source = source }
 }
@@ -309,9 +311,13 @@ protected class RenderProjection {
             let projected = ProjectedModule(module)
             modulesById[module.id] = projected
         }
-        for (pkg in packages) {
+        for (ordinal in 0..packages.size) {
+            let pkg = packages[ordinal]
             match (modulesById.get(pkg.source.moduleId)) {
-                case Some(projected) => projected.packages.add(pkg)
+                case Some(projected) =>
+                    if (!projected.packages.isEmpty()) { projected.sidebarOrdinals.append(" ") }
+                    projected.sidebarOrdinals.append(ordinal.toString())
+                    projected.packages.add(pkg)
                 case None => () // Typed-domain validation reports the module mismatch first.
             }
         }

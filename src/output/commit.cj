@@ -26,7 +26,6 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
     if (exists(bootstrap) || exists(preparing) || exists(transaction) || exists(retiredPath(root))) {
         throw IllegalStateException("pending cjdoc output state was not recovered before preparation")
     }
-    lockedDirectoryCreate(bootstrap, lock)
     let rootName = outputRootName(root)
     let parentDigest = canonicalParentDigest(parent)
     let pid = getProcessId()
@@ -35,25 +34,19 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
         "${pid}|${startTime}|${bootstrap}|${rootName}|${parentDigest}")
     let plan = OutputTransactionPlan(rootName, parentDigest, transactionId, initialRootExisted,
         previous.exactText, previousFiles, ownedManifest(nextFiles), "")
-    let planBytes = outputTransactionPlanContent(plan).toArray()
-    if (planBytes.size > OUTPUT_TRANSACTION_PLAN_LIMIT) {
-        if (!lockedRemoveIfExists(bootstrap, lock, recursive: true) || exists(bootstrap)) {
-            throw IllegalStateException("unable to remove oversized output bootstrap")
-        }
+    let planBytes = try {
+        outputTransactionPlanContent(plan).toArray()
+    } catch (_: RenderResourceLimitException) {
         throw IllegalArgumentException("cjdoc output transaction plan exceeds limit")
     }
     let planDigest = Sha256Digest.digestBytes(planBytes)
     let marker = OutputPreparationMarker(pid, startTime, rootName, parentDigest,
         planDigest, transactionId)
     let markerContent = preparationMarkerContent(marker)
-    if (markerContent.toArray().size > OUTPUT_PREPARATION_MARKER_LIMIT) {
-        // No marker has been published, so this fixed empty bootstrap is safe
-        // to remove strictly while the parent lock is current.
-        if (!lockedRemoveIfExists(bootstrap, lock, recursive: true) || exists(bootstrap)) {
-            throw IllegalStateException("unable to remove oversized output bootstrap")
-        }
+    if (markerContent.size > OUTPUT_PREPARATION_MARKER_LIMIT) {
         throw IllegalArgumentException("cjdoc output preparation marker exceeds limit")
     }
+    lockedDirectoryCreate(bootstrap, lock)
     try {
         lockedFileWrite(bootstrap.join(OUTPUT_PREPARATION_MARKER_NAME), markerContent.toArray(), lock)
         faults.hit("before-preparing-publish")

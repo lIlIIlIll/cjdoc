@@ -222,6 +222,7 @@ internal class VersionSite {
     let compatibilityPages = HashSet<String>()
     let parentsByIdentity = HashMap<String, VersionLogicalIdentity>()
     var defaultLanguage = ""
+    let languages = ArrayList<String>()
 
     init(spec: VersionComposeSpec, symbols: VersionSymbolIndex) {
         this.spec = spec

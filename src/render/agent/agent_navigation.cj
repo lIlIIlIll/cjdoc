@@ -89,21 +89,30 @@ internal func appendAgentNavigationArtifacts(artifacts: RenderArtifactStore,
         count++
         if (page.summary.getOrDefault({ => "" }).size > AGENT_FIELD_LIMIT) { complete = false }
     }
-    let finalEntry = artifacts.addText("html/" + agentNavigationPath(parts.size),
-        "application/json", body.toString())
-    parts.add(AgentNavigationPart(finalEntry, offset, count, complete))
-    for (part in 0..parts.size) {
-        let chunk = parts[part]
-        let next: ?String = if (part + 1 < parts.size) { Some(agentNavigationPath(part + 1)) } else { None }
+    let total = parts.size + 1
+    for (part in 0..total) {
+        let last = part == parts.size
+        let next: ?String = if (last) { None } else { Some(agentNavigationPath(part + 1)) }
+        let start = if (last) { offset } else { parts[part].offset }
+        let returned = if (last) { count } else { parts[part].count }
+        let full = if (last) { complete } else { parts[part].contentComplete }
         let out = RenderTextBuffer(limit: limit)
         out.append(prefix)
-        out.append(",\"completeness\":{\"enumerationComplete\":${parts.size == 1}," +
-            "\"contentComplete\":${chunk.contentComplete}},\"pagination\":{")
-        out.append("\"offset\":${chunk.offset},\"returned\":${chunk.count},\"total\":${pages.size}," +
-            "\"part\":${part},\"parts\":${parts.size},\"next\":${nullableString(next)}," +
+        out.append(",\"completeness\":{\"enumerationComplete\":${total == 1}," +
+            "\"contentComplete\":${full}},\"pagination\":{")
+        out.append("\"offset\":${start},\"returned\":${returned},\"total\":${pages.size}," +
+            "\"part\":${part},\"parts\":${total},\"next\":${nullableString(next)}," +
             "\"pathBase\":\"document-root\"},\"pages\":[")
-        out.append(artifacts.readText(chunk.entry, capacity))
-        out.append("]}\n")
-        artifacts.replaceText(chunk.entry, out.toString())
+        if (last) {
+            // The final body is already in memory, so no spool readback is needed.
+            for (fragment in body.parts()) { out.append(fragment) }
+            out.append("]}\n")
+            let _ = artifacts.addTextParts("html/" + agentNavigationPath(part), "application/json", out.parts())
+        } else {
+            let entry = parts[part].entry
+            out.append(artifacts.readText(entry, capacity))
+            out.append("]}\n")
+            artifacts.replaceText(entry, out.toString())
+        }
     }
 }

@@ -142,7 +142,7 @@ private func appendSearchClassification(out: RenderTextBuffer,
  * The exact public search contract is embedded so the browser consumes the same
  * field mapping, rank rows and limits as the native executor.
  */
-protected func renderSearchIndex(built: DocumentationSearchProjection): String {
+protected func renderSearchIndex(built: DocumentationSearchProjection): Array<String> {
     let out = RenderTextBuffer()
     out.append("{\n  \"schemaVersion\": \"cjdoc.search-index/12\",\n  \"profile\": ")
     appendSearchJsonString(out, built.profile)
@@ -311,7 +311,7 @@ protected func renderSearchIndex(built: DocumentationSearchProjection): String {
     }
     if (!first) { out.append("\n  ") }
     out.append("]\n}\n")
-    out.toString()
+    out.parts()
 }
 
 private func searchDeclarationKeywordMatches(token: HtmlSignatureToken,
@@ -359,7 +359,7 @@ private func searchSignatureForExposure(symbol: SymbolDoc, exposedName: String):
 }
 
 protected func renderSearchSignatureIndex(documentation: DocumentationSet,
-    projection: RenderProjection): String {
+    projection: RenderProjection): Array<String> {
     let signatureDisplayLimit = searchContractLimits().signatureDisplayLimit
     let visible = ArrayList<SymbolDoc>(projection.visibleSymbols.toArray())
     sort(visible, lessThan: { left, right => left.id < right.id }, stable: true)
@@ -395,15 +395,18 @@ protected func renderSearchSignatureIndex(documentation: DocumentationSet,
         }
     }
     out.append("}")
-    out.toString()
+    out.parts()
 }
 
-protected func renderSearchIndexScript(searchIndex: String, signatures: String): String {
-    let out = RenderTextBuffer()
-    out.append("globalThis.__CJDOC_SEARCH_INDEX__ = ")
-    out.append(searchIndex.trimAscii())
-    out.append(";\nglobalThis.__CJDOC_SEARCH_SIGNATURES__ = ")
-    out.append(signatures.trimAscii())
-    out.append(";\n")
-    out.toString()
+protected func renderSearchIndexScript(searchIndex: Array<String>, signatures: Array<String>): Array<String> {
+    let parts = ArrayList<String>()
+    parts.add("globalThis.__CJDOC_SEARCH_INDEX__ = ")
+    for (index in 0..searchIndex.size) {
+        let part = searchIndex[index]
+        parts.add(if (index + 1 == searchIndex.size) { part.removeSuffix("\n") } else { part })
+    }
+    parts.add(";\nglobalThis.__CJDOC_SEARCH_SIGNATURES__ = ")
+    parts.add(all: signatures)
+    parts.add(";\n")
+    parts.toArray()
 }

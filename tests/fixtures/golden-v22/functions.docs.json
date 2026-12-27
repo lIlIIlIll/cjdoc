@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "cjdoc.doc-ir/21",
+  "schemaVersion": "cjdoc.doc-ir/22",
   "generator": {
     "name": "cjdoc",
     "version": "0.7.10",
@@ -301,10 +301,7 @@
         "provider": "syntax",
         "canonicalSignature": null
       },
-      "origin": {
-        "kind": "source",
-        "macroSymbolId": null
-      },
+      "origin": "source",
       "enumNonExhaustive": null,
       "signatureHighlight": {
         "language": "cangjie",
@@ -561,10 +558,7 @@
         "provider": "syntax",
         "canonicalSignature": null
       },
-      "origin": {
-        "kind": "source",
-        "macroSymbolId": null
-      },
+      "origin": "source",
       "enumNonExhaustive": null,
       "signatureHighlight": {
         "language": "cangjie",
@@ -819,10 +813,7 @@
         "provider": "syntax",
         "canonicalSignature": null
       },
-      "origin": {
-        "kind": "source",
-        "macroSymbolId": null
-      },
+      "origin": "source",
       "enumNonExhaustive": null,
       "signatureHighlight": {
         "language": "cangjie",
@@ -1052,10 +1043,7 @@
         "provider": "syntax",
         "canonicalSignature": null
       },
-      "origin": {
-        "kind": "source",
-        "macroSymbolId": null
-      },
+      "origin": "source",
       "enumNonExhaustive": null,
       "signatureHighlight": {
         "language": "cangjie",
@@ -1270,10 +1258,7 @@
         "provider": "syntax",
         "canonicalSignature": null
       },
-      "origin": {
-        "kind": "source",
-        "macroSymbolId": null
-      },
+      "origin": "source",
       "enumNonExhaustive": null,
       "signatureHighlight": {
         "language": "cangjie",
@@ -1348,419 +1333,287 @@
       "severity": "warning",
       "code": "CJDOC3036",
       "message": "documentation description is empty",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 8,
-          "column": 1,
-          "byteOffset": 94
-        },
-        "end": {
-          "line": 8,
-          "column": 60,
-          "byteOffset": 153
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 8,
+      "startColumn": 1,
+      "startByte": 94,
+      "endLine": 8,
+      "endColumn": 60,
+      "endByte": 153
     },
     {
       "severity": "warning",
       "code": "CJDOC3038",
       "message": "public symbol is missing an @example",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 8,
-          "column": 1,
-          "byteOffset": 94
-        },
-        "end": {
-          "line": 8,
-          "column": 60,
-          "byteOffset": 153
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 8,
+      "startColumn": 1,
+      "startByte": 94,
+      "endLine": 8,
+      "endColumn": 60,
+      "endByte": 153
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter 'text' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 8,
-          "column": 1,
-          "byteOffset": 94
-        },
-        "end": {
-          "line": 8,
-          "column": 60,
-          "byteOffset": 153
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 8,
+      "startColumn": 1,
+      "startByte": 94,
+      "endLine": 8,
+      "endColumn": 60,
+      "endByte": 153
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "return type has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 8,
-          "column": 1,
-          "byteOffset": 94
-        },
-        "end": {
-          "line": 8,
-          "column": 60,
-          "byteOffset": 153
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 8,
+      "startColumn": 1,
+      "startByte": 94,
+      "endLine": 8,
+      "endColumn": 60,
+      "endByte": 153
     },
     {
       "severity": "warning",
       "code": "CJDOC3036",
       "message": "documentation description is empty",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 15,
-          "column": 1,
-          "byteOffset": 224
-        },
-        "end": {
-          "line": 15,
-          "column": 66,
-          "byteOffset": 289
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)",
+      "path": "src/fixture.cj",
+      "startLine": 15,
+      "startColumn": 1,
+      "startByte": 224,
+      "endLine": 15,
+      "endColumn": 66,
+      "endByte": 289
     },
     {
       "severity": "warning",
       "code": "CJDOC3038",
       "message": "public symbol is missing an @example",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 15,
-          "column": 1,
-          "byteOffset": 224
-        },
-        "end": {
-          "line": 15,
-          "column": 66,
-          "byteOffset": 289
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)",
+      "path": "src/fixture.cj",
+      "startLine": 15,
+      "startColumn": 1,
+      "startByte": 224,
+      "endLine": 15,
+      "endColumn": 66,
+      "endByte": 289
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter 'data' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 15,
-          "column": 1,
-          "byteOffset": 224
-        },
-        "end": {
-          "line": 15,
-          "column": 66,
-          "byteOffset": 289
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)",
+      "path": "src/fixture.cj",
+      "startLine": 15,
+      "startColumn": 1,
+      "startByte": 224,
+      "endLine": 15,
+      "endColumn": 66,
+      "endByte": 289
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "return type has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 15,
-          "column": 1,
-          "byteOffset": 224
-        },
-        "end": {
-          "line": 15,
-          "column": 66,
-          "byteOffset": 289
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(Array<UInt8>)",
+      "path": "src/fixture.cj",
+      "startLine": 15,
+      "startColumn": 1,
+      "startByte": 224,
+      "endLine": 15,
+      "endColumn": 66,
+      "endByte": 289
     },
     {
       "severity": "warning",
       "code": "CJDOC3036",
       "message": "documentation description is empty",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 22,
-          "column": 1,
-          "byteOffset": 351
-        },
-        "end": {
-          "line": 22,
-          "column": 47,
-          "byteOffset": 397
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)",
+      "path": "src/fixture.cj",
+      "startLine": 22,
+      "startColumn": 1,
+      "startByte": 351,
+      "endLine": 22,
+      "endColumn": 47,
+      "endByte": 397
     },
     {
       "severity": "warning",
       "code": "CJDOC3038",
       "message": "public symbol is missing an @example",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 22,
-          "column": 1,
-          "byteOffset": 351
-        },
-        "end": {
-          "line": 22,
-          "column": 47,
-          "byteOffset": 397
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)",
+      "path": "src/fixture.cj",
+      "startLine": 22,
+      "startColumn": 1,
+      "startByte": 351,
+      "endLine": 22,
+      "endColumn": 47,
+      "endByte": 397
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter 'value' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 22,
-          "column": 1,
-          "byteOffset": 351
-        },
-        "end": {
-          "line": 22,
-          "column": 47,
-          "byteOffset": 397
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)",
+      "path": "src/fixture.cj",
+      "startLine": 22,
+      "startColumn": 1,
+      "startByte": 351,
+      "endLine": 22,
+      "endColumn": 47,
+      "endByte": 397
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "return type has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 22,
-          "column": 1,
-          "byteOffset": 351
-        },
-        "end": {
-          "line": 22,
-          "column": 47,
-          "byteOffset": 397
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)",
+      "path": "src/fixture.cj",
+      "startLine": 22,
+      "startColumn": 1,
+      "startByte": 351,
+      "endLine": 22,
+      "endColumn": 47,
+      "endByte": 397
     },
     {
       "severity": "warning",
       "code": "CJDOC3047",
       "message": "trivial-summary: description repeats declaration 'identity'",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 22,
-          "column": 1,
-          "byteOffset": 351
-        },
-        "end": {
-          "line": 22,
-          "column": 47,
-          "byteOffset": 397
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:identity#g1(@g0)",
+      "path": "src/fixture.cj",
+      "startLine": 22,
+      "startColumn": 1,
+      "startByte": 351,
+      "endLine": 22,
+      "endColumn": 47,
+      "endByte": 397
     },
     {
       "severity": "warning",
       "code": "CJDOC3036",
       "message": "documentation description is empty",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 29,
-          "column": 1,
-          "byteOffset": 486
-        },
-        "end": {
-          "line": 29,
-          "column": 54,
-          "byteOffset": 539
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 29,
+      "startColumn": 1,
+      "startByte": 486,
+      "endLine": 29,
+      "endColumn": 54,
+      "endByte": 539
     },
     {
       "severity": "warning",
       "code": "CJDOC3038",
       "message": "public symbol is missing an @example",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 29,
-          "column": 1,
-          "byteOffset": 486
-        },
-        "end": {
-          "line": 29,
-          "column": 54,
-          "byteOffset": 539
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 29,
+      "startColumn": 1,
+      "startByte": 486,
+      "endLine": 29,
+      "endColumn": 54,
+      "endByte": 539
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter '文本' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 29,
-          "column": 1,
-          "byteOffset": 486
-        },
-        "end": {
-          "line": 29,
-          "column": 54,
-          "byteOffset": 539
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 29,
+      "startColumn": 1,
+      "startByte": 486,
+      "endLine": 29,
+      "endColumn": 54,
+      "endByte": 539
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "return type has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 29,
-          "column": 1,
-          "byteOffset": 486
-        },
-        "end": {
-          "line": 29,
-          "column": 54,
-          "byteOffset": 539
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:解析#g0(String)",
+      "path": "src/fixture.cj",
+      "startLine": 29,
+      "startColumn": 1,
+      "startByte": 486,
+      "endLine": 29,
+      "endColumn": 54,
+      "endByte": 539
     },
     {
       "severity": "warning",
       "code": "CJDOC3036",
       "message": "documentation description is empty",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 37,
-          "column": 1,
-          "byteOffset": 632
-        },
-        "end": {
-          "line": 42,
-          "column": 2,
-          "byteOffset": 740
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)",
+      "path": "src/fixture.cj",
+      "startLine": 37,
+      "startColumn": 1,
+      "startByte": 632,
+      "endLine": 42,
+      "endColumn": 2,
+      "endByte": 740
     },
     {
       "severity": "warning",
       "code": "CJDOC3038",
       "message": "public symbol is missing an @example",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 37,
-          "column": 1,
-          "byteOffset": 632
-        },
-        "end": {
-          "line": 42,
-          "column": 2,
-          "byteOffset": 740
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)",
+      "path": "src/fixture.cj",
+      "startLine": 37,
+      "startColumn": 1,
+      "startByte": 632,
+      "endLine": 42,
+      "endColumn": 2,
+      "endByte": 740
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter 'strict' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 37,
-          "column": 1,
-          "byteOffset": 632
-        },
-        "end": {
-          "line": 42,
-          "column": 2,
-          "byteOffset": 740
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)",
+      "path": "src/fixture.cj",
+      "startLine": 37,
+      "startColumn": 1,
+      "startByte": 632,
+      "endLine": 42,
+      "endColumn": 2,
+      "endByte": 740
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "parameter 'text' has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 37,
-          "column": 1,
-          "byteOffset": 632
-        },
-        "end": {
-          "line": 42,
-          "column": 2,
-          "byteOffset": 740
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)",
+      "path": "src/fixture.cj",
+      "startLine": 37,
+      "startColumn": 1,
+      "startByte": 632,
+      "endLine": 42,
+      "endColumn": 2,
+      "endByte": 740
     },
     {
       "severity": "warning",
       "code": "CJDOC3041",
       "message": "return type has an unresolved type link",
-      "source": {
-        "path": "src/fixture.cj",
-        "start": {
-          "line": 37,
-          "column": 1,
-          "byteOffset": 632
-        },
-        "end": {
-          "line": 42,
-          "column": 2,
-          "byteOffset": 740
-        }
-      },
-      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)"
+      "symbolId": "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:multiline#g0(String,Bool)",
+      "path": "src/fixture.cj",
+      "startLine": 37,
+      "startColumn": 1,
+      "startByte": 632,
+      "endLine": 42,
+      "endColumn": 2,
+      "endByte": 740
     }
   ]
 }

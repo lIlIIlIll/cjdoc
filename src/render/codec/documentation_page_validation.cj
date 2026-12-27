@@ -23,7 +23,14 @@ internal func validateCapturedPageRoutes(documentation: DocumentationSet): Unit 
         let _ = reserved.add(symbolPagePath(symbol))
         let _ = reserved.add(symbolReadablePagePath(symbol))
     }
-    for (locale in ["en", "zh-CN"]) {
+    // All unmatched locales select the same original/unknown variants.
+    let locales = ArrayList<String>([""])
+    for (page in documentation.pages) {
+        if (let Some(language) <- page.language) {
+            if (!locales.contains(language)) { locales.add(language) }
+        }
+    }
+    for (locale in locales) {
         let selected = HashSet<String>()
         for (page in selectedDocumentationPages(documentation, locale)) {
             if (reserved.contains(page.route) || !selected.add(page.route)) {

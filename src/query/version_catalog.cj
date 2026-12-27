@@ -30,6 +30,11 @@ internal func validateQueryVersionCatalog(catalog: JsonObject): Unit {
             let entries = languages.asArray()
             for (position in 0..entries.size()) {
                 let language = entries[position].asObject()
+                let tag = queryString(language, "language")
+                if (parsedDocumentationLanguage(tag) != Some(tag)) {
+                    throw DocumentationQueryException("unavailable", "invalid_version_catalog",
+                        "The version catalog contains an invalid language tag.")
+                }
                 validateQueryVersionPath(queryString(language, "root"))
                 validateQueryVersionPath(queryString(language, "index"))
             }

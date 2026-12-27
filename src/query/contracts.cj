@@ -1,5 +1,6 @@
 protected package cjdoc.query
 
+import cjdoc.model.parsedDocumentationLanguage
 import cjdoc.schema_data as query_schema
 import cjdoc.render.search as query_search
 import std.collection.*
@@ -144,6 +145,13 @@ protected func parseDocumentationQueryRequest(text: String): JsonObject {
         throw DocumentationQueryException("invalid_request", "request_schema",
             "Request does not satisfy cjdoc.query-request/4." +
             (if (field.isEmpty()) { "" } else { " Invalid field '${field}'." }))
+    }
+    if (let Some(node) <- request.get("language")) {
+        let language = node.asString()
+        if (parsedDocumentationLanguage(language) != Some(language)) {
+            throw DocumentationQueryException("invalid_request", "request_schema",
+                "The reading language must be a normalized BCP 47 tag.")
+        }
     }
     if (request.get("commentFields").isSome()) {
         try {

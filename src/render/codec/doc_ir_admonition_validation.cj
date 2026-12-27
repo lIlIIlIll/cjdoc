@@ -48,7 +48,7 @@ internal func validateReplayAdmonitionEntries(declaration: SymbolDoc, comment: D
                 case Some(previous) => if (previous != text.kind) { let _ = conflicts.add(id) }
                 case None => levels[id] = text.kind
             }
-            let languageKey = compositeKey(id, text.language.getOrDefault({ => "unknown" }))
+            let languageKey = compositeKey(id, text.language.getOrDefault({ => "" }))
             if (!languages.add(languageKey)) { let _ = conflicts.add(id) }
         }
     }
@@ -92,7 +92,7 @@ internal func validateReplayAdmonitionEntries(declaration: SymbolDoc, comment: D
             }
         }
         if (!tag.fieldId.isEmpty()) {
-            let key = compositeKey(tag.fieldId, tag.contentLanguage.getOrDefault({ => "unknown" }))
+            let key = compositeKey(tag.fieldId, tag.contentLanguage.getOrDefault({ => "" }))
             if (!visibleVariants.add(key)) { domainFail(path, "duplicate selected admonition language variant") }
         }
     }

@@ -3,7 +3,6 @@ protected package cjdoc.binding
 import cjdoc.dependency.graph.DependencyNavigationWork
 import cjdoc.dependency.navigation.DependencyImportIndex
 import cjdoc.semantic.SymbolRelationship
-import cjdoc.source.moduleId
 import cjdoc.source.model.{SourceDeclaration, SourceFileOrigin, SourceSnapshot, TypeRef}
 import std.collection.*
 
@@ -81,19 +80,17 @@ private func receiverVisibleFrom(candidate: SourceDeclaration, packageName: Stri
     }
 }
 
-private func matchesNavigationTarget(spelling: String, owner: SourceDeclaration,
+private func matchesNavigationTarget(head: String, owner: SourceDeclaration,
     candidate: SourceDeclaration): Bool {
     if (candidate.sourceKey == owner.sourceKey || candidate.moduleId != owner.moduleId ||
         !typeTargetCandidate(candidate)) { return false }
-    let head = navigationHead(spelling)
     if (!head.contains(".") && candidate.packageName != owner.packageName) { return false }
-    if (owner.kind == "extend" && !receiverVisibleFrom(candidate, owner.packageName)) { return false }
+    if (!receiverVisibleFrom(candidate, owner.packageName)) { return false }
     head == candidate.name || head == "${candidate.packageName}.${candidate.name}"
 }
 
-private func navigationScore(spelling: String, owner: SourceDeclaration,
+private func navigationScore(head: String, owner: SourceDeclaration,
     candidate: SourceDeclaration): Int64 {
-    let head = navigationHead(spelling)
     var score: Int64 = if (candidate.packageName == owner.packageName) { 4 } else { 1 }
     if (head == "${candidate.packageName}.${candidate.name}") { score += 4 }
     if (head == candidate.name) { score += 2 }
@@ -107,16 +104,17 @@ private func unavailableNavigationTarget(ambiguous!: Bool = false): NavigationTa
 
 private func findNavigationTarget(spelling: String, owner: SourceDeclaration,
     source: SourceSnapshot, idsBySourceKey: HashMap<String, String>): NavigationTarget {
+    let head = navigationHead(spelling)
     var bestScore: Int64 = -1
     var best = ArrayList<Int64>()
     var index: Int64 = 0
     while (index < source.declarations.size) {
         let candidate = source.declarations[index]
-        if (!matchesNavigationTarget(spelling, owner, candidate)) {
+        if (!matchesNavigationTarget(head, owner, candidate)) {
             index++
             continue
         }
-        let score = navigationScore(spelling, owner, candidate)
+        let score = navigationScore(head, owner, candidate)
         if (score > bestScore) {
             bestScore = score
             best = ArrayList<Int64>([index])
@@ -135,9 +133,29 @@ private func findNavigationTarget(spelling: String, owner: SourceDeclaration,
 
 // Use the same bounded AST selector as type navigation, including grouped
 // wildcards and aliases. A sibling file's imports are not binding evidence.
-private class ExtensionImports {
+private class NavigationImports {
     private let indexes = HashMap<String, DependencyImportIndex>()
     private let work = DependencyNavigationWork()
+    private let packages: ReExportLookupIndex
+
+    init(documentation: DocumentationSet) {
+        packages = ReExportLookupIndex(documentation)
+    }
+
+    func selects(names: HashSet<String>, owner: SourceDeclaration, candidate: SourceDeclaration): Bool {
+        let qualified = "${candidate.packageName}.${candidate.name}"
+        var qualifier: ?String = None
+        if (!names.contains(qualified)) {
+            qualifier = packages.modulesById.get(candidate.moduleId).flatMap({ module => module.organization })
+            if (let Some(org) <- qualifier) {
+                if (!names.contains("${org}::${qualified}")) { return false }
+            } else { return false }
+        }
+        // A matching spelling in an unrelated workspace module is not a target.
+        let selection = packages.select(owner.moduleId, candidate.packageName, qualifier)
+        if (let Some(pkg) <- selection.packageDoc) { return pkg.moduleId == candidate.moduleId }
+        false
+    }
 
     func names(source: SourceSnapshot, owner: SourceDeclaration, head: String): HashSet<String> {
         let key = "${owner.moduleId}\n${owner.source.path}"
@@ -159,18 +177,21 @@ private class ExtensionImports {
     }
 }
 
-private func importedExtensionTarget(spelling: String, owner: SourceDeclaration,
-    source: SourceSnapshot, idsBySourceKey: HashMap<String, String>, imports: ExtensionImports): NavigationTarget {
+private func importedNavigationTarget(spelling: String, owner: SourceDeclaration,
+    source: SourceSnapshot, idsBySourceKey: HashMap<String, String>, imports: NavigationImports): NavigationTarget {
     let head = navigationTypeKey(navigationHead(spelling))
     let names = imports.names(source, owner, head)
     if (names.isEmpty()) { return unavailableNavigationTarget() }
     var selected: ?SourceDeclaration = None
-    for (candidate in source.declarations where candidate.moduleId == owner.moduleId &&
-        candidate.ownerIndex < 0) {
-        if (candidate.kind == "typeAlias" && candidate.packageName == owner.packageName &&
-            candidate.name == head) { return unavailableNavigationTarget() }
-        if (!typeTargetCandidate(candidate) || !receiverVisibleFrom(candidate, owner.packageName) ||
-            !names.contains("${candidate.packageName}.${candidate.name}")) { continue }
+    for (candidate in source.declarations where candidate.ownerIndex < 0) {
+        if (candidate.kind == "typeAlias" && candidate.moduleId == owner.moduleId &&
+            candidate.packageName == owner.packageName && candidate.name == head) {
+            return unavailableNavigationTarget()
+        }
+        if (!typeTargetCandidate(candidate) || candidate.sourceKey == owner.sourceKey ||
+            !receiverVisibleFrom(candidate, owner.packageName) ||
+            (candidate.moduleId != owner.moduleId && candidate.visibility != "public") ||
+            !imports.selects(names, owner, candidate)) { continue }
         if (selected.isSome()) { return unavailableNavigationTarget(ambiguous: true) }
         selected = Some(candidate)
     }
@@ -187,25 +208,6 @@ private func supportsNavigation(documentation: DocumentationSet, moduleId: Strin
     false
 }
 
-private func targetSupportsNavigation(documentation: DocumentationSet, targetId: String,
-    omittedIndices: HashSet<Int64>): Bool {
-    var index: Int64 = 0
-    for (target in documentation.symbols) {
-        if (!omittedIndices.contains(index) && target.id == targetId) {
-            return supportsNavigation(documentation, target.moduleId)
-        }
-        index++
-    }
-    false
-}
-private func hasReverseRelationship(symbol: SymbolDoc, kind: String, display: String,
-    sourceId: String): Bool {
-    for (relationship in symbol.symbolRelationships) {
-        if (relationship.kind == kind && relationship.targetDisplay == display &&
-            relationship.targetSymbolId == Some(sourceId)) { return true }
-    }
-    false
-}
 private func setNavigationRelationship(symbol: SymbolDoc, kind: String, display: String,
     target: NavigationTarget): Unit {
     var unavailableIndex: Int64 = -1
@@ -217,14 +219,18 @@ private func setNavigationRelationship(symbol: SymbolDoc, kind: String, display:
             continue
         }
         found = true
-        if (relationship.state == "resolved" || relationship.targetSymbolId.isSome()) {
+        if (relationship.state == "resolved" || relationship.targetSymbolId.isSome() ||
+            relationship.targetSourceKey.isSome()) {
             // A provider-supplied identity, including a non-resolved one, is
             // authoritative. AST name matching must not redirect it.
             return
         }
-        if (relationship.state == "unavailable") {
-            unavailableIndex = index
+        if (relationship.state == "partial") {
+            // A unique local destination does not make the provider's fact complete.
+            relationship.targetSymbolId = target.symbolId
+            return
         }
+        if (relationship.state == "unavailable") { unavailableIndex = index }
         index++
     }
     if (unavailableIndex >= 0) {
@@ -250,9 +256,11 @@ private func setNavigationRelationship(symbol: SymbolDoc, kind: String, display:
     }
 }
 
-private func reverseKind(kind: String): ?String {
+private func reverseKind(kind: String, source: SymbolDoc, target: SymbolDoc): ?String {
     match (kind) {
-        case "superType" => Some("subType")
+        case "superType" => if (target.kind == "interface" && source.kind != "interface") {
+            Some("implementedBy")
+        } else { Some("subType") }
         case "implements" => Some("implementedBy")
         case "extensionTarget" => Some("extendedBy")
         case "override" => Some("overriddenBy")
@@ -260,39 +268,23 @@ private func reverseKind(kind: String): ?String {
     }
 }
 
-private func addReverseRelationship(symbols: ArrayList<SymbolDoc>, targetId: String,
-    kind: String, display: String, sourceId: String, documentation: DocumentationSet,
-    omittedIndices: HashSet<Int64>): Unit {
-    if (!targetSupportsNavigation(documentation, targetId, omittedIndices)) { return }
-    var index: Int64 = 0
-    for (target in symbols) {
-        if (!omittedIndices.contains(index) && target.id == targetId) {
-            if (!hasReverseRelationship(target, kind, display, sourceId)) {
-                target.symbolRelationships.add(
-                    SymbolRelationship(kind, display, "resolved", targetSymbolId: Some(sourceId)))
-            }
-            return
-        }
-        index++
+private func addReverseRelationship(target: SymbolDoc, source: SymbolDoc, kind: String,
+    state: String): Unit {
+    // AST superType and provider implements may describe the same declaration.
+    // Two extend blocks can have the same spelling but different identities.
+    for (existing in target.symbolRelationships where existing.kind == kind &&
+        existing.targetSymbolId == Some(source.id)) {
+        // A resolved AST spelling must not upgrade a provider's partial contract.
+        if (existing.state == "resolved" && state == "partial") { existing.state = state }
+        return
     }
-}
-
-private func addResolvedReverseRelationships(documentation: DocumentationSet, symbol: SymbolDoc,
-    kind: String, display: String, reverse: String, omittedIndices: HashSet<Int64>): Unit {
-    for (relationship in symbol.symbolRelationships) {
-        if (relationship.kind != kind || relationship.targetDisplay != display ||
-            relationship.state != "resolved") { continue }
-        match (relationship.targetSymbolId) {
-            case Some(targetId) => addReverseRelationship(documentation.symbols, targetId, reverse,
-                symbol.qualifiedName, symbol.id, documentation, omittedIndices)
-            case None => ()
-        }
-    }
+    target.symbolRelationships.add(SymbolRelationship(kind, source.qualifiedName, state,
+        targetSymbolId: Some(source.id)))
 }
 
 private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: DocumentationSet,
     idsBySourceKey: HashMap<String, String>, omittedIndices: HashSet<Int64>): Unit {
-    let imports = ExtensionImports()
+    let imports = NavigationImports(documentation)
     var index: Int64 = 0
     while (index < source.declarations.size && index < documentation.symbols.size) {
         if (omittedIndices.contains(index)) {
@@ -305,16 +297,12 @@ private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: D
             for (relationship in sourceDeclaration.relationships) {
                 var target = findNavigationTarget(relationship.targetSpelling, sourceDeclaration, source,
                     idsBySourceKey)
-                if (relationship.kind == "extensionTarget" && target.symbolId.isNone() && !target.ambiguous) {
-                    target = importedExtensionTarget(relationship.targetSpelling, sourceDeclaration, source,
+                if ((relationship.kind == "extensionTarget" || relationship.kind == "superType") &&
+                    target.symbolId.isNone() && !target.ambiguous) {
+                    target = importedNavigationTarget(relationship.targetSpelling, sourceDeclaration, source,
                         idsBySourceKey, imports)
                 }
                 setNavigationRelationship(symbol, relationship.kind, relationship.targetSpelling, target)
-                match (reverseKind(relationship.kind)) {
-                    case Some(reverse) => addResolvedReverseRelationships(documentation, symbol,
-                        relationship.kind, relationship.targetSpelling, reverse, omittedIndices)
-                    case None => ()
-                }
             }
         }
         index++
@@ -373,8 +361,6 @@ private func resolveOverrideRelations(documentation: DocumentationSet,
             if (matches.size == 1) {
                 relationship.state = "resolved"
                 relationship.targetSymbolId = Some(matches[0].id)
-                addReverseRelationship(documentation.symbols, matches[0].id, "overriddenBy",
-                    symbol.qualifiedName, symbol.id, documentation, omittedIndices)
             } else if (matches.size > 1) {
                 relationship.state = "ambiguous"
                 relationship.targetSymbolId = None
@@ -384,31 +370,26 @@ private func resolveOverrideRelations(documentation: DocumentationSet,
     }
 }
 
-private func resolveProviderReverseRelations(documentation: DocumentationSet,
+private func resolveReverseRelations(documentation: DocumentationSet,
     omittedIndices: HashSet<Int64>): Unit {
-    var symbolIndex: Int64 = 0
-    while (symbolIndex < documentation.symbols.size) {
-        let symbol = documentation.symbols[symbolIndex]
-        if (omittedIndices.contains(symbolIndex)) {
-            symbolIndex++
-            continue
-        }
-        if (!supportsNavigation(documentation, symbol.moduleId)) {
-            symbolIndex++
-            continue
-        }
-        for (relationship in symbol.symbolRelationships) {
-            if (relationship.state != "resolved") { continue }
-            match (relationship.targetSymbolId) {
-                case Some(targetId) => match (reverseKind(relationship.kind)) {
-                    case Some(reverse) => addReverseRelationship(documentation.symbols, targetId, reverse,
-                        symbol.qualifiedName, symbol.id, documentation, omittedIndices)
-                    case None => ()
-                }
-                case None => ()
+    let targets = HashMap<String, SymbolDoc>()
+    for (index in 0..documentation.symbols.size where !omittedIndices.contains(index)) {
+        let symbol = documentation.symbols[index]
+        if (supportsNavigation(documentation, symbol.moduleId)) { targets[symbol.id] = symbol }
+    }
+    for (index in 0..documentation.symbols.size where !omittedIndices.contains(index)) {
+        let source = documentation.symbols[index]
+        if (!targets.contains(source.id)) { continue }
+        for (relation in source.symbolRelationships) {
+            if (relation.state != "resolved" && relation.state != "partial") { continue }
+            let id = match (relation.targetSymbolId) { case Some(value) => value; case None => continue }
+            if (id == source.id) { continue }
+            let target = match (targets.get(id)) { case Some(value) => value; case None => continue }
+            if (let Some(kind) <- reverseKind(relation.kind, source, target)) {
+                if (kind == "overriddenBy" && relation.state != "resolved") { continue }
+                addReverseRelationship(target, source, kind, relation.state)
             }
         }
-        symbolIndex++
     }
 }
 
@@ -416,5 +397,5 @@ internal func resolveNavigationRelations(source: SourceSnapshot, documentation: 
     idsBySourceKey: HashMap<String, String>, omittedIndices: HashSet<Int64>): Unit {
     resolveSourceTypeRelations(source, documentation, idsBySourceKey, omittedIndices)
     resolveOverrideRelations(documentation, omittedIndices)
-    resolveProviderReverseRelations(documentation, omittedIndices)
+    resolveReverseRelations(documentation, omittedIndices)
 }

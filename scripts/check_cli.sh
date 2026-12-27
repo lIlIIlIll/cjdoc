@@ -101,17 +101,17 @@ check_cli_wire() {
     run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
         --output "${check_dir}/schemas"
 
-    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
-    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v21/functions.docs.json
-    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v21/types.docs.json
-    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v21/extend.docs.json
-    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v21/source-edges.docs.json
-    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v21/unsupported.docs.json
-    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v21/workspace.docs.json
+    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v22/basic.docs.json
+    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v22/functions.docs.json
+    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v22/types.docs.json
+    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v22/extend.docs.json
+    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v22/source-edges.docs.json
+    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v22/unsupported.docs.json
+    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v22/workspace.docs.json
     run_cli_golden "${binary}" "${check_dir}" conditional-linux tests/fixtures/projects/conditional \
-        tests/fixtures/golden-v21/conditional-linux.docs.json --cfg os=Linux
+        tests/fixtures/golden-v22/conditional-linux.docs.json --cfg os=Linux
     run_cli_golden "${binary}" "${check_dir}" path-dependencies tests/fixtures/projects/path_dependencies \
-        tests/fixtures/golden-v21/path-dependencies.docs.json --include-path-dependencies
+        tests/fixtures/golden-v22/path-dependencies.docs.json --include-path-dependencies
 
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
@@ -296,7 +296,7 @@ check_cli_rejections() {
     local strict_code invalid_code render_invalid_code resource_limit_code
     "${binary}" generate --project tests/fixtures/projects/basic --format json --stdout \
         --cache-dir "${check_dir}/cache/stdout" >"${check_dir}/stdout.json"
-    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/21" and len(value["declarations"]) == 25' \
+    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/22" and len(value["declarations"]) == 25' \
         "${check_dir}/stdout.json"
 
     set +e
@@ -363,7 +363,7 @@ check_cli_output_ownership() {
         --force-owned >/dev/null
     test "$(cat "${check_dir}/ownership/CNAME")" = 'docs.example.test'
     test ! -e "${check_dir}/ownership/html"
-    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/3" and value["digestAlgorithm"]=="sha256"; expected=sorted({d for item in value["files"] for d in ["/".join(item["path"].split("/")[:i]) for i in range(1,len(item["path"].split("/")))]}); assert value["directories"]==expected; assert all(hashlib.sha256(open(root+"/"+item["path"],"rb").read()).hexdigest()==item["sha256"] for item in value["files"])' \
+    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/4" and value["digestAlgorithm"]=="sha256"; assert set(value["files"])=={"docs.json"}; assert all(hashlib.sha256(open(root+"/"+path,"rb").read()).hexdigest()==sha for path,sha in value["files"].items())' \
         "${check_dir}/ownership"
 
     mkdir -p "${check_dir}/missing-manifest"
@@ -379,7 +379,7 @@ check_cli_output_ownership() {
 
     mkdir -p "${check_dir}/unowned-collision"
     printf '%s\n' 'unowned' >"${check_dir}/unowned-collision/docs.json"
-    printf '%s\n' '{"schemaVersion":"cjdoc.output/3","digestAlgorithm":"sha256","files":[],"directories":[]}' \
+    printf '%s\n' '{"schemaVersion":"cjdoc.output/4","digestAlgorithm":"sha256","files":{}}' \
         >"${check_dir}/unowned-collision/.cjdoc-output.json"
     set +e
     "${binary}" generate --project tests/fixtures/projects/basic --format json \
@@ -394,7 +394,7 @@ check_cli_output_ownership() {
         MINGW*|MSYS*|CYGWIN*) ;;
         *)
             mkdir -p "${check_dir}/symlink-target" "${check_dir}/symlink-output"
-            printf '%s\n' '{"schemaVersion":"cjdoc.output/3","digestAlgorithm":"sha256","files":[],"directories":[]}' \
+            printf '%s\n' '{"schemaVersion":"cjdoc.output/4","digestAlgorithm":"sha256","files":{}}' \
                 >"${check_dir}/symlink-output/.cjdoc-output.json"
             ln -s "${check_dir}/symlink-target" "${check_dir}/symlink-output/html"
             set +e

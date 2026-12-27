@@ -5,10 +5,7 @@ import yjson.*
 
 protected func appendSourceProvenance(out: StringBuilder, value: SourceProvenance): Unit {
     out.append("{\"state\":${escapeJsonString(value.state)},\"reason\":${escapeJsonString(value.reason)},\"repository\":")
-    match (value.repository) {
-        case Some(repository) => out.append("{\"url\":${escapeJsonString(repository.url)},\"revision\":${escapeJsonString(repository.revision)}}")
-        case None => out.append("null")
-    }
+    out.append(nullableRepository(value.repository))
     out.append(",\"repositoryPath\":${nullableString(value.repositoryPath)},\"sourceDigest\":${nullableString(value.sourceDigest)},")
     out.append("\"normalizedDigest\":${nullableString(value.normalizedDigest)},\"evidenceIdentity\":${nullableString(value.evidenceIdentity)},")
     out.append("\"evidenceKind\":${escapeJsonString(value.evidenceKind)}}")
@@ -38,7 +35,8 @@ internal func consumeSourceProvenanceEncoding(value: SourceProvenance, path: Str
     budget.consumeOptionalString(value.evidenceIdentity, path + ".evidenceIdentity")
     match (value.repository) {
         case Some(repository) =>
-            budget.consumeObject(path + ".repository", depth: 4, fields: 2)
+            budget.consumeObject(path + ".repository", depth: 4, fields: 3)
+            budget.consumeString(repository.provider, path + ".repository.provider")
             budget.consumeString(repository.url, path + ".repository.url")
             budget.consumeString(repository.revision, path + ".repository.revision")
         case None => budget.consumeBytes(4, path + ".repository")

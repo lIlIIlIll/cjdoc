@@ -90,6 +90,10 @@ PY
 
 `partial` 和 `unavailable` 只针对这条声明或它所在的模块，不代表整个项目类型检查失败。
 
+查看属性时，`returnType` 保留源码写法，能唯一对应到 getter 时还会给出实际类型。例如 `type Count = Int64` 用在 `prop size: Count` 上，`spelling` 仍是 `Count`，`semanticCanonical` 是 `Int64`。编译器会消去类型别名；没有可唯一对应的签名用法时，别名仍可能收到 `CJDOC2106`。
+
+查看类和接口时，`typeRelationships` 里的 `superType` 记录父类或接口，`extensionTarget` 记录扩展对象。扩展所实现的接口记在扩展声明上。`symbolRelationships` 中的 `override` 指向被覆盖的成员。导航也可以来自源码；要确认某个父类型是否得到编译器补充，请检查该类型的 `semanticProvider` 和 `semanticState`。
+
 ## 只使用源码信息
 
 本次不希望编译项目时，显式选择源码模式：

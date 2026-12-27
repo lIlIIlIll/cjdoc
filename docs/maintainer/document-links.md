@@ -265,7 +265,7 @@ receipt-sha256 = "<independently trusted 64 lowercase hex>"
 
 `root`、`url`、`revision` 是必需值；`repository-path`、`receipt`、`receipt-sha256` 可省略，但只有 receipt 和独立 pin 都有效时才可能产生 `verified` 来源。revision 必须是完整的小写 40 位 SHA。仓颉 API 的 `GenerationRequest.sourceRepositories` 使用 `None` 读取配置，`Some(...)` 整体覆盖配置；`Some([])` 表示严格来源模式但没有登记，不回退到 `ProjectInfo.repository`。没有 `module-id` 配置项；捕获后的来源按 `(moduleId, FileDoc.path)` 与声明实际 `SourceRange.path` 对应。
 
-每份 receipt 使用 `cjdoc.source-provenance/1`，结构只包含 schema version、仓库 URL/revision 与仓内文件路径/摘要：
+每份 receipt 使用 `cjdoc.source-provenance/1`。`repository.provider` 和登记表的 `provider` 按[相同的域名规则](../reference/configuration.md#sourcerepositories多仓源码来源登记)解析：受信任域名可省略，自建域名两处都要写。比较登记身份与复用回执时，除 URL 和 revision 外还要核对解析后的平台。Doc IR v22 中每个非空 `repository` 都保存 `provider`；声明与查询的来源投影保留它，旧的 GitHub 回执仍可使用：
 
 ```json
 {
@@ -282,7 +282,7 @@ receipt-sha256 = "<independently trusted 64 lowercase hex>"
 
 Receipt 拒绝未知或重复字段、缺失字段、重复/不安全路径、错误 URL/revision 或摘要。receipt 内不包含自报 trust pin；`receipt-sha256` 必须由调用方独立信任，且 pin 覆盖 receipt 的完整原始字节。`verified/receipt_matched` 表示登记仓库 URL、完整 revision、仓内路径和调用方 pin 的 receipt 相符，并且 receipt 中该文件摘要与本次 frontend 捕获的 raw bytes 相等。它不证明 Git commit/tree/blob 存在、仓库服务返回了该内容、构建成功或工作树干净；`evidenceKind` 明确写 `caller_pinned_receipt`。`sourceDigest` 是 raw bytes 摘要，`normalizedDigest` 是 CR/CRLF 换行归一后的捕获内容摘要，`evidenceIdentity` 是 pin 对应 receipt 原始字节的 SHA-256。
 
-状态由每个 `FileDoc.provenance` 保存，v18 wire 始终包含 `state`、`reason`、`repository`、`repositoryPath`、两个 source digest、`evidenceIdentity` 与 `evidenceKind`；所有无值字段都显式写 `null`，不得省略。`FileDoc` 的构造默认是 `unavailable/no_registration`。`declared/legacy_project_repository` 表示旧项目级仓库映射，保留链接但没有文件 digest、receipt identity 或 caller pin，永不升为 verified。未启用严格多仓登记且没有可用旧项目仓库映射时，状态为 `unavailable/no_project_repository`；严格模式下未登记文件为 `unavailable/no_registration`，缺少回执或文件校验失败也保持 `unavailable` 且不回退到 `ProjectInfo.repository`；互相冲突的非等价登记为 `ambiguous`。`unavailable`/`ambiguous` 不生成源码 URL，且不报告确定仓库。缺文件/未捕获内容的 digest 为 null；有实际观察的失败文件可保留对应 digest。
+状态由每个 `FileDoc.provenance` 保存，始终包含 `state`、`reason`、`repository`、`repositoryPath`、两个 source digest、`evidenceIdentity` 与 `evidenceKind`；所有无值字段都显式写 `null`，不得省略。`FileDoc` 的构造默认是 `unavailable/no_registration`。`declared/legacy_project_repository` 表示旧项目级仓库映射，保留链接但没有文件 digest、receipt identity 或 caller pin，永不升为 verified。未启用严格多仓登记且没有可用旧项目仓库映射时，状态为 `unavailable/no_project_repository`；严格模式下未登记文件为 `unavailable/no_registration`，缺少回执或文件校验失败也保持 `unavailable` 且不回退到 `ProjectInfo.repository`；互相冲突的非等价登记为 `ambiguous`。`unavailable`/`ambiguous` 不生成源码 URL，且不报告确定仓库。缺文件/未捕获内容的 digest 为 null；有实际观察的失败文件可保留对应 digest。
 
 声明的 `SourceReference` 从 `(moduleId, range.path)` 找唯一的 `FileDoc.provenance`，并附加 source range、`url`、`recordedRevision` 和 `revisionKind`。只有有效安全路径/范围且来源为 `verified` 或 `declared` 时才有 URL；其他状态保留范围、原因和可用 digest 但 URL 为 null。verified revision 的类型为 `exact`，旧分支/tag/ref 为 `ref`，无来源为 `unavailable`。Root 的主机路径不进入 wire。不存在或重复的文件映射不能靠 module 名、声明名或遍历顺序推断。
 
@@ -301,6 +301,6 @@ Receipt 拒绝未知或重复字段、缺失字段、重复/不安全路径、�
 
 ## 相关文档
 
-- [doc-ir.md](doc-ir.md)：Doc IR v21、当前 source-provenance/1 回执与文件来源 wire、导航 wire 的紧凑表示及 schema/golden 同步。
+- [doc-ir.md](doc-ir.md)：Doc IR v22、当前 source-provenance/1 回执与文件来源 wire、导航 wire 的紧凑表示及 schema/golden 同步。
 - [build.md](build.md)：CHIR worker 的构建与 `--semantic chir` 参数。
 - [release-process.md](release-process.md)：证据层级与发布 checklist。

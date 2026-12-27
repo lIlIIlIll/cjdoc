@@ -216,6 +216,24 @@ class OutputSpoolTransactionTest {
     }
 
     @TestCase
+    func textPartsCommitAsOneBudgetedUtf8Payload(): Unit {
+        let parent = createOutputTestTempDirectory()
+        let output = parent.join("site")
+        try {
+            withSpoolTestLock(output, { lock =>
+                let spool = OutputArtifactSpool(lock, artifactLimit: 5, totalLimit: 5, entryLimit: 1)
+                @ExpectThrows(spool.addTextParts("a.txt", "text/plain", ["字", "abc"]))
+                let entry = spool.addTextParts("a.txt", "text/plain", ["a", "", "字", "b"])
+                @Expect(spool.readText(entry, 5), "a字b")
+                writeOwnedSpoolWithLockHeld(output.toString(), spool, lock)
+            })
+            @Expect(String.fromUtf8(File.readFrom(output.join("a.txt"))), "a字b")
+            let manifest = String.fromUtf8(File.readFrom(output.join(".cjdoc-output.json")))
+            @Expect(manifest.contains(Sha256Digest.digest("a字b")))
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+
+    @TestCase
     func replacementChargesOnlyThePayloadDeltaAgainstTheLoweredBudget(): Unit {
         let parent = createOutputTestTempDirectory()
         let output = parent.join("site")

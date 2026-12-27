@@ -40,10 +40,10 @@ GOLDEN_NAMES = (
     "path-dependencies",
 )
 
-CURRENT_GOLDEN_VERSION = 21
+CURRENT_GOLDEN_VERSION = 22
 
 SCHEMA_NAMES = (
-    "doc-ir", "doc-ir-v21", "diagnostics", "cfg-matrix",
+    "doc-ir", "doc-ir-v22", "diagnostics", "cfg-matrix",
     "search-index", "search-index-v12", "symbol-index",
     "navigation-index", "api-surface", "api-surface-v3",
     "api-diff", "api-diff-v2", "documentation-coverage",
@@ -53,7 +53,7 @@ SCHEMA_NAMES = (
     "query-request", "query-result", "source-provenance",
 )
 SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir.schema.json',
-            'cjdoc.doc-ir/21',
+            'cjdoc.doc-ir/22',
             ('schemaVersion',
              'generator',
              'status',
@@ -75,8 +75,8 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
              'diagnostics',
              'dependencies',
              'documentSets')),
- 'doc-ir-v21': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v21.schema.json',
-                'cjdoc.doc-ir/21',
+ 'doc-ir-v22': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v22.schema.json',
+                'cjdoc.doc-ir/22',
                 ('schemaVersion',
                  'generator',
                  'status',
@@ -192,7 +192,7 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
 }
 SCHEMA_OPTIONAL_PROPERTIES = {
     "doc-ir": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
-    "doc-ir-v21": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
+    "doc-ir-v22": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
     "symbol-index": ("provenance", "version"),
     "site-manifest": ("defaultLanguage",),
     "query-request": (
@@ -207,6 +207,7 @@ SCHEMA_OPTIONAL_PROPERTIES = {
 }
 DOC_IR_CORE_DEFS = {
     "asset", "comment", "configuration", "declaration", "diagnostic", "file",
+    "plainSummaryComment", "locatedDiagnostic", "positiveCoordinate", "byteOffset",
     "generator", "macroInvocation", "markdownNode", "module", "orphanComment",
     "package", "parameter", "portablePath", "position", "project", "provider",
     "semanticInfo", "sourceRange", "sourceProvenance", "unsupportedDeclaration",
@@ -224,5 +225,4 @@ DOC_IR_ARRAY_REFS = {
     "macroInvocations": "macroInvocation",
     "unsupportedDeclarations": "unsupportedDeclaration",
     "unboundSemanticDeclarations": "unboundSemanticDeclaration",
-    "diagnostics": "diagnostic",
 }

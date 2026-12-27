@@ -217,6 +217,7 @@ internal func appendInlineMemberDetail(w: HtmlWriter,
     let headingTag = "h${min(6, sectionHeadingLevel)}"
     appendReaderRelationships(w, index, member, rootPrefix, typeLinkIndex, locale,
         headingTag: headingTag)
+    if (isTypeDeclaration(member)) { appendReverseTypesHtml(w, projection, member, rootPrefix, locale) }
     appendReverseTypeUsages(w, typeLinkIndex, member, rootPrefix, locale)
     projection.apiGuides(documentation, locale).append(w, member, locale, rootPrefix,
         headingTag: headingTag, headingSuffix: "-inline-" + htmlStableSlug(member.id))
@@ -706,6 +707,7 @@ private func appendSymbolMemberArea(w: HtmlWriter, documentation: DocumentationS
     typeLinkIndex: HtmlTypeLinkIndex, rootPrefix: String, locale: String): Unit {
     if (!hasMemberPage) { return }
     appendReaderRelationships(w, index, symbol, rootPrefix, typeLinkIndex, locale)
+    appendReverseTypesHtml(w, projection, symbol, rootPrefix, locale)
     if (!projection.members(symbol).entries.isEmpty()) {
         appendMemberBrowser(w, documentation, projection, index, symbol, assetLookup,
             typeLinkIndex, rootPrefix, locale)
@@ -742,6 +744,14 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
     index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
     locale!: String = "en", docVersion!: ?String = None, mounted!: Bool = false): String {
+    writeSymbolPage(documentation, projection, index, symbol, assetLookup, typeLinkIndex,
+        locale: locale, docVersion: docVersion, mounted: mounted).toString()
+}
+
+internal func writeSymbolPage(documentation: DocumentationSet, projection: RenderProjection,
+    index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
+    assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
+    locale!: String, docVersion!: ?String, mounted!: Bool = false): HtmlWriter {
     let routes = projection.apiRoutes.getOrThrow()
     let pageFile = routes.filePath(symbol.id).getOrThrow()
     let rootPrefix = projection.apiPageResourcePrefix(pageFile, mounted)
@@ -793,5 +803,5 @@ protected func renderSymbolPage(documentation: DocumentationSet, projection: Ren
     appendSymbolPageBody(w, documentation, projection, index, symbol,
         hasMemberPage, assetLookup, typeLinkIndex, rootPrefix, locale)
     appendPageEnd(w, documentation, locale: locale)
-    w.toString()
+    w
 }

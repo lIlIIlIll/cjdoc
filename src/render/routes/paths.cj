@@ -125,6 +125,23 @@ protected func safeRelativePath(value: String): Bool {
     true
 }
 
+// Only a bare language subtag can also be a reserved device name.
+protected func portableLanguageDirectory(locale: String): Bool {
+    locale.contains("-") || portableApiName(locale)
+}
+
+protected func uiLanguage(locale: String): String {
+    if (locale == "zh-CN") { "zh-CN" } else { "en" }
+}
+
+protected func languageName(locale: String): String {
+    match (locale) {
+        case "zh-CN" => "中文"
+        case "en" => "English"
+        case _ => locale
+    }
+}
+
 protected func label(locale: String, english: String, chinese: String): String {
-    if (locale == "zh-CN") { chinese } else { english }
+    if (uiLanguage(locale) == "zh-CN") { chinese } else { english }
 }

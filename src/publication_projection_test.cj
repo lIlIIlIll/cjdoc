@@ -75,7 +75,11 @@ private func projectionVisibleComment(): api_model.DocComment {
 private func publicationProjectionFixture(audience: String): api_model.DocumentationSet {
     let host = api_model.SymbolDoc(PROJECTION_HOST, "class", "Host", "fixture.Host", "fixture",
         PROJECTION_MODULE, "public", projectionRange(1), "public class Host",
-        SemanticInfo("partial", "ast"))
+        SemanticInfo("partial", "ast"), symbolRelationships: [
+            api_model.SymbolRelationship("subType", "fixture.Internal", "partial",
+                targetSymbolId: Some(PROJECTION_INTERNAL)),
+            api_model.SymbolRelationship("extendedBy", "fixture.Host", "resolved",
+                targetSymbolId: Some(PROJECTION_EXTEND))])
     let visible = api_model.SymbolDoc(PROJECTION_VISIBLE, "function", "visible", "fixture.visible",
         "fixture", PROJECTION_MODULE, "public", projectionRange(2), "public func visible(): Unit",
         SemanticInfo("partial", "ast"), documentation: Some(projectionVisibleComment()))
@@ -214,6 +218,10 @@ class PublicationProjectionTest {
             PROJECTION_EXTENSION_MEMBER]) {
             @Expect(projectionFind(projected, id).isSome(), true)
         }
+        let reverse = projectionFind(projected, PROJECTION_HOST).getOrThrow().symbolRelationships
+        @Assert(reverse.size, 1)
+        @Expect(reverse[0].targetSymbolId, Some(PROJECTION_EXTEND))
+        @Expect(!encoded.contains("fixture.Internal"))
         @Expect(projected.packages[0].symbolIds.size, 4)
         @Expect(projected.packages[0].symbolIds.toArray().contains(PROJECTION_HELPER), false)
         // A re-export keeps only its still-published binding.

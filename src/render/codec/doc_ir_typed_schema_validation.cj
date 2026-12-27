@@ -16,34 +16,6 @@ private func isLowerHexOfLength(value: String, expected: Int64): Bool {
     true
 }
 
-private func isValidGithubSegment(segment: String): Bool {
-    if (segment.isEmpty()) { return false }
-    for (index in 0..segment.size) {
-        let byte = segment[index]
-        let ok = (byte >= b'A' && byte <= b'Z') || (byte >= b'a' && byte <= b'z') ||
-            (byte >= b'0' && byte <= b'9') || byte == b'.' || byte == b'_' || byte == b'-'
-        if (!ok) { return false }
-    }
-    true
-}
-
-private func isValidRepositoryUrl(url: String): Bool {
-    let prefix = "https://github.com/"
-    if (!url.startsWith(prefix)) { return false }
-    let rest = url[prefix.size..]
-    let parts = rest.split("/")
-    parts.size == 2 && isValidGithubSegment(parts[0]) && isValidGithubSegment(parts[1])
-}
-
-private func validateRepositoryInfo(repository: RepositoryInfo, path: String): Unit {
-    if (!isValidRepositoryUrl(repository.url)) {
-        domainFail("${path}.url", "repository url must match https://github.com/<owner>/<repo>")
-    }
-    if (repository.revision.isEmpty()) {
-        domainFail("${path}.revision", "repository revision must not be empty")
-    }
-}
-
 private func isValidSemanticState(state: String): Bool {
     state == "resolved" || state == "partial" || state == "unavailable" || state == "ambiguous"
 }
@@ -61,7 +33,7 @@ private func isAdmonitionDocumentShape(markdown: MarkdownNode): Bool {
 }
 
 private func isValidDocLanguage(language: String): Bool {
-    language == "zh-CN" || language == "en"
+    parsedDocumentationLanguage(language) == Some(language)
 }
 
 private func isValidSourceRepositoryPath(value: String): Bool {
@@ -100,7 +72,6 @@ private func validateSourceProvenanceFields(value: SourceProvenance, path: Strin
     if (value.evidenceKind != "caller_pinned_receipt" && value.evidenceKind != "none") {
         domainFail("${path}.evidenceKind", "invalid source provenance evidenceKind")
     }
-    if (let Some(repo) <- value.repository) { validateRepositoryInfo(repo, "${path}.repository") }
     if (let Some(repoPath) <- value.repositoryPath) {
         if (!isValidSourceRepositoryPath(repoPath)) {
             domainFail("${path}.repositoryPath", "invalid source repository path")
@@ -368,9 +339,6 @@ private func validateRootAndLanguageFields(documentation: DocumentationSet): Uni
     if (documentation.project.name.isEmpty() || documentation.project.kind.isEmpty()) {
         domainFail("$.project", "project name and kind must not be empty")
     }
-    if (let Some(repo) <- documentation.project.repository) {
-        validateRepositoryInfo(repo, "$.project.repository")
-    }
     let audience = documentation.configuration.audience
     if (audience != "external" && audience != "package" && audience != "all") {
         domainFail("$.configuration.audience", "invalid audience")
@@ -389,7 +357,7 @@ private func validateRootAndLanguageFields(documentation: DocumentationSet): Uni
         if (!isValidDocLanguage(options.defaultLanguage)) {
             domainFail("$.languageOptions.defaultLanguage", "invalid defaultLanguage")
         }
-        if (options.languages.isEmpty() || options.languages.size > 2) {
+        if (options.languages.isEmpty() || options.languages.size > MAX_PUBLICATION_LANGUAGES) {
             domainFail("$.languageOptions.languages", "languages must contain 1 or 2 items")
         }
         let seen = HashSet<String>()

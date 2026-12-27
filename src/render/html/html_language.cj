@@ -1,9 +1,17 @@
 protected package cjdoc.render.html
 
 import cjdoc.render.reading.contentLanguageLabel
-import cjdoc.render.routes.label
+import cjdoc.render.routes.uiLanguage
 import cjdoc.model.*
 import std.collection.*
+
+internal func appendUiFallback(w: HtmlWriter, locale: String): Unit {
+    let ui = uiLanguage(locale)
+    if (ui == locale) { return }
+    w.textElement("p", "The interface is shown in English because it is not available in ${locale}.",
+        attrs: [htmlClass("cj-content-language"), htmlAttr("lang", ui),
+            htmlAttr("data-cjdoc-ui-fallback", ui)])
+}
 
 internal func appendContentLanguageHtml(w: HtmlWriter, tag: DocTag, locale: String): Unit {
     if (tag.translationState.isEmpty()) { return }

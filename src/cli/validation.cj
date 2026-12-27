@@ -1,5 +1,6 @@
 protected package cjdoc.cli
 
+import cjdoc.model.documentationLanguage
 import cjdoc.render as public_render
 import cjdoc.stdlib_docs.{hasBuiltInStandardLibraryDocsBase,
     isValidStandardLibraryDocsBaseUrl, isValidStandardLibraryDocsVersion}
@@ -71,9 +72,7 @@ private func validateCommandOptionValues(options: NewCliOptions): Unit {
             throw IllegalArgumentException("coverage thresholds must be in 0..100")
         }
     }
-    if (options.locale != "zh-CN" && options.locale != "en") {
-        throw IllegalArgumentException("--locale must be zh-CN or en")
-    }
+    options.locale = documentationLanguage(options.locale)
     if (options.allLanguages && (options.localeExplicit || options.stdout)) {
         throw IllegalArgumentException("--all-languages requires site Markdown or HTML directory output and conflicts with --locale")
     }

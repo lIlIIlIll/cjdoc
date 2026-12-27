@@ -141,9 +141,7 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
     }
     func analyzeModule(moduleId: String,
         declarations: ReadOnlyList<public_provider.SourceDeclarationView>): public_provider.SemanticBatch {
-        // Canonical types come only from structured CHIR. The host binder keeps
-        // its conservative source-local navigation fallback, including when
-        // CHIR is unavailable; this does not claim compiler-proven relationships.
+        // The host still supplies source-local navigation for unmatched edges.
         let capabilities = public_model.SemanticCapabilities(true, true, true, true, false,
             relationships: true)
         let diagnostics = ArrayList<public_model.Diagnostic>()
@@ -205,16 +203,20 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
         for (declaration in source.declarations where declaration.moduleId == moduleId) {
             sourceByKey[declaration.sourceKey] = declaration
         }
+        let packages = HashMap<String, ChirPackageBindings>()
+        for (name in packageNames) { packages[name] = ChirPackageBindings(summaries[moduleId + ":" + name]) }
+        for (view in declarations where !sourceOnlyKeys.contains(view.id.serialize())) {
+            packages[view.packageName].index(view, declarations,
+                importsByFile.get(view.source.path).getOrDefault({ => [] }), sourceByKey)
+        }
+        for ((_, bindings) in packages) { bindings.collectAliasUses(sourceByKey, importsByFile) }
         for (view in declarations) {
-            let sourceOnly = sourceOnlyKeys.contains(view.id.serialize())
-            let key = moduleId + ":" + view.packageName
-            let summary = summaries[key]
-            let resolved: ?ChirResolvedSignature = if (sourceOnly) { None } else {
-                let imports = importsByFile.get(view.source.path).getOrDefault({ => [] })
-                chirResolvedSignature(summary, view, declarations, imports, sourceByKey)
-            }
-            let preliminary = if (sourceOnly) { 1 } else { chirBacksDeclaration(summary, view, declarations) }
-            let matchState = if (preliminary == 2 && resolved.isSome()) { 1 } else { preliminary }
+            let key = view.id.serialize()
+            let bindings = packages[view.packageName]
+            let resolved = bindings.signature(key)
+            let matchState = if (sourceOnlyKeys.contains(key) || resolved.isSome() ||
+                (view.kind == "typeAlias" && bindings.hasAlias(view.name))) { 1 }
+                else { chirBacksDeclaration(bindings.summary, view, declarations) }
             let backed = matchState != 0
             if (matchState == 0) { unmatched++ }
             if (matchState == 2) { ambiguous++ }
@@ -263,9 +265,17 @@ protected class ChirSemanticProviderFactory <: public_provider.SemanticProviderF
             } else {
                 None
             }
+            let original = sourceByKey[key]
+            var typeEdges: Array<public_provider.SemanticTypeRelationship> = []
+            var symbolEdges: Array<public_provider.SemanticSymbolRelationship> = []
+            if (matchState == 1 && (!original.relationships.isEmpty() || !original.symbolRelationships.isEmpty())) {
+                (typeEdges, symbolEdges) = bindings.relationships(view, original,
+                    importsByFile.get(view.source.path).getOrDefault({ => [] }))
+            }
             result.add(public_provider.SemanticDeclaration(view.id, semanticState,
                 visibility: visibility, ownerId: ownerId,
-                parameters: parameters.toArray(), returnType: returnType))
+                parameters: parameters.toArray(), returnType: returnType,
+                typeRelationships: typeEdges, symbolRelationships: symbolEdges))
         }
         if (ambiguous > 0) {
             diagnostics.add(public_model.Diagnostic("warning", "CJDOC2105",

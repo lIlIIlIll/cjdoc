@@ -55,7 +55,7 @@ def ir_transition_pair():
         }],
     }
     after = deepcopy(before)
-    after["schemaVersion"] = "cjdoc.doc-ir/21"
+    after["schemaVersion"] = "cjdoc.doc-ir/22"
     after["metadata"]["fields"] = []
     del after["modules"][0]["repositoryPath"]
     after["files"][0]["provenance"] = {
@@ -969,7 +969,39 @@ class ReaderTransitionEvidenceTests(unittest.TestCase):
                     check_native_ir(baseline, candidate, old, new, profile, budget["docIrTransition"])
             self.assertEqual(budget, frozen)
 
-    def test_ir_registration_accepts_only_the_exact_v17_v21_defaults(self):
+    def test_compact_summary_preserves_source_text_and_diagnostic_position(self):
+        before, after = ir_transition_pair()
+        position = dict(path="src/api.cj", startLine=2, startColumn=1, startByte=10,
+                        endLine=2, endColumn=9, endByte=18)
+        source = dict(path="src/api.cj", start=dict(line=2, column=1, byteOffset=10),
+                      end=dict(line=2, column=9, byteOffset=18))
+        leaf = dict(kind="text", literal="Read me", source=None, metadata=None, children=[])
+        paragraph = dict(leaf, kind="paragraph", literal="", children=[leaf])
+        tree = dict(paragraph, kind="document", children=[paragraph])
+        field = dict(fieldId="s", kind="summary", subject="", language="en", text="Read me",
+                     markdown=tree, source=source, state="valid", referenceState="unavailable",
+                     targetSymbolId=None, directives="", navigation=None)
+        before["declarations"][0].update(origin=dict(kind="source", macroSymbolId=None),
+            documentation=dict(rawText="/** Read me */", summary="Read me", description="",
+                               defaultLanguage="en", markdown=tree, tags=[], localizedTexts=[field]))
+        after["declarations"][0].update(origin="source", documentation=dict(position,
+            plainSummary="Read me", rawText="/** Read me */", defaultLanguage="en", fieldId="s",
+            translationState=None))
+        diagnostic = dict(code="CJDOC3108", severity="warning", message="Missing", symbolId="native:target")
+        before["diagnostics"] = [dict(diagnostic, source=source)]
+        after["diagnostics"] = [dict(diagnostic, **position)]
+        registration = register_ir_observation(before, "a" * 64, after["generator"]["version"])
+        compare_ir_transition(before, after, registration, "a" * 64)
+        for key, value in (("plainSummary", "Changed"), ("endByte", 19), ("extra", 1)):
+            altered = deepcopy(after)
+            altered["declarations"][0]["documentation"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                compare_ir_transition(before, altered, registration, "a" * 64)
+        after["diagnostics"][0]["startColumn"] = 2
+        with self.assertRaises(ValueError):
+            compare_ir_transition(before, after, registration, "a" * 64)
+
+    def test_ir_registration_accepts_only_the_exact_v17_v22_defaults(self):
         before, after = ir_transition_pair()
         registration = register_ir_observation(before, "a" * 64, after["generator"]["version"])
         before_copy, after_copy = deepcopy(before), deepcopy(after)

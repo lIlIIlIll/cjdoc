@@ -2,7 +2,7 @@ package cjdoc.render
 
 import cjdoc.render.foundation.{RenderArtifact, RenderResourceLimitException}
 import cjdoc.render.search.searchStaticProfileName
-import cjdoc.render.routes.markdownPackagePagePath
+import cjdoc.render.routes.{markdownPackagePagePath, markdownSymbolPagePath}
 import cjdoc.render.reading.readerRelationshipLabel
 import cjdoc.render.html.{
     HtmlTypeLinkIndex, RenderProjection, renderStandaloneMarkdownHtml, renderSymbolAlias, renderSymbolPage}
@@ -668,7 +668,13 @@ class RendererSafetyTest {
         let secretId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Areader-relationships::fixture::class:PrivateReader#g0()"
         let contract = SymbolDoc(contractId, "interface", "Readable", "fixture.Readable",
             "fixture", moduleId, "public", source, "public interface Readable",
-            SemanticInfo("partial", "ast"))
+            SemanticInfo("partial", "ast"), symbolRelationships: [
+                SymbolRelationship("implementedBy", "fixture.TextReader", "partial",
+                    targetSymbolId: Some(ownerId)),
+                SymbolRelationship("implementedBy", "fixture.PrivateReader", "resolved",
+                    targetSymbolId: Some(secretId)),
+                SymbolRelationship("implementedBy", "<script>bad()</script>", "partial")
+            ])
         let privateReader = SymbolDoc(secretId, "class", "PrivateReader", "fixture.PrivateReader",
             "fixture", moduleId, "private", source, "private class PrivateReader",
             SemanticInfo("partial", "ast"))
@@ -743,6 +749,25 @@ class RendererSafetyTest {
         @Expect(page.contains("Declaration metadata"), false)
         @Expect(page.contains("Symbol ID"), false)
         @Expect(page.contains("Semantic information"), false)
+        for (locale in ["en", "zh-CN"]) {
+            let artifacts = renderDocumentationFormatsWithOptions(document, ["html", "markdown"], locale: locale)
+            let html = rendererSafetyPage(artifacts, document, contractId)
+            let markdown = rendererSafetyContent(artifacts, "markdown/" + markdownSymbolPagePath(contract))
+            let heading = label(locale, "Implementors", "已知实现者")
+            let status = label(locale, "Module: reader-relationships · partial", "模块：reader-relationships · 部分解析")
+            @Expect(html.contains("${heading} · 2"))
+            @Expect(html.contains("<code>fixture.TextReader</code></a>"))
+            @Expect(html.contains("<code>&lt;script&gt;bad()&lt;/script&gt;</code>"))
+            @Expect(!html.contains("<script>bad()"))
+            @Expect(markdown.contains("## ${heading}\n"))
+            @Expect(markdown.contains("<details open><summary>2"))
+            @Expect(markdown.contains("[`fixture.TextReader`]("))
+            @Expect(markdown.contains("- `<script>bad()</script>`"))
+            for (output in [html, markdown]) {
+                @Expect(output.contains(status))
+                @Expect(!output.contains("PrivateReader"))
+            }
+        }
     }
 
     @TestCase
@@ -1027,12 +1052,12 @@ class RendererSafetyTest {
 
     @TestCase
     func frozenSourceOnlyOldParseRendersItsAnnotationReason(): Unit {
-        // The published v21 fixture is a real source-only declaration: its
+        // The published v22 fixture is a real source-only declaration: its
         // source annotation carries the message and the comment has no
         // @deprecated prose.
         let root = testRepositoryRoot()
         let document = decodeDocIr(String.fromUtf8(
-            File.readFrom(root.join("tests/fixtures/golden-v21/basic.docs.json"))))
+            File.readFrom(root.join("tests/fixtures/golden-v22/basic.docs.json"))))
         var checked = false
         for (symbol in document.declarations where symbol.name == "oldParse") {
             checked = true

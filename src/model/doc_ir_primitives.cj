@@ -2,7 +2,7 @@ package cjdoc.model
 
 import std.collection.*
 
-public let DOC_IR_SCHEMA_VERSION = "cjdoc.doc-ir/21"
+public let DOC_IR_SCHEMA_VERSION = "cjdoc.doc-ir/22"
 public let DOC_IR_MAX_TYPE_DEPTH: Int64 = 64
 public let DOC_IR_MAX_MARKDOWN_DEPTH: Int64 = 64
 public let DOC_IR_MAX_FENCE_LENGTH: Int64 = 1024
@@ -92,45 +92,101 @@ public class GeneratorInfo {
     }
 }
 
-private func validRepositorySegment(value: String): Bool {
-    if (value.isEmpty() || value == "." || value == "..") { return false }
-    for (byte in value.toArray()) {
-        let allowed = (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') ||
-            (byte >= b'0' && byte <= b'9') || byte == b'.' || byte == b'_' || byte == b'-'
-        if (!allowed) { return false }
+private func validRepositoryHost(host: String): Bool {
+    if (host.size > 253) { return false }
+    let labels = host.split(".")
+    if (labels.size < 2) { return false }
+    for (part in labels) {
+        if (part.isEmpty() || part.size > 63 || part.startsWith("-") || part.endsWith("-")) { return false }
+        for (index in 0..part.size) {
+            let byte = part[index]
+            if (!((byte >= b'a' && byte <= b'z') || (byte >= b'0' && byte <= b'9') || byte == b'-')) {
+                return false
+            }
+        }
     }
-    true
+    let first = labels[labels.size - 1][0]
+    first >= b'a' && first <= b'z'
 }
 
-private func validRepositoryUrl(value: String): Bool {
-    let parts = value.split("/")
-    parts.size == 5 && parts[0] == "https:" && parts[1].isEmpty() &&
-        parts[2] == "github.com" && validRepositorySegment(parts[3]) &&
-        validRepositorySegment(parts[4])
+private func validRepositoryRootPath(path: String, gitlab: Bool): Bool {
+    // Scan without materializing an unbounded array of subgroup names on replay.
+    var start: Int64 = 0
+    var count: Int64 = 0
+    for (index in 0..(path.size + 1)) {
+        if (index == path.size || path[index] == b'/') {
+            let segment = path[start..index]
+            if (segment.isEmpty() || segment == "." || segment == ".." || (gitlab && segment == "-")) {
+                return false
+            }
+            count++
+            start = index + 1
+            continue
+        }
+        let byte = path[index]
+        if (!((byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') ||
+            (byte >= b'0' && byte <= b'9') || byte == b'.' || byte == b'_' || byte == b'-')) {
+            return false
+        }
+    }
+    count == 2 || (gitlab && count > 2)
+}
+
+private func repositoryProvider(url: String, requested: ?String): String {
+    if (!url.startsWith("https://")) { return "" }
+    let parts = url[8..].split("/", 2)
+    if (parts.size != 2) { return "" }
+    let known = match (parts[0]) {
+        case "github.com" => "github"
+        case "gitcode.com" => "gitcode"
+        case "gitlab.com" => "gitlab"
+        case "gitea.com" => "gitea"
+        case "gitee.com" => "gitee"
+        case _ => ""
+    }
+    let provider = requested.getOrDefault({ => known })
+    if (known.isEmpty()) {
+        if (!["github", "gitcode", "gitlab", "gitea", "gitee"].contains(provider) ||
+            !validRepositoryHost(parts[0])) { return "" }
+    } else if (provider != known) {
+        return ""
+    }
+    if (!validRepositoryRootPath(parts[1], provider == "gitlab")) { return "" }
+    provider
 }
 
 private func validRepositoryRevision(value: String): Bool {
     if (value.isEmpty()) { return false }
-    for (byte in value.toArray()) {
-        if (byte <= 0x20u8 || byte == 0x7Fu8) { return false }
+    var start: Int64 = 0
+    for (index in 0..(value.size + 1)) {
+        if (index == value.size || value[index] == b'/') {
+            let segment = value[start..index]
+            if (segment == "." || segment == "..") { return false }
+            start = index + 1
+        } else if (value[index] <= 0x20u8 || value[index] == 0x7Fu8) {
+            return false
+        }
     }
     true
 }
 
+/** Canonical HTTPS repository root. Self-hosted domains require an explicit provider. */
 public class RepositoryInfo {
     public let url: String
     public let revision: String
+    public let provider: String
 
-    public init(url: String, revision: String) {
-        if (!validRepositoryUrl(url)) {
-            throw IllegalArgumentException(
-                "repository URL must be a canonical GitHub HTTPS repository root")
+    public init(url: String, revision: String, provider!: ?String = None) {
+        let resolved = repositoryProvider(url, provider)
+        if (resolved.isEmpty()) {
+            throw IllegalArgumentException("repository URL must be a canonical HTTPS root matching its provider")
         }
         if (!validRepositoryRevision(revision)) {
-            throw IllegalArgumentException("repository revision must be non-empty without whitespace or controls")
+            throw IllegalArgumentException("repository revision must be non-empty without whitespace, controls or dot segments")
         }
         this.url = url
         this.revision = revision
+        this.provider = resolved
     }
 }
 

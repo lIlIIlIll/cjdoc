@@ -1,6 +1,6 @@
 protected package cjdoc.render.html
 
-import cjdoc.render.routes.{boundedHtmlSlug, symbolAnchor, label}
+import cjdoc.render.routes.{boundedHtmlSlug, symbolAnchor, label, languageName, uiLanguage}
 import cjdoc.render.codec.isDocIrContainerKind
 import cjdoc.model.*
 import std.collection.*
@@ -291,8 +291,16 @@ internal func appendSidebarTree(w: HtmlWriter, projection: RenderProjection,
                 w.textElement("p", projected.source.name,
                     attrs: [htmlClass("cj-tree__module-label")])
             }
-            w.open("ul", attrs: [htmlClass("cj-tree__list")])
+            // Keep the active branch and the complete no-script index. Other
+            // package rows are identical on every API page and live in sidebar-index.js.
+            let sparse = currentPackagePath.isSome() && projected.packages.size > SIDEBAR_SERVER_WINDOW
+            let list = htmlClass("cj-tree__list")
+            w.open("ul", attrs: if (sparse) {
+                [list, htmlAttr("data-cjdoc-package-ordinals", projected.sidebarOrdinals.toString())]
+            } else { [list] })
             for (pkg in projected.packages) {
+                if (sparse && currentPackagePath != Some(projection.packageFileHref(pkg.source.moduleId,
+                    pkg.source.name))) { continue }
                 appendSidebarPackage(w, projection, pkg, rootPrefix, locale,
                     currentPackagePath, currentId, currentPagePath)
             }
@@ -366,7 +374,11 @@ protected func appendHtmlSidebar(w: HtmlWriter, projection: RenderProjection,
 
 private func appendShellHeader(w: HtmlWriter, documentation: DocumentationSet,
     rootPrefix: String, apiPrefix: String, locale: String, docVersion: ?String): Unit {
-    w.open("header", attrs: [htmlClass("cj-header")])
+    if (uiLanguage(locale) != locale) {
+        w.open("header", attrs: [htmlClass("cj-header"), htmlAttr("lang", uiLanguage(locale))])
+    } else {
+        w.open("header", attrs: [htmlClass("cj-header")])
+    }
     w.open("div", attrs: [htmlClass("cj-header__inner")])
     w.open("button", attrs: [htmlClass("cj-button cj-button--icon cj-header__menu"),
         htmlAttr("type", "button"), htmlFlag("data-cjdoc-menu"),
@@ -398,7 +410,7 @@ private func appendShellHeader(w: HtmlWriter, documentation: DocumentationSet,
     // Byte-exact replacement marker: site_languages.cj swaps this span for the
     // finished language toggle, and single-language pages keep it as a label.
     w.open("span", attrs: [htmlClass("language-label"), htmlAttr("lang", locale)])
-    w.text(label(locale, "English", "中文"))
+    w.text(languageName(locale))
     w.close("span")
     w.open("button", attrs: [htmlClass("cj-button cj-button--icon cj-header__settings"),
         htmlAttr("type", "button"), htmlFlag("data-cjdoc-theme-toggle"),
@@ -496,6 +508,7 @@ internal func appendPageStart(w: HtmlWriter, title: String, rootPrefix: String,
     w.open("main", attrs: [htmlAttr("id", "cjdoc-main"), htmlClass("cj-main"),
         htmlFlag("data-cjdoc-content"), htmlAttr("tabindex", "-1")])
     w.open("div", attrs: [htmlClass("cj-content")])
+    appendUiFallback(w, locale)
     w.open("details", attrs: [htmlClass("cj-toc-mobile"),
         htmlFlag("data-cjdoc-mobile-toc"), htmlFlag("hidden")])
     w.textElement("summary", label(locale, "On this page", "本页目录"),

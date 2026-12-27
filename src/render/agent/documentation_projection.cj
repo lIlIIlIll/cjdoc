@@ -7,7 +7,8 @@ import cjdoc.render.markdown.{
     appendDocumentationListTagMarkdown, appendDocumentationMarkdown, appendDocumentationTagMarkdown,
     appendTagSubjectMarkdown, appendTypeRefMarkdown, markdownCanonicalSymbolDestination,
     markdownOutputRootPrefix}
-import cjdoc.render.html.{RenderProjection, buildAssetLookup, projectAssets}
+import cjdoc.render.html.{
+    RenderProjection, appendReverseTypesMarkdown, buildAssetLookup, isReverseTypeRelationship, projectAssets}
 import cjdoc.render.routes.{symbolAnchor, label, selectedDocumentationPages}
 import cjdoc.render.foundation.{
     RenderTextBuffer, appendEscapedMarkdownText, appendMarkdownCodeSpan, appendMarkdownCodeBlock}
@@ -28,7 +29,7 @@ protected class DeclarationMarkdownProjection {
     init(documentation: DocumentationSet, projection: RenderProjection, locale: String) {
         this.documentation = documentation
         this.projection = projection
-        this.locale = if (locale == "zh-CN") { "zh-CN" } else { "en" }
+        this.locale = locale
         this.assets = projectAssets(documentation, projection,
             pages: selectedDocumentationPages(documentation, this.locale))
         this.symbolIndex = projection.visibleIndex
@@ -326,6 +327,7 @@ protected class DeclarationMarkdownProjection {
             out.append("\n")
         }
         for (relationship in symbol.symbolRelationships) {
+            if (isReverseTypeRelationship(symbol, relationship)) { continue }
             // Audience-hidden targets stay hidden: an agent must not recover a
             // declaration the site projection removed.
             if (let Some(targetId) <- relationship.targetSymbolId) {
@@ -350,6 +352,7 @@ protected class DeclarationMarkdownProjection {
             out.append("\n")
         }
         out.append("\n")
+        appendReverseTypesMarkdown(out, projection, symbol, pagePath, locale, canonicalHtml: true)
     }
 
     private func appendSymbolReference(out: RenderTextBuffer, target: SymbolDoc,

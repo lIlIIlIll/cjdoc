@@ -27,10 +27,10 @@ private class RenderedPackageBatchItem {
 private class RenderedSymbolBatchItem {
     let aliases: Array<(String, String)>
     let pageFile: String
-    let pageHtml: String
+    let pageHtml: Array<String>
     let mountedHtml: ?String
 
-    init(aliases: Array<(String, String)>, pageFile: String, pageHtml: String, mountedHtml: ?String) {
+    init(aliases: Array<(String, String)>, pageFile: String, pageHtml: Array<String>, mountedHtml: ?String) {
         this.aliases = aliases
         this.pageFile = pageFile
         this.pageHtml = pageHtml
@@ -39,7 +39,8 @@ private class RenderedSymbolBatchItem {
 
     prop byteSize: Int64 {
         get() {
-            var total: Int64 = pageFile.size + pageHtml.size
+            var total: Int64 = pageFile.size
+            for (part in pageHtml) { total += part.size }
             for ((alias, html) in aliases) { total += alias.size + html.size }
             if (let Some(html) <- mountedHtml) { total += html.size }
             total
@@ -83,12 +84,12 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         let searchSignatures = renderSearchSignatureIndex(documentation, projection)
         let sidebarIndex = renderSidebarIndexScript(projection, locale)
         let styleCss = renderHtmlStylesheet(htmlFonts)
-        let _ = artifacts.addText("html/index.html", "text/html; charset=utf-8",
+        let _ = artifacts.addTextParts("html/index.html", "text/html; charset=utf-8",
             renderHtmlIndex(documentation, projection, locale: locale, docVersion: docVersion))
-        let _ = artifacts.addText("html/search-index.json", "application/json", searchIndex)
-        let _ = artifacts.addText("html/search-index.js", "text/javascript; charset=utf-8",
+        let _ = artifacts.addTextParts("html/search-index.json", "application/json", searchIndex)
+        let _ = artifacts.addTextParts("html/search-index.js", "text/javascript; charset=utf-8",
             renderSearchIndexScript(searchIndex, searchSignatures))
-        let _ = artifacts.addText("html/sidebar-index.js", "text/javascript; charset=utf-8", sidebarIndex)
+        let _ = artifacts.addTextParts("html/sidebar-index.js", "text/javascript; charset=utf-8", sidebarIndex.parts())
         let _ = artifacts.addText("html/theme-bootstrap.js", "text/javascript; charset=utf-8",
             HTML_THEME_BOOTSTRAP_SCRIPT)
         let _ = artifacts.addText("html/search.js", "text/javascript; charset=utf-8",
@@ -103,7 +104,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         }
         let cacheContext: ?HtmlRenderCacheContext = pageCache.map({ cache =>
             HtmlRenderCacheContext(cache, documentation, projection, assetLookup,
-                sidebarIndex, styleCss, locale, docVersion)
+                sidebarIndex.toString(), styleCss, locale, docVersion)
         })
         renderInBoundedWaves(projection.packages.toArray(), jobs, 4, { pkg =>
             let canonical = projection.packageFile(pkg.source.moduleId, pkg.source.name)
@@ -141,13 +142,13 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
             let pageHtml = match (cacheContext) {
                 case Some(ctx) =>
                     let key = ctx.symbolPageKey(symbol, pageFile, false, projection, index, typeLinkIndex)
-                    ctx.getOrRender(key, { =>
+                    [ctx.getOrRender(key, { =>
                         renderSymbolPage(documentation, projection, index, symbol, assetLookup,
                             typeLinkIndex, locale: locale, docVersion: docVersion)
-                    })
+                    })]
                 case None =>
-                    renderSymbolPage(documentation, projection, index, symbol, assetLookup,
-                        typeLinkIndex, locale: locale, docVersion: docVersion)
+                    writeSymbolPage(documentation, projection, index, symbol, assetLookup,
+                        typeLinkIndex, locale: locale, docVersion: docVersion).completedBuffer().parts()
             }
             let mountedHtml: ?String = if (shouldMount) {
                 Some(match (cacheContext) {
@@ -167,7 +168,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
             for ((alias, html) in rendered.aliases) {
                 let _ = artifacts.addText("html/" + alias, "text/html; charset=utf-8", html)
             }
-            let _ = artifacts.addText("html/" + rendered.pageFile, "text/html; charset=utf-8", rendered.pageHtml)
+            let _ = artifacts.addTextParts("html/" + rendered.pageFile, "text/html; charset=utf-8", rendered.pageHtml)
             if (let Some(mount) <- mountPage) {
                 if (let Some(html) <- rendered.mountedHtml) {
                     mount(rendered.pageFile, html)

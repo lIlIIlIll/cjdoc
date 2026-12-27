@@ -1417,6 +1417,36 @@ test.describe('generated HTML reference', () => {
       .toHaveCount(metrics.count);
   });
 
+  test('implementors are keyboard navigable and print while collapsed without scripts', async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 640 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(indexUrl);
+      await page.locator('.cj-package-index a').filter({ hasText: 'html_reference_extra' }).click();
+      await page.locator('tr[data-member-name="ExtraReader"] .cj-decl-table__link').click();
+      const section = page.locator('main .cj-reverse-types');
+      const summary = section.locator('summary');
+      await expect(summary).toHaveText('Implementors · 2');
+      const links = section.getByRole('link');
+      await summary.press('Enter');
+      await expect(links).toHaveText(['html_reference_extra.EmptyReader', 'html_reference_extra.ExtraBox']);
+      await expect(section.locator('li span')).toHaveText(Array(2).fill('Module: html_reference_extra · resolved'));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+      await summary.press('Space');
+      await expect(section).not.toHaveAttribute('open');
+      await page.emulateMedia({ media: 'print' });
+      await expect(section.locator('li a').last()).toBeVisible();
+      await page.emulateMedia({ media: 'screen' });
+      await summary.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(links.first()).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('main h1')).toContainText('EmptyReader');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('extension page exposes owned members and accurate navigation in file and HTTP modes', async ({ page, browser }) => {
     let offlineExtensionUrl;
     for (const start of [indexUrl, httpBaseUrl + 'index.html']) {
@@ -1425,6 +1455,9 @@ test.describe('generated HTML reference', () => {
       await page.locator('ul.cj-package-index > li > a').first().click();
       await referenceBoxClassLink(page).click();
       const typeUrl = page.url();
+      const extensionLink = page.locator('main .cj-reverse-types a');
+      await expect(extensionLink).toHaveText('html_reference_core.ReferenceBox<T>');
+      const listedUrl = declarationUrl(await extensionLink.getAttribute('href'), typeUrl);
       const extensionMember = page.locator(
         'details[data-cjdoc-member][data-member-origin="extension"][data-member-name="extensionMarker"]'
       );
@@ -1432,6 +1465,7 @@ test.describe('generated HTML reference', () => {
       await extensionMember.locator('summary').click({position:{x:6,y:12}});
       await extensionMember.locator('.cj-member__origin a').click();
       const extensionUrl = page.url();
+      expect(declarationUrl(extensionUrl)).toBe(listedUrl);
       if (start === indexUrl) offlineExtensionUrl = extensionUrl;
       await expect(page.locator('main h1')).toContainText('Extension ReferenceBox<T>');
       await expect(page.locator('.cj-breadcrumbs li[aria-current="page"]')).toContainText('Extension');

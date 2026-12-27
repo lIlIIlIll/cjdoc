@@ -48,7 +48,8 @@
         "return": {"$ref": "#/$defs/returnEvidence"}, "relationships": {"type": "array", "items": {"type": "string"}},
         "enumNonExhaustive": {"$ref": "#/$defs/nullableBool"},
         "documentationFingerprint": {"$ref": "#/$defs/fingerprint"},
-        "documentationLanguages": {"type": "array", "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["language", "fingerprint"], "properties": {"language": {"enum": ["zh-CN", "en", null]}, "fingerprint": {"$ref": "#/$defs/fingerprint"}}}}, "sourceFingerprint": {"$ref": "#/$defs/fingerprint"},
+        "documentationLanguages": {"type": "array", "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["language", "fingerprint"], "properties": {"language": {"anyOf":[{"type":"string","maxLength":64,"pattern":"^(?:(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*(?:-[a-wy-z0-9](?:-[a-z0-9]{2,8})+)*(?:-x(?:-[a-z0-9]{1,8})+)?|x(?:-[a-z0-9]{1,8})+|en-GB-oed|sgn-(?:BE-FR|BE-NL|CH-DE)|i-(?:ami|bnn|default|enochian|hak|klingon|lux|mingo|navajo|pwn|tao|tay|tsu))$"}
+,{"type":"null"}]}, "fingerprint": {"$ref": "#/$defs/fingerprint"}}}}, "sourceFingerprint": {"$ref": "#/$defs/fingerprint"},
         "metadataFingerprint": {"$ref": "#/$defs/fingerprint"}, "collectionState": {"$ref": "#/$defs/state"}
       }
     },

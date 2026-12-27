@@ -118,7 +118,7 @@ public class ApiContractDeclaration {
         }
         let languages = HashSet<String>()
         for (entry in documentationLanguages) {
-            if (!languages.add(entry.language.getOrDefault({ => "unknown" }))) {
+            if (!languages.add(entry.language.getOrDefault({ => "" }))) {
                 throw IllegalArgumentException("duplicate documentation language fingerprint")
             }
         }

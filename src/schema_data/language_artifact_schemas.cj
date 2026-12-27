@@ -1,6 +1,14 @@
 package cjdoc.schema_data
 
 // Current distribution-time schema contracts; docs/schema copies are emitted by cjdoc schema.
+// Normalized RFC 5646 syntax. The native decoder also checks that variants
+// and extension singletons are not repeated (no regex backreferences).
+internal let DOCUMENTATION_LANGUAGE_SCHEMA = """
+{"type":"string","maxLength":64,"pattern":"^(?:(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*(?:-[a-wy-z0-9](?:-[a-z0-9]{2,8})+)*(?:-x(?:-[a-z0-9]{1,8})+)?|x(?:-[a-z0-9]{1,8})+|en-GB-oed|sgn-(?:BE-FR|BE-NL|CH-DE)|i-(?:ami|bnn|default|enochian|hak|klingon|lux|mingo|navajo|pwn|tao|tay|tsu))$"}
+"""
+internal let NULLABLE_DOCUMENTATION_LANGUAGE_SCHEMA =
+    "{\"anyOf\":[" + DOCUMENTATION_LANGUAGE_SCHEMA + ",{\"type\":\"null\"}]}"
+
 public let VERSIONS_SCHEMA = """
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -34,7 +42,7 @@ public let VERSIONS_SCHEMA = """
         "symbolIndex": {"anyOf": [{"$ref": "#/$defs/safePath"}, {"type": "null"}]},
         "apiDiff": {"anyOf": [{"$ref": "#/$defs/safePath"}, {"type": "null"}]},
         "release": {"type": "string", "minLength": 1},
-        "languages": {"type": "array", "maxItems": 2, "items": {"type": "object", "additionalProperties": false, "required": ["language", "root", "index"], "properties": {"language": {"enum": ["en", "zh-CN"]}, "root": {"$ref": "#/$defs/safePath"}, "index": {"$ref": "#/$defs/safePath"}}}}
+        "languages": {"type": "array", "maxItems": 2, "items": {"type": "object", "additionalProperties": false, "required": ["language", "root", "index"], "properties": {"language": ${DOCUMENTATION_LANGUAGE_SCHEMA}, "root": {"$ref": "#/$defs/safePath"}, "index": {"$ref": "#/$defs/safePath"}}}}
       }
     }
   }
@@ -92,7 +100,7 @@ public let API_SURFACE_SCHEMA = """
         "return": {"$ref": "#/$defs/returnEvidence"}, "relationships": {"type": "array", "items": {"type": "string"}},
         "enumNonExhaustive": {"$ref": "#/$defs/nullableBool"},
         "documentationFingerprint": {"$ref": "#/$defs/fingerprint"},
-        "documentationLanguages": {"type": "array", "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["language", "fingerprint"], "properties": {"language": {"enum": ["zh-CN", "en", null]}, "fingerprint": {"$ref": "#/$defs/fingerprint"}}}}, "sourceFingerprint": {"$ref": "#/$defs/fingerprint"},
+        "documentationLanguages": {"type": "array", "maxItems": 3, "items": {"type": "object", "additionalProperties": false, "required": ["language", "fingerprint"], "properties": {"language": ${NULLABLE_DOCUMENTATION_LANGUAGE_SCHEMA}, "fingerprint": {"$ref": "#/$defs/fingerprint"}}}}, "sourceFingerprint": {"$ref": "#/$defs/fingerprint"},
         "metadataFingerprint": {"$ref": "#/$defs/fingerprint"}, "collectionState": {"$ref": "#/$defs/state"}
       }
     },
@@ -121,7 +129,7 @@ public let API_DIFF_SCHEMA = """
     "nullableString": {"anyOf": [{"type": "string"}, {"type": "null"}]},
     "identity": {"type": "object", "additionalProperties": false, "required": ["project", "audience", "cfgProfile", "schemaVersion", "collectionState"], "properties": {"project": {"type": "string", "minLength": 1}, "audience": {"type": "string", "minLength": 1}, "cfgProfile": {"type": "string", "minLength": 1}, "schemaVersion": {"type": "string", "minLength": 1}, "collectionState": {"type": "string", "minLength": 1}}},
     "summary": {"type": "object", "additionalProperties": false, "required": ["breaking", "potentiallyBreaking", "additive", "documentationOnly", "metadataOnly", "unchanged"], "properties": {"breaking": {"type": "integer", "minimum": 0}, "potentiallyBreaking": {"type": "integer", "minimum": 0}, "additive": {"type": "integer", "minimum": 0}, "documentationOnly": {"type": "integer", "minimum": 0}, "metadataOnly": {"type": "integer", "minimum": 0}, "unchanged": {"type": "integer", "minimum": 0}}},
-    "evidence": {"type": "object", "additionalProperties": false, "required": ["field", "before", "after", "state", "language"], "properties": {"field": {"type": "string", "minLength": 1}, "language": {"enum": ["zh-CN", "en", null]}, "before": {"$ref": "#/$defs/nullableString"}, "after": {"$ref": "#/$defs/nullableString"}, "state": {"type": "string", "minLength": 1}}},
+    "evidence": {"type": "object", "additionalProperties": false, "required": ["field", "before", "after", "state", "language"], "properties": {"field": {"type": "string", "minLength": 1}, "language": ${NULLABLE_DOCUMENTATION_LANGUAGE_SCHEMA}, "before": {"$ref": "#/$defs/nullableString"}, "after": {"$ref": "#/$defs/nullableString"}, "state": {"type": "string", "minLength": 1}}},
     "entry": {"type": "object", "additionalProperties": false, "required": ["oldId", "newId", "kind", "classification", "matchState", "reasons", "evidence"], "properties": {"oldId": {"$ref": "#/$defs/nullableString"}, "newId": {"$ref": "#/$defs/nullableString"}, "kind": {"type": "string", "minLength": 1}, "classification": {"enum": ["breaking", "potentially-breaking", "additive", "documentation-only", "metadata-only", "unchanged"]}, "matchState": {"type": "string", "minLength": 1}, "reasons": {"type": "array", "items": {"type": "string"}}, "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}}}
   }
 }
@@ -429,9 +437,9 @@ public let SEARCH_INDEX_SCHEMA: String =
     documentationSchemaWithClassification(SEARCH_INDEX_SCHEMA_TEMPLATE)
 
 public let TRANSLATION_COVERAGE_SCHEMA = """
-{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/translation-coverage.schema.json","title":"cjdoc translation coverage v1","type":"object","additionalProperties":false,"required":["schemaVersion","languages"],"properties":{"schemaVersion":{"const":"cjdoc.translation-coverage/1"},"languages":{"type":"array","maxItems":2,"items":{"type":"object","additionalProperties":false,"required":["language","total","translated","percent","fallback","missing","empty","unknown","conflict","unpaired","entries"],"properties":{"language":{"enum":["en","zh-CN"]},"total":{"type":"integer","minimum":0},"translated":{"type":"integer","minimum":0},"percent":{"type":"integer","minimum":0,"maximum":100},"fallback":{"type":"integer","minimum":0},"missing":{"type":"integer","minimum":0},"empty":{"type":"integer","minimum":0},"unknown":{"type":"integer","minimum":0},"conflict":{"type":"integer","minimum":0},"unpaired":{"type":"integer","minimum":0},"entries":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["symbolId","fieldId","kind","subject","state","actualLanguage"],"properties":{"symbolId":{"type":["string","null"]},"fieldId":{"type":"string"},"kind":{"type":"string"},"subject":{"type":"string"},"state":{"enum":["complete","fallback","missing","empty","unknown","conflict","unpaired"]},"actualLanguage":{"enum":["en","zh-CN",null]}}}}}}}}}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/translation-coverage.schema.json","title":"cjdoc translation coverage v1","type":"object","additionalProperties":false,"required":["schemaVersion","languages"],"properties":{"schemaVersion":{"const":"cjdoc.translation-coverage/1"},"languages":{"type":"array","maxItems":2,"items":{"type":"object","additionalProperties":false,"required":["language","total","translated","percent","fallback","missing","empty","unknown","conflict","unpaired","entries"],"properties":{"language":${DOCUMENTATION_LANGUAGE_SCHEMA},"total":{"type":"integer","minimum":0},"translated":{"type":"integer","minimum":0},"percent":{"type":"integer","minimum":0,"maximum":100},"fallback":{"type":"integer","minimum":0},"missing":{"type":"integer","minimum":0},"empty":{"type":"integer","minimum":0},"unknown":{"type":"integer","minimum":0},"conflict":{"type":"integer","minimum":0},"unpaired":{"type":"integer","minimum":0},"entries":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["symbolId","fieldId","kind","subject","state","actualLanguage"],"properties":{"symbolId":{"type":["string","null"]},"fieldId":{"type":"string"},"kind":{"type":"string"},"subject":{"type":"string"},"state":{"enum":["complete","fallback","missing","empty","unknown","conflict","unpaired"]},"actualLanguage":${NULLABLE_DOCUMENTATION_LANGUAGE_SCHEMA}}}}}}}}}
 """
 
 public let SITE_MANIFEST_SCHEMA = """
-{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/site-manifest.schema.json","title":"cjdoc site manifest v1","type":"object","additionalProperties":false,"required":["schemaVersion","project","version","routes"],"properties":{"schemaVersion":{"const":"cjdoc.site-manifest/1"},"project":{"type":"string"},"version":{"type":["string","null"]},"defaultLanguage":{"enum":["en","zh-CN",null]},"routes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["language","pageId","symbolId","sectionId","href"],"properties":{"language":{"enum":["en","zh-CN"]},"pageId":{"type":["string","null"]},"symbolId":{"type":["string","null"]},"sectionId":{"type":["string","null"]},"ownerSymbolId":{"type":["string","null"]},"href":{"type":"string"}}}}}}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/site-manifest.schema.json","title":"cjdoc site manifest v1","type":"object","additionalProperties":false,"required":["schemaVersion","project","version","routes"],"properties":{"schemaVersion":{"const":"cjdoc.site-manifest/1"},"project":{"type":"string"},"version":{"type":["string","null"]},"defaultLanguage":${NULLABLE_DOCUMENTATION_LANGUAGE_SCHEMA},"routes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["language","pageId","symbolId","sectionId","href"],"properties":{"language":${DOCUMENTATION_LANGUAGE_SCHEMA},"pageId":{"type":["string","null"]},"symbolId":{"type":["string","null"]},"sectionId":{"type":["string","null"]},"ownerSymbolId":{"type":["string","null"]},"href":{"type":"string"}}}}}}
 """

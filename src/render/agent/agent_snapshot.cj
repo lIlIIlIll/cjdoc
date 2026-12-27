@@ -5,8 +5,9 @@ import cjdoc.render.publication.{
     projectDocumentationLanguage, projectPublicationDocumentation}
 import cjdoc.render.html.RenderProjection
 import cjdoc.render.routes.{ApiHtmlRoutes, ApiRouteProjection}
-import cjdoc.render.codec.{decodeDocIr, escapeJsonString, encodeDocIr}
-import cjdoc.render.foundation.validateRenderArtifactPath
+import cjdoc.render.codec.{decodeDocIr, escapeJsonString, encodeDocIrParts}
+import cjdoc.digest.StreamingSha256
+import cjdoc.render.foundation.{RenderTextBuffer, validateRenderArtifactPath}
 import cjdoc.model.*
 import std.collection.*
 
@@ -32,10 +33,17 @@ private func apiRouteProjectionForReading(readProjection: String): ApiRouteProje
     }
 }
 
-private func readSnapshotContentId(encoded: String, revision: String, readProjection: String): String {
+internal func digestTextParts(parts: Array<String>, suffix!: String = ""): String {
+    let digest = StreamingSha256()
+    for (part in parts) { digest.update(part.toArray(), part.size) }
+    if (!suffix.isEmpty()) { digest.update(suffix.toArray(), suffix.size) }
+    digest.finish()
+}
+
+private func readSnapshotContentId(encoded: Array<String>, revision: String, readProjection: String): String {
     let configuration = "\n{\"projection\":" + escapeJsonString(readProjection) +
         ",\"publicationRevision\":" + escapeJsonString(revision) + "}"
-    "cjdoc:snapshot:v1:" + contractFingerprint(encoded + configuration)
+    "cjdoc:snapshot:v1:" + digestTextParts(encoded, suffix: configuration)
 }
 
 /**
@@ -49,7 +57,10 @@ public class DocumentationReadSnapshot {
     protected let documentation: DocumentationSet
     public let locale: String
     public let snapshotId: String
-    public let encodedDocumentation: String
+    internal let encodedParts: Array<String>
+    public prop encodedDocumentation: String {
+        get() { if (encodedParts.size == 1) { encodedParts[0] } else { String.join(encodedParts, delimiter: "") } }
+    }
     public let publicationRevision: String
     internal let projection: RenderProjection
     protected func htmlRoutes(): ?ApiHtmlRoutes { projection.apiRoutes }
@@ -72,14 +83,16 @@ public class DocumentationReadSnapshot {
     private init(documentation: DocumentationSet, locale: ?String, audience: ?String,
         version: ?String, readProjection: String, legacyRoutesMatch: (ApiHtmlRoutes) -> Bool) {
         if (version == Some("")) { throw IllegalArgumentException("publication revision must not be empty when specified") }
-        this.locale = locale.getOrDefault({ => documentation.readingLanguage.getOrDefault({ => "en" }) })
+        this.locale = locale.map({ value => documentationLanguage(value) }).getOrDefault({ =>
+            documentation.readingLanguage.getOrDefault({ => "en" })
+        })
         this.publicationRevision = version.getOrDefault({ => documentation.documentationRevision })
         this.documentation = publicationForReading(documentation, this.locale, audience)
         for (module in this.documentation.modules) { modulesById[module.id] = module }
         dependencyStates = capturedDependencyProjection(this.documentation)
         identity = SymbolInventoryIdentity(this.documentation, publicationRevision: Some(publicationRevision))
-        encodedDocumentation = encodeDocIr(this.documentation)
-        snapshotId = readSnapshotContentId(encodedDocumentation, publicationRevision, readProjection)
+        encodedParts = encodeDocIrParts(this.documentation)
+        snapshotId = readSnapshotContentId(encodedParts, publicationRevision, readProjection)
         projection = RenderProjection(this.documentation, snapshotId: snapshotId, buildApiRoutes: true,
             routeProjection: apiRouteProjectionForReading(readProjection), legacyRoutesMatch: legacyRoutesMatch)
         markdown = DeclarationMarkdownProjection(this.documentation, projection, this.locale)
@@ -122,7 +135,9 @@ public class DocumentationReadSnapshot {
      * serialized without building a second index or re-decoding a temporary
      * copy of the whole document.
      */
-    public func renderSymbolInventory(): String {
+    public func renderSymbolInventory(): String { symbolInventoryBuffer().toString() }
+
+    internal func symbolInventoryBuffer(): RenderTextBuffer {
         renderSymbolIndexProjected(documentation, projection, hrefPrefix: "",
             version: if (publicationRevision.isEmpty()) { None } else { Some(publicationRevision) })
     }
@@ -179,8 +194,10 @@ public class DocumentationReadSnapshot {
 public func documentationSnapshotId(documentation: DocumentationSet, locale!: ?String = None,
     audience!: ?String = None, version!: ?String = None): String {
     if (version == Some("")) { throw IllegalArgumentException("publication revision must not be empty when specified") }
-    let selectedLocale = locale.getOrDefault({ => documentation.readingLanguage.getOrDefault({ => "en" }) })
+    let selectedLocale = locale.map({ value => documentationLanguage(value) }).getOrDefault({ =>
+        documentation.readingLanguage.getOrDefault({ => "en" })
+    })
     let selected = publicationForReading(documentation, selectedLocale, audience)
-    readSnapshotContentId(encodeDocIr(selected), version.getOrDefault({ => documentation.documentationRevision }),
+    readSnapshotContentId(encodeDocIrParts(selected), version.getOrDefault({ => documentation.documentationRevision }),
         CJDOC_READ_PROJECTION)
 }

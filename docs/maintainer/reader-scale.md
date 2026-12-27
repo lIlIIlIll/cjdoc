@@ -146,7 +146,7 @@ python3 scripts/reader_register.py \
   --output "$TASK/registered-1000.json"
 ```
 
-上面是无过渡登记的严格默认调用。复现固定 1k CI 的 v17→v21 对照时，改用下面的调用，在 baseline 捕获后、after 捕获前一次写入全部登记：
+上面是无过渡登记的严格默认调用。复现固定 1k CI 的 v17→v22 对照时，改用下面的调用，在 baseline 捕获后、after 捕获前一次写入全部登记：
 
 ```bash
 : "${BASELINE_SOURCE:?指定与 BASELINE_REVISION 一致的冻结 checkout}"
@@ -159,7 +159,7 @@ python3 scripts/reader_register.py \
   --baseline "$TASK/baseline-1000/observation" \
   --template docs/maintainer/reader-scale-budgets.json \
   --output "$TASK/registered-1000.json" \
-  --doc-ir-transition v17-v21-unregistered-source-no-comment-fields \
+  --doc-ir-transition v17-v22-compact-comments \
   --aria-transition docs/maintainer/reader-scale-docs-173-177.json \
   --presentation docs/maintainer/reader-scale-presentation-readable-api.json \
   --api-routes-transition docs/maintainer/reader-scale-readable-api.json
@@ -181,11 +181,13 @@ python3 scripts/reader_compare.py \
 
 登记只读取 baseline、数值模板和明确提供的 transition profile；Doc IR 过渡还从当前候选源码的 `cjpm.toml` 读取一次 `package.version`。登记不读取 after，并且不覆盖已有登记。比较器重算原始样本分位，拒绝更换源码/任务、SDK、浏览器、字体、harness、语言/载体或缺失测量；前 20 排序、原始重载签名/作者详情、准确性、体积、堆、DOM、打印/无 JS、布局和所有性能门槛继续照常检查。没有 transition 登记时，Doc IR 与搜索 index payload 仍按原有严格规则比较。资源受限输出保持 `pass: false`，不能补造浏览器样本。
 
-### 固定 1k 的 v17→v21 过渡
+### 固定 1k 的 v17→v22 过渡
 
 工作流仅在 `READER_CORPUS=1000` 时使用上面的四项登记。10k、50k、external 及其它规模不继承。
 
-- 基线 Doc IR 必须为 `/17`，候选必须为 `/21`。旧 `ModuleDoc.repositoryPath` 必须为 `null`，候选移除此字段。候选只允许新增固定的未登记 `FileDoc.provenance`、默认注释定位字段及空的 `metadata.fields`；不允许新增 admonition。固定语料的 `public import ... .*` 会生成 `kind="all"` 的重导出绑定，候选为每个绑定新增 `importedName`；只有选择名就是导入名的 `single`/`all` 允许在比较副本中按 `importedName == exposedName` 对齐，其余 kind 以及任何别名/多选绑定变化仍按原样严格比较。比较副本对齐已证明的默认值，其余字段严格相等。
+比较副本先按 [v22 紧凑记录](doc-ir.md#doc-ir22-的紧凑记录) 还原默认来源、单段纯文本摘要和有位置的诊断。还原不读取源码、不重新解析正文；原文、语言、标签、字段 ID 和起止位置仍须逐项相同。
+
+- 基线 Doc IR 必须为 `/17`，候选必须为 `/22`。旧 `ModuleDoc.repositoryPath` 必须为 `null`，候选移除此字段。候选只允许新增固定的未登记 `FileDoc.provenance`、默认注释定位字段及空的 `metadata.fields`；不允许新增 admonition。固定语料的 `public import ... .*` 会生成 `kind="all"` 的重导出绑定，候选为每个绑定新增 `importedName`；只有选择名就是导入名的 `single`/`all` 允许在比较副本中按 `importedName == exposedName` 对齐，其余 kind 以及任何别名/多选绑定变化仍按原样严格比较。比较副本对齐已证明的默认值，其余字段严格相等。
 - 原生 Doc IR 和每种语言发布的 Doc IR 各自绑定原始文件摘要、基线完整 `generator` 和事前读取的候选 `package.version`。候选只允许该生成器版本变化；不会重写原始产物。
 - 分别按 `search-index/11` + `search-contract/2` 和 `search-index/12` + `search-contract/3` 验证原始 JSON、JS、内嵌合同和捕获回执。候选的根及条目 `commentFields` 必须为空；合同差异仅限 query-request/4 和登记的字段筛选/分面声明。签名数据不变。
 - 独立重算每侧的 snapshot 和 projection 身份后，才在比较副本中配对派生 ID；按登记规则以外的顺序、正文、链接、分类或 coverage 变化仍失败。保留两侧原始字节及摘要。

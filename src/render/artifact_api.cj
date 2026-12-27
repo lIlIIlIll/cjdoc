@@ -3,7 +3,7 @@ package cjdoc.render
 import cjdoc.render.publication.projectDocumentationLanguage
 import cjdoc.render.agent.appendSymbolIndexArtifacts
 import cjdoc.model.DocumentationSet
-import cjdoc.render.codec.docIrFitsEncodedBudget
+import cjdoc.render.codec.{docIrFitsEncodedBudget, encodeDocIrParts}
 import cjdoc.render.foundation.{RENDER_ARTIFACT_LIMIT, RenderArtifactCollector, RenderArtifactStore}
 public import cjdoc.render.foundation.{RenderArtifact, RenderResourceLimitException}
 public import cjdoc.render.routes.documentationSectionAnchor
@@ -48,5 +48,5 @@ internal func appendJsonArtifacts(artifacts: RenderArtifactStore, documentation:
     if (!docIrFitsEncodedBudget(documentation, RENDER_ARTIFACT_LIMIT)) {
         throw RenderResourceLimitException("Doc IR JSON exceeds ${RENDER_ARTIFACT_LIMIT} bytes")
     }
-    let _ = artifacts.addText("docs.json", "application/json", encodeDocIr(documentation))
+    let _ = artifacts.addTextParts("docs.json", "application/json", encodeDocIrParts(documentation))
 }

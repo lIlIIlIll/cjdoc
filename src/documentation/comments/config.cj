@@ -2,7 +2,8 @@ protected package cjdoc.documentation.comments
 
 import cjdoc.filesystem.readTextBounded
 import cjdoc.manifest.{TomlLineScanner, commentsHeaderCandidate, decodeTomlString, tomlAssignmentEquals}
-import cjdoc.model.{DocumentationTitle, isDocumentationFieldId, isDocumentationMetadataTitle}
+import cjdoc.model.{DocumentationTitle, isDocumentationFieldId, isDocumentationMetadataTitle,
+    parsedDocumentationLanguage, MAX_PUBLICATION_LANGUAGES}
 import std.collection.*
 import std.fs.*
 
@@ -47,8 +48,7 @@ private class CommentFieldBuilder {
     var id: ?String = None
     var title: ?String = None
     var repeatable = false
-    var titleEn: ?String = None
-    var titleZhCn: ?String = None
+    let titles = ArrayList<DocumentationTitle>()
     var titlesTableSeen = false
     let seenKeys = HashSet<String>()
 
@@ -63,15 +63,6 @@ private class CommentFieldBuilder {
             case Some(value) => value
             case None => throw commentConfigFailure(line,
                 "comment field record is missing required 'title'")
-        }
-        let titles = ArrayList<DocumentationTitle>()
-        match (titleEn) {
-            case Some(value) => let _ = titles.add(DocumentationTitle("en", value))
-            case None => ()
-        }
-        match (titleZhCn) {
-            case Some(value) => let _ = titles.add(DocumentationTitle("zh-CN", value))
-            case None => ()
         }
         CommentFieldDefinition(fieldId, baseTitle, titles: titles.toArray(), repeatable: repeatable)
     }
@@ -275,15 +266,18 @@ private class CommentConfigParser {
             case Some(value) => value
             case None => throw commentConfigFailure(line, "comment field title has no current field")
         }
-        if (!builder.seenKeys.add("titles:${key}")) {
+        let language = match (parsedDocumentationLanguage(key)) {
+            case Some(value) => value
+            case None => throw commentConfigFailure(line, "invalid comment field title language '${key}'")
+        }
+        if (!builder.seenKeys.add("titles:${language}")) {
             throw commentConfigFailure(line, "duplicate comment field title language '${key}'")
         }
-        let title = commentTitleText(commentScalarString(rawValue, line, key), line, key)
-        match (key) {
-            case "en" => builder.titleEn = Some(title)
-            case "zh-CN" => builder.titleZhCn = Some(title)
-            case _ => throw commentConfigFailure(line, "comment field titles allow only 'en' and 'zh-CN'")
+        if (builder.titles.size >= MAX_PUBLICATION_LANGUAGES) {
+            throw commentConfigFailure(line, "at most two translated titles are permitted")
         }
+        let title = commentTitleText(commentScalarString(rawValue, line, key), line, key)
+        builder.titles.add(DocumentationTitle(language, title))
     }
 
     private func assignmentRule(key: String, rawValue: String, line: Int64): Unit {

@@ -89,9 +89,15 @@ def types(journey: Journey):
     journey.click(link)
     assert_native_symbol(journey, "pocketkit.io.Readable")
     require_text(page.locator("main"), "Readable", "read", "close")
+    interface = page.url
+    group = page.locator("main .cj-reverse-types")
+    require_text(group, "已知实现者" if journey.target["locale"] == "zh-CN" else "Implementors")
+    journey.click(group.get_by_role("link", name="pocketkit.io.TextReader", exact=True))
+    assert_native_symbol(journey, "pocketkit.io.TextReader")
+    journey.back(interface)
     journey.back(reader)
     journey.back(origin)
-    journey.assertions.append("the function return-type link leads to TextReader, its Readable relation, and back")
+    journey.assertions.append("the return type leads to TextReader, then Readable and back via its implementors")
 
 
 def contracts(journey: Journey):
@@ -346,7 +352,7 @@ def authoring(journey: Journey):
 
 def machine(journey: Journey):
     target = journey.target
-    ir = journey.raw('[data-machine-format="json"]', "cjdoc.doc-ir/21")
+    ir = journey.raw('[data-machine-format="json"]', "cjdoc.doc-ir/22")
     selected = [item for item in ir["declarations"] if item["id"] == target["resolved"]["symbolId"]]
     if len(selected) != 1 or selected[0]["headerSpelling"] != target["signature"]:
         raise AssertionError("HTML and machine Doc IR disagree on the selected native declaration")

@@ -147,6 +147,7 @@ private func appendSymbolRelationshipRows(w: HtmlWriter, index: HashMap<String, 
     symbol: SymbolDoc, rootPrefix: String, typeLinkIndex: HtmlTypeLinkIndex,
     locale: String): Unit {
     for (relationship in symbol.symbolRelationships) {
+        if (isReverseTypeRelationship(symbol, relationship)) { continue }
         if (!readerSymbolRelationshipIsVisible(index, relationship)) { continue }
         if (symbolRelationshipSuperseded(relationship, symbol, index, typeLinkIndex)) { continue }
         appendRelationshipLabel(w, relationship.kind, locale)

@@ -152,7 +152,7 @@ public enum Kind {
             self.assertEqual(len(authored), 1)
             self.assertIn("The source enum's documentation.", json.dumps(authored[0]["documentation"]))
             anchor = authored[0]["source"]["start"]["line"]
-            generated = [d for d in document["declarations"] if d["origin"]["kind"] == "macro"]
+            generated = [d for d in document["declarations"] if d["origin"] != "source" and d["origin"]["kind"] == "macro"]
             equality = [d for d in generated if d["kind"] == "function"]
             self.assertEqual({d["name"] for d in equality}, {"==", "!="})
             self.assertTrue(all(d["source"]["start"]["line"] == anchor for d in equality))
@@ -214,7 +214,7 @@ public class Visible {
             owner, = (d for d in document["declarations"] if d["name"] == "Owner")
             member, = (d for d in document["declarations"] if d["name"] == "value")
             self.assertEqual(member["ownerId"], owner["id"])
-            self.assertEqual(member["origin"]["kind"], "source")
+            self.assertEqual(member["origin"], "source")
             self.assertEqual(document["macroInvocations"], [])
             self.assertEqual(document["unsupportedDeclarations"], [])
             visible, = (d for d in document["declarations"] if d["name"] == "Visible")
