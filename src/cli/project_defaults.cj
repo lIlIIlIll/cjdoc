@@ -134,7 +134,7 @@ private func applyProjectAnalysisConfig(options: NewCliOptions, analysis: Projec
     }
 }
 
-// `--locale` selects interface labels; without it the configured publication
+// `--locale` selects the reading language; without it the configured publication
 // default language wins over the built-in zh-CN.
 protected func selectedCliRenderLocale(options: NewCliOptions): String {
     if (options.localeExplicit) { return options.locale }

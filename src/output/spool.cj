@@ -81,30 +81,30 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         name
     }
 
-    private func writeTextPayload(name: String, content: String): String {
+    private func writeTextPayload(name: String, parts: Array<String>, size: Int64): String {
         ensureCurrent()
         let target = path.join(name)
         if (exists(target)) { throw IllegalStateException("output spool payload already exists") }
         let file = File(target, OpenMode.Write)
         let digest = StreamingSha256()
         try {
-            let capacity = if (content.size < OUTPUT_HASH_CHUNK_BYTES) { content.size }
-                else { OUTPUT_HASH_CHUNK_BYTES }
+            let capacity = if (size < OUTPUT_HASH_CHUNK_BYTES) { size } else { OUTPUT_HASH_CHUNK_BYTES }
             let buffer = Array<Byte>(capacity, repeat: 0)
-            var offset: Int64 = 0
-            while (offset < content.size) {
-                let remaining = content.size - offset
-                let count = if (remaining < buffer.size) { remaining } else { buffer.size }
-                for (index in 0..count) { buffer[index] = content[offset + index] }
-                if (count == buffer.size) { file.write(buffer) }
-                else { file.write(buffer[0..count]) }
-                digest.update(buffer, count)
-                offset += count
+            for (content in parts) {
+                var offset: Int64 = 0
+                while (offset < content.size) {
+                    let remaining = content.size - offset
+                    let count = if (remaining < buffer.size) { remaining } else { buffer.size }
+                    for (index in 0..count) { buffer[index] = content[offset + index] }
+                    file.write(if (count == buffer.size) { buffer } else { buffer[0..count] })
+                    digest.update(buffer, count)
+                    offset += count
+                }
             }
         } finally { file.close() }
         ensureCurrent()
         ensureRegularNonSymlink(target, "output spool payload")
-        if (FileInfo(target).size != content.size) {
+        if (FileInfo(target).size != size) {
             throw IllegalStateException("output spool payload size changed while writing")
         }
         digest.finish()
@@ -129,18 +129,24 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
     }
 
     public func addText(path: String, mediaType: String, content: String): Int64 {
+        addTextParts(path, mediaType, [content])
+    }
+
+    public override func addTextParts(path: String, mediaType: String, parts: Array<String>): Int64 {
         ensureWritable()
-        budget.checkAdd(path, content.size)
+        var size: Int64 = 0
+        for (part in parts) { size += part.size }
+        budget.checkAdd(path, size)
         validateRenderArtifactPath(path)
         let allowance = paths.check(path)
         let ordinal = entries.size
         let name = nextStorageName(ordinal)
-        let digest = writeTextPayload(name, content)
-        let entry = SpoolArtifactEntry(path, mediaType, true, name, content.size, digest)
+        let digest = writeTextPayload(name, parts, size)
+        let entry = SpoolArtifactEntry(path, mediaType, true, name, size, digest)
         entries.add(entry)
         storedNames[name] = entry
         paths.commit(path, allowance)
-        budget.commitAdd(content.size)
+        budget.commitAdd(size)
         ordinal
     }
 
@@ -192,7 +198,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         ensureCurrent()
         verifyEntry(previous, OutputHashBudget())
         let name = nextStorageName(entry)
-        let digest = writeTextPayload(name, content)
+        let digest = writeTextPayload(name, [content], content.size)
         // The new private file is complete before the registered entry changes.
         // Any failure leaves the generation unpublished and the old entry intact.
         let oldName = previous.storageName

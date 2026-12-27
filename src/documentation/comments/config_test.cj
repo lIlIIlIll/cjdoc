@@ -98,7 +98,7 @@ class CommentConfigTest {
     func rejectsTitleLanguageOutsideTheSupportedSet(): Unit {
         let error = expectCommentSpecError(
             "[[comments.fields]]\nid = \"owner\"\ntitle = \"Owner\"\n" +
-            "[comments.fields.titles]\nfr = \"Proprietaire\"\n")
+            "[comments.fields.titles]\nfr_FR = \"Proprietaire\"\n")
         @Expect(error.message.contains("CJDOC3139"), true)
     }
 

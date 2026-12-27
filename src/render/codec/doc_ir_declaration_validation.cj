@@ -181,7 +181,7 @@ private func validateReplayComment(declaration: SymbolDoc, comment: DocComment, 
             if (!knownParameter) { domainFail("$.documentation.localizedTexts.subject", "unknown parameter") }
         }
         if (text.state == "valid" && !text.fieldId.isEmpty() &&
-            !validFields.add(text.fieldId + ":" + text.language.getOrDefault({ => "unknown" }))) {
+            !validFields.add(text.fieldId + ":" + text.language.getOrDefault({ => "" }))) {
             domainFail("$.documentation.localizedTexts", "duplicate valid language field")
         }
         validateMarkdown(text.markdown, "$.declarations[${index}].documentation.localizedTexts.markdown", 0,
@@ -269,7 +269,7 @@ private func validateReplayThrowsEntries(declaration: SymbolDoc, comment: DocCom
                 case None => targets[text.fieldId] = target
             }
         }
-        let languageKey = text.fieldId + ":" + text.language.getOrDefault({ => "unknown" })
+        let languageKey = text.fieldId + ":" + text.language.getOrDefault({ => "" })
         if (!languages.add(languageKey)) {
             domainFail("$.documentation.localizedTexts", "repeated throws author identity within a language")
         }

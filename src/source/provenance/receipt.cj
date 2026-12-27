@@ -34,12 +34,14 @@ internal class SourceProvenanceReceiptLoad {
     }
 }
 
-private func sourceProvenanceJsonObject(node: JsonNode, allowed: Array<String>): JsonObject {
+private func sourceProvenanceJsonObject(node: JsonNode, allowed: Array<String>,
+    optional!: ?String = None): JsonObject {
     let object = try { node.asObject() } catch (_: Exception) {
         throw IllegalArgumentException("source provenance receipt object expected")
     }
     for (index in 0..object.size()) {
-        if (!allowed.contains(object.nameAt(index))) {
+        let key = object.nameAt(index)
+        if (!allowed.contains(key) && optional != Some(key)) {
             throw IllegalArgumentException("source provenance receipt has an unknown field")
         }
     }
@@ -69,13 +71,17 @@ private func parseSourceProvenanceReceipt(text: String,
     if (sourceProvenanceJsonString(root, "schemaVersion") != SOURCE_PROVENANCE_RECEIPT_SCHEMA) {
         throw IllegalArgumentException("unsupported source provenance receipt schema")
     }
-    let repositoryObject = sourceProvenanceJsonObject(root["repository"], ["url", "revision"])
+    let repositoryObject = sourceProvenanceJsonObject(root["repository"], ["url", "revision"],
+        optional: Some("provider"))
+    let provider = repositoryObject.get("provider").map({ _ =>
+        sourceProvenanceJsonString(repositoryObject, "provider")
+    })
     let url = sourceProvenanceJsonString(repositoryObject, "url")
     let revision = sourceProvenanceJsonString(repositoryObject, "revision")
     if (!isFullGitSha(revision)) {
         throw IllegalArgumentException("source provenance receipt revision must be a full lowercase Git SHA")
     }
-    let repository = public_model.RepositoryInfo(url, revision)
+    let repository = public_model.RepositoryInfo(url, revision, provider: provider)
     let files = try { root["files"].asArray() } catch (_: Exception) {
         throw IllegalArgumentException("source provenance receipt files array expected")
     }

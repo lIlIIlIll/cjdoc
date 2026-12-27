@@ -318,25 +318,20 @@ private func compareDeclaration(old: ApiContractDeclaration, current: ApiContrac
         addReason(reasons, evidence, "documentationFingerprint", "documentation changed",
             before: Some(old.documentationFingerprint), after: Some(current.documentationFingerprint))
     }
-    let languages = ArrayList<String>()
-    for (item in old.documentationLanguages) {
-        let language = item.language.getOrDefault({ => "unknown" })
-        if (!languages.contains(language)) { languages.add(language) }
-    }
+    let languages = ArrayList<?String>()
+    for (item in old.documentationLanguages) { languages.add(item.language) }
     for (item in current.documentationLanguages) {
-        let language = item.language.getOrDefault({ => "unknown" })
-        if (!languages.contains(language)) { languages.add(language) }
+        if (!languages.contains(item.language)) { languages.add(item.language) }
     }
     for (language in languages) {
         var before: ?String = None
         var after: ?String = None
-        for (item in old.documentationLanguages where item.language.getOrDefault({ => "unknown" }) == language) { before = Some(item.fingerprint) }
-        for (item in current.documentationLanguages where item.language.getOrDefault({ => "unknown" }) == language) { after = Some(item.fingerprint) }
+        for (item in old.documentationLanguages where item.language == language) { before = Some(item.fingerprint) }
+        for (item in current.documentationLanguages where item.language == language) { after = Some(item.fingerprint) }
         if (before == after) { continue }
         if (classification == "unchanged") { classification = "documentation-only" }
         evidence.add(ApiDiffEvidence("documentationLanguages", before: before, after: after,
-            state: if (language == "unknown") { "unavailable" } else { "resolved" },
-            language: if (language == "unknown") { None } else { Some(language) }))
+            state: if (language.isNone()) { "unavailable" } else { "resolved" }, language: language))
     }
     if (fingerprintChanged(old.metadataFingerprint, current.metadataFingerprint) &&
         classification != "breaking" && classification != "potentially-breaking") {

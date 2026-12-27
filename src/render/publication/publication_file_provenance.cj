@@ -37,6 +37,7 @@ private func publicationRememberUnboundSource(root: JsonNode,
 
 private func publicationRememberCommentSources(keys: HashSet<String>, moduleId: String,
     comment: JsonNode): Unit {
+    publicationRememberSource(keys, moduleId, comment)
     for (fieldName in ["tags", "localizedTexts"]) {
         for (field in publicationElements(comment, fieldName)) {
             match (publicationObject(field)) {
@@ -98,7 +99,7 @@ protected func publicationProjectFileProvenance(root: JsonNode, redact: Bool): U
             match (moduleBySymbol.get(symbolId)) {
                 case Some(moduleId) =>
                     publicationRememberSource(retainedKeys, moduleId,
-                        diagnostic.asObject().get("source").getOrThrow())
+                        diagnostic.asObject().get("source").getOrDefault({ => diagnostic }))
                 case None => ()
             }
         }

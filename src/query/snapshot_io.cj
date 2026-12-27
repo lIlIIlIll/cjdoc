@@ -273,6 +273,22 @@ protected func loadDocumentationQueryModels(models: Array<query_model.Documentat
     result
 }
 
+// A well-formed tag is not evidence that a frozen catalog contains that language.
+private func hasReadingLanguage(documentation: query_model.DocumentationSet, language: String): Bool {
+    if (let Some(options) <- documentation.languageOptions) {
+        if (options.defaultLanguage == language) { return true }
+        for (configured in options.languages where configured == language) { return true }
+    }
+    for (page in documentation.pages where page.language == Some(language)) { return true }
+    for (symbol in documentation.declarations) {
+        if (let Some(comment) <- symbol.documentation) {
+            if (comment.defaultLanguage == Some(language)) { return true }
+            for (text in comment.localizedTexts where text.language == Some(language)) { return true }
+        }
+    }
+    false
+}
+
 internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotInput>, request: JsonObject): ArrayList<QuerySnapshotInput> {
     let result = ArrayList<QuerySnapshotInput>()
     let ids = HashSet<String>()
@@ -286,29 +302,20 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
             (currentAudience == "package" && audience == "external")
         if (!canNarrow) { continue }
         let sameAudience = audience.isEmpty() || audience == currentAudience
-        if ((language.isEmpty() || language == input.snapshot.locale) && sameAudience) {
+        var locale = input.snapshot.locale
+        if (!language.isEmpty() && language != locale) {
+            if (hasReadingLanguage(input.documentation, language)) { locale = language }
+            else if (!queryBool(request, "languageFallback")) { continue }
+        }
+        // Reuse published identities only at the same audience; fallback must
+        // still narrow visibility before returning any data.
+        if (locale == input.snapshot.locale && sameAudience) {
             if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
             continue
         }
-        let snapshot = try {
-            query_render.DocumentationReadSnapshot(input.documentation,
-                locale: if (language.isEmpty()) { None } else { Some(language) },
-                audience: if (audience.isEmpty()) { None } else { Some(audience) },
-                version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
-        } catch (_: IllegalArgumentException) {
-            if (!queryBool(request, "languageFallback")) { continue }
-            // With the original scope, reuse the verified publisher layout,
-            // representation evidence and snapshot ID, including older routes.
-            if (sameAudience) {
-                if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
-                continue
-            }
-            // Language fallback must still apply audience narrowing. Returning
-            // the original all-audience snapshot here would leak hidden data.
-            query_render.DocumentationReadSnapshot(input.documentation, locale: Some(input.snapshot.locale),
-                audience: if (audience.isEmpty()) { None } else { Some(audience) },
-                version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
-        }
+        let snapshot = query_render.DocumentationReadSnapshot(input.documentation, locale: Some(locale),
+            audience: if (audience.isEmpty()) { None } else { Some(audience) },
+            version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
         if (!ids.add(snapshot.snapshotId)) { continue }
         result.add(QuerySnapshotInput(snapshot, input.sourceKind, input.sourceIdentity,
             sourceSnapshotId: input.sourceSnapshotId, isLatest: input.isLatest,

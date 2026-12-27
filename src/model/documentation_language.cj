@@ -3,13 +3,86 @@ package cjdoc.model
 import std.collection.*
 import std.sort.*
 
-/** Normalize a supported documentation language without inferring aliases. */
+// Keep publication paths and query scope (1..64 bytes) interoperable.
+protected let MAX_DOCUMENTATION_LANGUAGE_BYTES: Int64 = 64
+protected let MAX_PUBLICATION_LANGUAGES: Int64 = 2
+
+private func languageLetters(value: String): Bool {
+    for (index in 0..value.size) {
+        if (value[index] < b'a' || value[index] > b'z') { return false }
+    }
+    true
+}
+
+private func languageDigit(value: Byte): Bool { value >= b'0' && value <= b'9' }
+
+// RFC 5646 syntax, not a registry lookup. Only the irregular grandfathered
+// productions need special handling; regular ones follow the same casing.
+protected func parsedDocumentationLanguage(value: String): ?String {
+    if (value.size < 2 || value.size > MAX_DOCUMENTATION_LANGUAGE_BYTES) { return None }
+    if (value == "en" || value == "zh-CN") { return Some(value) }
+    let lower = value.toAsciiLower()
+    match (lower) {
+        case "en-gb-oed" => return Some("en-GB-oed")
+        case "sgn-be-fr" | "sgn-be-nl" | "sgn-ch-de" => return Some("sgn-" + lower[4..].toAsciiUpper())
+        case "i-ami" | "i-bnn" | "i-default" | "i-enochian" | "i-hak" | "i-klingon" |
+            "i-lux" | "i-mingo" | "i-navajo" | "i-pwn" | "i-tao" | "i-tay" | "i-tsu" => return Some(lower)
+        case _ => ()
+    }
+    if (lower.size <= 8 && languageLetters(lower)) { return Some(lower) }
+    let parts = lower.split("-", removeEmpty: false)
+    for (part in parts) {
+        if (part.isEmpty() || part.size > 8) { return None }
+        for (index in 0..part.size) {
+            let byte = part[index]
+            if (!(byte >= b'a' && byte <= b'z') && !languageDigit(byte)) { return None }
+        }
+    }
+    if (parts[0] == "x" && parts.size > 1) { return Some(lower) }
+    if (parts[0].size < 2 || !languageLetters(parts[0])) { return None }
+    var index: Int64 = 1
+    if (parts[0].size <= 3) {
+        while (index < parts.size && index <= 3 && parts[index].size == 3 &&
+            languageLetters(parts[index])) { index++ }
+    }
+    if (index < parts.size && parts[index].size == 4 && languageLetters(parts[index])) {
+        parts[index] = parts[index][..1].toAsciiUpper() + parts[index][1..]
+        index++
+    }
+    if (index < parts.size) {
+        let region = parts[index]
+        if (region.size == 2 && languageLetters(region)) {
+            parts[index] = region.toAsciiUpper()
+            index++
+        } else if (region.size == 3 && languageDigit(region[0]) && languageDigit(region[1]) &&
+            languageDigit(region[2])) { index++ }
+    }
+    if (index < parts.size && !validLanguageSuffix(parts, index)) { return None }
+    Some(String.join(parts, delimiter: "-"))
+}
+
+private func validLanguageSuffix(parts: Array<String>, start: Int64): Bool {
+    var index = start
+    let seen = HashSet<String>()
+    while (index < parts.size && (parts[index].size >= 5 ||
+        (parts[index].size == 4 && languageDigit(parts[index][0])))) {
+        if (!seen.add(parts[index])) { return false }
+        index++
+    }
+    while (index < parts.size && parts[index].size == 1 && parts[index] != "x") {
+        if (!seen.add(parts[index])) { return false }
+        index++
+        if (index == parts.size || parts[index].size < 2) { return false }
+        while (index < parts.size && parts[index].size >= 2) { index++ }
+    }
+    index == parts.size || (parts[index] == "x" && index + 1 < parts.size)
+}
+
+/** Normalize BCP 47 casing without inferring aliases or translating author text. */
 public func documentationLanguage(value: String): String {
-    let lowered = value.toAsciiLower()
-    match (lowered) {
-        case "en" => "en"
-        case "zh-cn" => "zh-CN"
-        case _ => throw IllegalArgumentException("unsupported documentation language '" + value + "'")
+    match (parsedDocumentationLanguage(value)) {
+        case Some(language) => language
+        case None => throw IllegalArgumentException("unsupported documentation language '" + value + "'")
     }
 }
 
@@ -28,7 +101,9 @@ public class DocumentationLanguageOptions {
         this.missingTranslation = missingTranslation
         this.languagesStorage = ArrayList<String>()
         let configured = if (languages.isEmpty()) { [this.defaultLanguage] } else { languages }
-        if (configured.size > 2) { throw IllegalArgumentException("at most two publication languages are supported") }
+        if (configured.size > MAX_PUBLICATION_LANGUAGES) {
+            throw IllegalArgumentException("at most two publication languages are supported")
+        }
         for (value in configured) {
             let language = documentationLanguage(value)
             if (languagesStorage.contains(language)) {

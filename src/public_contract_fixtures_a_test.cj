@@ -222,6 +222,10 @@ internal class AnnotationFactory <: api_provider.SemanticProviderFactory {
 }
 
 internal class RelationshipSession <: api_provider.SemanticProviderSession {
+    private let state: String
+
+    init(state: String) { this.state = state }
+
     public func analyze(declarations: ReadOnlyList<api_provider.SourceDeclarationView>): api_provider.SemanticBatch {
         var parser: ?api_provider.SourceDeclarationView = None
         var reader: ?api_provider.SourceDeclarationView = None
@@ -237,7 +241,7 @@ internal class RelationshipSession <: api_provider.SemanticProviderSession {
             return api_provider.SemanticBatch(
                 api_model.SemanticCapabilities(true, false, false, true, false, relationships: true))
         }
-        let relationship = api_provider.SemanticSymbolRelationship("implements", "basic.Reader", "resolved",
+        let relationship = api_provider.SemanticSymbolRelationship("implements", "basic.Reader", state,
             targetSourceId: Some(reader.getOrThrow().id))
         let superType = api_provider.SemanticTypeRelationship("superType",
             api_model.TypeRef("semantic", "Reader",
@@ -251,6 +255,10 @@ internal class RelationshipSession <: api_provider.SemanticProviderSession {
 }
 
 internal class RelationshipFactory <: api_provider.SemanticProviderFactory {
+    private let state: String
+
+    init(state!: String = "resolved") { this.state = state }
+
     public prop name: String {
         get() {
             "relationship-test"
@@ -262,7 +270,7 @@ internal class RelationshipFactory <: api_provider.SemanticProviderFactory {
         }
     }
     public func open(_: api_provider.SemanticModule): api_provider.SemanticProviderSession {
-        RelationshipSession()
+        RelationshipSession(state)
     }
 }
 

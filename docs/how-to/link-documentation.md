@@ -7,7 +7,7 @@
 | 你要链接什么 | 跳转位置 |
 |---|---|
 | 链接到仓颉标准库在线文档（如 `String`、`ArrayList`） | [链接标准库文档](#可选链接标准库文档) |
-| 为声明加上指向 GitHub 仓库源码的入口 | [链接到自己仓库的源码](#可选链接到自己仓库的源码) |
+| 为声明加上指向仓库源码的入口 | [链接到自己仓库的源码](#可选链接到自己仓库的源码) |
 | 将外部依赖库文档通过 catalog + SHA-256 摘要接入消费方站点 | 从下方「1. 准备库与消费方源码」开始 |
 
 只想把依赖源码一起生成进同一个站点时，用[选择输入](select-inputs.md)里的 `--include-path-dependencies`，不需要文档目录。
@@ -176,7 +176,9 @@ macOS 用 `open`，Windows PowerShell 用 `Start-Process` 打开同一个入口�
 
 ## 可选：链接到自己仓库的源码
 
-在已公开发布、HEAD 已推送的 GitHub 项目根目录操作，从 origin 和 HEAD 取得仓库地址与 revision：
+### 只标出源码位置
+
+`--repository-url` 可自动识别 `github.com`、`gitcode.com`、`gitlab.com`、`gitea.com` 和 `gitee.com`。以下以 GitHub 为例，在 HEAD 已推送的项目根目录从 origin 取得仓库地址。其他平台直接使用仓库的 HTTPS 根地址：
 
 ```bash
 SOURCE_ROOT="$(git rev-parse --show-toplevel)"
@@ -196,7 +198,22 @@ cjdoc generate --project . --format html \
 
 **预期结果**：声明页面的源码入口指向 `https://github.com/<owner>/<repo>/blob/<revision>/<文件>#L<起>-L<止>`。三个选项只标出源码位置，不推送源码：`--repository-url` 与 `--repository-revision` 必须成对给出，`--repository-root` 必须是存在的目录，被引用的源码必须位于该目录内。这三个选项只对 `generate` 与 `serve` 有效。
 
-这类链接的来源状态是 `declared`：它声明了仓库与路径，但没有文件摘要，不像 `[[source.repositories]]` 加独立回执那样是 `verified`。
+这类链接的来源状态是 `declared`：它声明了仓库与路径，但没有校对文件摘要。
+
+### 用回执校对源码，或链接自建仓库
+
+在 `cjdoc.toml` 中按[多仓源码来源登记](../reference/configuration.md#sourcerepositories多仓源码来源登记)填写 `[[source.repositories]]`。例如，自建 GitLab 的项目地址是 `https://git.example.test/team/sdk/core` 时，把这段地址填入 `url`，并指定 `provider = "gitlab"`。在回执的 `repository` 对象中也填写相同的 `url`、`provider` 和完整提交号 `revision`。
+
+将可信发布方提供的回执保存到 `receipt` 指定的路径，把通过独立渠道取得的回执 SHA-256 填入 `receipt-sha256`。回执的 `files` 应记录每个仓内文件的路径和原始字节摘要。然后生成快照并离线重放：
+
+```bash
+cjdoc generate --project . --format json --output target/source-snapshot
+cjdoc render --input target/source-snapshot/docs.json --format html --output target/source-replay
+```
+
+在 `docs.json` 的 `files[].provenance` 中检查 `state` 是否为 `verified`、`evidenceKind` 是否为 `caller_pinned_receipt`。打开 `target/source-replay/html/index.html`，进入声明页。上例中 `src/api.cj` 第 4 行的源码链接应指向仓库根下的 `/-/blob/<revision>/src/api.cj#L4`。重放保留快照中的来源证据，不会重新访问仓库或校验回执。
+
+如果收到 `CJDOC1032`，查看同一文件的 `reason`，核对仓库、提交号、回执 pin 和文件摘要。校验失败时仍可阅读声明，但不会显示该文件的源码链接。
 
 ## 可选：链接标准库文档
 
@@ -244,10 +261,10 @@ cjdoc generate --project "$TASK_ROOT/stdlib" \
 | warning `CJDOC2310` / `CJDOC2311: ... no documentation symbol in the selected module dependency context` | 没有可用的库文档匹配，或库版本与消费方使用的不一致 | 用消费方所用版本重新生成库文档，同步索引、摘要与已发布的 HTML |
 | 链接已生成但打开是 404 | 库 HTML 树没复制，或位置与 `baseUrl` 不一致 | 把整个 `library-site/html` 复制到 `consumer-site/html/dependencies/linklib`，并确认发布平台保留文件名大小写 |
 | 目标仍不确定 | 存在多个候选文档集、版本或语言 | 读 `docs.json` 里的导航状态收窄条件，不要按同名类型任选一份 |
-| `error: repository URL must be a canonical GitHub HTTPS repository root`，退出码 `2` | 传了非 GitHub 地址或 `git@github.com:` 形式 | 先转成 `https://github.com/<owner>/<repo>` |
+| `error: repository URL must be a canonical HTTPS root matching its provider`，退出码 `2` | 传了 SSH 地址、非仓库根地址或不能自动识别的域名 | 改用 HTTPS 仓库根地址；自建域名改用 `[[source.repositories]]` 并指定 `provider` |
 | `error: --repository-url and --repository-revision must be provided together` | 只给了其中一个 | 三个源码链接选项一起给 |
 | `error: repository root must be an accessible directory` | `--repository-root` 不存在 | 指向仓库根的真实路径 |
-| `error: repository revision must be non-empty without whitespace or controls` | revision 含空白或控制字符 | 用 `git rev-parse HEAD` 的完整提交号 |
+| `error: repository revision must be non-empty without whitespace, controls or dot segments` | revision 为空、含空白或控制字符，或有 `.`、`..` 路径段 | 用 `git rev-parse HEAD` 的完整提交号 |
 | `error: --stdlib-doc-base-url is required for this standard-library documentation version` | 版本不在内置列表 | 补 `--stdlib-doc-base-url` |
 | `error: --stdlib-doc-base-url must be HTTPS and end in /libs/std` | 地址不是 HTTPS 或后缀不对 | 使用形如 `https://cj-docs.gitcode.com/zh/<版本>/libs/std` 的地址 |
 

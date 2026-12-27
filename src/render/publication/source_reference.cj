@@ -1,7 +1,7 @@
 protected package cjdoc.render.publication
 
 import cjdoc.render.routes.label
-import cjdoc.render.codec.{escapeJsonString, nullableString, appendRange}
+import cjdoc.render.codec.{escapeJsonString, nullableRepository, nullableString, appendRange}
 import cjdoc.render.foundation.{RenderTextBuffer, markdownLinkDestination, appendMarkdownCodeSpan}
 import cjdoc.model.*
 import std.collection.*
@@ -91,7 +91,11 @@ private func sourceUrlFor(repository: RepositoryInfo, repositoryPath: String,
     if (!sourceReferencePathIsSafe(repositoryPath) || !sourceReferenceRangeIsValid(range)) { return None }
     let out = StringBuilder()
     out.append(repository.url)
-    out.append("/blob/")
+    out.append(match (repository.provider) {
+        case "gitlab" => "/-/blob/"
+        case "gitea" => "/src/commit/"
+        case _ => "/blob/"
+    })
     appendSourceUrlSegment(out, repository.revision)
     out.append("/")
     var firstSegment = true
@@ -107,7 +111,13 @@ private func sourceUrlFor(repository: RepositoryInfo, repositoryPath: String,
     }
     if (endLine < range.start.line) { return None }
     out.append("#L${range.start.line}")
-    if (endLine != range.start.line) { out.append("-L${endLine}") }
+    if (endLine != range.start.line) {
+        match (repository.provider) {
+            case "gitlab" => out.append("-${endLine}")
+            case "github" | "gitea" => out.append("-L${endLine}")
+            case _ => ()
+        }
+    }
     Some(out.toString())
 }
 
@@ -212,10 +222,7 @@ public func sourceReferenceJson(value: SourceReference): String {
     appendRange(out, value.range)
     out.append(",\"state\":${escapeJsonString(value.state)},\"reason\":${escapeJsonString(value.reason)}")
     out.append(",\"repository\":")
-    match (value.repository) {
-        case Some(repository) => out.append("{\"url\":${escapeJsonString(repository.url)},\"revision\":${escapeJsonString(repository.revision)}}")
-        case None => out.append("null")
-    }
+    out.append(nullableRepository(value.repository))
     out.append(",\"recordedRevision\":${nullableString(value.recordedRevision)}")
     out.append(",\"revisionKind\":${escapeJsonString(value.revisionKind)}")
     out.append(",\"sourceDigest\":${nullableString(value.sourceDigest)}")

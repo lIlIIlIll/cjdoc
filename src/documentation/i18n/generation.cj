@@ -48,14 +48,13 @@ internal func validateLocalizedItems(documentation: DocumentationSet, symbol: Sy
             // Keep the authored field ID on the wire, but count aliases as one slot.
             let subject = if (tag.name == "param") { parameterSubjectDisplay(symbol.kind, tag.subject) }
                 else { tag.subject }
-            let language = item.language.getOrDefault({ => "unknown" })
-            let key = tag.name + ":" + subject + ":" + language
+            let key = tag.name + ":" + subject + ":" + item.language.getOrDefault({ => "" })
             match (fields.get(key)) {
                 case Some(first) =>
                     first.state = "conflict"; item.state = "conflict"
                     documentation.diagnostics.add(Diagnostic("error", "CJDOC3106",
                         "duplicate documentation field " + tag.name + " '" + subject +
-                        "' for language " + language,
+                        "' for language " + item.language.getOrDefault({ => "unknown" }),
                         source: item.source, symbolId: Some(symbol.id)))
                 case None => fields[key] = item
             }

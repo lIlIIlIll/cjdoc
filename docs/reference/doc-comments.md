@@ -306,7 +306,7 @@ PocketKit 的 [`TextCatalog.window` 源码](https://github.com/lIlIIlIll/cjdoc/b
 | 属性结构错误（缺 `]`、含空格或引号、多余属性） | `CJDOC3115` |
 | ID 形状不合法 | `CJDOC3116` |
 | 语言结构错误 | `CJDOC3102` |
-| 不支持的语言 | `CJDOC3103` |
+| 语言标签超过 64 字节 | `CJDOC3103` |
 | 同一语言重复 ID，或同一 ID 跨提示等级复用 | `CJDOC3118`，冲突内容保留为 `unpaired`，不改等级 |
 | 提示为空，或只有 Markdown 引用定义、没有可见正文 | `CJDOC3117`，保留原文但不渲染空提示块 |
 
@@ -401,7 +401,7 @@ error[CJDOC3033]: @example '冲突' has invalid directives: 'must-pass' and 'mus
 
 ## 多语言注释
 
-cjdoc 不自动翻译，也不校验译文是否正确、同步或最新；每种语言的正文由作者提供。启用多语言需在项目自己的 `cjdoc.toml` 里配置 `[i18n]`，见[配置参考](configuration.md)。目前只发布 `zh-CN` 与 `en`，语言标签按大小写归一化到这两个值，不推断 `zh-Hans`、`zh-TW`、`en-US` 等别名。
+cjdoc 不自动翻译，也不校验译文是否正确、同步或最新；每种语言的正文由作者提供。启用多语言需在项目自己的 `cjdoc.toml` 里配置 `[i18n]`，见[配置参考](configuration.md)。`[lang=ja]`、`[lang=zh-TW]` 等限定使用 BCP 47 标签，最长 64 个 ASCII 字节。标签只归一化大小写，`zh-TW` 与 `zh-CN`、`en-US` 与 `en` 各自独立。
 
 可本地化字段：摘要、详细说明、参数、返回值、异常、引用、弃用、示例、九种行为契约，以及 `@note`、`@warning`、`@danger`。
 
@@ -460,7 +460,7 @@ ID 只在当前声明的 `@throws` 条目内生效，1–64 字节，首字符�
 |---|---|
 | `CJDOC3101` | 普通语言头语法错误 |
 | `CJDOC3102` | 语言标签结构错误 |
-| `CJDOC3103` | 不支持的语言 |
+| `CJDOC3103` | 语言标签超过 64 字节 |
 | `CJDOC3104` | 文本语言未列入当前输入的发布集合 |
 | `CJDOC3105` | 缺少默认语言 |
 | `CJDOC3106` | 单语言同字段重复 |

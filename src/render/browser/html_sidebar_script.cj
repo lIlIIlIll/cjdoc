@@ -11,7 +11,7 @@ internal let HTML_SIDEBAR_SCRIPT = """
   const sidebar = document.querySelector("#cjdoc-sidebar");
   const tree = document.querySelector("[data-cjdoc-sidebar-tree]");
   const data = globalThis.__CJDOC_SIDEBAR_INDEX__ || null;
-  const isChinese = (document.documentElement.lang || "").toLowerCase().startsWith("zh");
+  const isChinese = document.documentElement.lang === "zh-CN";
   const root = sidebar ? (sidebar.dataset.cjdocRootPrefix || "") : "";
   const apiRoot = sidebar ? (sidebar.dataset.cjdocApiPrefix ?? root) : root;
   const currentId = sidebar ? (sidebar.dataset.cjdocCurrentSymbol || "") : "";

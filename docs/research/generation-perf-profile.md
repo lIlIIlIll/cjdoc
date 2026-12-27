@@ -95,6 +95,17 @@ python3 scripts/profile_generation.py \
 | `formats=json,html` | `render.artifacts` (Warm) | 58,020 ms | 25,531 ms | **-56.0% (2.27x)** |
 | `formats=json,html` | Peak RSS (Cold / Warm) | 990.5 / 996.3 MiB | 519.8 / 529.6 MiB | **-47.5% / -46.8%** |
 
+### 固定输入的 v21 编码等价性（#304）
+
+冻结 `92e4882778c005f52f5e65af0bee304687251a8c` 的完整源码和配置（tree `be434d63871b442b4cb4da575683fe1b7cf30a57`）。使用 STS 1.2.1、静态 stdx、产品编译选项和 `cjHeapSize=2GB`，分别运行两份 `cjdoc generate --project <同一份源码> --semantic source --lint-profile off --jobs 4 --format json --no-cache --output <独立目录>`：
+
+| 构建提交 | 主程序 SHA-256 |
+|---|---|
+| `92e48827`（#298 前） | `3ad4adf4592fc35e02db883a0b52996a2e44594759bbb6e454a4bd411ac303f3` |
+| `6a427829`（#298 后） | `55a8f7c63e765e41b643dd6697109604e7f8dbbf4a2d80b162604bc38ecc8f20` |
+
+两份 `docs.json` 逐字节相同，SHA-256 均为 `35213cf919dd5eb5989536d7ff176685e2e67294da8216b55a9e3058729c9346`。均保留 7,413 个声明，`status` 与 `apiCollectionState` 均为 `partial`，无 `CJDOC3027`。该结果只证明相同输入上的 v21 编码等价，不代表 10k 容量或跨版本字节一致。
+
 ### 10k 声明语料 `CJDOC3027` 精确归因
 
 对 `scripts/reader_corpus.py --declarations 10000` 生成的固定 10k 语料执行 `--semantic source --lint-profile off --format json`，细分后的 `CJDOC3027` 明确报告：

@@ -206,7 +206,7 @@ bash scripts/check.sh build --repo . \
 
 ## 可选 CHIR worker
 
-CLI 的 `generate`、`check`、`serve` 默认通过配套 worker 使用 `stdx.chir` 补充结构化语义；`--semantic source` 禁用该路径。只有 `tools/chir-worker` 包导入 `stdx.chir`。主程序与 worker 共用 `tools/chir-protocol` 中的内部协议 `cjdoc-chir-worker/4`。
+CLI 的 `generate`、`check`、`serve` 默认通过配套 worker 使用 `stdx.chir` 补充结构化语义；`--semantic source` 禁用该路径。只有 `tools/chir-worker` 包导入 `stdx.chir`。主程序与 worker 共用 `tools/chir-protocol` 中的内部协议 `cjdoc-chir-worker/5`。
 
 在已认证 stdx 的同一环境构建：
 

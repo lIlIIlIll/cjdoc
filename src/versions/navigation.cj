@@ -33,7 +33,7 @@ internal let VERSION_NAVIGATION_SCRIPT = #"
 (function (localizedMessages) {
   'use strict';
   var language = document.documentElement.lang;
-  var messages = localizedMessages[language === 'zh' || language === 'zh-CN' ? 'zh-CN' : 'en'];
+  var messages = localizedMessages[language === 'zh-CN' ? 'zh-CN' : 'en'];
   var web = location.protocol === 'http:' || location.protocol === 'https:';
   function apiHref(href, api) {
     return web && api ? href.replace(/\/index[.]html(?=[?#]|$)/, '/') : href;

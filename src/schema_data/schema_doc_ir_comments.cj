@@ -1,5 +1,12 @@
 package cjdoc.schema_data
 
+internal let FLAT_RANGE_PROPERTIES = """
+        "path": {"$ref": "#/$defs/portablePath"},
+        "startLine": {"$ref": "#/$defs/positiveCoordinate"}, "startColumn": {"$ref": "#/$defs/positiveCoordinate"},
+        "endLine": {"$ref": "#/$defs/positiveCoordinate"}, "endColumn": {"$ref": "#/$defs/positiveCoordinate"},
+        "startByte": {"$ref": "#/$defs/byteOffset"}, "endByte": {"$ref": "#/$defs/byteOffset"}
+"""
+
 internal let DOC_IR_COMMENTS = """
     "tag": {
       "type": "object", "additionalProperties": false,
@@ -10,7 +17,7 @@ internal let DOC_IR_COMMENTS = """
         "targetSymbolId": {"$ref": "#/$defs/nullableSymbolId"},
         "directives": {"type": "string"},
         "exampleMarkdown": {"$ref": "#/$defs/markdownDocument"},
-        "contentLanguage": {"enum": ["zh-CN", "en", null]},
+        "contentLanguage": {"$ref": "#/$defs/nullableDocumentationLanguage"},
         "translationState": {"enum": ["complete", "fallback", "empty-fallback", "conflict-fallback", "empty", "conflict", "missing", "unknown", "unpaired"]},
         "fieldId": {"type": "string"},
         "descriptionMarkdown": {"$ref": "#/$defs/markdownDocument"},
@@ -166,6 +173,18 @@ internal let DOC_IR_COMMENTS = """
         {"if": {"properties": {"kind": {"const": "semantic_link"}}}, "then": {"properties": {"metadata": {"$ref": "#/$defs/semanticLinkMetadata"}}}}
       ]
     },
+    "plainSummaryComment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["rawText", "plainSummary", "defaultLanguage", "fieldId", "translationState",
+        "path", "startLine", "startColumn", "startByte", "endLine", "endColumn", "endByte"],
+      "properties": {
+        "rawText": {"type": "string"}, "plainSummary": {"type": "string", "minLength": 1},
+        "defaultLanguage": {"$ref": "#/$defs/documentationLanguage"},
+        "fieldId": {"type": "string", "minLength": 1},
+        ${FLAT_RANGE_PROPERTIES},
+        "translationState": {"enum": [null, "complete", "fallback"]}
+      }
+    },
     "comment": {
       "type": "object", "additionalProperties": false,
       "required": ["rawText", "summary", "description", "markdown", "tags", "localizationScope"],
@@ -173,7 +192,7 @@ internal let DOC_IR_COMMENTS = """
         "rawText": {"type": "string"}, "summary": {"type": "string"}, "description": {"type": "string"},
         "markdown": {"$ref": "#/$defs/markdownDocument"}, "tags": {"type": "array", "items": {"$ref": "#/$defs/tag"}},
         "localizationScope": {"enum": ["all", "admonitions"]},
-        "defaultLanguage": {"enum": ["zh-CN", "en", null]},
+        "defaultLanguage": {"$ref": "#/$defs/nullableDocumentationLanguage"},
         "localizedTexts": {"type": "array", "items": {"$ref": "#/$defs/documentationText"}}
       },
       "allOf": [{"if": {"properties": {"localizationScope": {"const": "admonitions"}}},

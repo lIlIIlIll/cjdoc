@@ -3,7 +3,7 @@ package cjdoc_chir_protocol
 import std.collection.*
 import std.fs.*
 
-public let CHIR_WORKER_PROTOCOL = "cjdoc-chir-worker/4"
+public let CHIR_WORKER_PROTOCOL = "cjdoc-chir-worker/5"
 public let CJDOC_PRODUCT_VERSION = "0.7.10"
 public let CHIR_WORKER_BASENAME = "chir-worker-main"
 public let MAX_CHIR_REQUEST_BYTES: Int64 = 4 * 1024 * 1024
@@ -107,17 +107,29 @@ public class ChirWorkerTypeRecord {
     }
 }
 
-public class ChirWorkerExtendRecord {
+// An extension owns its contracts, not the nominal type it extends. In that
+// case the owner identity is the extended type and packageName is the extender.
+public class ChirWorkerRelationRecord {
     public let packageName: String
+    public let ownerPackageName: String
+    public let ownerName: String
+    public let kind: String
     public let targetPackageName: String
     public let targetName: String
+    public let types: ArrayList<ChirTypeNode>
 
-    public init(packageName: String, targetPackageName: String, targetName: String) {
+    public init(packageName: String, ownerPackageName: String, ownerName: String, kind: String,
+        targetPackageName: String, targetName: String, types: ArrayList<ChirTypeNode>) {
         this.packageName = packageName
+        this.ownerPackageName = ownerPackageName
+        this.ownerName = ownerName
+        this.kind = kind
         this.targetPackageName = targetPackageName
         this.targetName = targetName
+        this.types = types
     }
 }
+
 public class ChirWorkerEnumCaseRecord {
     public let packageName: String
     public let ownerName: String
@@ -134,7 +146,9 @@ public class ChirWorkerSummary {
     public let functionRecords = ArrayList<ChirWorkerFunctionRecord>()
     public let memberRecords = ArrayList<ChirWorkerMemberRecord>()
     public let typeRecords = ArrayList<ChirWorkerTypeRecord>()
-    public let extendRecords = ArrayList<ChirWorkerExtendRecord>()
+    public let relationRecords = ArrayList<ChirWorkerRelationRecord>()
+    // Indices into signatureRecords, not stable IDs or source identities.
+    public let overrideCandidates = HashMap<Int64, Int64>()
     public let signatureRecords = ArrayList<ChirWorkerSignatureRecord>()
     public let enumCaseRecords = ArrayList<ChirWorkerEnumCaseRecord>()
     public var functionCount: Int64 = 0
@@ -200,7 +214,17 @@ public func readChirWorkerResponse(text: String): ChirWorkerSummary {
             case "signature" => summary.signatureRecords.add(parseSignatureRecord(value))
             case "member" => summary.memberRecords.add(parseMemberRecord(value))
             case "type" => summary.typeRecords.add(parseTypeRecord(value))
-            case "extend" => summary.extendRecords.add(parseExtendRecord(value))
+            case "relation" => summary.relationRecords.add(parseRelationRecord(value))
+            case "override" =>
+                let fields = recordFields(value, 2)
+                let child = parseWorkerCount(fields[0])
+                let parent = parseWorkerCount(fields[1])
+                if (child == parent || child >= summary.signatureRecords.size ||
+                    parent >= summary.signatureRecords.size || summary.overrideCandidates.contains(child) ||
+                    !compatibleOverrideRecords(summary.signatureRecords[child], summary.signatureRecords[parent])) {
+                    throw IllegalArgumentException("invalid CHIR override candidate")
+                }
+                summary.overrideCandidates[child] = parent
             case "enumCase" => summary.enumCaseRecords.add(parseEnumCaseRecord(value))
             case "functions" =>
                 if (functionsSeen) { throw IllegalArgumentException("CHIR worker response functions is duplicated") }
@@ -318,15 +342,21 @@ private func parseSignatureRecord(value: String): ChirWorkerSignatureRecord {
     }
     let genericArity = parseWorkerCount(fields[7])
     let paramCount = parseWorkerCount(fields[8])
-    let typeCount = parseWorkerCount(fields[9])
-    if (fields.size != 10 + typeCount * 2) {
-        throw IllegalArgumentException("CHIR worker signature record type count is inconsistent")
+    ChirWorkerSignatureRecord(fields[0], fields[1], fields[2], recordValue(fields[3]),
+        recordValue(fields[4]), recordValue(fields[5]), recordValue(fields[6]), genericArity,
+        paramCount, parseTypeNodes(fields, 9))
+}
+
+private func parseTypeNodes(fields: Array<String>, offset: Int64): ArrayList<ChirTypeNode> {
+    let typeCount = parseWorkerCount(fields[offset])
+    if (fields.size != offset + 1 + typeCount * 2) {
+        throw IllegalArgumentException("CHIR worker record type count is inconsistent")
     }
     let types = ArrayList<ChirTypeNode>()
     var index: Int64 = 0
     var previousDepth: Int64 = -1
     while (index < typeCount) {
-        let depth = parseWorkerCount(fields[10 + index * 2])
+        let depth = parseWorkerCount(fields[offset + 1 + index * 2])
         // A pre-order tree never descends more than one level at a time and never
         // exceeds the model's depth limit; rejecting here keeps a malformed or
         // hostile record from being rebuilt at all.
@@ -334,15 +364,10 @@ private func parseSignatureRecord(value: String): ChirWorkerSignatureRecord {
             throw IllegalArgumentException("CHIR worker signature record type depth is invalid")
         }
         previousDepth = depth
-        types.add(ChirTypeNode(depth, recordValue(fields[11 + index * 2])))
+        types.add(ChirTypeNode(depth, recordValue(fields[offset + 2 + index * 2])))
         index++
     }
-    if (typeCount > 0 && types[0].depth != 0) {
-        throw IllegalArgumentException("CHIR worker signature record must start at depth zero")
-    }
-    ChirWorkerSignatureRecord(fields[0], fields[1], fields[2], recordValue(fields[3]),
-        recordValue(fields[4]), recordValue(fields[5]), recordValue(fields[6]), genericArity,
-        paramCount, types)
+    types
 }
 
 private func parseTypeRecord(value: String): ChirWorkerTypeRecord {
@@ -350,10 +375,43 @@ private func parseTypeRecord(value: String): ChirWorkerTypeRecord {
     ChirWorkerTypeRecord(fields[0], fields[1])
 }
 
-private func parseExtendRecord(value: String): ChirWorkerExtendRecord {
-    let fields = recordFields(value, 3)
-    ChirWorkerExtendRecord(fields[0], recordValue(fields[1]), recordValue(fields[2]))
+private func compatibleOverrideRecords(child: ChirWorkerSignatureRecord, parent: ChirWorkerSignatureRecord): Bool {
+    if (child.ownerKind != "type" || parent.ownerKind != "type" ||
+        child.packageName != parent.packageName || child.ownerName == parent.ownerName ||
+        child.name != parent.name || child.genericArity != parent.genericArity ||
+        child.paramCount != parent.paramCount || child.types.size != parent.types.size) { return false }
+    for (index in 0..child.types.size) {
+        if (child.types[index].qualifiedName != parent.types[index].qualifiedName ||
+            child.types[index].depth != parent.types[index].depth) { return false }
+    }
+    true
 }
+
+private func parseRelationRecord(value: String): ChirWorkerRelationRecord {
+    let fields = value.split("\t")
+    if (fields.size < 9 || (fields[3] != "inherits" && fields[3] != "conformsTo" &&
+        fields[3] != "extendConformsTo" && fields[3] != "extensionTarget")) {
+        throw IllegalArgumentException("invalid CHIR type relationship")
+    }
+    let nodes = parseTypeNodes(fields, 6)
+    for (index in 0..nodes.size) {
+        if ((index > 0 && nodes[index].depth == 0) || nodes[index].qualifiedName.isEmpty() ||
+            nodes[index].qualifiedName.contains("\r")) {
+            throw IllegalArgumentException("invalid CHIR relationship type tree")
+        }
+    }
+    for (index in 0..6) {
+        if (fields[index].isEmpty() || fields[index] == "-" || fields[index].contains("\r")) {
+            throw IllegalArgumentException("missing CHIR relationship identity")
+        }
+    }
+    if (nodes[0].qualifiedName != fields[4] + "." + fields[5] &&
+        !(fields[4] == "std.core" && nodes[0].qualifiedName == fields[5])) {
+        throw IllegalArgumentException("CHIR relationship type disagrees with its target")
+    }
+    ChirWorkerRelationRecord(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], nodes)
+}
+
 private func parseEnumCaseRecord(value: String): ChirWorkerEnumCaseRecord {
     let fields = recordFields(value, 3)
     ChirWorkerEnumCaseRecord(fields[0], recordValue(fields[1]), fields[2])
@@ -405,33 +463,43 @@ public func writeChirWorkerSuccess(path: Path, summary: ChirWorkerSummary): Unit
         fields.add(chirRecordValue(record.targetName))
         fields.add(record.genericArity.toString())
         fields.add(record.paramCount.toString())
-        fields.add(record.types.size.toString())
-        for (node in record.types) {
-            fields.add(node.depth.toString())
-            fields.add(chirRecordValue(node.qualifiedName))
+        lines.add("signature=" + typedRecord(fields, record.types))
+    }
+    for (child in 0..summary.signatureRecords.size) {
+        if (let Some(parent) <- summary.overrideCandidates.get(child)) {
+            lines.add("override=${child}\t${parent}")
         }
-        let joined = StringBuilder()
-        var firstField = true
-        for (field in fields) {
-            if (!firstField) { joined.append("\t") }
-            firstField = false
-            joined.append(field)
-        }
-        lines.add("signature=" + joined.toString())
     }
     for (record in summary.typeRecords) {
         lines.add("type=" + chirRecordValue(record.packageName) + "\t" +
             chirRecordValue(record.name))
     }
-    for (record in summary.extendRecords) {
-        lines.add("extend=" + chirRecordValue(record.packageName) + "\t" +
-            chirRecordValue(record.targetPackageName) + "\t" + chirRecordValue(record.targetName))
+    for (record in summary.relationRecords) {
+        let fields = ArrayList<String>([record.packageName, record.ownerPackageName, record.ownerName,
+            record.kind, record.targetPackageName, record.targetName])
+        lines.add("relation=" + typedRecord(fields, record.types))
     }
     for (record in summary.enumCaseRecords) {
         lines.add("enumCase=" + chirRecordValue(record.packageName) + "	" +
             chirRecordValue(record.ownerName) + "	" + chirRecordValue(record.name))
     }
     File.writeTo(path, chirWorkerLinesText(lines).toArray())
+}
+
+private func typedRecord(fields: ArrayList<String>, nodes: ArrayList<ChirTypeNode>): String {
+    let joined = StringBuilder()
+    for (field in fields) {
+        joined.append(field)
+        joined.append("\t")
+    }
+    joined.append(nodes.size.toString())
+    for (node in nodes) {
+        joined.append("\t")
+        joined.append(node.depth.toString())
+        joined.append("\t")
+        joined.append(chirRecordValue(node.qualifiedName))
+    }
+    joined.toString()
 }
 
 private func chirRecordValue(value: String): String {

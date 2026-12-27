@@ -325,11 +325,13 @@ protected class HtmlWriter {
 
     protected prop hasHeadings: Bool { get() { emittedHeadings } }
 
-    protected func toString(): String {
+    protected func toString(): String { completedBuffer().toString() }
+
+    func completedBuffer(): RenderTextBuffer {
         if (!openElements.isEmpty()) {
             throw IllegalStateException("unclosed element <${topElementExpected()}>")
         }
-        out.toString()
+        out
     }
 
     private func topElementExpected(): String {

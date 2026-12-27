@@ -47,10 +47,11 @@ private func nullableBool(value: ?Bool): String {
     match (value) { case Some(item) => item.toString() case None => "null" }
 }
 
-private func nullableRepository(value: ?RepositoryInfo): String {
+protected func nullableRepository(value: ?RepositoryInfo): String {
     match (value) {
         case None => "null"
-        case Some(repository) => "{\"url\":${escapeJsonString(repository.url)},\"revision\":${escapeJsonString(repository.revision)}}"
+        case Some(repository) => "{\"url\":${escapeJsonString(repository.url)}," +
+            "\"revision\":${escapeJsonString(repository.revision)},\"provider\":\"${repository.provider}\"}"
     }
 }
 
@@ -75,6 +76,12 @@ protected func appendRange(out: StringBuilder, value: SourceRange): Unit {
     out.append(",\"end\":")
     appendPosition(out, value.end)
     out.append("}")
+}
+
+internal func appendFlatRange(out: StringBuilder, range: SourceRange): Unit {
+    out.append("\"path\":${escapeJsonString(range.path)},")
+    out.append("\"startLine\":${range.start.line},\"startColumn\":${range.start.column},\"startByte\":${range.start.byteOffset},")
+    out.append("\"endLine\":${range.end.line},\"endColumn\":${range.end.column},\"endByte\":${range.end.byteOffset}")
 }
 
 private func appendSourceApiSignature(out: StringBuilder, value: SourceApiSignature): Unit {
@@ -198,7 +205,7 @@ internal func appendMarkdown(out: StringBuilder, value: MarkdownNode): Unit {
     out.append("]}")
 }
 
-private func appendComment(out: StringBuilder, value: DocComment): Unit {
+protected func appendExpandedComment(out: StringBuilder, value: DocComment): Unit {
     out.append("{\"rawText\":${escapeJsonString(value.rawText)},\"summary\":${escapeJsonString(value.summary)},")
     out.append("\"description\":${escapeJsonString(value.description)},\"markdown\":")
     appendMarkdown(out, value.markdown)
@@ -248,7 +255,7 @@ private func appendSymbolRelationship(out: StringBuilder, value: SymbolRelations
     out.append("\"targetSymbolId\":${nullableString(value.targetSymbolId)}}")
 }
 
-protected func appendSymbol(out: StringBuilder, value: SymbolDoc): Unit {
+protected func appendSymbol(out: StringBuilder, value: SymbolDoc, expanded!: Bool = false): Unit {
     out.append("{\"id\":${escapeJsonString(value.id)},\"kind\":${escapeJsonString(value.kind)},")
     out.append("\"name\":${escapeJsonString(value.name)},\"qualifiedName\":${escapeJsonString(value.qualifiedName)},")
     out.append("\"packageName\":${escapeJsonString(value.packageName)},")
@@ -288,7 +295,12 @@ protected func appendSymbol(out: StringBuilder, value: SymbolDoc): Unit {
     }
     out.append("]")
     out.append(",\"documentation\":")
-    match (value.documentation) { case Some(comment) => appendComment(out, comment) case None => out.append("null") }
+    match (value.documentation) {
+        case Some(comment) =>
+            if (!expanded && isPlainSummary(comment)) { appendPlainSummary(out, comment) }
+            else { appendExpandedComment(out, comment) }
+        case None => out.append("null")
+    }
     out.append(",\"source\":")
     appendRange(out, value.source)
     out.append(",\"headerSpelling\":${escapeJsonString(value.headerSpelling)},\"sourceApiSignature\":")
@@ -297,7 +309,9 @@ protected func appendSymbol(out: StringBuilder, value: SymbolDoc): Unit {
     out.append("\"state\":${escapeJsonString(value.semantic.state)},")
     out.append("\"provider\":${escapeJsonString(value.semantic.provider)},")
     out.append("\"canonicalSignature\":${nullableString(value.semantic.canonicalSignature)}},\"origin\":")
-    appendOrigin(out, value.origin)
+    if (!expanded && value.origin.kind == "source" && value.origin.macroSymbolId.isNone()) {
+        out.append("\"source\"")
+    } else { appendOrigin(out, value.origin) }
     out.append(",\"enumNonExhaustive\":${nullableBool(value.enumNonExhaustive)}")
     if (let Some(highlight) <- value.signatureHighlight) {
         out.append(",\"signatureHighlight\":")
@@ -362,9 +376,37 @@ protected func appendDiagnostic(out: StringBuilder, value: Diagnostic): Unit {
     out.append(",\"symbolId\":${nullableString(value.symbolId)}}")
 }
 
-internal func compactDocIr(documentation: DocumentationSet, capacity: Int64): String {
-    // Reuse the validated estimate instead of geometrically growing a near-limit buffer.
-    let out = StringBuilder(capacity)
+// Split at complete values only. Strings and escapes never cross a boundary;
+// the pretty printer carries the enclosing document's indentation across parts.
+private let DOC_IR_PART_BYTES: Int64 = 256 * 1024
+
+private class DocIrParts {
+    let parts = ArrayList<String>()
+    let limit: Int64
+    let pretty: Bool
+    var bytes: Int64 = 0
+
+    init(limit: Int64, pretty: Bool) { this.limit = limit; this.pretty = pretty }
+
+    func flush(out: StringBuilder, last!: Bool = false): StringBuilder {
+        if (!last && out.size < DOC_IR_PART_BYTES) { return out }
+        let compact = out.toString()
+        let depth: Int64 = if (parts.isEmpty()) { 0 } else { 2 }
+        let size = prettyJsonByteSize(compact, depth) - if (last) { 0 } else { 1 }
+        if (size > limit - bytes) {
+            domainFail("$", "encoded Doc IR exceeds ${limit} UTF-8 bytes")
+        }
+        bytes += size
+        parts.add(if (pretty) { prettyJson(compact, depth, last, size) } else { compact })
+        if (last) { out } else { StringBuilder(DOC_IR_PART_BYTES) }
+    }
+}
+
+protected func encodeDocIrParts(documentation: DocumentationSet,
+    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, pretty!: Bool = true): Array<String> {
+    let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes)
+    let chunks = DocIrParts(maxDocumentBytes, pretty)
+    var out = StringBuilder(if (capacity < DOC_IR_PART_BYTES) { capacity } else { DOC_IR_PART_BYTES })
     out.append("{\"schemaVersion\":${escapeJsonString(documentation.schemaVersion)},")
     out.append("\"generator\":{\"name\":${escapeJsonString(documentation.generator.name)},")
     out.append("\"version\":${escapeJsonString(documentation.generator.version)},")
@@ -413,6 +455,7 @@ internal func compactDocIr(documentation: DocumentationSet, capacity: Int64): St
     first = true
     for (pkg in documentation.packages) {
         if (!first) { out.append(",") }; first = false; appendPackage(out, pkg)
+        out = chunks.flush(out)
     }
     out.append("],\"files\":[")
     first = true
@@ -427,6 +470,7 @@ internal func compactDocIr(documentation: DocumentationSet, capacity: Int64): St
     first = true
     for (declaration in documentation.declarations) {
         if (!first) { out.append(",") }; first = false; appendSymbol(out, declaration)
+        out = chunks.flush(out)
     }
     out.append("],\"assets\":[")
     first = true
@@ -467,10 +511,18 @@ internal func compactDocIr(documentation: DocumentationSet, capacity: Int64): St
     out.append("],\"diagnostics\":[")
     first = true
     for (diagnostic in documentation.diagnostics) {
-        if (!first) { out.append(",") }; first = false; appendDiagnostic(out, diagnostic)
+        if (!first) { out.append(",") }; first = false
+        if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
+            out.append("{\"severity\":${escapeJsonString(diagnostic.severity)},\"code\":${escapeJsonString(diagnostic.code)},")
+            out.append("\"message\":${escapeJsonString(diagnostic.message)},\"symbolId\":${nullableString(diagnostic.symbolId)},")
+            appendFlatRange(out, diagnostic.source.getOrThrow())
+            out.append("}")
+        } else { appendDiagnostic(out, diagnostic) }
+        out = chunks.flush(out)
     }
     out.append("]}")
-    out.toString()
+    let _ = chunks.flush(out, last: true)
+    chunks.parts.toArray()
 }
 
 private func appendIndent(out: StringBuilder, depth: Int64): Unit {
@@ -478,9 +530,9 @@ private func appendIndent(out: StringBuilder, depth: Int64): Unit {
     while (index < depth) { out.append("  "); index++ }
 }
 
-private func prettyJsonByteSize(compact: String): Int64 {
+private func prettyJsonByteSize(compact: String, initialDepth: Int64): Int64 {
     var size = compact.size + 1
-    var depth: Int64 = 0
+    var depth = initialDepth
     var inString = false
     var escaped = false
     for (rune in compact.runes()) {
@@ -508,11 +560,9 @@ private func prettyJsonByteSize(compact: String): Int64 {
     size
 }
 
-private func prettyJson(compact: String): String {
-    // Geometric growth can require a large contiguous allocation even when the
-    // completed JSON fits the existing limit. Reserve its exact UTF-8 size.
-    let out = StringBuilder(prettyJsonByteSize(compact))
-    var depth: Int64 = 0
+private func prettyJson(compact: String, initialDepth: Int64, last: Bool, size: Int64): String {
+    let out = StringBuilder(size)
+    var depth = initialDepth
     var inString = false
     var escaped = false
     for (rune in compact.runes()) {
@@ -538,19 +588,15 @@ private func prettyJson(compact: String): String {
             case _ => out.append(rune)
         }
     }
-    out.append("\n")
+    if (last) { out.append("\n") }
     out.toString()
 }
 
 /** Encode strict Doc IR with an optional UTF-8 document budget, at most 64 MiB. */
 public func encodeDocIr(documentation: DocumentationSet,
     maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES): String {
-    let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes)
-    let encoded = prettyJson(compactDocIr(documentation, capacity))
-    if (encoded.size > maxDocumentBytes) {
-        domainFail("$", "encoded Doc IR exceeds ${maxDocumentBytes} UTF-8 bytes")
-    }
-    encoded
+    let parts = encodeDocIrParts(documentation, maxDocumentBytes: maxDocumentBytes)
+    if (parts.size == 1) { parts[0] } else { String.join(parts, delimiter: "") }
 }
 
 protected func validateTypedDocumentationSet(documentation: DocumentationSet): Unit {

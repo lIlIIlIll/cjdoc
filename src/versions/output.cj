@@ -47,7 +47,7 @@ private func versionManifest(sites: ArrayList<VersionSite>, latest: String,
         if (!site.logicalRoutes.isEmpty()) {
             out.append(",\"languages\":[")
             var firstLanguage = true
-            for (language in ["en", "zh-CN"]) {
+            for (language in site.languages) {
                 let root = "html/" + language
                 if (!site.hasPath(root + "/index.html")) { continue }
                 if (!firstLanguage) { out.append(",") }; firstLanguage = false
@@ -212,7 +212,7 @@ internal func composeVersionArtifacts(sites: ArrayList<VersionSite>, latest: Str
                     continue
                 }
                 let selector = versionSelector(site, outputPath, file.path, sites, limit: selectorLimit,
-                    chinese: html.contains("<html lang=\"zh-CN\"") || html.contains("<html lang=\"zh\""))
+                    chinese: html.contains("<html lang=\"zh-CN\""))
                 budget.reserveArtifact(outputPath, file.bytes.size + selector.size)
                 let content = injectVersionSelector(attachComposedApiDiffEvidence(html, site, outputPath, file.path), selector)
                 artifacts.add(public_render.RenderArtifact(outputPath, file.mediaType, content))

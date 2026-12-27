@@ -68,6 +68,22 @@ private func metadataConfigReadFailure(): IllegalArgumentException {
     metadataConfigFailure(1, "configuration must be valid UTF-8 and no larger than 65536 bytes")
 }
 
+private func appendMetadataTitle(titles: ArrayList<public_model.DocumentationTitle>,
+    key: String, rawValue: String, line: Int64): Unit {
+    let language = match (public_model.parsedDocumentationLanguage(key)) {
+        case Some(value) => value
+        case None => throw metadataConfigFailure(line, "invalid title language '${key}'")
+    }
+    for (entry in titles where entry.language == language) {
+        throw metadataConfigFailure(line, "duplicate title language '${key}'")
+    }
+    if (titles.size >= public_model.MAX_PUBLICATION_LANGUAGES) {
+        throw metadataConfigFailure(line, "at most two translated titles are permitted")
+    }
+    let title = metadataTitleText(metadataScalarString(rawValue, line, key), line, key)
+    titles.add(public_model.DocumentationTitle(language, title))
+}
+
 private class MetadataGroupBuilder {
     let line: Int64
     var packageName: ?String = None
@@ -76,8 +92,7 @@ private class MetadataGroupBuilder {
     var id: ?String = None
     var title: ?String = None
     var order: ?Int64 = None
-    var titleEn: ?String = None
-    var titleZhCn: ?String = None
+    let titles = ArrayList<public_model.DocumentationTitle>()
     var titlesTableSeen: Bool = false
     let seenKeys = HashSet<String>()
 
@@ -96,15 +111,6 @@ private class MetadataGroupBuilder {
             case Some(value) => value
             case None => throw metadataConfigFailure(line, "group record is missing required 'title'")
         }
-        let titles = ArrayList<public_model.DocumentationTitle>()
-        match (titleEn) {
-            case Some(value) => let _ = titles.add(public_model.DocumentationTitle("en", value))
-            case None => ()
-        }
-        match (titleZhCn) {
-            case Some(value) => let _ = titles.add(public_model.DocumentationTitle("zh-CN", value))
-            case None => ()
-        }
         MetadataGroupConfig(groupPackage, owner, ownerId, groupId, baseTitle, titles.toArray(), order, line)
     }
 }
@@ -113,8 +119,7 @@ private class MetadataTagBuilder {
     let line: Int64
     var id: ?String = None
     var title: ?String = None
-    var titleEn: ?String = None
-    var titleZhCn: ?String = None
+    let titles = ArrayList<public_model.DocumentationTitle>()
     var titlesTableSeen: Bool = false
     let seenKeys = HashSet<String>()
 
@@ -128,15 +133,6 @@ private class MetadataTagBuilder {
         let baseTitle = match (title) {
             case Some(value) => value
             case None => throw metadataConfigFailure(line, "tag record is missing required 'title'")
-        }
-        let titles = ArrayList<public_model.DocumentationTitle>()
-        match (titleEn) {
-            case Some(value) => let _ = titles.add(public_model.DocumentationTitle("en", value))
-            case None => ()
-        }
-        match (titleZhCn) {
-            case Some(value) => let _ = titles.add(public_model.DocumentationTitle("zh-CN", value))
-            case None => ()
         }
         MetadataTagConfig(tagId, baseTitle, titles.toArray(), line)
     }
@@ -288,15 +284,7 @@ private class MetadataParserState {
                 case Some(value) => value
                 case None => throw metadataConfigFailure(line, "translated group title has no current group")
             }
-            if (!builder.seenKeys.add("titles:${key}")) {
-                throw metadataConfigFailure(line, "duplicate group title language '${key}'")
-            }
-            let title = metadataTitleText(metadataScalarString(rawValue, line, key), line, key)
-            match (key) {
-                case "en" => builder.titleEn = Some(title)
-                case "zh-CN" => builder.titleZhCn = Some(title)
-                case _ => throw metadataConfigFailure(line, "metadata titles allow only 'en' and 'zh-CN'")
-            }
+            appendMetadataTitle(builder.titles, key, rawValue, line)
         } else if (section == "tag") {
             let builder = match (latestTag) {
                 case Some(value) => value
@@ -319,15 +307,7 @@ private class MetadataParserState {
                 case Some(value) => value
                 case None => throw metadataConfigFailure(line, "translated tag title has no current tag")
             }
-            if (!builder.seenKeys.add("titles:${key}")) {
-                throw metadataConfigFailure(line, "duplicate tag title language '${key}'")
-            }
-            let title = metadataTitleText(metadataScalarString(rawValue, line, key), line, key)
-            match (key) {
-                case "en" => builder.titleEn = Some(title)
-                case "zh-CN" => builder.titleZhCn = Some(title)
-                case _ => throw metadataConfigFailure(line, "metadata titles allow only 'en' and 'zh-CN'")
-            }
+            appendMetadataTitle(builder.titles, key, rawValue, line)
         }
     }
 

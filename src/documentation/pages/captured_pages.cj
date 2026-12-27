@@ -34,7 +34,7 @@ protected func captureDocumentationPagesWithContext(value: public_model.Document
         let id = if (page.id.isEmpty()) { page.route } else { page.id }
         let language: ?String = if (page.language.isSome()) { page.language }
             else if (exists(Path(projectRoot).join(page.source))) { defaultLanguage } else { None }
-        let identity = id + ":" + language.getOrDefault({ => "unknown" })
+        let identity = id + ":" + language.getOrDefault({ => "" })
         if (!identities.add(identity)) {
             value.appendDiagnostic(public_model.Diagnostic("error", "CJDOC3110", "duplicate logical page '" + id + "' for language " + language.getOrDefault({ => "unknown" })))
             continue

@@ -91,7 +91,7 @@ Doc IR 的每个源文件记录来源状态：
 |---|---|---|
 | `verified` | 已登记仓库与调用方独立 pin 的 receipt 和捕获源码字节一致；带来源仓库、仓内相对路径、摘要与 `caller_pinned_receipt` 证据 | Git commit/tree、远端仓库、构建成功、工作树干净，或调用者为何信任该 pin |
 | `declared` | 由旧式 `--repository-url`/`--repository-revision` 映射出的仓库与路径声明 | 没有文件摘要与 receipt pin，不是已验证来源 |
-| `unavailable` | 当前没有可用来源证明，`reason` 说明缺失或失败原因 | 不应据此构造 GitHub 源码 URL |
+| `unavailable` | 当前没有可用来源证明，`reason` 说明缺失或失败原因 | 不应据此构造仓库源码 URL |
 | `ambiguous` | 仓库登记互相冲突 | 不能任选一个仓库或路径 |
 
 只有有效源码范围内的 `verified`，或旧映射的 `declared`，才可能投影为源码 URL；后者仍只是声明链接。离线重放保留快照内的状态与证据字段，不重新打开源码、Git 或 receipt，也不重新验证 pin。重导出符号的**暴露位置**与目标声明的**定义来源**是两个字段。
@@ -115,7 +115,9 @@ Doc IR 的每个源文件记录来源状态：
 | `unpaired` | 无法唯一证明跨语言条目关系，按独立条目保留 |
 | 空串 | 未设置 |
 
-判断时要结合 `contentLanguage`、请求的 `readingLanguage` 和字段本身。发布语言目前限 `zh-CN` 与 `en`，不自动翻译；`--locale` 只选择界面与已有译文。配对算法与诊断码见[文档注释参考的多语言规则](doc-comments.md#多语言注释)。
+`readingLanguage` 是请求的阅读语言，`contentLanguage` 是字段实际显示的语言。例如请求 `zh-TW` 时，已有的繁体中文参数说明是 `complete`，缺译而显示日文原文的返回值说明是 `fallback`，其 `contentLanguage` 为 `ja`。cjdoc 不自动翻译。配对与诊断见[多语言注释](doc-comments.md#多语言注释)。
+
+界面语言单独选择。只有 `zh-CN` 和 `en` 有内置界面；其他语言使用英文，HTML 页面会明确提示并标记 `data-cjdoc-ui-fallback="en"`。这不改变 `translationState` 或翻译覆盖率。见[发布日文和繁体中文文档](../how-to/multilingual-docs.md)。
 
 指南绑定的 `DocumentationPageBinding.state` 取 `resolved`、`unresolved`、`ambiguous`、`unavailable`、`conflict`；只有 `resolved` 带已绑定的目标 SymbolId。绑定状态与页面导航状态分开记录。页面 ID 与语言决定配对，标题相同不构成身份。
 
@@ -139,10 +141,10 @@ Doc IR 的每个源文件记录来源状态：
 - `generate`、`check`、`serve` 默认尝试 CHIR 语义补充，会调用匹配的本机编译器与配套 worker；它仍不是权威的完整类型检查。worker 缺失、版本或协议不匹配、分析失败时保留源码/AST 信息并给出诊断。
 - `--semantic source` 或项目 `[semantic].mode = "source"` 只收集源码可见信息，不为语义补充编译项目，也不展开宏。其他条件配置用 `--cfg NAME=VALUE` 显式选择；无法求值或不支持的条件与语法不会被当成已证明声明。
 - cjdoc 不猜无法唯一绑定的类型、`@see` 或章节目标，保留可见原文并给出 `unresolved`、`ambiguous` 或 `unavailable`。
-- GitHub 源码 URL 只接受 `https://github.com/<owner>/<repo>` 形式且被引用源码必须位于该仓库根内；其他情况不会变成已验证链接。
+- 源码链接只接受 HTTPS 仓库根地址，源码必须位于登记的根内。支持 GitHub、GitCode、GitLab、Gitea、Gitee；自建域名须[显式指定托管平台](configuration.md#sourcerepositories多仓源码来源登记)。
 - Windows 当前不实现站点本地图片的安全相对文件读取：图片被省略并报 `CJDOC4026`，Markdown 替代文本保留，生成可为 `partial`。Linux 与 macOS 支持该路径。
 - `--locale` 不翻译作者正文。`versions compose` 只复制既有站点并注入选择器，不重新生成，也不校验各版本内容是否一致；每个版本输入须是有效 HTML 站点入口或带站点清单的多语言输出根。
-- `render` 只接受当前的 `cjdoc.doc-ir/21`；源码或指南改动后要重新 `generate`。current-only 只针对 Doc IR，其他协议各自有版本，见[产物参考](artifacts.md#schema-与-wire-版本)。
+- `render` 只接受当前的 `cjdoc.doc-ir/22`；源码或指南改动后要重新 `generate`。current-only 只针对 Doc IR，其他协议各自有版本，见[产物参考](artifacts.md#schema-与-wire-版本)。
 - 声明、标签、源文件、辅助输入与渲染产物都受固定预算约束。超限时可能报诊断、跳过输入、保留部分结果或报资源错误；保留了一部分输出不等于全量成功，也不能靠调大上限绕过安全边界。
 
 ## 主要资源上限
@@ -164,7 +166,7 @@ Doc IR 的每个源文件记录来源状态：
 | 外部文档 | 单个索引最多 8 MiB；`cjdoc.toml` 最多 64 KiB；库存合计最多 32 MiB；文档集最多 256 个 | 该来源不可用，API 内容仍保留 |
 | 示例检查 | 单次最多 256 个示例；源码单文件 ≤ 32 MiB、合计 ≤ 128 MiB<br>单次运行限时 10 秒、stdout/stderr 各 ≤ 64 KiB、内存 ≤ 2048 MiB | 超出部分不检查；运行限制触发 `CJDOC3073`/`CJDOC3075`/`CJDOC3074` |
 | 高亮 | 单块解析上限 256 KiB / 65,536 个 span；整次生成累计写入上限 8,192 个 span / 4 MiB（总预算更紧，触发后后续代码块保留纯文本）<br>外部适配器输入 ≤ 2 MiB、输出 ≤ 3 MiB | 保留纯文本并按 `on-error` 报 `CJDOC3120` 或 `CJDOC4027` |
-| 多语言 | 同一次发布最多两种语言（`zh-CN`、`en`） | 更多语言不是可扩展清单，需缩减 |
+| 多语言 | 每次发布与翻译检查合计最多两种语言；每个 BCP 47 标签最多 64 个 ASCII 字节 | 按语言分批生成并指定不同输出目录 |
 | 版本合站 | 最多 64 个站点；合计最多 256 MiB、65,532 个文件；单份 diff 输入最多 32 MiB | 拒绝合站或 diff，不静默截断 |
 | API diff 输入 | 每份快照最多 64 MiB | 拒绝读取 |
 | Query / MCP | 请求 ≤ 1 MiB、深度 64；快照 1–64 个；规范化 Doc IR 合计 ≤ 64 MiB<br>资源累计读取 ≤ 512 MiB；结果 envelope ≤ 64 MiB<br>MCP 单条输入 ≤ 1 MiB、工具 schema ≤ 8 MiB、响应外层 ≤ 130 MiB | `budget_exceeded` 可按 retry 重试，`resource_limit` 表示硬上限 |

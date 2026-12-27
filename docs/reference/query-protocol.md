@@ -39,7 +39,7 @@ cjdoc query --snapshot target/doc/docs.json --request request.json
 | `schemaVersion` | 常量 `cjdoc.query-request/4` | 可选 |
 | `operation` | `resolve_docs`、`search`、`get_symbol` | 必填 |
 | `snapshotId` | 字符串 1–256 | 选定已加载快照 |
-| `language` | 字符串 1–64 | 阅读语言 |
+| `language` | 最长 64 字节 | 规范大小写的 BCP 47 阅读语言标签，如 `ja`、`zh-TW` |
 | `languageFallback` | 布尔 | 是否允许语言回退 |
 | `audience` | `external`、`package`、`all` | 阅读受众 |
 | `cfgProfile` | 字符串 1–16384 | 请求的捕获 cfg profile |

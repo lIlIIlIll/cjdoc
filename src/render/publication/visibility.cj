@@ -15,6 +15,10 @@ protected func indexSymbols(documentation: DocumentationSet): HashMap<String, Sy
 }
 
 
+protected func isReverseTypeKind(kind: String): Bool {
+    kind == "implementedBy" || kind == "subType" || kind == "extendedBy"
+}
+
 protected func isTypeDeclaration(symbol: SymbolDoc): Bool {
     symbol.kind == "class" || symbol.kind == "struct" || symbol.kind == "interface" ||
         symbol.kind == "enum" || symbol.kind == "typeAlias"

@@ -13,6 +13,11 @@ public func decodeDocIr(text: String,
         maxStringBytes: DOC_IR_MAX_JSON_STRING_BYTES,
         maxBufferedValueBytes: maxDocumentBytes,
         maxInputBytes: maxDocumentBytes))
+    decodeDocIrTree(parsed, maxDocumentBytes)
+}
+
+/** Decode a detached parsed tree without serializing and parsing it again. */
+protected func decodeDocIrTree(parsed: JsonNode, maxDocumentBytes: Int64): DocumentationSet {
     validateRawSchemaShape(parsed)
     validatePortablePathFields(parsed, "$")
     validateDeclarativeSchema(parsed)

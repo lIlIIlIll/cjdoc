@@ -51,6 +51,70 @@ private func assertChirInt64Result(declaration: public_model.SymbolDoc): Unit {
     @Assert(result.canonical, Some("Int64"))
 }
 
+private func assertChirEdge(owner: public_model.SymbolDoc, kind: String, target: public_model.SymbolDoc): Unit {
+    var symbolMatches: Int64 = 0
+    for (edge in owner.symbolRelationships where edge.kind == kind && edge.targetDisplay == target.name) {
+        @Assert(edge.state, "resolved")
+        @Assert(edge.targetSymbolId, Some(target.id))
+        symbolMatches++
+    }
+    @Assert(symbolMatches, 1)
+    if (kind == "override") { return }
+    var typeMatches: Int64 = 0
+    for (edge in owner.typeRelationships where edge.kind == kind && edge.target.spelling == target.name) {
+        @Assert(edge.target.semantic.provider, Some("chir"))
+        @Assert(edge.target.semantic.state, "resolved")
+        @Assert(edge.target.semantic.canonical, Some(target.packageName + "." + target.name))
+        typeMatches++
+    }
+    @Assert(typeMatches, 1)
+}
+
+private func assertChirHierarchy(documentation: public_model.DocumentationSet): Unit {
+    let child = declarationNamed(documentation, "Child")
+    let parent = declarationNamed(documentation, "Parent")
+    let marker = declarationNamed(documentation, "Marker")
+    let derived = declarationNamed(documentation, "Derived")
+    let reader = declarationNamed(documentation, "Reader")
+    let choice = declarationNamed(documentation, "Choice")
+    @Assert(child.typeRelationships.size, 2)
+    @Assert(parent.typeRelationships.size, 0)
+    assertChirEdge(child, "superType", parent)
+    assertChirEdge(child, "superType", derived)
+    assertChirEdge(derived, "superType", marker)
+    assertChirEdge(choice, "superType", marker)
+    var point: ?public_model.SymbolDoc = None
+    var block: ?public_model.SymbolDoc = None
+    var baseMethod: ?public_model.SymbolDoc = None
+    var childMethod: ?public_model.SymbolDoc = None
+    var properties: Int64 = 0
+    for (item in documentation.declarations) {
+        if (item.kind == "extend") { block = Some(item) }
+        if (item.kind == "struct" && item.name == "Point") { point = Some(item) }
+        if (item.kind == "property" && item.name == "size") {
+            properties++
+            if (item.ownerId == Some(child.id)) {
+                assertChirInt64Result(item)
+                @Assert(item.returnType.getOrThrow().spelling, "Alias")
+                @Assert(item.documentation.getOrThrow().summary, "Stored size.")
+            } else {
+                @Assert(item.returnType.getOrThrow().semantic.canonical, Some("std.core.String"))
+            }
+        }
+        if (item.name != "count") { continue }
+        if (item.ownerId == Some(parent.id) && item.parameters[0].typeRef.spelling == "Int64") {
+            baseMethod = Some(item)
+        }
+        if (item.ownerId == Some(child.id)) { childMethod = Some(item) }
+    }
+    @Assert(properties, 2)
+    @Assert(point.getOrThrow().typeRelationships.size, 1)
+    assertChirEdge(point.getOrThrow(), "superType", marker)
+    assertChirEdge(block.getOrThrow(), "extensionTarget", point.getOrThrow())
+    assertChirEdge(block.getOrThrow(), "superType", reader)
+    assertChirEdge(childMethod.getOrThrow(), "override", baseMethod.getOrThrow())
+}
+
 @Test
 class ChirPublicContracts {
     @TestCase
@@ -221,6 +285,29 @@ class ChirPublicContracts {
                 public func useWidget(value: Widget): Widget { value }
 
                 public type Alias = Int64
+
+                public interface Marker {}
+                public interface Derived <: Marker {}
+                public interface Reader { func read(): Int64 }
+                public open class Parent {
+                    public open func count(value: Int64): Int64 { value }
+                    public open func count(value: String): Int64 { value.size }
+                }
+                public class Child <: Parent & Derived {
+                    public override func count(value: Alias): Int64 { value + 1 }
+                    /** Stored size. */
+                    public mut prop size: Alias {
+                        get() { 0 }
+                        set(value) {}
+                    }
+                }
+                public struct Point <: Marker {
+                    public prop size: String { get() { "small" } }
+                }
+                public enum Choice <: Marker { | First | Last }
+                extend Point <: Reader {
+                    public func read(): Int64 { 1 }
+                }
                 """.toArray())
             File.writeTo(dependencyRoot.join("src/api.cj"),
                 """
@@ -234,7 +321,7 @@ class ChirPublicContracts {
                 GenerationRequest(temporary.toString(), lintProfile: "off",
                     includePathDependencies: true, chir: Some(chirTestOptions()),
                     astPreflightExecutable: Some(nativeTestBinary())))
-            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/21")
+            @Assert(documentation.schemaVersion, "cjdoc.doc-ir/22")
             @Assert(documentation.providers[0].name, "chir")
             @Assert(documentation.declarations.size > 0, true)
             if (chirTestReportsMissingWorker(documentation)) {
@@ -242,6 +329,10 @@ class ChirPublicContracts {
                 return
             }
             assertChirCompilation(documentation)
+            @Assert(publicHasDiagnostic(documentation, "CJDOC2105"), false)
+            @Assert(publicHasDiagnostic(documentation, "CJDOC2106"), false)
+            @Assert(declarationNamed(documentation, "Alias").semantic.state, "partial")
+            assertChirHierarchy(documentation)
             var foundImportedFunction = false
             for (declaration in documentation.declarations) {
                 if (declaration.kind == "function" && declaration.name == "useWidget") {
@@ -273,6 +364,9 @@ class ChirPublicContracts {
             return
         }
         assertChirCompilation(documentation)
+        // The unused alias has no CHIR declaration or uniquely bound use.
+        @Assert(publicHasDiagnostic(documentation, "CJDOC2106"))
+        @Assert(declarationNamed(documentation, "Alias").semantic.state, "partial")
         var sawState = false
         var sawExtra = false
         for (declaration in documentation.declarations) {
@@ -449,6 +543,13 @@ class ChirPublicContracts {
                 chir: Some(chirTestOptions(compilerExecutable: "missing-cjc-for-cjdoc-test")),
                 astPreflightExecutable: Some(nativeTestBinary())))
         @Assert(documentation.declarations.size, 25)
+        let property = declarationNamed(documentation, "size")
+        @Assert(property.documentation.getOrThrow().summary, "Current size.")
+        @Assert(property.returnType.getOrThrow().spelling, "Int64")
+        @Assert(property.returnType.getOrThrow().semantic.canonical.isNone())
+        let parser = declarationNamed(documentation, "Parser")
+        @Assert(parser.typeRelationships[0].target.spelling, "Reader")
+        @Assert(parser.typeRelationships[0].target.semantic.canonical.isNone())
         @Assert(documentation.providers[0].name, "chir")
         @Assert(publicHasDiagnostic(documentation, "CJDOC2101"))
         if (chirTestReportsMissingWorker(documentation)) {
@@ -513,6 +614,16 @@ class ChirPublicContracts {
         } finally {
             let _ = removeIfExists(root, recursive: true)
         }
+    }
+
+    @TestCase
+    func malformedWorkerRelationshipsCannotClaimTargets(): Unit {
+        let header = "protocol=${CHIR_WORKER_PROTOCOL}\nstatus=ok\nfunctions=0\ntypes=0\nextends=0\n"
+        @ExpectThrows[IllegalArgumentException](readChirWorkerResponse(header + "override=0\t1\n"))
+        let edge = "relation=p\tp\tChild\tinherits\tp\tParent\t"
+        @ExpectThrows[IllegalArgumentException](readChirWorkerResponse(header + edge + "2\t0\tp.Parent\t0\tp.Other\n"))
+        @ExpectThrows[IllegalArgumentException](readChirWorkerResponse(header + edge + "1\t2\tp.Parent\n"))
+        @ExpectThrows[IllegalArgumentException](readChirWorkerResponse(header + edge + "1\t0\tp.Other\n"))
     }
 
     @TestCase

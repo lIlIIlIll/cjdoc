@@ -1085,6 +1085,13 @@ assert.throws(() => brokenWorld.trigger.dispatch("click", {button: 0}),
 assert.equal(brokenWorld.document.body.children.includes(null), false);
 
 // ---- created markup keeps the bilingual copy ---------------------------
+for (const lang of ["ja", "zh-TW", "zh-Hant-HK", "de"]) {
+  const localized = loadWorld({lang});
+  localized.trigger.dispatch("click", {button: 0});
+  const dialog = searchDialogIn(localized);
+  assert.equal(dialog.getAttribute("aria-label"), "Search documentation");
+  assert.equal(dialog.querySelector("[data-cjdoc-search]").getAttribute("placeholder"), "Search docs");
+}
 const zhWorld = loadWorld({lang: "zh-CN"});
 zhWorld.trigger.dispatch("click", {button: 0});
 const zhDialog = searchDialogIn(zhWorld);

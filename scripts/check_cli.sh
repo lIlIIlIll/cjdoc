@@ -101,17 +101,17 @@ check_cli_wire() {
     run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
         --output "${check_dir}/schemas"
 
-    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
-    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v21/functions.docs.json
-    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v21/types.docs.json
-    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v21/extend.docs.json
-    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v21/source-edges.docs.json
-    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v21/unsupported.docs.json
-    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v21/workspace.docs.json
+    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v22/basic.docs.json
+    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v22/functions.docs.json
+    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v22/types.docs.json
+    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v22/extend.docs.json
+    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v22/source-edges.docs.json
+    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v22/unsupported.docs.json
+    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v22/workspace.docs.json
     run_cli_golden "${binary}" "${check_dir}" conditional-linux tests/fixtures/projects/conditional \
-        tests/fixtures/golden-v21/conditional-linux.docs.json --cfg os=Linux
+        tests/fixtures/golden-v22/conditional-linux.docs.json --cfg os=Linux
     run_cli_golden "${binary}" "${check_dir}" path-dependencies tests/fixtures/projects/path_dependencies \
-        tests/fixtures/golden-v21/path-dependencies.docs.json --include-path-dependencies
+        tests/fixtures/golden-v22/path-dependencies.docs.json --include-path-dependencies
 
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
@@ -296,7 +296,7 @@ check_cli_rejections() {
     local strict_code invalid_code render_invalid_code resource_limit_code
     "${binary}" generate --project tests/fixtures/projects/basic --format json --stdout \
         --cache-dir "${check_dir}/cache/stdout" >"${check_dir}/stdout.json"
-    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/21" and len(value["declarations"]) == 25' \
+    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/22" and len(value["declarations"]) == 25' \
         "${check_dir}/stdout.json"
 
     set +e

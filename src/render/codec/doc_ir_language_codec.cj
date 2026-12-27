@@ -44,8 +44,18 @@ internal func decodeDocumentationLanguageOptions(node: ?JsonNode, path: String):
         case None => None
         case Some(value) =>
             let object = strictObject(value, path, ["defaultLanguage", "languages", "missingTranslation"])
-            Some(DocumentationLanguageOptions(stringAt(object, "defaultLanguage", path),
-                languages: stringsAt(object, "languages", path),
+            let original = stringAt(object, "defaultLanguage", path)
+            let languages = stringsAt(object, "languages", path)
+            if (languages.isEmpty() || languages.size > MAX_PUBLICATION_LANGUAGES) {
+                fail(path, "languages must contain 1 or 2 items")
+            }
+            if (parsedDocumentationLanguage(original) != Some(original)) {
+                fail(path, "defaultLanguage must be normalized")
+            }
+            for (language in languages where parsedDocumentationLanguage(language) != Some(language)) {
+                fail(path, "languages must be normalized")
+            }
+            Some(DocumentationLanguageOptions(original, languages: languages,
                 missingTranslation: stringAt(object, "missingTranslation", path)))
     }
 }

@@ -340,7 +340,7 @@ private func conceptualPageFromSource(root: Path, source: String, route: String,
 
 private func conceptualAddPage(documentation: public_model.DocumentationSet,
     pages: ArrayList<ConceptualPage>, routes: HashSet<String>, page: ConceptualPage): Unit {
-    let routeKey = page.language.getOrDefault({ => "unknown" }) + ":" + page.route
+    let routeKey = page.language.getOrDefault({ => "" }) + ":" + page.route
     if (routes.add(routeKey)) {
         if (pages.size >= CONCEPTUAL_MAX_PAGES) {
             throw IllegalArgumentException("conceptual documentation exceeds ${CONCEPTUAL_MAX_PAGES} pages")
@@ -352,7 +352,7 @@ private func conceptualAddPage(documentation: public_model.DocumentationSet,
     let suffix = conceptualStableHash(page.kind + ":" + page.source + ":" + page.route)
     var candidate = stem + "--" + suffix + ".html"
     var serial: Int64 = 2
-    while (!routes.add(page.language.getOrDefault({ => "unknown" }) + ":" + candidate)) {
+    while (!routes.add(page.language.getOrDefault({ => "" }) + ":" + candidate)) {
         candidate = stem + "--" + suffix + "-" + serial.toString() + ".html"
         serial++
     }

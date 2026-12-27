@@ -17,6 +17,9 @@ protected func withTranslationDiagnostics(value: public_model.DocumentationSet,
         for (language in options.languages) { let _ = languages.add(language) }
     }
     for ((language, _) in thresholds) { let _ = languages.add(language) }
+    if (languages.size > public_model.MAX_PUBLICATION_LANGUAGES) {
+        throw IllegalArgumentException("at most two languages can be published or checked together")
+    }
     for (language in languages) {
         let report = public_render.translationCoverageFor(value, language)
         let severity = match (value.languageOptions) {

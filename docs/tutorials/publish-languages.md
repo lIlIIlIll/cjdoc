@@ -200,6 +200,7 @@ cjdoc generate --project . --format html --format coverage --locale en --output 
 
 ## 下一步
 
+- [发布日文和繁体中文文档](../how-to/multilingual-docs.md)：换用其他语言，区分英文界面与缺译回退。
 - [生成并发布文档](../how-to/generate-and-publish.md)：部署多语言站点并核对链接。
 - [检查文档质量](../how-to/check-quality.md)：为翻译覆盖率设置 CI 门槛。
 - [文档注释参考](../reference/doc-comments.md#多语言注释)：查完整的多语言标签、配对与回退规则。

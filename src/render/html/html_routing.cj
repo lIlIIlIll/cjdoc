@@ -38,6 +38,7 @@ protected func renderSymbolAlias(symbol: SymbolDoc, locale: String, aliasFile: S
     w.close("head")
     w.open("body", attrs: [htmlAttr("data-cjdoc-route", "symbol-alias")])
     w.open("main")
+    appendUiFallback(w, locale)
     // The redirect body is still a document: it carries exactly one page
     // heading, which also keeps a reader without script oriented.
     w.open("h1")

@@ -5,7 +5,8 @@ import cjdoc.render.html.{
     HtmlAttr, HtmlWriter, TrustedHtml, documentationRouteHref, htmlAttr, htmlClass, htmlFlag,
     htmlHref}
 import cjdoc.render.agent.DocumentationReportAttachment
-import cjdoc.render.routes.{label, selectedDocumentationPages, pageRootPrefix}
+import cjdoc.render.routes.{label, languageName, selectedDocumentationPages, pageRootPrefix,
+    portableLanguageDirectory, uiLanguage}
 import cjdoc.render.codec.{escapeJsonString, nullableString}
 import cjdoc.render.reading.ApiOrderOptions
 import cjdoc.render.foundation.{
@@ -14,7 +15,7 @@ import cjdoc.model.*
 import std.collection.*
 
 private func appendLanguageSwitcherStart(w: HtmlWriter, locale: String): Unit {
-    let current = if (locale == "zh-CN") { "中文" } else { "English" }
+    let current = languageName(locale)
     let title = label(locale, "Documentation language", "文档语言")
     w.open("details", attrs: [htmlClass("cj-lang-toggle")])
     w.open("summary", attrs: [htmlClass("cj-lang-toggle__summary"),
@@ -44,13 +45,13 @@ private func languageHomeNotice(locale: String): String {
 
 private func replaceLanguageLabel(content: String, locale: String, switcher: String): String {
     let marker = "<span class=\"language-label\" lang=\"" + escapeHtml(locale) + "\">" +
-        label(locale, "English", "中文") + "</span>"
+        escapeHtml(languageName(locale)) + "</span>"
     content.replace(marker, switcher)
 }
 
 private func appendLanguageOption(w: HtmlWriter, locale: String, target: String,
     href: String, routes: String, current!: Bool, homeFallback!: Bool, apiTarget!: Bool = false): Unit {
-    let name = if (target == "zh-CN") { "中文" } else { "English" }
+    let name = languageName(target)
     let notice = languageHomeNotice(locale)
     let attrs = ArrayList<HtmlAttr>([htmlClass("cj-lang-toggle__option")])
     // Language routes are generated page routes; characters an attribute
@@ -70,7 +71,7 @@ private func appendLanguageOption(w: HtmlWriter, locale: String, target: String,
     w.textElement("span", name, attrs: [htmlClass("cj-lang-toggle__name"),
         htmlAttr("lang", target)])
     let noticeAttrs = ArrayList<HtmlAttr>([htmlClass("cj-lang-toggle__notice"),
-        htmlAttr("lang", locale)])
+        htmlAttr("lang", uiLanguage(locale))])
     if (!homeFallback) { noticeAttrs.add(htmlFlag("hidden")) }
     w.open("span", attrs: noticeAttrs.toArray())
     if (homeFallback) { w.text(notice) }
@@ -120,6 +121,9 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
     let options = match (documentation.languageOptions) {
         case Some(value) => value
         case None => throw IllegalArgumentException("--all-languages requires explicit [i18n] languages")
+    }
+    for (language in options.languages where !portableLanguageDirectory(language)) {
+        throw IllegalArgumentException("reserved publication directory '${language}'; use --locale instead")
     }
     let defaultLanguage = publishedDefaultLanguage(documentation)
     let inventory = LanguageHtmlInventory()

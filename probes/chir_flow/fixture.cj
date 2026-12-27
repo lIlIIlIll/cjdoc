@@ -52,3 +52,24 @@ public func transform<T>(
 public func 解析(文本: String): String {
     return 文本
 }
+
+public type Count = Int64
+
+public interface Marker {}
+public interface DerivedMarker <: Marker {}
+public open class Parent {
+    public open func count(value: Count): Count { value }
+    public open func count(value: String): Count { value.size }
+}
+public class Child <: Parent & DerivedMarker {
+    public override func count(value: Count): Count { value + 1 }
+    public mut prop size: Count {
+        get() { 0 }
+        set(value) {}
+    }
+}
+public struct Point <: Marker {}
+public enum Choice <: Marker { | First | Last }
+extend Point <: Reader {
+    public func read(): Int64 { 1 }
+}

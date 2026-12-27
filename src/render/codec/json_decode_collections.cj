@@ -37,8 +37,14 @@ internal func decodeSymbol(node: JsonNode, path: String): SymbolDoc {
         else { Some(decodeComment(documentationNode, "${path}.documentation")) }
     let semantic = strictObject(required(value, "semantic", path), "${path}.semantic",
         ["state", "provider", "canonicalSignature"])
-    let origin = strictObject(required(value, "origin", path), "${path}.origin",
-        ["kind", "macroSymbolId"])
+    let originNode = required(value, "origin", path)
+    let origin = if (originNode.kind() == JsonKind.String && originNode.asString() == "source") {
+        DeclarationOrigin()
+    } else {
+        let record = strictObject(originNode, "${path}.origin", ["kind", "macroSymbolId"])
+        DeclarationOrigin(kind: stringAt(record, "kind", "${path}.origin"),
+            macroSymbolId: nullableStringAt(record, "macroSymbolId", "${path}.origin"))
+    }
     SymbolDoc(stringAt(value, "id", path), stringAt(value, "kind", path),
         stringAt(value, "name", path), stringAt(value, "qualifiedName", path),
         stringAt(value, "packageName", path), stringAt(value, "moduleId", path),
@@ -55,8 +61,7 @@ internal func decodeSymbol(node: JsonNode, path: String): SymbolDoc {
         annotations: decodeAnnotations(value, path),
         typeRelationships: typeRelationships.toArray(),
         symbolRelationships: symbolRelationships.toArray(), documentation: documentation,
-        origin: DeclarationOrigin(kind: stringAt(origin, "kind", "${path}.origin"),
-            macroSymbolId: nullableStringAt(origin, "macroSymbolId", "${path}.origin")),
+        origin: origin,
         sourceApiSignature: decodeSourceApiSignature(required(value, "sourceApiSignature", path),
             "${path}.sourceApiSignature"),
         signatureHighlight: optionalCodeHighlightAt(value, "signatureHighlight", path))
@@ -173,17 +178,26 @@ internal func decodeAssets(root: JsonObject): Array<AssetDoc> {
     result.toArray()
 }
 
+internal func decodeFlatRange(value: JsonObject, path: String): SourceRange {
+    SourceRange(stringAt(value, "path", path),
+        SourcePosition(intAt(value, "startLine", path), intAt(value, "startColumn", path), intAt(value, "startByte", path)),
+        SourcePosition(intAt(value, "endLine", path), intAt(value, "endColumn", path), intAt(value, "endByte", path)))
+}
+
 internal func decodeDiagnostics(root: JsonObject): Array<Diagnostic> {
     let result = ArrayList<Diagnostic>()
     var index: Int64 = 0
     for (node in jsonArrayValues(arrayAt(root, "diagnostics", "$"))) {
         let path = "$.diagnostics[${index}]"
-        let value = strictObject(node, path, ["severity", "code", "message", "source", "symbolId"])
-        let sourceNode = required(value, "source", path)
+        let value = node.asObject()
+        let source: ?SourceRange = if (value.contains("path")) {
+            Some(decodeFlatRange(value, path))
+        } else {
+            let sourceNode = required(value, "source", path)
+            if (sourceNode.isNull) { None } else { Some(decodeRange(sourceNode, "${path}.source")) }
+        }
         result.add(Diagnostic(stringAt(value, "severity", path), stringAt(value, "code", path),
-            stringAt(value, "message", path),
-            source: if (sourceNode.isNull) { None }
-                else { Some(decodeRange(sourceNode, "${path}.source")) },
+            stringAt(value, "message", path), source: source,
             symbolId: nullableStringAt(value, "symbolId", path)))
         index++
     }

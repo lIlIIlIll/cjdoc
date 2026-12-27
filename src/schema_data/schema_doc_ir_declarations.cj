@@ -220,10 +220,10 @@ internal let DOC_IR_DECLARATIONS = """
         "annotations": {"type": "array", "items": {"$ref": "#/$defs/annotation"}},
         "typeRelationships": {"type": "array", "items": {"$ref": "#/$defs/typeRelationship"}},
         "symbolRelationships": {"type": "array", "items": {"$ref": "#/$defs/symbolRelationship"}},
-        "documentation": {"anyOf": [{"$ref": "#/$defs/comment"}, {"type": "null"}]},
+        "documentation": {"anyOf": [{"$ref": "#/$defs/plainSummaryComment"}, {"$ref": "#/$defs/comment"}, {"type": "null"}]},
         "source": {"$ref": "#/$defs/sourceRange"}, "headerSpelling": {"type": "string"},
         "sourceApiSignature": {"$ref": "#/$defs/sourceApiSignature"},
-        "semantic": {"$ref": "#/$defs/semanticInfo"}, "origin": {"$ref": "#/$defs/origin"},
+        "semantic": {"$ref": "#/$defs/semanticInfo"}, "origin": {"anyOf": [{"const": "source"}, {"$ref": "#/$defs/origin"}]},
         "enumNonExhaustive": {"type": ["boolean", "null"]},
         "signatureHighlight": {
           "type": "object", "additionalProperties": false,

@@ -41,6 +41,116 @@ private func i18nMarkdownText(node: api_model.MarkdownNode): String {
 @Test
 class I18nPublicApiTest {
     @TestCase
+    func plainSummaryRetainsSourceAndLiteralOnReadingReplay(): Unit {
+        let project = i18nTestProject("/** 读取数值。 */")
+        try {
+            let author = i18nTestGenerate(project)
+            let captured = api_render.encodeDocIr(author)
+            @Assert(captured.contains("\"plainSummary\": \"读取数值。\""))
+            let original = author.declarations[0].documentation.getOrThrow().localizedTexts[0]
+            let decoded = api_render.decodeDocIr(captured)
+            @Expect(api_render.encodeDocIr(decoded), captured)
+            for ((locale, state) in [("zh-CN", "complete"), ("en", "fallback")]) {
+                let wire = api_render.encodeDocIr(api_render.projectDocumentationLanguage(decoded, locale))
+                let replay = api_render.decodeDocIr(wire)
+                let comment = replay.declarations[0].documentation.getOrThrow()
+                @Expect(comment.localizedTexts[0].fieldId, original.fieldId)
+                @Expect(comment.localizedTexts[0].source.getOrThrow().start.byteOffset,
+                    original.source.getOrThrow().start.byteOffset)
+                @Expect(comment.tags[0].translationState, state)
+                @Expect(i18nMarkdownText(comment.tags[0].descriptionMarkdown.getOrThrow()), "读取数值。")
+                @Expect(api_render.encodeDocIr(replay), wire)
+            }
+            @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(captured.replace(
+                "\"plainSummary\":", "\"markdown\": null, \"plainSummary\":")))
+            @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(captured.replace(
+                "\"startLine\": 2", "\"startLine\": 0")))
+        } finally { let _ = removeIfExists(project, recursive: true) }
+    }
+
+    @TestCase
+    func repeatedTranslationsAndFormattingAreNotCollapsedIntoAPlainSummary(): Unit {
+        for (body in ["/**\n * Same.\n * @summary[lang=en] Same.\n */",
+            "/**\n * Same.\n * @summary[lang=en] Different.\n */", "/** **Strong**. */", "/** */"]) {
+            let project = i18nTestProject(body)
+            try {
+                let captured = api_render.encodeDocIr(i18nTestGenerate(project))
+                @Expect(!captured.contains("\"plainSummary\":"))
+                @Expect(api_render.encodeDocIr(api_render.decodeDocIr(captured)), captured)
+            } finally { let _ = removeIfExists(project, recursive: true) }
+        }
+    }
+
+    @TestCase
+    func localizedFieldsRetainAuthorLanguageAcrossEnglishUiFallbackAndReplay(): Unit {
+        let project = i18nTestProject("/**\n * 二つの数を足す。\n" +
+            " * @summary[lang=zh-tw] 計算兩數的和。\n" +
+            " * @param left 左の値。\n * @param[lang=zh-TW] left 左運算元。\n" +
+            " * @param right 右の値。\n * @return 和を返す。\n" +
+            " * @warning[lang=zh-TW,id=limit] 注意數值範圍。\n */")
+        try {
+            File.writeTo(project.join("cjdoc.toml"), ("[i18n]\ndefault-language = \"JA\"\n" +
+                "languages = [\"ja\", \"ZH-tw\"]\n").toArray())
+            let author = i18nTestGenerate(project)
+            let encoded = api_render.encodeDocIr(author)
+            let replay = api_render.decodeDocIr(encoded)
+            @Expect(replay.languageOptions.getOrThrow().languages.toArray(), ["ja", "zh-TW"])
+            let selected = api_render.projectDocumentationLanguage(replay, "zh-TW")
+            @Expect(selected.readingLanguage, Some("zh-TW"))
+            let comment = selected.declarations[0].documentation.getOrThrow()
+            @Expect(comment.summary, "計算兩數的和。")
+            let states = HashMap<String, String>()
+            for (tag in comment.tags where tag.name == "param") {
+                states[tag.subject] = tag.translationState + ":" + tag.contentLanguage.getOrThrow()
+            }
+            @Expect(states["left"], "complete:zh-TW")
+            @Expect(states["right"], "fallback:ja")
+            let html = renderedHtmlContent(api_render.HtmlDocumentationRenderer().render(selected))
+            @Expect(html.contains("<html lang=\"zh-TW\""))
+            @Expect(html.contains("data-cjdoc-ui-fallback=\"en\""))
+            @Expect(html.contains("Search docs"))
+            @Expect(html.contains("注意數值範圍。"))
+            @Expect(html.contains("左運算元。"))
+            @Expect(html.contains("Translation missing. Original text: ja"))
+            @Expect(html.contains("右の値。"))
+            @Expect(!html.contains("左の値。"))
+            @Expect(api_render.encodeDocIr(author), encoded)
+            @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(encoded.replace("\"zh-TW\"", "\"zh-tw\"")))
+            @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(encoded.replace("\"zh-TW\"", "\"zh--TW\"")))
+        } finally { let _ = removeIfExists(project, recursive: true) }
+    }
+
+    @TestCase
+    func localeGrammarPreservesDistinctTagsAndRejectsInvalidOrRepeatedSubtags(): Unit {
+        for ((input, normalized) in [("JA", "ja"), ("zh-hant-tw", "zh-Hant-TW"),
+            ("es-419", "es-419"), ("de-CH-1901", "de-CH-1901"), ("fr-CA", "fr-CA"),
+            ("EN-us-u-CA-gregory-x-local", "en-US-u-ca-gregory-x-local"),
+            ("zh-cmn-HANS-cn", "zh-cmn-Hans-CN"), ("i-KLINGON", "i-klingon"),
+            ("x-Acme", "x-acme")]) {
+            @Expect(api_model.documentationLanguage(input), normalized)
+        }
+        for (input in ["", "a", "123", "../en", "ja/JP", "zh_TW", "ja--JP", "fr-", "-de",
+            "de-1234-1234", "en-a-test-A-twice", "en-x", "en-u", "en-GB-US", "ja-123456789",
+            "en-<bad>", "ja\n", "x", "中文", "en-a-1", " en", "en "]) {
+            @ExpectThrows[IllegalArgumentException](api_model.LanguageRenderOptions(locale: input))
+        }
+        @ExpectThrows[IllegalArgumentException](api_model.DocumentationLanguageOptions("ja",
+            languages: ["zh-tw", "ZH-TW"]))
+    }
+
+    @TestCase
+    func reservedDeviceNamesRemainUsableAsSingleReadingLanguagesOnly(): Unit {
+        let documentation = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
+            api_model.ProjectInfo("portable-language"), api_model.ConfigurationSnapshot(lintProfile: "off"),
+            languageOptions: Some(api_model.DocumentationLanguageOptions("con")))
+        @ExpectThrows[IllegalArgumentException](api_render.renderDocumentationFormatsWithOptions(
+            documentation, ["html"], allLanguages: true))
+        let html = renderedHtmlContent(api_render.renderDocumentationFormatsWithOptions(
+            documentation, ["html"], locale: "con"))
+        @Expect(html.contains("<html lang=\"con\""))
+    }
+
+    @TestCase
     func anUnpublishedInputLanguageDoesNotCreateAPhantomPublicationDefault(): Unit {
         let documentation = api_model.DocumentationSet(api_model.GeneratorInfo("cjdoc", "test"), "partial",
             api_model.ProjectInfo("publication-default"), api_model.ConfigurationSnapshot(lintProfile: "off"),
@@ -94,7 +204,8 @@ class I18nPublicApiTest {
             @Expect(profile.languages.toArray(), ["en", "zh-CN"])
             File.writeTo(project.join("cjdoc.toml"), "[i18n]\ndefault-language = \"en\"\n".toArray())
             @Expect(loadDocumentationLanguages(project.toString()).getOrThrow().languages.toArray(), ["en"])
-            for (languages in ["[\"en\", \"EN\"]", "[\"en-US\"]", "[]", "[\"en\",,\"zh-CN\"]", "[\n\"en\""]) {
+            for (languages in ["[\"en\", \"EN\"]", "[\"en_US\"]", "[\"ja\", \"de\", \"en\"]",
+                "[]", "[\"en\",,\"zh-CN\"]", "[\n\"en\""]) {
                 File.writeTo(project.join("cjdoc.toml"), ("[i18n]\ndefault-language = \"en\"\nlanguages = " + languages + "\n").toArray())
                 var rejected = false
                 try { let _ = loadDocumentationLanguages(project.toString()) } catch (_: IllegalArgumentException) { rejected = true }
@@ -387,8 +498,8 @@ class I18nPublicApiTest {
             ("@param [lang=en] left Bad.", "CJDOC3101"),
             ("@param[lang=] left Bad.", "CJDOC3102"),
             ("@param[lang=../en] left Bad.", "CJDOC3102"),
-            ("@param[lang=en-US] left Bad.", "CJDOC3103"),
-            ("@param[lang=fr] left Bad.", "CJDOC3103"),
+            ("@param[lang=en-US-] left Bad.", "CJDOC3102"),
+            ("@param[lang=fr-x-12345678-12345678-12345678-12345678-12345678-12345678-12345678] left Bad.", "CJDOC3103"),
             ("@param[lang=en,lang=zh-CN] left Bad.", "CJDOC3101"),
             ("@param[lang=\"en\"] left Bad.", "CJDOC3101"),
             ("@param[other=en] left Bad.", "CJDOC3101"),

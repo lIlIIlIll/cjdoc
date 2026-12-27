@@ -42,9 +42,9 @@ private func sourceRepositoryConfigInput(fields: SourceRepositoryTableFields): S
     let url = fields.required("url")
     let revision = fields.required("revision")
     let repository = try {
-        public_model.RepositoryInfo(url, revision)
-    } catch (_: Exception) {
-        throw IllegalArgumentException("source repository URL or revision is invalid")
+        public_model.RepositoryInfo(url, revision, provider: fields.optional("provider"))
+    } catch (_: IllegalArgumentException) {
+        throw IllegalArgumentException("source repository URL, provider or revision is invalid")
     }
     SourceRepositoryRegistrationInput(root, repository,
         repositoryPath: fields.optional("repository-path").getOrDefault({ => "" }),
@@ -138,7 +138,7 @@ protected func loadSourceRepositoryConfig(projectRoot: String,
             }
             let key = code[..split].trimAscii()
             if (![
-                "root", "url", "revision", "repository-path", "receipt", "receipt-sha256"
+                "root", "url", "provider", "revision", "repository-path", "receipt", "receipt-sha256"
             ].contains(key)) {
                 throw IllegalArgumentException("unknown source repository setting")
             }
@@ -172,7 +172,7 @@ private class SourceRepositoryRegistration {
 
     func identity(): String {
         let pin = input.receiptSha256.getOrDefault({ => "" })
-        "${input.repository.url}\n${input.repository.revision}\n${input.repositoryPath}\n${pin}"
+        "${input.repository.provider}\n${input.repository.url}\n${input.repository.revision}\n${input.repositoryPath}\n${pin}"
     }
 }
 
@@ -188,7 +188,8 @@ private class SourceRepositoryCandidate {
     func identity(): String {
         let path = repositoryPath.getOrDefault({ => "<invalid-path>" })
         let pin = registration.input.receiptSha256.getOrDefault({ => "" })
-        "${registration.input.repository.url}\n${registration.input.repository.revision}\n${path}\n${pin}"
+        let repository = registration.input.repository
+        "${repository.provider}\n${repository.url}\n${repository.revision}\n${path}\n${pin}"
     }
 }
 
@@ -289,6 +290,7 @@ protected class SourceRepositoryRegistry {
             }
             let repositoryMatches = match (cachedLoad.receipt) {
                 case Some(receipt) => receipt.repository.url == input.repository.url &&
+                    receipt.repository.provider == input.repository.provider &&
                     receipt.repository.revision == input.repository.revision
                 case None => true
             }

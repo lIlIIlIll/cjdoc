@@ -36,8 +36,8 @@ PATH_TEXT_BREAKS = {
     "section", "select", "style", "summary", "svg", "table", "tbody", "td", "textarea",
     "tfoot", "th", "thead", "title", "tr", "ul", "video",
 }
-CANONICAL_SEARCH_JS_SHA256 = "b93b151e602c57130398967300ea0e934a69b75e173a8e47318793134ab5911f"
-CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "ac7b737da01682da9bfbd5eb3c54572e15c88c146587db7b7d420b8d4ac89174"
+CANONICAL_SEARCH_JS_SHA256 = "410e66bac3d254b85d033161728b4053c1b813d59336318d46dd314aa8f2b6e3"
+CANONICAL_SEARCH_WITH_COMMENT_FIELDS_JS_SHA256 = "efe34ccc5ea4cbe02ec745ed906b3ac8701df7f780617561f24c90b7450ee7b6"
 CANONICAL_THEME_BOOTSTRAP_JS_SHA256 = "3dc968472190aab99c8a0db38a612cf95640e5a45b88f759d67480aa9fd115fd"
 CANONICAL_SYMBOL_ALIAS_JS_SHA256 = "601425eaed9db6165c2097148280088c6df3c85a001618e27926e90c54c3e2a4"
 TAG_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -1418,6 +1418,7 @@ def main() -> int:
 
     pages: dict[Path, PageParser] = {}
     prefixes: dict[Path, str] = {}
+    languages: set[str] = set()
     for page in sorted(publication_root.rglob("*.html")):
         page_text = page.read_text(encoding="utf-8")
         parser = PageParser()
@@ -1436,8 +1437,12 @@ def main() -> int:
         if dependency is not None:
             prefix = "../" * len(page.relative_to(dependency).parent.parts)
         elif root != publication_root:
-            if parser.language not in {"en", "zh-CN"}:
-                raise ValueError(f"{relative}: missing publication language")
+            if not parser.language or len(parser.language) > 64 or not re.fullmatch(
+                    r"(?:[a-z]{2,8}|[ix](?=-))(?:-[a-zA-Z0-9]{1,8})*", parser.language):
+                raise ValueError(f"{relative}: missing or invalid publication language")
+            languages.add(parser.language)
+            if len(languages) > 2:
+                raise ValueError("too many publication languages")
             if relative.parts[0] == parser.language:
                 prefix = "../" * (len(relative.parent.parts) - 1)
             else:
@@ -1497,8 +1502,11 @@ def main() -> int:
     search = strict_loads(search_text, description="HTML search index")
     script_roots = {root, *dependency_roots}
     if root != publication_root:
-        script_roots.update(publication_root / lang for lang in ("en", "zh-CN")
-                            if (publication_root / lang / "index.html").is_file())
+        for lang in languages:
+            scope = publication_root / lang
+            if not (scope / "index.html").is_file():
+                raise ValueError(f"missing language home for {lang}")
+            script_roots.add(scope)
     for scope in sorted(script_roots):
         script_paths = {
             path.relative_to(scope).as_posix() for path in scope.rglob("*.js")

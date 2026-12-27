@@ -21,10 +21,38 @@ main(args: Array<String>): Int64 {
     println("extends=${pkg.extendDefs.size}")
     for (function in pkg.functions where function.packageName == pkg.name) {
         let owner = match (function.declaredParent) {
-            case Some(value) => value.srcCodeName
+            case Some(value) => match (value) {
+                case ext: ExtendDef => "extend " + ext.extendedType.qualifiedName
+                case _ => value.srcCodeName
+            }
             case None => "<package>"
         }
-        println("function=${function.srcCodeName}|public=${function.isPublic()}|owner=${owner}|generic=${function.genericTypeParams.size}|params=${function.parameters.size}|type=${function.funcSrcCodeType}")
+        if (!function.isCompilerAdd() && !function.isImported()) {
+            println("function=${function.srcCodeName}|public=${function.isPublic()}|owner=${owner}" +
+                "|open=${function.isOpen()}|abstract=${function.isAbstract()}|instance=${function.isInstanceMemberMethod()}" +
+                "|generic=${function.genericTypeParams.size}|params=${function.parameters.size}|type=${function.funcSrcCodeType}")
+        }
+    }
+    for (definition in pkg.allCustomTypeDefs where !definition.isImported()) {
+        let name = match (definition) {
+            case ext: ExtendDef => "extend " + ext.extendedType.qualifiedName
+            case _ => definition.srcCodeName
+        }
+        if (let Some(cls) <- (definition as ClassLikeDef)) {
+            if (let Some(base) <- cls.superClass) {
+                println("inherits=${name}|${base.def.packageName}.${base.def.srcCodeName}|${base.qualifiedName}")
+                for (method in cls.methods where method.isInstanceMemberMethod() && !method.isCompilerAdd()) {
+                    for (parent in base.def.methods where parent.srcCodeName == method.srcCodeName &&
+                        (parent.isOpen() || parent.isAbstract()) && parent.funcSrcCodeType == method.funcSrcCodeType) {
+                        println("overrideCandidate=${name}.${method.srcCodeName}|${base.def.srcCodeName}.${parent.srcCodeName}")
+                    }
+                }
+            }
+        }
+        for (base in definition.implementedInterfaceTypes) {
+            println("conformsTo=${name}|${base.def.packageName}.${base.def.srcCodeName}|${base.qualifiedName}" +
+                "|interface=${base.def.isInterface()}")
+        }
     }
     for (definition in pkg.classDefs) {
         println("class-like=${definition.srcCodeName}|public=${definition.isPublic()}|generic=${definition.genericTypeParams.size}|interfaces=${definition.implementedInterfaceTypes.size}|methods=${definition.methods.size}|members=${definition.instanceVars.size}")

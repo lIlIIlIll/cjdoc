@@ -11,7 +11,7 @@ import std.collection.*
 // positional token match succeeds; the resolved identity stays in `canonical`,
 // and the renderer decides whether a link target exists.
 protected func chirTypeRefFromNodes(nodes: ArrayList<ChirTypeNode>, start: Int64,
-    sourceDisplay: String): public_model.TypeRef {
+    sourceDisplay: String, preserveSpelling!: Bool = false): public_model.TypeRef {
     if (start < 0 || start >= nodes.size) {
         return public_model.TypeRef("source", "",
             public_model.SemanticType("unavailable"))
@@ -61,7 +61,9 @@ protected func chirTypeRefFromNodes(nodes: ArrayList<ChirTypeNode>, start: Int64
     // renderer's whole-range comparison against the source tokens succeeds and it
     // can then recurse into `arguments`. A node with no matching source display
     // keeps its unqualified name, which simply fails to match and yields no link.
-    let display = if (sourceDisplay.trimAscii().isEmpty()) {
+    let display = if (preserveSpelling) {
+        sourceDisplay
+    } else if (sourceDisplay.trimAscii().isEmpty()) {
         chirUnqualifiedName(head.qualifiedName)
     } else {
         chirCompactSpelling(sourceDisplay)

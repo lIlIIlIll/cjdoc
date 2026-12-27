@@ -1396,7 +1396,7 @@ def check_tuple_extension_routes(binary: Path, repo: Path, work: Path, failures:
 def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
                                   failures: list[str]) -> None:
     """A frozen owner tree can have more than one level below an extension."""
-    fixture = repo / "tests/fixtures/golden-v21/basic.docs.json"
+    fixture = repo / "tests/fixtures/golden-v22/basic.docs.json"
     document = json.loads(fixture.read_text(encoding="utf-8"))
     declarations = document["declarations"]
     extension, = (symbol for symbol in declarations if symbol["kind"] == "extend" and any(

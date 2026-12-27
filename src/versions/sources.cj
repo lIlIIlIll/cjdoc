@@ -203,10 +203,11 @@ internal func loadVersionSite(spec: VersionComposeSpec, budget: VersionComposeBu
     let site = VersionSite(spec, loadVersionSymbols(files))
     if (multilingual) {
         loadVersionLanguageRoutes(site, files, seen)
+        sort(site.languages)
         if (!seen.contains("index.html")) {
             let home = StringBuilder()
             home.append("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Documentation languages</title><body><h1>Documentation languages</h1><ul>")
-            for (language in ["en", "zh-CN"]) {
+            for (language in site.languages) {
                 let path = "html/" + language + "/index.html"
                 if (seen.contains(path)) { home.append("<li><a href=\"" + path + "\">" + language + "</a></li>") }
             }

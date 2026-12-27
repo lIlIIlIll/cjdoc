@@ -70,7 +70,7 @@ public func attachReportEvidence(html: String, kind: String, href: String): Stri
         case Some(value) => close = value
         case None => return html
     }
-    let locale = if (html.contains("<html lang=\"zh-CN\"") || html.contains("<html lang=\"zh\"")) {
+    let locale = if (html.contains("<html lang=\"zh-CN\"")) {
         "zh-CN"
     } else {
         "en"

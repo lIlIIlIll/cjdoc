@@ -96,6 +96,7 @@ internal func validateRawSchemaShape(root: JsonNode): Unit {
     pending.add(root)
     var objects: Int64 = 0
     var arrayItems: Int64 = 0
+    var markdownNodes: Int64 = 0
     while (!pending.isEmpty()) {
         let node = pending.remove(at: pending.size - 1)
         match (node.kind()) {
@@ -104,7 +105,13 @@ internal func validateRawSchemaShape(root: JsonNode): Unit {
                 if (objects > DOC_IR_MAX_SCHEMA_OBJECTS) {
                     fail("$", "JSON object occurrence budget exceeded")
                 }
+                // Raw, expanded inputs must fit even if re-encoding would compact them.
                 let object = node.asObject()
+                if (object.contains("plainSummary")) { markdownNodes += 3 }
+                if (object.contains("children") && object.contains("literal")) { markdownNodes++ }
+                if (markdownNodes > DOC_IR_MAX_MARKDOWN_OCCURRENCES) {
+                    fail("$", "Markdown occurrence budget exceeded")
+                }
                 for (index in 0..object.size()) { pending.add(object.valueAt(index)) }
             case JsonKind.Array =>
                 let values = jsonArrayValues(node.asArray())
@@ -187,9 +194,10 @@ internal func nullableStringAt(object: JsonObject, key: String, path: String): ?
 
 
 internal func repositoryAt(node: JsonNode, path: String): RepositoryInfo {
-    let value = strictObject(node, path, ["url", "revision"])
+    let value = strictObject(node, path, ["url", "revision", "provider"])
     try {
-        RepositoryInfo(stringAt(value, "url", path), stringAt(value, "revision", path))
+        RepositoryInfo(stringAt(value, "url", path), stringAt(value, "revision", path),
+            provider: Some(stringAt(value, "provider", path)))
     } catch (error: IllegalArgumentException) {
         throw IllegalArgumentException("invalid Doc IR schema at ${path}: ${error.message}")
     }
@@ -363,6 +371,7 @@ internal func decodeMarkdown(node: JsonNode, path: String, depth: Int64): Markdo
     }
 }
 internal func decodeComment(node: JsonNode, path: String): DocComment {
+    if (node.asObject().contains("plainSummary")) { return decodePlainSummary(node, path) }
     let value = strictObject(node, path, ["rawText", "summary", "description", "markdown", "tags",
         "defaultLanguage", "localizedTexts", "localizationScope"])
     let tags = ArrayList<DocTag>()

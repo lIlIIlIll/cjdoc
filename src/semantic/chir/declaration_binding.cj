@@ -21,7 +21,7 @@ private func chirBaseTypeSpelling(value: String): String {
 
 // The simple name the worker records for a type: the last qualified component of
 // the source spelling. Extension targets and owner names share this one rule.
-private func chirBaseTypeName(value: String): String {
+internal func chirBaseTypeName(value: String): String {
     let base = chirBaseTypeSpelling(value)
     let components = base.split(".")
     if (components.isEmpty()) { return base }
@@ -52,7 +52,7 @@ internal func chirExtensionTargetMatch(summary: ChirWorkerSummary,
     var candidateCount: Int64 = 0
     var hasMultipleTargetPackages = false
     var exactPackageMatch = false
-    for (record in summary.extendRecords) {
+    for (record in summary.relationRecords where record.kind == "extensionTarget") {
         if (record.packageName != extensionPackage || record.targetName != targetName) { continue }
         if (candidateCount == 0) {
             targetPackageName = record.targetPackageName
@@ -95,11 +95,15 @@ private func chirSelectSignature(summary: ChirWorkerSummary,
     view: public_provider.SourceDeclarationView, owner: (String, String, String, String),
     targetPackageName: String, imports: Array<SourceImportFacts>,
     declarations: ReadOnlyList<public_provider.SourceDeclarationView>,
-    sourceByKey: HashMap<String, SourceDeclaration>): ?ChirWorkerSignatureRecord {
-    var first: ?ChirWorkerSignatureRecord = None
-    var multiple: ?ArrayList<ChirWorkerSignatureRecord> = None
-    for (record in summary.signatureRecords) {
-        if (record.packageName != view.packageName || record.name != view.name) { continue }
+    sourceByKey: HashMap<String, SourceDeclaration>): ?Int64 {
+    var first: ?Int64 = None
+    var multiple: ?ArrayList<Int64> = None
+    // On STS 1.2.1 property getters are source-named zero-argument functions.
+    // Match the complete name under its owner; setters never supply the type.
+    let name = if (view.kind == "property") { "$" + view.name + "get" } else { view.name }
+    for (index in 0..summary.signatureRecords.size) {
+        let record = summary.signatureRecords[index]
+        if (record.packageName != view.packageName || record.name != name) { continue }
         if (!chirOwnerMatches(record.ownerKind, record.ownerPackageName, record.ownerName,
             record.targetPackageName, record.targetName, owner, targetPackageName)) { continue }
         if (record.genericArity != view.genericArity) { continue }
@@ -107,10 +111,10 @@ private func chirSelectSignature(summary: ChirWorkerSummary,
         match (first) {
             case Some(value) =>
                 match (multiple) {
-                    case Some(candidates) => candidates.add(record)
-                    case None => multiple = Some(ArrayList<ChirWorkerSignatureRecord>([value, record]))
+                    case Some(candidates) => candidates.add(index)
+                    case None => multiple = Some(ArrayList<Int64>([value, index]))
                 }
-            case None => first = Some(record)
+            case None => first = Some(index)
         }
     }
     let candidates = match (multiple) {
@@ -121,19 +125,12 @@ private func chirSelectSignature(summary: ChirWorkerSummary,
         case Some(value) => value
         case None => return None
     }
-    let localTypeNames = ArrayList<String>()
-    for (candidate in declarations where candidate.packageName == view.packageName) {
-        if (candidate.kind == "typeAlias" || candidate.kind == "class" ||
-            candidate.kind == "interface" || candidate.kind == "struct" || candidate.kind == "enum") {
-            localTypeNames.add(candidate.name)
-        }
-    }
-    let names = localTypeNames.toArray()
-    var selected: ?ChirWorkerSignatureRecord = None
-    for (record in candidates where chirOverloadParametersMatch(record, shapes, view.packageName,
-        imports, names)) {
+    let names = chirLocalTypeNames(declarations, view.packageName)
+    var selected: ?Int64 = None
+    for (index in candidates where chirOverloadParametersMatch(summary.signatureRecords[index],
+        shapes, view.packageName, imports, names)) {
         if (selected.isSome()) { return None }
-        selected = Some(record)
+        selected = Some(index)
     }
     selected
 }
@@ -222,11 +219,13 @@ private func chirHasFunction(summary: ChirWorkerSummary,
 // A uniquely identified signature carries the actual parameter and return
 // trees. Defaults and their original spellings remain source facts.
 internal class ChirResolvedSignature {
+    let recordIndex: Int64
     private let nodes: ArrayList<ChirTypeNode>
     private let parameters: ArrayList<Int64>
     private let returnNode: ?Int64
 
-    init(nodes: ArrayList<ChirTypeNode>, parameters: ArrayList<Int64>, returnNode: ?Int64) {
+    init(recordIndex: Int64, nodes: ArrayList<ChirTypeNode>, parameters: ArrayList<Int64>, returnNode: ?Int64) {
+        this.recordIndex = recordIndex
         this.nodes = nodes
         this.parameters = parameters
         this.returnNode = returnNode
@@ -261,11 +260,12 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
         if (targetMatch[0] != 1) { return None }
         targetPackageName = targetMatch[1]
     }
-    let record = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations,
+    let recordIndex = match (chirSelectSignature(summary, view, owner, targetPackageName, imports, declarations,
         sourceByKey)) {
         case Some(value) => value
         case None => return None
     }
+    let record = summary.signatureRecords[recordIndex]
     let parameters = ArrayList<Int64>()
     var index: Int64 = 0
     var topLevel: Int64 = 0
@@ -282,7 +282,8 @@ internal func chirResolvedSignature(summary: ChirWorkerSummary,
     } else {
         None
     }
-    Some(ChirResolvedSignature(record.types, parameters, returnNode))
+    if (view.kind == "property" && returnNode.isNone()) { return None }
+    Some(ChirResolvedSignature(recordIndex, record.types, parameters, returnNode))
 }
 
 // Top-level node index of the (count)th depth-0 entry.

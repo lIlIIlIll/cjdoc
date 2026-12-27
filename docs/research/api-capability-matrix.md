@@ -1,5 +1,7 @@
 # cjdoc API capability matrix
 
+当前固定 STS 1.2.1 的 [G1–G7 复测结果与复现命令](stdx-chir-findings.md#capability-gates-on-sts-121)取代下表的历史门禁结论。G1、G7 通过，G2–G5 部分通过，G6 失败；CHIR 可补充结构化语义，不能替代源码/AST。
+
 调查日期：2026-08-29，2026-08-30 重新核对当前 `PATH`。结论来自本机 SDK 实物、可编译/可运行 probe 和本机 `cangjie_stdx` 源码；不是仅依据在线文档。
 
 ## 实际环境
@@ -82,7 +84,7 @@ cjc --import-path "$CANGJIE_STDX_PATH" -L "$CANGJIE_STDX_PATH" \
 | Macro origin | UNKNOWN | 未发现可用于文档映射的稳定 origin API |
 | Comments in CHIR | FAIL | 没有文档注释 API；注释必须来自 source lexer |
 
-## Architecture Gate
+## Architecture Gate（20260829 daily 历史记录）
 
 | Gate | Result | 原因 |
 |---|---|---|

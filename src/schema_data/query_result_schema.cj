@@ -147,7 +147,7 @@ public let DOCUMENTATION_QUERY_RESULT_SCHEMA_TEMPLATE = """
         "summary":{"type":"string"},"description":{"type":"string"},"markdown":{"$ref":"#/$defs/markdownDocument"},
         "documentationTags":{"type":"array","items":{"allOf":[{"$ref":"#/$defs/tag"},
           {"properties":{"name":{"enum":["note","warning","danger"]}}}]}},
-        "defaultLanguage":{"enum":["zh-CN","en",null]},
+        "defaultLanguage":{"$ref":"#/$defs/nullableDocumentationLanguage"},
         "localizedTexts":{"type":"array","items":{"allOf":[{"$ref":"#/$defs/documentationText"},
           {"properties":{"kind":{"enum":["summary","description","note","warning","danger"]}}}]}}
     }},

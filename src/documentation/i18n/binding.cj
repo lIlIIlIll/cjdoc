@@ -68,7 +68,7 @@ protected func bindLocalizedDocumentationItems(documentation: DocumentationSet):
                     }
                 }
                 item.fieldId = localizedFieldIdentity(symbol, item)
-                let language = item.language.getOrDefault({ => "unknown" })
+                let language = item.language.getOrDefault({ => "" })
                 let identity = group + ":" + language
                 counts[identity] = counts.get(identity).getOrDefault({ => 0 }) + 1
                 if (!languages.contains(group)) { languages[group] = HashSet<String>() }

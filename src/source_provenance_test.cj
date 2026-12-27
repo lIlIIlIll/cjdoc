@@ -4,6 +4,9 @@ import cjdoc.source.discovery.SyntaxSourceProvider
 import cjdoc.source.{MAX_SOURCE_AUXILIARY_BYTES, MAX_SOURCE_AUXILIARY_WORK}
 import cjdoc.digest.Sha256Digest
 import cjdoc.model as api_model
+import cjdoc.schema_data.sourceProvenanceReceiptSchema
+import yjson.*
+import yjson_algorithms.*
 import std.collection.*
 import std.env.*
 import std.fs.*
@@ -111,6 +114,64 @@ private func sourceProvenanceGenerate(root: Path,
 @Test
 class SourceProvenanceCaptureTest {
     @TestCase
+    func receiptSchemaAllowsTrustedInferenceAndRequiresCustomHostOptIn(): Unit {
+        let schema = JsonSchema.parse(sourceProvenanceReceiptSchema())
+        let receipt = JsonNode.parse(sourceProvenanceReceiptText(SOURCE_PROVENANCE_TEST_URL,
+            SOURCE_PROVENANCE_TEST_REVISION, [], []))
+        let repository = receipt.asObject()["repository"].asObject()
+        @Expect(schema.isValid(receipt), true)
+        repository.put("url", JsonNode.string("https://gitlab.com/team/sub/repo"))
+        @Expect(schema.isValid(receipt), true)
+        repository.put("provider", JsonNode.string("github"))
+        @Expect(schema.isValid(receipt), false)
+        repository.put("url", JsonNode.string("https://git.example.test/team/sub/repo"))
+        @Expect(schema.isValid(receipt), false)
+        let _ = repository.remove("provider")
+        @Expect(schema.isValid(receipt), false)
+        repository.put("provider", JsonNode.string("gitlab"))
+        @Expect(schema.isValid(receipt), true)
+        repository.put("url", JsonNode.string("https://git.example.test/team/../repo"))
+        @Expect(schema.isValid(receipt), false)
+    }
+
+    @TestCase
+    func cachedReceiptCannotAuthorizeADifferentProviderForTheSameRoot(): Unit {
+        let temporary = Directory.createTemp(getTempDirectory())
+        try {
+            let root = temporary.join("project")
+            let first = sourceProvenanceTestSource("first")
+            let second = sourceProvenanceTestSource("second")
+            let paths = ["src/api.cj", "src/second.cj"]
+            sourceProvenanceWriteProject(root, paths, [first, second])
+            let url = "https://git.example.test/team/repo"
+            let revision = SOURCE_PROVENANCE_TEST_REVISION
+            let receipt = JsonNode.parse(sourceProvenanceReceiptText(url, revision, paths,
+                [Sha256Digest.digestBytes(first.toArray()), Sha256Digest.digestBytes(second.toArray())]))
+            receipt.asObject()["repository"].asObject().put("provider", JsonNode.string("gitea"))
+            let bytes = receipt.toJson().toArray()
+            File.writeTo(root.join("evidence/source.json"), bytes)
+            let pin = Sha256Digest.digestBytes(bytes)
+            let matching = api_model.RepositoryInfo(url, revision, provider: Some("gitea"))
+            let mismatch = api_model.RepositoryInfo(url, revision, provider: Some("gitlab"))
+            let documentation = sourceProvenanceGenerate(root, [
+                sourceProvenanceInput(paths[0], paths[0], matching, pin),
+                sourceProvenanceInput(paths[1], paths[1], mismatch, pin)
+            ])
+            @Expect(sourceProvenanceFixtureFile(documentation).provenance.state, "verified")
+            let rejected = sourceProvenanceFixtureFile(documentation, path: paths[1]).provenance
+            @Expect(rejected.reason, "receipt_repository_mismatch")
+            @Expect(rejected.repository.isNone(), true)
+            let conflicting = sourceProvenanceGenerate(root, [
+                sourceProvenanceInput("src", "src", matching, pin),
+                sourceProvenanceInput("src", "src", mismatch, pin)
+            ])
+            @Expect(sourceProvenanceFixtureFile(conflicting).provenance.state, "ambiguous")
+        } finally {
+            let _ = removeIfExists(temporary, recursive: true)
+        }
+    }
+
+    @TestCase
     func pinnedReceiptAndFrozenCaptureFactsSurvivePublicProjection(): Unit {
         let documentation = DocumentationEngine().generate(sourceProvenanceFixtureRequest())
         let provenance = sourceProvenanceFixtureFile(documentation).provenance
@@ -126,7 +187,7 @@ class SourceProvenanceCaptureTest {
         let symbol = sourceProvenanceFixtureSymbol(documentation)
         @Expect(symbol.source.path, "src/api.cj")
         @Expect(symbol.source.start.line, 4)
-        @Expect(documentation.schemaVersion, "cjdoc.doc-ir/21")
+        @Expect(documentation.schemaVersion, "cjdoc.doc-ir/22")
     }
 
     @TestCase

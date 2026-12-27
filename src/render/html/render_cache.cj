@@ -9,7 +9,7 @@ import cjdoc.render.foundation.RenderPageCache
 import std.collection.*
 import std.sort.*
 
-private let HTML_PAGE_CACHE_SCHEMA = "cjdoc.html-page-cache/1"
+private let HTML_PAGE_CACHE_SCHEMA = "cjdoc.html-page-cache/2"
 
 private func appendSortedMapPairs(out: StringBuilder, map: HashMap<String, String>): Unit {
     let keys = ArrayList<String>()

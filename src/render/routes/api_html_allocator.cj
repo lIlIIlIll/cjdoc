@@ -49,6 +49,10 @@ internal class ApiRouteAllocator {
         }
         // These are generator-owned subtrees in at least one publication mode.
         for (root in API_HTML_RESERVED_ROOTS) { claims.reserve(root) }
+        // Default-language API pages share a root with every language directory.
+        if (let Some(options) <- documentation.languageOptions) {
+            for (language in options.languages) { claims.reserve(language) }
+        }
         var root = "~api"
         var ordinal = 0
         while (!claims.free(root)) {

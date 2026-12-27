@@ -38,62 +38,8 @@ protected class AdmonitionTagHead {
     }
 }
 
-private func languageLetters(value: String, minimum: Int64, maximum: Int64): Bool {
-    if (value.size < minimum || value.size > maximum) { return false }
-    for (byte in value.toArray()) { if (byte < b'a' || byte > b'z') { return false } }
-    true
-}
-
-private func languageDigits(value: String): Bool {
-    for (byte in value.toArray()) { if (byte < b'0' || byte > b'9') { return false } }
-    !value.isEmpty()
-}
-
-// RFC 5646 structural grammar, including the fixed grandfathered productions.
-// Registry membership and language equivalence are deliberately not inferred.
-protected func wellFormedDocumentationLanguage(value: String): Bool {
-    if (value.isEmpty() || value.size > 255) { return false }
-    let lower = value.toAsciiLower()
-    let grandfathered = ["en-gb-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak",
-        "i-klingon", "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao", "i-tay", "i-tsu",
-        "sgn-be-fr", "sgn-be-nl", "sgn-ch-de", "art-lojban", "cel-gaulish", "no-bok", "no-nyn",
-        "zh-guoyu", "zh-hakka", "zh-min", "zh-min-nan", "zh-xiang"]
-    if (grandfathered.contains(lower)) { return true }
-    let parts = lower.split("-", removeEmpty: false)
-    for (part in parts) {
-        if (part.isEmpty() || part.size > 8) { return false }
-        for (byte in part.toArray()) {
-            if (!((byte >= b'a' && byte <= b'z') || (byte >= b'0' && byte <= b'9'))) { return false }
-        }
-    }
-    if (parts[0] == "x") { return parts.size > 1 }
-    if (!languageLetters(parts[0], 2, 8)) { return false }
-    var index: Int64 = 1
-    if (parts[0].size <= 3) {
-        var extensions: Int64 = 0
-        while (index < parts.size && languageLetters(parts[index], 3, 3) && extensions < 3) {
-            index++; extensions++
-        }
-    }
-    if (index < parts.size && languageLetters(parts[index], 4, 4)) { index++ }
-    if (index < parts.size && (languageLetters(parts[index], 2, 2) ||
-        (parts[index].size == 3 && languageDigits(parts[index])))) { index++ }
-    let variants = HashSet<String>()
-    while (index < parts.size && (parts[index].size >= 5 ||
-        (parts[index].size == 4 && parts[index][0] >= b'0' && parts[index][0] <= b'9'))) {
-        if (!variants.add(parts[index])) { return false }
-        index++
-    }
-    let singletons = HashSet<String>()
-    while (index < parts.size && parts[index].size == 1 && parts[index] != "x") {
-        if (!singletons.add(parts[index])) { return false }
-        index++
-        let start = index
-        while (index < parts.size && parts[index].size >= 2) { index++ }
-        if (index == start) { return false }
-    }
-    if (index < parts.size && parts[index] == "x") { return index + 1 < parts.size }
-    index == parts.size
+private func languageError(value: String): String {
+    if (value.size > public_model.MAX_DOCUMENTATION_LANGUAGE_BYTES) { "CJDOC3103" } else { "CJDOC3102" }
 }
 
 // Shared strict author-entry identity rule. Throws keeps its existing accepted
@@ -152,14 +98,9 @@ private func admonitionTagHeadAfter(text: String, level: String, nameEnd: Int64)
         } else if ((attributes.size == 1 && attributes[0].startsWith("lang=")) ||
             (attributes.size == 2 && attributes[0].startsWith("lang=") && attributes[1].startsWith("id="))) {
             let value = attributes[0][5..]
-            if (!wellFormedDocumentationLanguage(value)) {
-                return Some(AdmonitionTagHead(level, language, "", error: "CJDOC3102"))
-            }
-            language = try { Some(public_model.documentationLanguage(value)) } catch (_: Exception) {
-                return Some(AdmonitionTagHead(level, language, "", error: "CJDOC3103"))
-            }
-            if (!["en", "zh-CN"].contains(language.getOrThrow())) {
-                return Some(AdmonitionTagHead(level, language, "", error: "CJDOC3103"))
+            language = public_model.parsedDocumentationLanguage(value)
+            if (language.isNone()) {
+                return Some(AdmonitionTagHead(level, language, "", error: languageError(value)))
             }
             if (attributes.size == 2) {
                 let idValue = attributes[1][3..]
@@ -210,11 +151,9 @@ private func localizedTagHeadAfter(text: String, name: String, nameEnd: Int64): 
         if (attributes.size > 2) { return Some(LocalizedTagHead(name, language, "", error: "CJDOC3101")) }
         if (attributes[0].startsWith("lang=")) {
             let value = attributes[0][5..]
-            if (!wellFormedDocumentationLanguage(value)) {
-                return Some(LocalizedTagHead(name, language, "", error: "CJDOC3102"))
-            }
-            language = try { Some(public_model.documentationLanguage(value)) } catch (_: Exception) {
-                return Some(LocalizedTagHead(name, language, "", error: "CJDOC3103"))
+            language = public_model.parsedDocumentationLanguage(value)
+            if (language.isNone()) {
+                return Some(LocalizedTagHead(name, language, "", error: languageError(value)))
             }
             if (attributes.size == 2) {
                 if (name != "throws" || !attributes[1].startsWith("id=")) {

@@ -574,6 +574,9 @@ class DocumentationQueryPublicTest {
         let encoded = JsonNode.parse(api_render.encodeDocIr(queryDocumentation())).asObject()
         encoded.get("configuration").getOrThrow().asObject().put("audience", JsonNode.string("all"))
         let query = DocumentationQuerySession(api_render.decodeDocIr(encoded.toJson()))
+        let malformed = queryResult(query, "{\"operation\":\"search\",\"name\":\"secret\"," +
+            "\"language\":\"zh_TW\",\"languageFallback\":true,\"audience\":\"external\"}")
+        @Expect(malformed.get("status").getOrThrow().asString(), "invalid_request")
         let hidden = queryResult(query, "{\"operation\":\"search\",\"name\":\"secret\"," +
             "\"language\":\"fr\",\"languageFallback\":true,\"audience\":\"external\"}")
         @Expect(hidden.get("status").getOrThrow().asString(), "not_found")

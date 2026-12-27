@@ -65,7 +65,18 @@ internal func chirOverloadParametersMatch(record: ChirWorkerSignatureRecord, sha
     true
 }
 
-private func chirMatchTypeSubtree(nodes: ArrayList<ChirTypeNode>, index: Int64, depth: Int64,
+internal func chirLocalTypeNames(declarations: ReadOnlyList<SourceDeclarationView>, packageName: String): Array<String> {
+    let names = ArrayList<String>()
+    for (candidate in declarations where candidate.packageName == packageName) {
+        if (candidate.kind == "typeAlias" || candidate.kind == "class" ||
+            candidate.kind == "interface" || candidate.kind == "struct" || candidate.kind == "enum") {
+            names.add(candidate.name)
+        }
+    }
+    names.toArray()
+}
+
+internal func chirMatchTypeSubtree(nodes: ArrayList<ChirTypeNode>, index: Int64, depth: Int64,
     shape: DependencyTypeShape, packageName: String, imports: Array<SourceImportFacts>,
     localTypeNames: Array<String>): Int64 {
     if (index >= nodes.size || nodes[index].depth != depth) { return -1 }

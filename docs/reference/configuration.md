@@ -135,7 +135,7 @@ CLI 的 `--semantic` 默认就是 `chir`，与表中省略 `mode` 时一致；�
 | `route` | 字符串 | `concepts/guides/<源路径 slug>` | 必须在 `concepts/` 下；不能以 `/` 或 `\` 开头，不能含 `..`、`:`、`?`、`#` 或控制字符；未写 `.html` 自动补上。违规报 `[[docs.pages]] route must be a safe relative path` 或 `conceptual page route must stay under concepts/` |
 | `title` | 字符串 | 源文件第一个非代码块、非缩进的 `# ` 标题，否则源路径 | 空值即采用默认 |
 | `id` | 字符串 | `route` | 多语言配对用；带 `language` 却不写 `id` 报 `CJDOC3110 … requires an explicit id; page omitted` |
-| `language` | `zh-CN` 或 `en` | 未指定时按配置的 `default-language` | 其他语言值报 `unsupported documentation language '<值>'` |
+| `language` | BCP 47 标签，如 `ja`、`zh-TW` | 未指定时按配置的 `default-language` | 非法标签报 `unsupported documentation language '<值>'` |
 | `kind` | `guide`、`package`、`project`、`module` | `guide` | 其他值报 `invalid documentation page` |
 | `package` | 字符串 | 无 | 关联包名；不替代页面绑定与包身份检查 |
 
@@ -177,12 +177,13 @@ overview = "docs/pocketkit-core.md"
 
 ## `[[source.repositories]]`：多仓源码来源登记
 
-按源码根登记 GitHub 仓库，并用调用方独立 pin 的 receipt 校对本次读取的源码字节。文件最多 64 KiB，最多 4096 条登记。
+按源码根登记仓库，并用调用方独立 pin 的回执（receipt）校对本次读取的源码字节。`cjdoc.toml` 最多 64 KiB，最多 4096 条登记。以下示例登记自建 GitLab 上的一个子组项目：
 
 ```toml
 [[source.repositories]]
 root = "packages/core/src"
-url = "https://github.com/example/core"
+url = "https://git.example.test/team/sdk/core"
+provider = "gitlab"
 revision = "0123456789abcdef0123456789abcdef01234567"
 repository-path = "src"
 receipt = "evidence/core-source.json"
@@ -192,13 +193,24 @@ receipt-sha256 = "62d82220e8062eec9365e23130392a9fab35e38bff2e31ff6a1b058d380d68
 | 键 | 必需 | 规则 |
 |---|---|---|
 | `root` | 是 | 本地目录或单个源码文件，相对项目根或绝对路径；必须存在，不能是符号链接（报 `source repository root cannot be a symbolic link`） |
-| `url` | 是 | `https://github.com/<owner>/<repo>` 形式的仓库根 |
+| `url` | 是 | 仓库的 HTTPS 根地址，通常为 `https://<域名>/<组织>/<仓库>`；GitLab 支持多级子组 |
+| `provider` | 自建域名必需 | `github`、`gitcode`、`gitlab`、`gitea`、`gitee` 之一；下表中的域名可省略，显式指定时必须与域名一致 |
 | `revision` | 是 | 完整 40 位小写十六进制 commit SHA |
 | `repository-path` | 否 | 仓库内的安全相对路径前缀，默认空；`root` 是单个文件时必须给出该文件的完整仓内路径（报 `file source roots require a complete repository path`） |
 | `receipt` | 否 | `cjdoc.source-provenance/1` JSON 路径，相对项目根或绝对路径 |
 | `receipt-sha256` | 否 | receipt 原始字节的 64 位小写 SHA-256；与 `receipt` 成对提供才可能得到 `verified` |
 
-receipt 只能有 `schemaVersion`、`repository`、`files`：`schemaVersion` 为 `cjdoc.source-provenance/1`；`repository` 含 `url` 与 `revision`；每个 `files` 条目含唯一、安全的仓内 `path` 与原始字节 SHA-256。未知或重复键、额外字段、不安全路径都拒绝。`cjdoc schema source-provenance` 输出该协议。
+| 自动识别的域名 | `provider` | 源码链接示例（相对仓库根） |
+|---|---|---|
+| `github.com` | `github` | `/blob/<revision>/src/api.cj#L4-L5` |
+| `gitcode.com` | `gitcode` | `/blob/<revision>/src/api.cj#L4` |
+| `gitlab.com` | `gitlab` | `/-/blob/<revision>/src/api.cj#L4-5` |
+| `gitea.com` | `gitea` | `/src/commit/<revision>/src/api.cj#L4-L5` |
+| `gitee.com` | `gitee` | `/blob/<revision>/src/api.cj#L4` |
+
+域名用小写 ASCII，至少两段，不带端口。仓库路径的每段只用英文字母、数字、`.`、`_`、`-`，不能是空段、`.` 或 `..`；GitLab 还保留单独的 `-` 路径段。不要带用户信息、查询串、片段或末尾斜杠。子域名不继承自动识别规则。
+
+receipt 只能有 `schemaVersion`、`repository`、`files`：`schemaVersion` 为 `cjdoc.source-provenance/1`；`repository` 中的 `url`、`revision` 和 `provider` 必须与登记一致。上表中的域名可省略 `provider`，旧 GitHub 回执无需重写。自建域名须在配置和回执两处都写 `provider`。每个 `files` 条目含唯一、安全的仓内 `path` 与原始字节的 `sha256`。未知或重复键、额外字段、不安全路径都拒绝。`cjdoc schema source-provenance` 输出该协议。
 
 pin 必须来自独立可信渠道并覆盖 receipt 的精确字节；只重排 JSON 或改换行就会改变 pin。只要配置了任一条登记，就进入严格登记模式：未匹配的文件不再回退到主仓或 `--repository-url`；重叠登记产生 `ambiguous`，不按前缀长度或顺序猜。receipt 缺失、未 pin、仓库不符或摘要不符时来源为 `unavailable`，报 `CJDOC1032` 并省略源码链接，API 内容仍保留。旧的单仓 `--repository-url` 映射标为 `declared`。
 
@@ -235,7 +247,7 @@ en = "Streaming"
 | | `owner` / `owner-id` | 二选一，同时写报 `owner and owner-id are mutually exclusive`；`owner` 是同包完整限定名，`owner-id` 是同 module/package 的完整 SymbolId；只接受 class、struct、interface、enum、extend |
 | | `order` | `0..999999` 整数；越界报 `metadata 'order' must be in 0..999999` |
 | `[[metadata.tags]]` | `id`、`title`（必填） | 规则同上；不接受 `package`、`owner`、`order` |
-| `[metadata.groups.titles]`、`[metadata.tags.titles]` | `en`、`zh-CN` | 只允许这两种语言，其他键报 `metadata titles allow only 'en' and 'zh-CN'` |
+| `[metadata.groups.titles]`、`[metadata.tags.titles]` | BCP 47 标签 | 每个分组或标签最多两个译名，按阅读语言匹配，没有对应译名时用 `title` |
 
 `[metadata]` 本身可以出现但必须为空，写键报 `[metadata] does not allow keys`。除此之外只接受上面这些表；dotted key、inline table、未知表、重复键、类型错误都报 `CJDOC3133 at cjdoc.toml:<行>: <说明>`，退出码 `2`。
 
@@ -270,7 +282,7 @@ severity = "warning"         # error（默认）或 warning
 | `[comments.aliases]` | `别名 = "目标"` | 别名与目标都符合 `[a-z][a-z0-9-]{0,63}`；目标只能是内置标签或本模块正式字段，不能指向另一个别名 |
 | `[[comments.fields]]` | `id`、`title`（必填） | 字段名规则同别名；标题是 1–256 UTF-8 字节的单行纯文本 |
 | | `repeatable` | `true` / `false`，默认 `false` |
-| `[comments.fields.titles]` | `en`、`zh-CN` | 只允许这两种语言；页面按语言取标题，没有译名时用 `title` |
+| `[comments.fields.titles]` | BCP 47 标签 | 每个字段最多两个译名，按阅读语言匹配，没有对应译名时用 `title` |
 | `[[comments.rules]]` | `require`（必填） | 必填项，只接受正式名（内置标签或字段），不接受别名 |
 | | `when-present` | 触发条件，只接受正式名；与 `require` 相同报配置错误 |
 | | `severity` | `error`（默认）或 `warning`，不受 `[lint]` 控制 |
@@ -298,8 +310,8 @@ max-doc-ir-mib = 32
 
 | 键 | 取值 | 默认 | 规则 |
 |---|---|---|---|
-| `default-language` | `zh-CN`、`en` | 无 | 出现 `[i18n]` 时必填，缺失报 `CJDOC3105: [i18n] requires default-language` |
-| `languages` | 字符串数组 | 只有 `default-language` | 只能列 `zh-CN`、`en`，最多两项，不可重复；空数组报 `[i18n].languages must not be empty`，多于两项报 `at most two publication languages are supported` |
+| `default-language` | BCP 47 标签 | 无 | 无语言限定的原文所属语言。出现 `[i18n]` 时必填，缺失报 `CJDOC3105: [i18n] requires default-language` |
+| `languages` | 字符串数组 | 只有 `default-language` | 最多两项，大小写归一化后不可重复；空数组报 `[i18n].languages must not be empty`，多于两项报 `at most two publication languages are supported` |
 | `missing-translation` | `warn`、`deny` | `warn` | 其他值报 `missing-translation must be warn or deny`；`deny` 把缺译诊断升级为 error |
 
 ```toml
@@ -309,7 +321,11 @@ languages = ["zh-CN", "en"]
 missing-translation = "warn"
 ```
 
-未知键报 `unknown [i18n] setting '<键>'`，重复键报 `duplicate [i18n] key '<键>'`。语言不做 `zh-Hans`、`zh-TW`、`en-US` 之类的区域别名推断；`--all-languages` 要求本表显式列出语言，否则报 `--all-languages requires explicit [i18n] languages`。注释里的语言限定与译文回退见[文档注释参考](doc-comments.md#多语言注释)。
+语言标签按 BCP 47 语法检查，最长 64 个 ASCII 字节，不查询注册表。用连字符分隔，`zh-hant-tw` 会写成 `zh-Hant-TW`，`zh_TW` 会报错。`zh-CN`、`zh-TW`、`zh-Hant-TW` 分别匹配，不互作别名。内置界面为 `zh-CN` 和 `en`；其他语言的界面回退为英语，作者译文仍按完整标签选择。见[发布日文和繁体中文文档](../how-to/multilingual-docs.md)。
+
+未知键报 `unknown [i18n] setting '<键>'`，重复键报 `duplicate [i18n] key '<键>'`。`--all-languages` 需要 `[i18n]`，否则报 `--all-languages requires explicit [i18n] languages`。`languages`、`[coverage.translation]` 和 `--require-language` 合计最多涉及两种不同语言。注释里的语言限定与译文回退见[文档注释参考](doc-comments.md#多语言注释)。
+
+`--all-languages` 会用语言标签创建目录。若标签本身是 Windows 设备保留名（`con`、`prn`、`aux`、`nul`），请用 `--locale` 单独生成，并用 `--output` 指定可移植的目录名。
 
 ## `[lint]`：质量规则严重级别
 

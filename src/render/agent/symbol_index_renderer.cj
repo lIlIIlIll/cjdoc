@@ -5,9 +5,9 @@ import cjdoc.render.publication.{
     appendInventoryTypeNavigations, symbolInventoryKey}
 import cjdoc.render.reading.summaryPlainText
 import cjdoc.render.html.RenderProjection
-import cjdoc.render.codec.{encodeDocIr, validateTypedDocumentationSet, appendSearchJsonString}
+import cjdoc.render.codec.{validateTypedDocumentationSet, appendSearchJsonString}
 import cjdoc.render.foundation.{
-    RenderArtifactCollector, RenderTextBuffer, RenderArtifactStore, documentationTagPlainText}
+    RenderTextBuffer, RenderArtifactStore, documentationTagPlainText}
 import cjdoc.model.*
 import std.collection.*
 import std.sort.*
@@ -80,28 +80,10 @@ private func appendSymbolIndexReferences(out: RenderTextBuffer, symbol: SymbolDo
     out.append("]")
 }
 
-internal func renderSymbolIndex(documentation: DocumentationSet, hrefPrefix!: String = "html/", version!: ?String = None): String {
-    validateTypedDocumentationSet(documentation)
-    renderSymbolIndexProjected(documentation, RenderProjection(documentation, buildApiRoutes: true),
-        hrefPrefix: hrefPrefix, version: version)
-}
-
-/**
- * Serialize the inventory of a model whose typed validity and projection the
- * caller already holds.
- *
- * `RenderProjection` indexes the whole visible symbol set, and
- * `validateTypedDocumentationSet` encodes, pretty-prints and strictly decodes
- * the entire document. A `DocumentationReadSnapshot` performs both on
- * construction for this exact model: `encodedDocumentation = encodeDocIr(...)`
- * is that same decode validation, and `projection` is the single index of
- * `documentation`. Repeating either would rebuild an index that exists and
- * materialize a transient second whole-document decode, so the snapshot reuses
- * what it already proved instead.
- */
+/** Reuse the snapshot's validated model and index; only string consumers need a contiguous inventory. */
 internal func renderSymbolIndexProjected(documentation: DocumentationSet,
     projection: RenderProjection, hrefPrefix!: String = "html/",
-    version!: ?String = None): String {
+    version!: ?String = None): RenderTextBuffer {
     let identities = SymbolInventoryIdentity(documentation, publicationRevision: version)
     let routes = projection.apiRoutes.getOrThrow()
     let symbols = ArrayList<SymbolDoc>(projection.visibleSymbols.toArray())
@@ -169,11 +151,13 @@ internal func renderSymbolIndexProjected(documentation: DocumentationSet,
     }
     if (!first) { out.append("\n  ") }
     out.append("]\n}\n")
-    out.toString()
+    out
 }
 
 protected func appendSymbolIndexArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, version!: ?String = None): Unit {
-    let _ = artifacts.addText("symbol-index/symbol-index.json", "application/json",
-        renderSymbolIndex(documentation, version: version))
+    validateTypedDocumentationSet(documentation)
+    let index = renderSymbolIndexProjected(documentation, RenderProjection(documentation, buildApiRoutes: true),
+        version: version)
+    let _ = artifacts.addTextParts("symbol-index/symbol-index.json", "application/json", index.parts())
 }

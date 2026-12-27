@@ -154,7 +154,7 @@ jobs:
             --output "${fast_wire}/schemas"
           source scripts/check_cli.sh
           run_cli_golden target/release/bin/main "${fast_wire}" \
-            basic tests/fixtures/projects/basic tests/fixtures/golden-v21/basic.docs.json
+            basic tests/fixtures/projects/basic tests/fixtures/golden-v22/basic.docs.json
           python scripts/perf_gate.py identities \
             --binary target/release/bin/main \
             --evidence target/ci-evidence/perf-identities.json

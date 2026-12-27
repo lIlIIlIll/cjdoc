@@ -4,6 +4,7 @@ import cjdoc.render.search.{
     DocumentationSearchProjection, SearchContractLimits, SearchExposure, SearchProjectedEntry,
     SearchScopeModule, SearchSection, attachSearchCommentFields, attachSearchTagDictionary,
     searchContractJson, searchContractLimits}
+import cjdoc.digest.StreamingSha256
 import cjdoc.render.publication.DeclarationClassification
 import cjdoc.render.reading.{isUnitType, summaryPlainText}
 import cjdoc.render.routes.{docBlockAnchor, label}
@@ -293,7 +294,8 @@ private func searchFingerprintDependency(out: StringBuilder, value: ?DependencyI
 
 /** Deterministic, unambiguous binding of contract, complete scope and every projected fact. */
 private func searchFinalizeContentId(projection: DocumentationSearchProjection): Unit {
-    let out = StringBuilder()
+    let digest = StreamingSha256()
+    var out = StringBuilder()
     searchFingerprintField(out, "format", "cjdoc.search-projection/4")
     searchFingerprintField(out, "contract", searchContractJson())
     searchFingerprintField(out, "profile", projection.profile)
@@ -329,6 +331,11 @@ private func searchFinalizeContentId(projection: DocumentationSearchProjection):
     }
     searchFingerprintField(out, "entryCount", projection.entries.size.toString())
     for (entry in projection.entries) {
+        if (out.size >= 256 * 1024) {
+            let block = out.toString()
+            digest.update(block.toArray(), block.size)
+            out = StringBuilder()
+        }
         searchFingerprintField(out, "entry.id", entry.id)
         searchFingerprintField(out, "entry.canonicalId", entry.canonicalId)
         searchFingerprintField(out, "entry.snapshotId", entry.snapshotId)
@@ -400,7 +407,9 @@ private func searchFinalizeContentId(projection: DocumentationSearchProjection):
             searchFingerprintNavigation(out, "binding.navigation", binding.navigation)
         }
     }
-    projection.contentId = contractFingerprint(out.toString())
+    let tail = out.toString()
+    digest.update(tail.toArray(), tail.size)
+    projection.contentId = digest.finish()
 }
 
 private func searchFingerprintClassification(out: StringBuilder,

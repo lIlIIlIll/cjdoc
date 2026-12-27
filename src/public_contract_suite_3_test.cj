@@ -105,6 +105,24 @@ class PublicApiContractsSuite3 {
         }
         @Expect(verifiedProviderRelationship)
         @Expect(verifiedAstRelationship)
+        let reverse = declarationNamed(related, "Reader").symbolRelationships
+        @Assert(reverse.size, 1)
+        @Expect(reverse[0].kind, "implementedBy")
+        @Expect(reverse[0].state, "resolved")
+        @Expect(reverse[0].targetSymbolId, Some(declarationNamed(related, "Parser").id))
+    }
+
+    @TestCase
+    func partialInterfaceContractIsNotUpgradedByAnAstLink(): Unit {
+        let doc = DocumentationEngine().generate(
+            GenerationRequest(PUBLIC_FIXTURE_PROJECTS + "basic", lintProfile: "off",
+                providerFactories: [RelationshipFactory(state: "partial")],
+                astPreflightExecutable: PUBLIC_TEST_AST_PREFLIGHT))
+        let reverse = declarationNamed(doc, "Reader").symbolRelationships
+        @Assert(reverse.size, 1)
+        @Expect(reverse[0].kind, "implementedBy")
+        @Expect(reverse[0].state, "partial")
+        @Expect(reverse[0].targetSymbolId, Some(declarationNamed(doc, "Parser").id))
     }
 
     @TestCase

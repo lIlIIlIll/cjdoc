@@ -10,13 +10,6 @@ private let SOURCE_PROVENANCE_SCHEMA_TEMPLATE = ##"{
   "required": ["schemaVersion", "repository", "files"],
   "properties": {
     "schemaVersion": {"const": "cjdoc.source-provenance/1"},
-    "repository": {
-      "type": "object", "additionalProperties": false, "required": ["url", "revision"],
-      "properties": {
-        "url": {"type": "string", "pattern": "^https://github.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"},
-        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
-      }
-    },
     "files": {
       "type": "array", "maxItems": 100000,
       "items": {
@@ -31,11 +24,22 @@ private let SOURCE_PROVENANCE_SCHEMA_TEMPLATE = ##"{
   "$defs": {}
 }"##
 
+// Existing receipt and artifact versions allow inference on known hosts.
+// The custom-host branch still requires an explicit provider.
+internal func publishedRepositorySchema(repository: JsonNode): JsonNode {
+    repository.asObject().put("required", JsonNode.parse(##"["url","revision"]"##))
+    repository
+}
+
 /** Strict receipt format; the trust pin is supplied independently by the caller. */
 public func sourceProvenanceReceiptSchema(): String {
     let schema = JsonNode.parse(SOURCE_PROVENANCE_SCHEMA_TEMPLATE).asObject()
     let definitions = schema.get("$defs").getOrThrow().asObject()
-    let frozen = JsonNode.parse(DOC_IR_V21_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
+    let frozen = JsonNode.parse(DOC_IR_V22_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
+    let repository = publishedRepositorySchema(frozen.get("repository").getOrThrow())
+    repository.asObject().get("properties").getOrThrow().asObject().put("revision",
+        JsonNode.parse(##"{"type":"string","pattern":"^[0-9a-f]{40}$","maxLength":40}"##))
+    schema.get("properties").getOrThrow().asObject().put("repository", repository)
     definitions.put("sourceRepositoryPath", frozen.get("sourceRepositoryPath").getOrThrow())
     schema.toJson()
 }

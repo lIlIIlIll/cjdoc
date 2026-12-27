@@ -68,6 +68,10 @@ private let HTML_CHROME_STYLE = """
 }
 
 .cj-lang-toggle { position: relative; }
+.cj-lang-toggle__current, .cj-header__actions .language-label {
+  max-width: min(12rem, 28vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cj-lang-toggle__name, [data-cjdoc-ui-fallback] { overflow-wrap: anywhere; }
 .cj-lang-toggle__summary {
   display: inline-flex; align-items: center; gap: .35rem; height: 2.125rem; padding: 0 .55rem;
   border-radius: var(--cj-radius); color: var(--cj-muted); font-size: .8125rem; cursor: pointer; list-style: none;
@@ -757,7 +761,9 @@ html:not([data-cj-js]) .cj-member-actions { position: static; }
 .cj-relations dt { color: var(--cj-muted); font-size: .875rem; }
 .cj-relations dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .cj-relations__note { margin-left: .35rem; color: var(--cj-muted); font-size: .8125rem; font-style: italic; }
-.cj-usages ul { margin: .5rem 0 0; padding-left: 1.2rem; }
+.cj-usages ul, .cj-reverse-types ul { margin: .5rem 0 0; padding-left: 1.2rem; }
+.cj-reverse-types li { overflow-wrap: anywhere; }
+.cj-reverse-types li span { color: var(--cj-muted); font-size: .875rem; }
 .cj-owner-context { margin: 2rem 0; }
 .cj-owner-context ol { margin: .5rem 0; padding: 0; list-style: none; }
 .cj-owner-context__source { margin: .75rem 0; padding: .75rem 1rem; border: 1px solid var(--cj-border); border-radius: var(--cj-radius); }

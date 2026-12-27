@@ -81,11 +81,14 @@ internal func appendCapturedPageBodyHtml(w: HtmlWriter, documentation: Documenta
     let pages = selectedDocumentationPages(documentation, locale)
     let relocated: ?String = if (outputPath == page.route) { None } else { Some(outputPath) }
     let links = capturedPageSourceLinks(documentation, page, pages, outputPath: relocated)
+    let fallback = page.language.isSome() && page.language != Some(locale)
+    if (fallback) { w.open("div", attrs: [htmlAttr("lang", page.language.getOrThrow())]) }
     appendStandaloneMarkdownHtmlWithAssets(w, page.markdown, assetLookup,
         pageRootPrefix(outputPath), sourceLinks: links, pageTitle: Some(page.title),
         bindingSource: page.source, bindingChips: Some(capturedPageBindingChips(page, projection,
             locale, relocated)), headingBase: 1, afterFirstCode: afterFirstCode,
         sectionIds: capturedPageSectionIds(page), locale: locale)
+    if (fallback) { w.close("div") }
 }
 
 private func appendPlaceholderBody(w: HtmlWriter, page: DocumentationPage, prefix: String,

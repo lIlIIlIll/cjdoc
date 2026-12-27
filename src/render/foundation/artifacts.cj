@@ -28,7 +28,8 @@ internal func reserveRenderBytes(current: Int64, incoming: Int64, limit: Int64,
     current + incoming
 }
 
-internal let RENDER_TEXT_CHUNK_BYTES: Int64 = 1024 * 1024
+// Geometric StringBuilder growth must leave room even on fragmented STS heaps.
+internal let RENDER_TEXT_CHUNK_BYTES: Int64 = 128 * 1024
 
 protected class RenderTextBuffer {
     private var storage = StringBuilder()
@@ -85,6 +86,15 @@ protected class RenderTextBuffer {
 
     protected prop size: Int64 { get() { bytesWritten } }
 
+    protected func parts(): Array<String> {
+        match (fragments) {
+            case None => [storage.toString()]
+            case Some(values) =>
+                flushStorage()
+                values.toArray()
+        }
+    }
+
     protected func toString(): String {
         match (fragments) {
             case None => storage.toString()
@@ -109,6 +119,11 @@ protected class RenderTextBuffer {
  */
 protected interface RenderArtifactStore {
     func addText(path: String, mediaType: String, content: String): Int64
+
+    /** The spool can commit a single logical entry without joining its parts. */
+    func addTextParts(path: String, mediaType: String, parts: Array<String>): Int64 {
+        addText(path, mediaType, if (parts.size == 1) { parts[0] } else { String.join(parts, delimiter: "") })
+    }
 
     func addOwnedBytes(path: String, mediaType: String, bytes: Array<Byte>): Int64
 

@@ -229,7 +229,8 @@ class MetadataConfigTest {
                 "[[metadata.tags]]\nid = \"t\"\ntitle = \"T\"\npackage = \"p\"\n",
                 "[[metadata.groups]]\npackage = \"p\"\nid = \"g\"\ntitle = \"G\"\nowner = \"A\"\nowner-id = \"B\"\n",
                 "[metadata.groups.titles]\nen = \"orphan\"\n",
-                metadataGroupRecord("translated") + "[metadata.groups.titles]\nfr = \"French\"\n",
+                metadataGroupRecord("translated") + "[metadata.groups.titles]\nfr_FR = \"French\"\n",
+                metadataGroupRecord("g") + "[metadata.groups.titles]\nja = \"one\"\nJA = \"two\"\n",
                 metadataGroupRecord("g") + "[metadata.groups.titles]\nen = \"first\"\n[metadata.groups.titles]\n"]) {
                 expectMetadataConfigError(root, config)
             }

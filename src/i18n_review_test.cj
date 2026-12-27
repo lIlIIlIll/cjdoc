@@ -285,7 +285,8 @@ class I18nReviewTest {
         let snapshot = api_model.ApiContractSnapshot("project", "external", "default", declarations: [declaration])
         let decoded = api_render.decodeApiContractSnapshot(api_render.encodeApiContractSnapshot(snapshot))
         @Expect(decoded.declarations[0].documentationLanguages[0].language, Some("en"))
-        @ExpectThrows[IllegalArgumentException](api_model.ApiDocumentationFingerprint(Some("fr"), REVIEW_FINGERPRINT))
+        @Expect(api_model.ApiDocumentationFingerprint(Some("fr"), REVIEW_FINGERPRINT).language, Some("fr"))
+        @ExpectThrows[IllegalArgumentException](api_model.ApiDocumentationFingerprint(Some("fr_"), REVIEW_FINGERPRINT))
     }
 
     @TestCase
@@ -359,12 +360,13 @@ class I18nReviewTest {
     }
 
     @TestCase
-    func diffEvidenceLanguagesUseThePublishedEnum(): Unit {
+    func diffEvidenceLanguagesNormalizeBcp47Tags(): Unit {
         @Expect(api_model.ApiDiffEvidence("documentationLanguages", language: Some("EN")).language, Some("en"))
         @Expect(api_model.ApiDiffEvidence("documentationLanguages", language: Some("ZH-cn")).language, Some("zh-CN"))
         @Expect(api_model.ApiDiffEvidence("documentationLanguages").language.isNone())
-        @ExpectThrows[IllegalArgumentException](api_model.ApiDiffEvidence("documentationLanguages", language: Some("fr")))
-        @ExpectThrows[IllegalArgumentException](api_model.ApiDiffEvidence("documentationLanguages", language: Some("en-US")))
+        @Expect(api_model.ApiDiffEvidence("documentationLanguages", language: Some("fr")).language, Some("fr"))
+        @Expect(api_model.ApiDiffEvidence("documentationLanguages", language: Some("en-us")).language, Some("en-US"))
+        @ExpectThrows[IllegalArgumentException](api_model.ApiDiffEvidence("documentationLanguages", language: Some("en--US")))
     }
 
     @TestCase
@@ -441,6 +443,9 @@ class I18nCliReviewTest {
     func multilingualPublicationFlagsRequireGenerateOrRender(): Unit {
         @ExpectThrows[IllegalArgumentException](parseNewCli(["serve", "--all-languages"]))
         @Expect(parseNewCli(["serve", "--locale", "en"]).locale, "en")
+        @Expect(parseNewCli(["generate", "--locale", "ZH-hant-tw"]).locale, "zh-Hant-TW")
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--locale", "ja_JP"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["serve", "--locale", "../ja"]))
         @Expect(parseNewCli(["generate", "--all-languages"]).allLanguages)
         @Expect(parseNewCli(["render", "--input", "docs.json", "--all-languages"]).allLanguages)
     }
