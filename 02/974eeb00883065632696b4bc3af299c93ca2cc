@@ -1,0 +1,21 @@
+src/render/routes/api_html_allocator.cj
+  h_e6f490028321ea 1-649
+src/cli/project_config.cj
+  h_e6f490028321ea 4-5,17,65,70,76,95,103,111,118,137,153,161,168,190
+  h_e6f490028321ea 91
+src/cli/project_config_scanner.cj
+  h_e6f490028321ea 1-590
+src/render/routes/api_html_routes.cj
+  h_e6f490028321ea 10-16,25,124,145,151,170,177,189,195,215,232,245,275,294,313,315,328,332,342,350,356,363,373,384,526,546,565
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "02974eeb00883065632696b4bc3af299c93ca2cc",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
