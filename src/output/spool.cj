@@ -36,7 +36,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
     private var budget: RenderArtifactBudget
     private var paths = OutputArtifactPathBudget()
     private let entries = ArrayList<SpoolArtifactEntry>()
-    private let storedNames = HashMap<String, SpoolArtifactEntry>()
+    private let storedNames = TreeMap<String, SpoolArtifactEntry>()
     private var serial: Int64 = 0
     private var sealedFiles: ?Array<OwnedOutputFile> = None
     private var disposed: Bool = false
@@ -246,7 +246,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
 
     private func verifyInventory(jobs!: Int64 = 1): Unit {
         ensureCurrent()
-        let observed = HashSet<String>()
+        let observed = TreeSet<String>()
         let toVerify = ArrayList<SpoolArtifactEntry>()
         for (file in Directory.readFrom(path)) {
             let entry = storedNames.get(file.name)

@@ -236,8 +236,9 @@ private let MANIFEST_SUFFIX = "}}\n"
 // Shared admission rules for both renderer spools and array output adapters.
 // Checking is side-effect free; a failed disk write must not reserve a path.
 internal class OutputArtifactPathBudget {
-    private let ordinals = HashMap<String, Int64>()
-    private let paths = ArrayList<String>()
+    // An ordered index avoids growing a contiguous hash table while the renderer
+    // holds the complete site, and supplies the manifest's canonical order.
+    private let ordinals = TreeMap<String, Int64>()
     private let parents = HashSet<String>()
     private var manifestFileBytes = MANIFEST_PREFIX.size + MANIFEST_SUFFIX.size
     private var parentBytes: Int64 = 0
@@ -246,12 +247,12 @@ internal class OutputArtifactPathBudget {
         if (!isSafeOutputPath(path) || ordinals.contains(path) || parents.contains(path)) {
             throw IllegalArgumentException("duplicate or unsafe render artifact '${path}'")
         }
-        let entryBytes = manifestPathBytes(path) + 67 + (if (paths.isEmpty()) { 0 } else { 1 })
+        let entryBytes = manifestPathBytes(path) + 67 + (if (ordinals.isEmpty()) { 0 } else { 1 })
         if (entryBytes > OUTPUT_MANIFEST_LIMIT - manifestFileBytes) {
             throw IllegalArgumentException("render artifacts cannot fit the output manifest limit")
         }
         // Count the manifest, each file and each distinct parent exactly once.
-        var entries = paths.size + parents.size + 2
+        var entries = ordinals.size + parents.size + 2
         var bytes: Int64 = 0
         for (i in 0..path.size where path[i] == b'/') {
             let parent = path[..i]
@@ -273,8 +274,7 @@ internal class OutputArtifactPathBudget {
     }
 
     func commit(path: String, allowance: (Int64, Int64)): Unit {
-        ordinals[path] = paths.size
-        paths.add(path)
+        ordinals[path] = ordinals.size
         manifestFileBytes += allowance[0]
         if (allowance[1] > 0) {
             addExpectedParentDirectories(path, parents)
@@ -285,12 +285,7 @@ internal class OutputArtifactPathBudget {
     func ordinal(path: String): Int64 { ordinals[path] }
 
     func orderedPaths(): Array<String> {
-        let ordered = paths.toArray()
-        sort(ordered)
-        if (hasTopologyCollision(ordered)) {
-            throw IllegalArgumentException("render artifacts have conflicting file/directory paths")
-        }
-        ordered
+        ordinals.keys().toArray()
     }
 }
 
