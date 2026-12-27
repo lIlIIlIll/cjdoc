@@ -1,0 +1,20 @@
+src/output/commit.cj
+  h_e6f490028321ea 152,193
+tests/perf/baseline.json
+  h_e6f490028321ea 29
+src/output/spool.cj
+  h_e6f490028321ea 329
+src/output/preflight.cj
+  h_e6f490028321ea 152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cb38de4da4eb6fd870b18359aedbde1c4d305d2e",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
