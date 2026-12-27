@@ -1,6 +1,6 @@
 protected package cjdoc.render.publication
 
-import cjdoc.render.codec.{decodeDocIrTree, encodeDocIrParts, DOC_IR_CODEC_MAX_NESTING_DEPTH}
+import cjdoc.render.codec.{materializePublicationTree, encodeDocIrParts, DOC_IR_CODEC_MAX_NESTING_DEPTH}
 import std.io.InputStream
 import cjdoc.render.foundation.renderabilityIndex
 import cjdoc.model.*
@@ -725,5 +725,5 @@ public func projectPublicationDocumentation(documentation: DocumentationSet,
     }
     // Projection owns this detached DOM. Validate that exact tree rather than
     // allocating a second contiguous document just to parse it back.
-    decodeDocIrTree(projectPublicationTree(documentation, configured, selected), DOC_IR_MAX_JSON_DOCUMENT_BYTES)
+    materializePublicationTree(projectPublicationTree(documentation, configured, selected))
 }

@@ -13,14 +13,25 @@ public func decodeDocIr(text: String,
         maxStringBytes: DOC_IR_MAX_JSON_STRING_BYTES,
         maxBufferedValueBytes: maxDocumentBytes,
         maxInputBytes: maxDocumentBytes))
-    decodeDocIrTree(parsed, maxDocumentBytes)
-}
-
-/** Decode a detached parsed tree without serializing and parsing it again. */
-protected func decodeDocIrTree(parsed: JsonNode, maxDocumentBytes: Int64): DocumentationSet {
     validateRawSchemaShape(parsed)
     validatePortablePathFields(parsed, "$")
     validateDeclarativeSchema(parsed)
+    materializeDocIr(parsed, maxDocumentBytes)
+}
+
+// Only for the private tree produced by encodeDocIrParts and the audience
+// projection. Validate the transformed model with the same typed schema and
+// domain checks as the producer; wire inputs always enter through decodeDocIr.
+protected func materializePublicationTree(parsed: JsonNode): DocumentationSet {
+    validateRawSchemaShape(parsed)
+    validatePortablePathFields(parsed, "$")
+    if (stringAt(parsed.asObject(), "schemaVersion", "$") != DOC_IR_SCHEMA_VERSION) {
+        fail("$.schemaVersion", "expected '${DOC_IR_SCHEMA_VERSION}'")
+    }
+    materializeDocIr(parsed, DOC_IR_MAX_JSON_DOCUMENT_BYTES)
+}
+
+private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64): DocumentationSet {
     let root = strictObject(parsed, "$", ["schemaVersion", "generator", "status", "apiCollectionState",
         "documentationRevision", "project", "configuration", "metadata", "providers", "modules", "packages", "files",
         "declarations", "assets", "orphanDocComments", "macroInvocations", "unsupportedDeclarations",

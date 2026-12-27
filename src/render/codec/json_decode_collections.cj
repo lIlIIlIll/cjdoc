@@ -189,16 +189,21 @@ internal func decodeDiagnostics(root: JsonObject): Array<Diagnostic> {
     var index: Int64 = 0
     for (node in jsonArrayValues(arrayAt(root, "diagnostics", "$"))) {
         let path = "$.diagnostics[${index}]"
-        let value = node.asObject()
-        let source: ?SourceRange = if (value.contains("path")) {
+        let located = node.asObject().contains("path")
+        let value = if (located) {
+            strictObject(node, path, ["severity", "code", "message", "symbolId", "path",
+                "startLine", "startColumn", "startByte", "endLine", "endColumn", "endByte"])
+        } else { strictObject(node, path, ["severity", "code", "message", "source", "symbolId"]) }
+        let source: ?SourceRange = if (located) {
             Some(decodeFlatRange(value, path))
         } else {
             let sourceNode = required(value, "source", path)
             if (sourceNode.isNull) { None } else { Some(decodeRange(sourceNode, "${path}.source")) }
         }
+        let symbol = if (located) { Some(stringAt(value, "symbolId", path)) }
+            else { nullableStringAt(value, "symbolId", path) }
         result.add(Diagnostic(stringAt(value, "severity", path), stringAt(value, "code", path),
-            stringAt(value, "message", path), source: source,
-            symbolId: nullableStringAt(value, "symbolId", path)))
+            stringAt(value, "message", path), source: source, symbolId: symbol))
         index++
     }
     result.toArray()
