@@ -98,7 +98,11 @@ protected class DiskRenderPageCache <: RenderPageCache {
         if (exists(path)) { return }
         try {
             let bucket = path.parent
-            if (!exists(bucket)) { Directory.create(bucket, recursive: true) }
+            if (!exists(bucket)) {
+                try {
+                    Directory.create(bucket, recursive: true)
+                } catch (_: Exception) { () }
+            }
             ensureNoSymbolicLinkAncestors(bucket, "render page cache directory")
             let digest = Sha256Digest.digest(html)
             let payload = "${digest}\n${html}".toArray()

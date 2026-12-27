@@ -5,27 +5,33 @@ import cjdoc.render.foundation.RenderPageCache
 import cjdoc.render.html.HtmlFontOptions
 import cjdoc.render.routes.historicalSymbolPagePath
 import std.collection.*
+import std.sync.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
 private class MemoryRenderPageCache <: RenderPageCache {
+    let mutex = Mutex()
     let entries = HashMap<String, String>()
     var hits: Int64 = 0
     var misses: Int64 = 0
 
     public func lookup(key: String): ?String {
-        match (entries.get(key)) {
-            case Some(html) =>
-                hits++
-                Some(html)
-            case None =>
-                misses++
-                None
+        synchronized(mutex) {
+            match (entries.get(key)) {
+                case Some(html) =>
+                    hits++
+                    Some(html)
+                case None =>
+                    misses++
+                    None
+            }
         }
     }
 
     public func store(key: String, html: String): Unit {
-        entries[key] = html
+        synchronized(mutex) {
+            entries[key] = html
+        }
     }
 }
 
@@ -116,10 +122,10 @@ class HtmlRenderCacheTest {
         @Expect(cache.hits, 0)
         @Expect(cache.misses > 0)
 
-        // Identical rebuild hits cache for every package and symbol page.
+        // Identical rebuild hits cache for every package and symbol page (including under parallel jobs).
         let missesAfterCold = cache.misses
         let cachedWarmV1 = renderDocumentationFormatsWithOptions(v1, ["html"], locale: "en",
-            pageCache: Some(cache))
+            jobs: 4, pageCache: Some(cache))
         expectArtifactArraysEqual(cleanV1, cachedWarmV1)
         @Expect(cache.misses, missesAfterCold)
         @Expect(cache.hits == missesAfterCold)
