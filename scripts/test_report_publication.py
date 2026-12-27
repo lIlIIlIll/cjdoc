@@ -9,7 +9,13 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
+from xml.etree import ElementTree
+
+if __package__:
+    from .validate_html_site import validate_llms, validate_sitemap
+else:
+    from validate_html_site import validate_llms, validate_sitemap
 
 REPO = Path(__file__).resolve().parent.parent
 PROJECT = "publication_probe"
@@ -154,6 +160,42 @@ class ReportPublicationTest(unittest.TestCase):
                                 self.assertEqual(expected["api-diff"].read_bytes(), diff.read_bytes())
                             self.report_states(document / "validation.html", expected)
 
+    def test_site_discovery_generate_and_offline_render_agree(self):
+        with tempfile.TemporaryDirectory(prefix="cjdoc-discovery-") as temp:
+            root = Path(temp).resolve()
+            project = root / "project"
+            write_project(project, "value")
+            with (project / "src/api.cj").open("a", encoding="utf-8") as source:
+                source.write("public func value(n: Int64): Int64 { n }\npublic func 解析(): Int64 { 1 }\n")
+            base = "https://docs.example.test:8443/lib&api"
+            for name, flags, locales in (("single", ("--locale", "en"), ("",)),
+                                         ("multi", ("--all-languages",), ("en", "zh-CN"))):
+                with self.subTest(site=name):
+                    output = root / name
+                    site = self.site(self.generation(project), output, flags,
+                                     ("--format", "json", "--site-base-url", base))
+                    replay = ("render", "--input", output / "docs.json")
+                    offline = self.site(replay, root / (name + "-offline"), flags,
+                                        ("--site-base-url", base + "/"))
+                    xml = (site / "sitemap.xml").read_bytes()
+                    self.assertEqual(xml, (offline / "sitemap.xml").read_bytes())
+                    validate_sitemap(site, base)
+                    urls = [loc.text for loc in ElementTree.fromstring(xml).iterfind("{*}url/{*}loc")]
+                    self.assertIn(f"{base}/{PROJECT}/value/", urls)
+                    self.assertIn(f"{base}/{PROJECT}/{quote('解析')}/", urls)
+                    self.assertNotIn(f"{base}/en/{PROJECT}/value/", urls)
+                    for locale in locales:
+                        folder = site / locale
+                        prefix = f"{base}/{locale}/" if locale else base + "/"
+                        validate_llms(folder, json.loads((folder / "agent/manifest.json").read_bytes()))
+                        self.assertIn(prefix + "concepts/catalog/first-guide.html", urls)
+                        self.assertIn(f"{prefix}packages/{PROJECT}/", urls)
+                    if name == "multi":
+                        self.assertIn(f"{base}/zh-CN/{PROJECT}/value/", urls)
+                    self.site(replay, offline.parent, flags)
+                    self.assertFalse((offline / "sitemap.xml").exists())
+                    self.assertTrue((offline / locales[0] / "llms.txt").is_file())
+
     def test_agent_directory_links_concept_kinds_to_the_navigation_index(self):
         with tempfile.TemporaryDirectory(prefix="cjdoc-agent-navigation-") as temp:
             root = Path(temp).resolve()
@@ -202,6 +244,7 @@ class ReportPublicationTest(unittest.TestCase):
             listed = {route for route in modules if f"](<{route}>)" in llms}
             self.assertEqual(len(modules), 22)
             self.assertTrue(set() < listed < modules)
+            validate_llms(site, json.loads((site / "agent/manifest.json").read_bytes()))
 
 
 if __name__ == "__main__":

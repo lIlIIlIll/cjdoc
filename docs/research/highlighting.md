@@ -12,14 +12,14 @@
 ```toml
 [highlight]
 mode = "static"
-languages = ["cangjie"]
+languages = ["cangjie", "toml", "json", "bash"]
 on-error = "warn"
 ```
 
 | 键 | 可用值 | 默认值 |
 |---|---|---|
 | `mode` | `static`、`off` | `static` |
-| `languages` | 非空、无重复的双引号语言字符串数组 | `["cangjie"]` |
+| `languages` | 非空、无重复的双引号语言字符串数组 | `["cangjie", "toml", "json", "bash"]` |
 | `on-error` | `warn`、`error` | `warn` |
 
 `mode = "off"` 要求禁用高亮；`on-error` 表达高亮失败时的警告或错误策略，不控制示例检查。配置读取上限为 **64 KiB**，复用项目的有界读取路径。未知键、重复键、无效模式、无效错误策略、空数组、空语言和规范化后的重复语言都是显式配置错误。此读取器使用单行 section/value 风格；语言数组使用双引号，不支持多行数组或转义语言名。
@@ -35,10 +35,10 @@ on-error = "warn"
 | 语言标记 | 规范名 | 后端边界 |
 |---|---|---|
 | `cangjie`、`cj` | `cangjie` | 内置 Cangjie lexer；不需要 Node.js |
-| `json` | `json` | 可选外部 Highlight.js JSON grammar |
-| `bash` | `bash` | 可选外部 Bash grammar |
+| `json` | `json` | 内置 JSON 词法分析器 |
+| `bash` | `bash` | 内置 Bash 词法分析器 |
 | `python`、`py` | `python` | 可选外部 Python grammar |
-| `toml` | `toml` | 可选外部 TOML/INI grammar（固定上游 `ini` 模块） |
+| `toml` | `toml` | 内置 TOML 词法分析器 |
 | `yaml`、`yml` | `yaml` | 可选外部 YAML grammar |
 | 无语言 | 空 | 纯文本，`no-language` |
 | `text`、`plaintext`、`plain`、`output`、`console`、`nohighlight`、`no-highlight` | 空 | 显式纯文本，不调用高亮后端 |
@@ -49,6 +49,14 @@ Shell 家族**不统一**：`sh`、`zsh`、`fish`、`powershell` 不会被改成
 内置 Cangjie 路径使用 lexer，不是按字符串或正则猜关键词的启发式着色。范围始终引用原始源码字节，不使用已解码的 token 值重建字符串；注释、引号、转义和 Unicode 拼写保持不变。插值字符串整体作为字符串 token，不声称为插值内部表达式提供独立高亮。lexer 抛错时整块降级为纯文本，不编造部分范围。`complete` 仅表示高亮流程完成，不表示语法合法或编译成功。
 
 布尔字面量 `true` / `false` 使用 lexer 的 `BOOL_LITERAL` 分类，对应展示类别 `literal`；不改变 `String` / `Array` / `Char` 的已测量内置标识符例外列表。
+
+### 内置 TOML、JSON 和 Bash
+
+这三种语言在生成进程内按 UTF-8 字节向前扫描，识别 ASCII 分隔符，保留原始引号、反斜杠和 Unicode 拼写。JSON 区分对象键、字符串、数字和字面量。TOML 另识别表头、点分键、注释、三引号字符串、不同进制的数字和日期时间拼写。数组和行内表使用显式分隔符栈，不随嵌套深度递归。Bash 识别常见命令、关键字、引号、参数、运算符和词首注释，不展开变量、不执行命令。
+
+这是展示用的词法分类，不检查 TOML 日历值、重复键或 Bash 脚本语法，也不对 here-document 和字符串内的嵌套命令做完整解析。未闭合引号按 `unterminated-token` 降级；非法 JSON 转义、缺失分隔符等扫描失败按 `lexer-failed` 降级。失败时丢弃整块范围，不调用 Node 重试。单块同样受 256 KiB 和 65,536 spans 限制，缓存命中也计入生成总预算。
+
+`engineId` 分别为 `cjdoc-toml-lexer`、`cjdoc-json-lexer` 和 `cjdoc-bash-lexer`，各自的 `engineRevision` 从 `1` 开始，修改分类规则时更新对应修订。缓存键绑定实际引擎和修订，不借用仓颉 Lexer 指纹或 Highlight.js 版本。即使宿主授权外部执行，这三种语言的代码也不会发给适配器。`cjdoc-highlight/1` 独立适配器仍兼容原来的五种请求，生成器只发送 `python` 和 `yaml`。
 
 ## 外部适配器：离线预安装与授权
 
@@ -62,9 +70,9 @@ npm ci --ignore-scripts --offline
 node --test
 ```
 
-缓存缺少归档时会安装失败；先在受控的联网准备阶段明确安装，再分发锁文件安装得到的依赖。生成器不能自动运行 npm、下载 grammar 或访问网络。默认 Cangjie 高亮不依赖这个步骤。
+缓存缺少归档时会安装失败；先在受控的联网准备阶段明确安装，再分发锁文件安装得到的依赖。生成器不能自动运行 npm、下载 grammar 或访问网络。四种内置高亮都不依赖这个步骤。
 
-宿主授权接口是 `--highlight-adapter <absolute path>` 和 `--highlight-node <absolute path>`，仅用于 `generate` / `check`。路径必须非空、绝对，不能拼接 shell 元字符或命令；含空格的路径应由调用 shell 引号保护为单个参数。不能从项目配置、`PATH` 搜索或代码块内容获得执行授权。外部执行只能通过这些显式宿主标志授权；既有有界监督器使用固定脚本和独立 executable / argv 元素，不把任何用户值拼成 shell 命令。
+宿主授权接口是 `--highlight-adapter <absolute path>` 和 `--highlight-node <absolute path>`，用于 `generate`、`check` 和 `serve`。路径必须非空、绝对，不能拼接 shell 元字符或命令。不能从项目配置、`PATH` 搜索或代码块内容获得执行授权。既有有界监督器使用固定脚本和独立 executable / argv 元素，不把任何用户值拼成 shell 命令。
 
 两个标志必须同时提供；公开 API 等价授权为 `GenerationRequest` 的 `highlightAdapter` / `highlightNode` 两个命名可选参数（非空绝对路径）。一次生成上下文默认按需启动一个 worker，单请求串行处理并复用进程。API、概述和指南共享该生命周期和总预算。每条请求使用递增唯一 ID；每条请求的写入、读取受 **5 秒** deadline 约束。stdout 每条最多 **3 MiB** 加换行，stderr 总量最多 **8 KiB**，不公开其原始内容。失败立即终止进程树；后续请求最多允许两次重启，即整次生成最多启动三次，不对当前失败块自动重试。结束及异常路径通过 `finally` 关闭 worker 并有界等待回收。仓颉线程的 `Future.cancel()` 取消信号在请求等待中被检查，并触发相同的进程树清理。
 
@@ -74,13 +82,13 @@ Linux/macOS 复用既有隔离进程组监督器；Windows 使用既有 kill-on-
 
 主进程严格拒绝重复 JSON 键、未知字段、额外响应、缺少换行、错误类型、协议/id/语言/固定引擎身份或修订不匹配、错误状态和未知原因。主进程重新计算原文 UTF-8 SHA-256 与字节长度，验证全部范围的数量、分类词汇、正长度、顺序、不重叠、边界和 UTF-8 字符边界。失败整块纯文本，不附加部分 spans。未授权、进程缺失、崩溃或非零退出为 backend-unavailable；不接受适配器 HTML。
 
-概念页、包/项目概述与指南的冻结 Markdown 树和高亮元数据保存在 Doc IR v14 的 `pages` 中，与 API 注释、签名和 `@example` 一同离线重放。`docs.json` 包含这些已捕获输入时，后续 `render` 不读项目文件、不启动 Lexer/Node。旧 IR 未携带的指南源文不能凭空恢复。
+概念页、包/项目概述与指南的冻结 Markdown 树和高亮元数据保存在 Doc IR 的 `pages` 中，与 API 注释、签名和 `@example` 一同离线重放。`render` 不读项目文件、不启动 Lexer/Node。已有快照不会自动切换到新词法分析器，要采用新高亮请重新运行 `generate`。
 
 ## 持久化、原因和资源边界
 
-Doc IR **`cjdoc.doc-ir/14`** 的可选 `codeHighlight` / `signatureHighlight` 保存规范化语言、原始 UTF-8 长度与 SHA-256、引擎身份与修订、状态以及分类字节范围。v12 已引入代码高亮；v14 新增必填根字段 `apiCollectionState`，严格迁移 v6–v13，并冻结原版 schema/golden。颜色不进入模型，范围不复制 token 文本。范围必须正长度、有序、不重叠、位于原始字节长度内并落在 UTF-8 边界。渲染器只使用原始文本，不接收适配器 HTML。
+[当前 Doc IR](../maintainer/doc-ir.md) 的可选 `codeHighlight` / `signatureHighlight` 保存规范化语言、原始 UTF-8 长度与 SHA-256、引擎身份与修订、状态以及分类字节范围。颜色不进入模型，范围不复制 token 文本。范围必须正长度、有序、不重叠、位于原始字节长度内并落在 UTF-8 边界。渲染器只使用原始文本，不接收适配器 HTML。
 
-`DocumentationSet.apiCollectionState` 是独立的 API 收集证据：`resolved`、`partial` 或 `unavailable`。生成器在加入高亮诊断之前记录它，API snapshot 只读取此字段。严格高亮失败仍保留 `error[CJDOC4027]`，使 `status = "partial"` 并让生成命令失败，但不会将原本确定的 API 删除降级成 potentially-breaking，也不会绕过 `--deny-breaking-api`。源码、绑定和其它非高亮不完整证据仍保持 `partial`；整包资源 fallback 的 API 收集为 `unavailable`。语言选择、版本发布和 JSON 离线重放保留此状态。旧 public 构造调用未提供该命名参数时，和 v6–v13 输入一样保守地映射旧 `status`：complete → resolved，partial → partial；不会从旧诊断文字猜测收集成功。
+`DocumentationSet.apiCollectionState` 是独立的 API 收集证据：`resolved`、`partial` 或 `unavailable`。生成器在加入高亮诊断之前记录它，API snapshot 只读取此字段。严格高亮失败仍保留 `error[CJDOC4027]`，使 `status = "partial"` 并让生成命令失败，但不会将原本确定的 API 删除降级成 potentially-breaking，也不会绕过 `--deny-breaking-api`。源码、绑定和其它非高亮不完整证据仍保持 `partial`；整包资源 fallback 的 API 收集为 `unavailable`。语言选择、版本发布和 JSON 离线重放保留此状态。
 
 状态词汇为 `complete`、`partial`、`plain`。纯文本原因词汇固定如下，不用任意异常消息替代：
 
@@ -96,11 +104,11 @@ Doc IR **`cjdoc.doc-ir/14`** 的可选 `codeHighlight` / `signatureHighlight` �
 | `lexer-failed` | lexer 失败 |
 | `unterminated-token` | token 未闭合 |
 
-旧版本 Doc IR 缺少高亮元数据时按纯文本 / `missing-metadata` 兼容降级，不捏造已完成高亮。签名的持久化 `SourceApiSignature` token witness 仅用于原文对齐和可靠语义链接，不再作为第二着色来源。`signatureHighlight` 缺失、原文校验失败、禁用或预算降级时均保留原文和可靠链接但无词法颜色；仅有效高亮范围提供颜色。需要补齐旧 IR 的颜色应显式重新生成。高亮是展示元数据，不改变源码 API contract 指纹。
+当前版本 Doc IR 缺少高亮元数据时按纯文本 / `missing-metadata` 降级，不捏造已完成高亮。签名的持久化 `SourceApiSignature` token witness 仅用于原文对齐和可靠语义链接，不再作为第二着色来源。`signatureHighlight` 缺失、原文校验失败、禁用或预算降级时均保留原文和可靠链接但无词法颜色；仅有效高亮范围提供颜色。高亮是展示元数据，不改变源码 API contract 指纹。
 
 可选适配器的固定预算为：每块 **262144 UTF-8 字节（256 KiB）**、最多 **65536 spans**、每条输入 JSONL **2097152 字节（2 MiB）**、每条输出 JSONL **3145728 字节（3 MiB）**，不含结尾换行。超限整块纯文本，不截断源码或返回部分 spans。协议原因 unsupported-language 映射到 Doc IR 的 unsupported；invalid-request / malformed-json 映射到 backend-unavailable；resource-limit / invalid-spans 保留对应模型原因；未知原因拒绝整个响应。
 
-`@example` 的正式展示投影只准备一次：生成端先用同一个 Markdown 引擎解析，再在受限深度/节点预算（深度 48、100000 节点）内检查是否含代码块；超限则退回旧路径。含代码的示例渲染为一个投影树，其中的本地图片、标题锚点与语义链接与正文一样参与资源发布、去重和链接解析；不含代码的示例沿用既有的 `description` 纯文本渲染（该路径本来也不产生 `<img>`），因此不会收集或发布用不到的资源。旧版本 Doc IR 的代码块缺少元数据时按 `plain` / `missing-metadata` 降级。
+`@example` 的正式展示投影只准备一次：生成端先用同一个 Markdown 引擎解析，再在受限深度/节点预算（深度 48、100000 节点）内检查是否含代码块；超限则退回旧路径。含代码的示例渲染为一个投影树，其中的本地图片、标题锚点与语义链接与正文一样参与资源发布、去重和链接解析；不含代码的示例沿用既有的 `description` 纯文本渲染（该路径本来也不产生 `<img>`），因此不会收集或发布用不到的资源。
 
 捕获概念页/指南存在 binding 候选行时，`prepareCapturedPageBindings` 在正式投影前额外执行一次纯 Markdown AST 语法预检（`admittedCapturedBindings` / `CapturedBindingSyntaxPass.collect`）。预检只消费已经读入的正文，沿用既有节点/深度限制，其 AST 在正式投影前释放；不准备高亮、不调用 Lexer 或 provider、不收集资产，也不启动 worker。仅 AST 证明为表格连续上下文中真实 binding marker 的位置会做等宽准备；其它真实 `HtmlBlock` / `HtmlInline` 使用原 span 转换。代码、引用和 opaque HTML 中貌似指令的字面内容不因物理行命中而改写或产生关联。`parseCapturedPageMarkdown` 随后仍只进行一次正式展示投影，使用同一个共享高亮上下文/worker，不增加源码读取。**共享高亮一次不等于所有 Markdown 都只解析一次**；带 binding 候选页的生成成本必须计入此额外语法预检。
 
@@ -114,7 +122,7 @@ Doc IR **`cjdoc.doc-ir/14`** 的可选 `codeHighlight` / `signatureHighlight` �
 
 词法缓存只存在于一次生成上下文，键绑定原始 UTF-8 SHA-256、规范化语言、Lexer/grammar/适配器/映射修订、协议和 `ignoreIllegals`/disabled 选项。主题不参与键。成功、可靠 partial 和稳定纯文本原因可复用；超时、崩溃、不可用后端、非法响应和资源失败不缓存。缓存不携带语义链接或 owner，不导出缓存文件；隐藏成员不准备展示数据，不消耗可见内容高亮预算。引擎升级须一起更新版本锁和修订。
 
-内建 `engineRevision` 由映射修订与 `lexer-behavior-v1` 的 SHA-256 词法行为指纹组成：每个生成上下文在首次需要内建高亮时，对固定、有界、合法的 corpus 记录实际 Lexer 返回的 token kind 和 UTF-8 字节位置；关闭高亮和普通 render 不运行此 probe。它不是完整 SDK build 身份，也不能证明全部 grammar 行为相同；缓存不跨生成或 SDK 共享。验收另记录实际二进制、加载器选择的 std.ast/配套运行库与已校验 SDK 归档 receipt 的摘要作为这次运行的可追溯证据，不使用宿主 cjc 版本冒充已链接 Lexer 身份。
+仓颉的 `engineRevision` 由映射修订与 `lexer-behavior-v1` 的 SHA-256 词法行为指纹组成：每个生成上下文在首次需要仓颉高亮时，对固定、有界、合法的 corpus 记录实际 Lexer 返回的 token kind 和 UTF-8 字节位置；关闭高亮、其他语言和普通 render 不运行此 probe。它不是完整 SDK build 身份，也不能证明全部 grammar 行为相同；缓存不跨生成或 SDK 共享。验收另记录实际二进制、加载器选择的 std.ast/配套运行库与已校验 SDK 归档 receipt 的摘要作为这次运行的可追溯证据，不使用宿主 cjc 版本冒充已链接 Lexer 身份。
 
 ## 静态站点与 CSP
 

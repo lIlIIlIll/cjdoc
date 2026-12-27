@@ -9,7 +9,7 @@
 | `--format` 六种格式与 `--stdout` 规则 | [六种输出格式](#六种输出格式) |
 | `.cjdoc-output.json` 所有权清单 | [输出根与所有权清单](#输出根与所有权清单) |
 | 各格式实际目录与文件树 | [各格式的文件树](#各格式的文件树) |
-| `agent/`、索引与 `llms.txt` 机器产物 | [HTML 机器读取产物](#html-机器读取产物) |
+| `agent/`、索引、`llms.txt` 与 `sitemap.xml` | [HTML 机器读取产物](#html-机器读取产物) |
 | 多语言与多版本站点布局 | [多语言产物布局](#多语言产物布局) · [版本站点](#版本站点) |
 | 全部 schema 名、wire 版本与其他命令产物 | [Schema 与 wire 版本](#schema-与-wire-版本) · [其他命令写出的文件](#其他命令写出的文件) |
 
@@ -122,6 +122,7 @@ target/doc/
     ├── style.css
     ├── symbol-index.json
     ├── llms.txt
+    ├── sitemap.xml             # 仅 --site-base-url
     ├── llms-full.txt            # 仅 --agent-full
     ├── agent-full-index.json    # 仅 --agent-full
     ├── validation.html
@@ -162,10 +163,15 @@ target/doc/
 | `agent/pages/*.json`、`agent/pages/*.md` | `cjdoc.page/2` | 概念页、包页或项目页的独立表示 |
 | `agent/packages/*` | `cjdoc.page/2`、`cjdoc.declaration/3` | 包页与包内声明的 Markdown/JSON 表示 |
 | `agent-full-index.json` | `cjdoc.agent-full-index/1` | 全文分片描述：顺序、`unitCount`、`partByteLimit`、各分片范围与摘要 |
-| `llms.txt` | 无 schema | 精简发现入口，按概念页自身 kind 分组的指南区与独立的 API packages 区，并链接目录、表示 manifest 与全文入口；不是全站枚举，超出预算时指向 `navigation-index.json` 续页 |
+| `llms.txt` | Markdown 文本 | HTML 默认生成。链接首页、各索引和 `agent/manifest.json`，按类别列出概念页、指南和 API 包；启用 `--agent-full` 时还链接全文。每组最多 512 项，全文本最多 256 KiB；完整目录从 `navigation-index.json` 开始逐片读取 |
+| `sitemap.xml` | Sitemaps 0.9 | 仅指定 `--site-base-url` 时生成。按绝对 URL 排序列出首页、概念页、包页、声明页、重载选择页和验证页，不含历史别名、锚点、资源和机器文件 |
 | `validation.html` | — | HTML 站点的验证结果页；每个报告种类显示已附带并链接 `agent/reports/<kind>.json`，或明确显示本次未附带；已附带不代表检查通过或兼容 |
 
 `agent/manifest.json` 是路径映射的事实来源；不要由标题、签名或 slug 推算路径。读取 `agent-full-index.json` 时要对照 manifest 的 `snapshotId` 与 `publicationRevision`，并校验分片 SHA-256、范围与续取信息。
+
+站点地图使用浏览器访问的规范地址，包页和 API 正文等目录地址以 `/` 结尾。每条 URL 必须少于 2,048 个字符；单份地图上限为 50,000 条、50 MiB。部署路径变更时，用新的[站点根地址](cli.md#生成和离线渲染的输出选项)重新生成或离线渲染。
+
+`cjdoc.page/2` 的包页在 `reExports[].bindings[]` 中保留 `exposedName` 和 `targetSymbolIds`。若要区分重命名前的导入名，请读取 `agent/docs.json` 中对应绑定的 `importedName`。
 
 Doc IR 只装在内存或只有 `docs.json` 时，结果的 `packagedRepresentations` 为 `false`：规范路由存在不代表资源真的随包复制。装载 `agent/manifest.json` 才会校验资源哈希与完整表示映射。
 
@@ -181,6 +187,7 @@ target/doc/
 ├── site-manifest.json
 ├── docs.json
 ├── html/
+│   ├── sitemap.xml（仅 --site-base-url）
 │   ├── zh-CN/…（完整站点根）
 │   ├── en/…
 │   └── <包>/<类型>/index.html（默认语言的公开 API）
@@ -203,6 +210,8 @@ target/doc/
   ]
 }
 ```
+
+每种语言各有一份 `html/<language>/llms.txt`。`--site-base-url` 仍指向共同的 `html/`，只生成一份 `html/sitemap.xml`。默认语言的声明和重载选择页只列不带语言前缀的公开地址，包页和指南保留语言目录。
 
 `--all-languages` 只支持 generate/render 的目录输出，不能与 `--locale` 或 `--stdout` 同用。页面语言切换使用相对链接；目标语言缺页时转到该语言首页，章节尽量映射到配对页的对应标题，否则回到页首。
 

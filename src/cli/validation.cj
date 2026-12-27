@@ -95,6 +95,12 @@ private func validateRenderOutputOptions(options: NewCliOptions): Unit {
     if (options.docVersion.isSome() && !options.formats.contains("html")) {
         throw IllegalArgumentException("--doc-version requires --format html")
     }
+    if (let Some(baseUrl) <- options.siteBaseUrl) {
+        if (!options.formats.contains("html") || options.stdout) {
+            throw IllegalArgumentException("--site-base-url requires HTML directory output")
+        }
+        public_render.validateSiteBaseUrl(baseUrl)
+    }
     if (let Some(baseUrl) <- options.standardLibraryDocsBaseUrl) {
         if (!isValidStandardLibraryDocsBaseUrl(baseUrl)) {
             throw IllegalArgumentException("--stdlib-doc-base-url must be HTTPS and end in /libs/std")

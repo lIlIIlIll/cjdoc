@@ -74,6 +74,26 @@ private func verifyCompleteHtmlEntrypoint(artifacts: Array<RenderArtifact>, loca
 @Test
 class PublicHtmlEntrypointsTest {
     @TestCase
+    func sitemapRequiresHtmlAndEscapesThePublicRoot(): Unit {
+        let original = entrypointDocumentation()
+        let base = Some("https://docs.example.test/a&b")
+        @ExpectThrows[IllegalArgumentException](renderDocumentationFormatsWithOptions(
+            original, ["markdown"], siteBaseUrl: base))
+        @ExpectThrows[IllegalArgumentException](renderDocumentationFormatsWithOptions(
+            original, ["html"], siteBaseUrl: Some("https://docs.example.test/%2e%2e")))
+        let site = renderDocumentationFormatsWithOptions(original, ["html"],
+            allLanguages: true, siteBaseUrl: base)
+        let sitemap = entrypointContent(site, "html/sitemap.xml")
+        for (language in ["zh-CN", "en"]) {
+            let prefix = "https://docs.example.test/a&amp;b/" + language + "/"
+            @Expect(sitemap.contains("<loc>" + prefix + ENTRYPOINT_GUIDE + "</loc>"))
+            @Expect(sitemap.contains("<loc>" + prefix + "index.html</loc>"))
+            @Expect(sitemap.contains("<loc>" + prefix + "validation.html</loc>"))
+        }
+        @Expect(!sitemap.contains("assets/"))
+    }
+
+    @TestCase
     func factoryAndClassPublishSelectedCapturedPagesWithoutMutatingAuthorIR(): Unit {
         let original = entrypointDocumentation()
         let originalIr = encodeDocIr(original)

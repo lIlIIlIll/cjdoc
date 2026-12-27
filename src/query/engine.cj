@@ -38,6 +38,16 @@ protected class QueryExecution {
         contentIdentity = queryContentIdentity(baseCatalogId, inputs)
     }
 
+    /** Multiple manifests may refer to the same immutable reading projection. */
+    protected func readingSnapshots(): ArrayList<agent_render.DocumentationReadSnapshot> {
+        let result = ArrayList<agent_render.DocumentationReadSnapshot>()
+        let seen = HashSet<String>()
+        for (input in baseInputs where seen.add(input.snapshot.snapshotId)) {
+            result.add(input.snapshot)
+        }
+        result
+    }
+
     /** Dispatch one already validated `cjdoc.query-request/4` object. */
     protected func dispatch(request: JsonObject): JsonObject {
         let operation = queryString(request, "operation")

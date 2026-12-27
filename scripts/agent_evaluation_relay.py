@@ -29,6 +29,7 @@ RELAY_LOG_NAME = "mcp-stdio.jsonl"
 SERVER_STDERR_NAME = "server.stderr.log"
 ENFORCEMENT_ERROR = "budget-exceeded"
 SERVER_SHUTDOWN_SECONDS = 10
+RESOURCE_METHODS = ("resources/list", "resources/read")
 
 
 def compact(value: Any) -> str:
@@ -80,7 +81,11 @@ def _decode_line(line: bytes) -> dict | None:
 
 
 def _tool_call_name(parsed: dict) -> str | None:
-    if parsed.get("method") != "tools/call" or "id" not in parsed:
+    if "id" not in parsed:
+        return None
+    if parsed.get("method") in RESOURCE_METHODS:
+        return parsed["method"]
+    if parsed.get("method") != "tools/call":
         return None
     params = parsed.get("params")
     name = params.get("name") if isinstance(params, dict) else None
@@ -120,7 +125,10 @@ def _result_bytes(line: bytes, field: str = "result") -> int:
     return size
 
 
-def _budget_response(request_id: Any, message: str) -> bytes:
+def _budget_response(request_id: Any, message: str, name: str) -> bytes:
+    if name in RESOURCE_METHODS:
+        return (compact({"jsonrpc": "2.0", "id": request_id,
+                         "error": {"code": -32000, "message": message}}) + "\n").encode("utf-8")
     body = {"error": ENFORCEMENT_ERROR, "message": message}
     response = {"jsonrpc": "2.0", "id": request_id,
                 "result": {"content": [{"type": "text", "text": compact(body)}],
@@ -188,9 +196,10 @@ class Relay:
                         self.record("client->server", line, parsed, refusal,
                                     tool=name, ordinal=ordinal)
                         if refusal is not None:
-                            response = _budget_response(parsed["id"], refusal)
+                            response = _budget_response(parsed["id"], refusal, name)
+                            field = "error" if name in RESOURCE_METHODS else "result"
                             self.deliver(response, _decode_line(response), refusal,
-                                         tool=name, resultBytes=_result_bytes(response))
+                                         tool=name, resultBytes=_result_bytes(response, field))
                             continue
                 else:
                     self.record("client->server", line, parsed)
@@ -220,10 +229,11 @@ class Relay:
                 result_bytes = _result_bytes(line, "result" if "result" in parsed else "error")
                 refusal = self.budget.admit_result(result_bytes)
                 if refusal is not None:
-                    response = _budget_response(parsed["id"], refusal)
+                    response = _budget_response(parsed["id"], refusal, name)
+                    field = "error" if name in RESOURCE_METHODS else "result"
                     self.deliver(response, _decode_line(response), refusal,
                                  tool=name, callMs=duration_ms,
-                                 resultBytes=_result_bytes(response),
+                                 resultBytes=_result_bytes(response, field),
                                  withheldResultBytes=result_bytes)
                     continue
                 self.deliver(line, parsed, tool=name, callMs=duration_ms,
@@ -325,9 +335,8 @@ def _absorb_transcript_line(summary: dict, raw: str) -> None:
         summary["initialize"] += 1
     elif method == "tools/list":
         summary["toolsList"] += 1
-    elif method == "tools/call":
+    elif direction == "client->server" and (method == "tools/call" or method in RESOURCE_METHODS):
         summary["toolCalls"] += 1
-    if direction == "client->server" and method == "tools/call":
         summary["toolRequests"].append({"id": item.get("id"), "tool": item.get("tool"),
                                         "arguments": _arguments_of(item)})
     if direction == "server->client" and "ok" in item:
@@ -422,6 +431,8 @@ def read_relay_log(path: Path) -> dict:
 def _arguments_of(item: dict) -> Any:
     parsed = _safe_loads(item.get("line"))
     params = parsed.get("params") if isinstance(parsed, dict) else None
+    if item.get("method") in RESOURCE_METHODS:
+        return params
     return params.get("arguments") if isinstance(params, dict) else None
 
 

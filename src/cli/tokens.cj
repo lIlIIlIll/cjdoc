@@ -154,6 +154,10 @@ private func parsePathAndTextOption(options: NewCliOptions, args: Array<String>,
         case "--doc-version" =>
             options.docVersion = Some(requireNonEmptyCliValue(args, index, "--doc-version"))
             Some(index + 2)
+        case "--site-base-url" =>
+            if (options.siteBaseUrl.isSome()) { throw IllegalArgumentException("duplicate --site-base-url") }
+            options.siteBaseUrl = Some(requireNonEmptyCliValue(args, index, "--site-base-url"))
+            Some(index + 2)
         case "--stdlib-doc-version" =>
             options.standardLibraryDocsVersion = Some(requireNonEmptyCliValue(args, index, "--stdlib-doc-version"))
             Some(index + 2)

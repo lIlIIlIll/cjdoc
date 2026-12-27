@@ -34,11 +34,11 @@ private let MCP_SERVER_NAME: String = "cjdoc"
 private let MCP_SERVER_VERSION: String = CJDOC_PRODUCT_VERSION
 private let MCP_SERVER_INSTRUCTIONS: String =
     "Read-only documentation queries over captured cjdoc snapshots. " +
-    "Call resolve_docs, search or get_symbol; every tool result is one JSON object " +
-    "with schemaVersion cjdoc.query-result/5 and an explicit status."
+    "Browse Markdown resources or call resolve_docs, search and get_symbol for cjdoc.query-result/5. " +
+    "Use diff_api with two loaded snapshot IDs for cjdoc.api-diff/2."
 
 // A single JSON-RPC message is one line. 1 MiB is far above any request the
-// three tools accept (snapshot paths are command-line arguments, not request
+// tools accept (snapshot paths are command-line arguments, not request
 // fields), and reading stops buffering at this bound instead of relying on
 // readln() to allocate an unbounded line.
 private let MCP_REQUEST_LIMIT: Int64 = 1024 * 1024
@@ -71,6 +71,7 @@ private func mcpToolTitle(operation: String): String {
     match (operation) {
         case "resolve_docs" => "Resolve documentation"
         case "search" => "Search documentation"
+        case "diff_api" => "Compare API snapshots"
         case _ => "Get symbol documentation"
     }
 }
@@ -86,6 +87,9 @@ private func mcpToolDescription(operation: String): String {
             "and return ranked hits with their documentation identity. Use commentFields " +
             "for exact project annotation values (filters.field=owner still means declaration " +
             "owner). Use commentFieldFacets for scoped candidate values and declaration counts."
+        case "diff_api" =>
+            "Compare loaded baselineSnapshotId and currentSnapshotId in that order. " +
+            "Requires the same project, audience and cfg profile. Returns the intact API diff."
         case _ =>
             "Read the complete documentation record of one visible symbol, optionally " +
             "with sections and one relation expansion."
@@ -280,12 +284,14 @@ private func mcpToolDefinition(operation: String, inputSchema: JsonNode,
  */
 private class McpServer {
     let execute: (String) -> String
+    let catalog: McpCatalog
     var negotiated: Bool = false
     var ready: Bool = false
     var writable: Bool = true
 
-    init(execute: (String) -> String) {
+    init(execute: (String) -> String, catalog: McpCatalog) {
         this.execute = execute
+        this.catalog = catalog
     }
 
     func serve(): Int64 {
@@ -459,23 +465,19 @@ private class McpServer {
             writeResult(id, JsonNode.object())
             return
         }
-        if (method == "tools/list") {
-            if (!ready) {
-                writeNotInitialized(id)
-                return
-            }
-            handleToolsList(id, params)
+        if (!["tools/list", "tools/call", "resources/list", "resources/read",
+            "resources/templates/list"].contains(method)) {
+            writeError(Some(id), MCP_JSONRPC_METHOD_NOT_FOUND, "method not found: ${method}")
             return
         }
-        if (method == "tools/call") {
-            if (!ready) {
-                writeNotInitialized(id)
-                return
-            }
-            handleToolsCall(id, params)
-            return
+        if (!ready) { writeNotInitialized(id); return }
+        if (method == "tools/list") { handleToolsList(id, params); return }
+        if (method == "tools/call") { handleToolsCall(id, params); return }
+        try {
+            writeResult(id, catalog.resources(method, params))
+        } catch (error: McpResourceError) {
+            writeError(Some(id), error.code, error.message)
         }
-        writeError(Some(id), MCP_JSONRPC_METHOD_NOT_FOUND, "method not found: ${method}")
     }
 
     private func writeNotInitialized(id: JsonNode): Unit {
@@ -518,6 +520,10 @@ private class McpServer {
         toolsCapability.put("listChanged", JsonNode.boolean(false))
         let capabilities = JsonNode.object()
         capabilities.put("tools", toolsCapability)
+        let resources = JsonNode.object()
+        resources.put("listChanged", JsonNode.boolean(false))
+        resources.put("subscribe", JsonNode.boolean(false))
+        capabilities.put("resources", resources)
         let serverInfo = JsonNode.object()
         serverInfo.put("name", JsonNode.string(MCP_SERVER_NAME))
         serverInfo.put("version", JsonNode.string(MCP_SERVER_VERSION))
@@ -554,6 +560,8 @@ private class McpServer {
             tools.add(mcpToolDefinition(operation, inputSchema.getOrThrow(),
                 outputSchema.getOrThrow()))
         }
+        tools.add(mcpToolDefinition("diff_api", mcpSchemaNode(MCP_DIFF_INPUT, "diff_api"),
+            mcpSchemaNode(schemaTextForCli("api-diff"), "api-diff")))
         let result = JsonNode.object()
         result.put("tools", tools)
         writeResult(id, result)
@@ -566,11 +574,7 @@ private class McpServer {
                 "tools/call requires a tool name")
             return
         }
-        var known = false
-        for (operation in MCP_TOOL_OPERATIONS) {
-            if (operation == nameValue) { known = true }
-        }
-        if (!known) {
+        if (nameValue != "diff_api" && !MCP_TOOL_OPERATIONS.contains(nameValue)) {
             writeError(Some(id), MCP_JSONRPC_INVALID_PARAMS, "unknown tool: ${nameValue}")
             return
         }
@@ -591,6 +595,15 @@ private class McpServer {
         if (arguments.contains("operation")) {
             writeError(Some(id), MCP_JSONRPC_INVALID_PARAMS,
                 "tool arguments must not contain operation; it is selected by the tool name")
+            return
+        }
+        if (nameValue == "diff_api") {
+            try {
+                let report = catalog.diff(arguments)
+                writeToolResult(id, report, Some(queryDecodeResponse(report)), false)
+            } catch (error: McpResourceError) {
+                writeToolResult(id, error.message, None, true)
+            }
             return
         }
         let request = JsonNode.object()
@@ -620,6 +633,10 @@ private class McpServer {
         // The visible text is the core's own readable body (scope, status and
         // completeness cues included); the structured object is the complete
         // result, so both views always agree.
+        writeToolResult(id, body, Some(queryResult), !mcpStatusIsDomainSuccess(status))
+    }
+
+    private func writeToolResult(id: JsonNode, body: String, structured: ?JsonObject, failed: Bool): Unit {
         let textContent = JsonNode.object()
         textContent.put("type", JsonNode.string("text"))
         textContent.put("text", JsonNode.string(body))
@@ -627,8 +644,8 @@ private class McpServer {
         content.add(textContent)
         let toolResult = JsonNode.object()
         toolResult.put("content", content)
-        toolResult.put("structuredContent", queryResult)
-        toolResult.put("isError", JsonNode.boolean(!mcpStatusIsDomainSuccess(status)))
+        if (let Some(value) <- structured) { toolResult.put("structuredContent", value) }
+        toolResult.put("isError", JsonNode.boolean(failed))
         writeResult(id, toolResult)
     }
 
@@ -689,6 +706,6 @@ private func mcpFatal(message: String): Unit {
  * when standard input cannot be read or the client's stdout disappears, since
  * in both cases the protocol session itself is broken.
  */
-internal func runDocumentationMcp(execute: (String) -> String): Int64 {
-    McpServer(execute).serve()
+internal func runDocumentationMcp(execute: (String) -> String, catalog: McpCatalog): Int64 {
+    McpServer(execute, catalog).serve()
 }

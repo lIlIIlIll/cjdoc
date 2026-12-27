@@ -25,6 +25,7 @@ private let documentOptionContract: Array<(String, UInt8, String)> = [
     ("--stdout", PUBLICATION, "  Write one JSON-producing format to standard output"),
     ("--force-owned", SITE, "  Replace files in an output directory cjdoc owns"),
     ("--doc-version", PUBLICATION, " <version>  Version label for an HTML site"),
+    ("--site-base-url", PUBLICATION, " <url>  Public HTTP(S) root for html/sitemap.xml (requires HTML)"),
     ("--stdlib-doc-version", GENERATE, " <version>  Standard-library documentation release to link"),
     ("--stdlib-doc-base-url", GENERATE, " <https-url>  Alternate standard-library docs root ending in /libs/std"),
     ("--semantic", PROJECT, " <source|chir>  Semantic backend (default: chir)"),

@@ -4,6 +4,9 @@
 
 ## 当前源码（尚未发布）
 
+- **代码高亮：** TOML、JSON、Bash 与仓颉代码块默认离线高亮，无需 Node.js。自定义语言列表仍以配置为准，见[代码高亮](how-to/highlighting.md)。
+- **机器阅读：** MCP 客户端可以[浏览 Markdown 资源和比较两份快照](how-to/query-and-mcp.md#阅读指南或比较两个版本)。HTML 站点保留 `llms.txt` 入口；指定 `--site-base-url` 还会生成[站点地图](reference/artifacts.md#html-机器读取产物)。
+
 - **切换输出目录：** 输出清单升为 `cjdoc.output/4`。旧目录不支持原地更新，请[使用新目录生成](how-to/manage-outputs.md)，不要删除原有清单。站点 URL 不变。
 
 - **重新生成快照：** 当前源码生成 Doc IR v22。`render` 不读取 v21 及更早版本，请从原项目重新运行 `cjdoc generate`。直接读 JSON 的工具需处理[紧凑摘要、诊断位置和源码来源](maintainer/doc-ir.md#doc-ir22-的紧凑记录)。

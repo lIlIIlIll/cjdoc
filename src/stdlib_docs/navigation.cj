@@ -7,7 +7,7 @@ private let STS_1_2_0_STANDARD_LIBRARY_DOCS_BASE = "https://cj-docs.gitcode.com/
 
 private func buildSts120StandardLibraryDocTargets(): HashMap<String, String> {
     let targets = HashMap<String, String>()
-    for ((qualifiedName, route) in STS_1_2_0_STANDARD_LIBRARY_DOC_ROUTES) {
+    for ((qualifiedName, route) in sts120StandardLibraryDocRoutes()) {
         targets[qualifiedName] = route
     }
     targets
@@ -17,7 +17,7 @@ private let STS_1_2_0_STANDARD_LIBRARY_DOC_TARGETS = buildSts120StandardLibraryD
 
 private func buildStandardLibraryDocPackages(): HashSet<String> {
     let packages = HashSet<String>()
-    for ((qualifiedName, _) in STS_1_2_0_STANDARD_LIBRARY_DOC_ROUTES) {
+    for (qualifiedName in STS_1_2_0_STANDARD_LIBRARY_DOC_TARGETS.keys()) {
         var end = qualifiedName.size
         while (end > 0 && qualifiedName[end - 1] != b'.') { end-- }
         if (end > 0) { let _ = packages.add(qualifiedName[..end - 1]) }

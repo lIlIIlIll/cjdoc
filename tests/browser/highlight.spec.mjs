@@ -69,6 +69,13 @@ test('file and HTTP subpath show static colors with JavaScript disabled', async 
       })));
       expect(colors.some(color => color.token !== color.plain), language).toBe(true);
     }
+    for (const language of ['json', 'toml', 'bash']) {
+      const code = page.locator(`pre code[data-language="${language}"]`).first();
+      const original = JSON.parse(await code.getAttribute('data-cjdoc-source'));
+      expect(original).toContain('</code><script>&amp;');
+      expect(await code.textContent()).toBe(original);
+      await expect(code.locator('.cj-tok-string').filter({ hasText: '</code><script>&amp;' })).toBeVisible();
+    }
     const raw = await page.locator('pre code[data-language="python"]').first().getAttribute('data-cjdoc-source');
     expect(JSON.parse(raw)).toContain('中😀');
     expect(requests.some(url => {

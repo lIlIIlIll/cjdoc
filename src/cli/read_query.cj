@@ -2,7 +2,9 @@ protected package cjdoc.cli
 
 import cjdoc.digest.Sha256Digest
 import cjdoc.filesystem.{ensureNoSymbolicLinkAncestors, readTextBounded}
-import cjdoc.query.{DocumentationQueryException, QUERY_INPUT_BYTES, queryStartupFailure}
+import cjdoc.query.{DocumentationQueryException, QueryExecution, QUERY_INPUT_BYTES,
+    loadDocumentationQuerySources, queryStartupFailure}
+import cjdoc.model.{ApiContractSnapshot, ApiDiffReport}
 import std.collection.*
 import std.fs.*
 
@@ -91,13 +93,17 @@ private func documentationReadCliFailure(command: String, status: String, code: 
  * cache or SDK preflight.
  */
 protected func runDocumentationReadCli(args: Array<String>,
-    open: (Array<String>) -> (String) -> String, exitCode: (String) -> Int64): Int64 {
+    open: (QueryExecution) -> (String) -> String, exitCode: (String) -> Int64,
+    compare: (ApiContractSnapshot, ApiContractSnapshot) -> ApiDiffReport): Int64 {
     try {
         let options = parseDocumentationReadCommand(args)
         // Loading explicit captured bytes is the only startup I/O. This path is
         // deliberately before generation, output locks, cache and SDK preflight.
-        let execute = open(options.snapshots.toArray())
-        if (args[0] == "mcp") { return runDocumentationMcp(execute) }
+        let execution = QueryExecution(loadDocumentationQuerySources(options.snapshots.toArray()))
+        let execute = open(execution)
+        if (args[0] == "mcp") {
+            return runDocumentationMcp(execute, McpCatalog(execution, compare))
+        }
         let request = readDocumentationQueryRequest(options.request.getOrThrow())
         let result = execute(request)
         let exit = exitCode(result)

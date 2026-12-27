@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
 import sys
@@ -13,7 +14,8 @@ from html.parser import HTMLParser
 from operator import itemgetter
 from pathlib import Path
 from typing import Self
-from urllib.parse import unquote, unquote_plus, urlsplit
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
+from xml.etree import ElementTree
 
 try:
     from .strict_json import strict_loads
@@ -1394,12 +1396,125 @@ def validate_package_pages(root: Path, pages: dict[Path, PageParser],
     return len(canonical), len(aliases)
 
 
+def validate_llms(root: Path, manifest: dict) -> None:
+    """Bind the selected Markdown directory to the actual document-root inventory."""
+    path = root / "llms.txt"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
+        raise ValueError("missing, unsafe or oversized llms.txt")
+    text = path.read_bytes().decode("utf-8")
+    if not re.match(r"# [^\r\n]+\n\n", text) or not text.endswith("\n") or "\r" in text:
+        raise ValueError("invalid llms.txt heading or line endings")
+    required = {"index.html", "navigation-index.json", "symbol-index.json",
+                "search-index.json", "agent/manifest.json"}
+    if manifest["fullReference"] is not None:
+        required.update(("llms-full.txt", "agent-full-index.json"))
+    expected = {name: "start" for name in required}
+    for row in manifest["representations"]:
+        if row["kind"] in ("concept", "package"):
+            expected[row["html"]] = row["kind"]
+    notices = {
+        "- Additional conceptual pages are listed in navigation-index.json and its continuation parts.": "concept",
+        "- Additional packages are listed in navigation-index.json.": "package",
+    }
+    sections = {"## Start here": "start", "## Concepts and guides": "concept", "## API packages": "package"}
+    group = None
+    truncated = set()
+    for line in text.split("\n"):
+        if line in sections:
+            group = sections[line]
+        elif line in notices:
+            truncated.add(notices[line])
+        elif line.startswith("- "):
+            link = re.fullmatch(r"- \[(?:\\.|[^\\\[\]])+\]\((?:<([^<>]+)>|([^()\s<>]+))\)", line)
+            if not link:
+                raise ValueError("malformed llms.txt link")
+            href = link[1] or link[2]
+            name = unquote(href, errors="strict")
+            if (group is None or expected.pop(name, None) != group or
+                    re.search(r"%(?!26|3C|3E|5C)|[\\?#:&\x00-\x1f\x7f]", href) or
+                    any(part in ("", ".", "..") for part in name.split("/"))):
+                raise ValueError(f"unexpected, unsafe or repeated llms.txt link: {href!r}")
+            target = root / name
+            if target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(root):
+                raise ValueError(f"broken llms.txt link: {href!r}")
+    if set(expected.values()) != truncated:
+        raise ValueError("llms.txt is missing required links or has an incorrect continuation")
+
+
+def _sitemap_pages(root: Path) -> Iterator[tuple[Path, PageParser]]:
+    for path in root.rglob("*.html"):
+        parser = PageParser()
+        parser.parse_page(path.read_text(encoding="utf-8"))
+        yield path, parser
+
+
+def validate_sitemap(root: Path, base_url: str | None = None,
+                     pages: Iterator[tuple[Path, PageParser]] | None = None) -> None:
+    """Compare loc values with actual pages, including overloads absent from navigation."""
+    path = root / "sitemap.xml"
+    if base_url is None and not path.exists() and not path.is_symlink():
+        return
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 50 * 1024 * 1024:
+        raise ValueError("missing, unsafe or oversized sitemap.xml")
+    content = path.read_bytes().decode("utf-8")
+    if "<!DOCTYPE" in content:
+        raise ValueError("unexpected sitemap.xml document type")
+    try:
+        tree = ElementTree.fromstring(content)
+    except ElementTree.ParseError as error:
+        raise ValueError(f"malformed sitemap.xml: {error}") from error
+    ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+    if tree.tag != ns + "urlset" or tree.attrib or not 1 <= len(tree) <= 50000:
+        raise ValueError("invalid sitemap.xml urlset")
+    locations = []
+    for row in tree:
+        if (row.tag != ns + "url" or row.attrib or len(row) != 1 or row[0].tag != ns + "loc" or
+                row[0].attrib or len(row[0]) or not row[0].text or len(row[0].text) >= 2048 or
+                any((value or "").strip() for value in (tree.text, row.text, row.tail, row[0].tail))):
+            raise ValueError("invalid sitemap.xml url or loc")
+        locations.append(row[0].text)
+    routes = set()
+    if pages is None:
+        pages = _sitemap_pages(root)
+    for file, page in pages:
+        if page.is_alias or page.package_alias_for is not None:
+            continue
+        if file.is_symlink() or not file.is_file() or not file.resolve().is_relative_to(root):
+            raise ValueError("unsafe sitemap.xml target")
+        if page.api_identity:
+            target, fragment = resolve_local(root, file, page.canonical or "")
+            if (not target or fragment or not page.canonical or not page.canonical.endswith("/") or
+                    not (target / "index.html").is_file()):
+                raise ValueError(f"invalid sitemap.xml canonical page: {file.relative_to(root)}")
+            routes.add(quote(target.relative_to(root).as_posix()) + "/")
+        else:
+            routes.add(quote(file.relative_to(root).as_posix()))
+    if not routes:
+        raise ValueError("sitemap.xml has no published pages")
+    prefix = (base_url.removesuffix("/") + "/" if base_url is not None
+              else locations[0].removesuffix(min(routes)))
+    parsed = urlsplit(prefix)
+    host = parsed.hostname or ""
+    if (not re.fullmatch(r"https?://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/[a-zA-Z0-9._~!$&()*+,;=/%-]*", prefix)
+            or not prefix.endswith("/") or len(host) > 253 or parsed.port == 0 or
+            any(not part or len(part) > 63 or part.startswith("-") or part.endswith("-")
+                for part in host.split(".")) or
+            any(part in ("", ".", "..") for part in parsed.path.split("/")[1:-1]) or
+            re.search(r"%(?![89A-Fa-f][0-9A-Fa-f])", parsed.path)):
+        raise ValueError("unsafe sitemap.xml base URL")
+    unquote(parsed.path, errors="strict")
+    if locations != [prefix + route for route in sorted(routes)]:
+        raise ValueError("sitemap.xml must list each canonical page exactly once in URL order")
+
+
 def main() -> int:
-    if len(sys.argv) not in (2, 4) or (len(sys.argv) == 4 and sys.argv[2] != "--publication-root"):
-        print("usage: validate_html_site.py <site-dir> [--publication-root <directory>]", file=sys.stderr)
-        return 2
-    root = Path(sys.argv[1]).resolve()
-    publication_root = Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else root
+    arguments = argparse.ArgumentParser(description=__doc__)
+    arguments.add_argument("site_dir", type=Path)
+    arguments.add_argument("--publication-root", type=Path)
+    arguments.add_argument("--site-base-url", help="require sitemap.xml at this public HTML root")
+    args = arguments.parse_args()
+    root = args.site_dir.resolve()
+    publication_root = args.publication_root.resolve() if args.publication_root else root
     if not root.is_relative_to(publication_root) or not publication_root.is_dir():
         raise ValueError("language site must be inside its publication root")
     index = root / "index.html"
@@ -1697,6 +1812,11 @@ def main() -> int:
         raise ValueError("search signatures must match canonical API and exposure entry IDs")
     validate_shell_contract(publication_root, pages, prefixes)
     validate_sidebar_index(root, pages, api_canonical_ids)
+    for scope in script_roots:
+        manifest = strict_loads((scope / "agent/manifest.json").read_bytes(), description="machine manifest")
+        validate_llms(scope, manifest)
+    validate_sitemap(publication_root, args.site_base_url,
+                     ((path, page) for path, page in pages.items() if dependency_scope(path) is None))
     print(f"validated {len(pages)} HTML pages and {len(entries)} search entries "
           f"({package_pages} package pages, {package_aliases} compatibility aliases)")
     return 0

@@ -14,7 +14,7 @@ from pathlib import Path
 import shutil
 from highlight_ci import traceback_locations
 from highlight_acceptance_worker import (
-    LANGUAGES, blocks, check_api_cancellation, check_bound_source, check_cli_cancellation,
+    EXTERNAL, LANGUAGES, blocks, check_api_cancellation, check_bound_source, check_builtin_fences, check_cli_cancellation,
     check_worker_modes, fixture, generate, walk,
 )
 import subprocess
@@ -306,7 +306,8 @@ def check_highlight_policy(args, project, report):
     no_node = without_tools_environment(os.environ, ("node",))
     generate(args.binary.resolve(), project, plain, environment=no_node)
     document = json.loads((plain / 'docs.json').read_text(encoding='utf-8'))
-    assert any(n.get('reason') == 'backend-unavailable' for n in walk(document))
+    assert {n.get('language') for n in walk(document) if n.get('reason') == 'backend-unavailable'} == set(EXTERNAL)
+    local = check_builtin_fences(document)
     assert any(n.get('language') == 'cangjie' and n.get('state') == 'complete' for n in walk(document))
     report['default_without_node'] = 'builtin complete; external backend-unavailable with no Node in PATH'
     checked = subprocess.run([str(args.binary.resolve()), 'check', '--project', str(project),
@@ -324,6 +325,8 @@ def check_highlight_policy(args, project, report):
     # error; preserve that existing transaction policy instead of weakening it.
     strict_document = json.loads((strict_output / 'docs.json').read_text(encoding='utf-8'))
     original_document = json.loads((args.workdir / 'real/docs.json').read_text(encoding='utf-8'))
+    assert check_builtin_fences(original_document) == local == check_builtin_fences(strict_document)
+    report['builtin_revisions'] = {lang: item['engineRevision'] for lang, item in local.items()}
     assert {s['id']: s['headerSpelling'] for s in strict_document['declarations']} == {
         s['id']: s['headerSpelling'] for s in original_document['declarations']}
     assert [b["literal"] for b in blocks(strict_document)] == [b["literal"] for b in blocks(original_document)]

@@ -21,6 +21,7 @@ from pathlib import Path
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 
@@ -28,7 +29,7 @@ sys.dont_write_bytecode = True
 
 PROTOCOL_VERSION = "2025-11-25"
 MCP_REQUEST_LIMIT = 1024 * 1024
-TOOL_NAMES = ("resolve_docs", "search", "get_symbol")
+TOOL_NAMES = ("resolve_docs", "search", "get_symbol", "diff_api")
 DOMAIN_STATUSES = frozenset({"ok", "ambiguous", "not_found", "source_incomplete"})
 ALL_STATUSES = DOMAIN_STATUSES | {
     "budget_exceeded", "stale_cursor", "invalid_request", "scope_mismatch",
@@ -276,7 +277,7 @@ def assert_query_result(test: unittest.TestCase, structured: dict) -> None:
 
 
 class DiscoveryTests(unittest.TestCase):
-    def test_initialize_negotiates_version_and_tools_only(self):
+    def test_initialize_negotiates_version_tools_and_read_only_resources(self):
         self.assertEqual(initialized_process().result("ping"), {})
         # The shared process answered initialize already; a fresh one proves the
         # negotiation payload itself, including an unknown requested version.
@@ -286,7 +287,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(negotiated["protocolVersion"], PROTOCOL_VERSION)
             capabilities = negotiated["capabilities"]
             self.assertIsInstance(capabilities["tools"], dict)
-            self.assertNotIn("resources", capabilities)
+            self.assertEqual(capabilities["resources"], {"listChanged": False, "subscribe": False})
             self.assertNotIn("prompts", capabilities)
             self.assertNotIn("logging", capabilities)
             self.assertFalse(capabilities["tools"].get("listChanged", False))
@@ -331,6 +332,106 @@ class DiscoveryTests(unittest.TestCase):
         process = initialized_process()
         error = process.error("tools/list", {"cursor": "bogus"})
         self.assertEqual(error["code"], INVALID_PARAMS)
+
+
+class FrozenResourceTests(unittest.TestCase):
+    def test_resource_rejections_leave_server_ready(self):
+        process = initialized_process()
+        self.assertEqual(process.result("resources/templates/list"), {"resourceTemplates": []})
+        for cursor in ("", "other-catalog", 2, None):
+            self.assertEqual(process.error("resources/list", {"cursor": cursor})["code"], INVALID_PARAMS)
+        uri = process.result("resources/list")["resources"][0]["uri"]
+        root = uri.rsplit("/", 2)[0]
+        for invalid in (None, "file:///outside", "https://example.test/", uri + "?q=1",
+                        uri + "#fragment", root + "/../0", root + "/project/%30",
+                        root + "/project/-1", root + "/project/00", root + "/project/1/0"):
+            with self.subTest(uri=invalid):
+                self.assertEqual(process.error("resources/read", {"uri": invalid})["code"], INVALID_PARAMS)
+        for unknown in (root + "/symbols/0", root + "/project/99999999",
+                        "cjdoc://snapshot/missing/project/0"):
+            self.assertEqual(process.error("resources/read", {"uri": unknown})["code"], -32002)
+        for budget in (1023, 67108865, True, "1024", 1024.5):
+            self.assertEqual(process.error("resources/read", {"uri": uri, "maxBytes": budget})["code"],
+                             INVALID_PARAMS)
+        self.assertEqual(process.result("ping"), {})
+
+    def test_loaded_markdown_and_diff_survive_input_removal(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix="cjdoc-mcp-") as directory:
+            root = Path(directory).resolve()
+            project = root / "project"
+            (project / "src").mkdir(parents=True)
+            (project / "cjpm.toml").write_text(
+                '[package]\nname = "catalog"\ncjc-version = "1.2.0"\nversion = "1.0.0"\n'
+                'output-type = "static"\n', encoding="utf-8")
+            (project / "cjdoc.toml").write_text(
+                '[[docs.pages]]\nsource = "guide.md"\nroute = "concepts/intro"\nkind = "guide"\n', encoding="utf-8")
+            (project / "guide.md").write_text("# Tutorial\n\n" + "示例" * 250, encoding="utf-8")
+            paths = []
+            expected = []
+            ids = []
+            for version in ("before", "after"):
+                source = (f"package catalog\npublic func {version}(): Int64 {{ 0 }}\n"
+                          "private func hidden(): Int64 { 0 }\n" +
+                          "".join(f"public func item{i}(): Int64 {{ {i} }}\n" for i in range(15)))
+                (project / "src/api.cj").write_text(source, encoding="utf-8")
+                output = root / version
+                generated = subprocess.run(
+                    [BINARY, "generate", "--project", project, "--semantic", "source", "--no-cache",
+                     "--lint-profile", "off", "--format", "html", "--format", "api-surface", "--output", output],
+                    capture_output=True, timeout=TIMEOUT)
+                self.assertEqual(generated.returncode, 0, generated.stderr.decode("utf-8", "replace"))
+                paths.append(output / "html/agent/manifest.json")
+                manifest = json.loads(paths[-1].read_bytes())
+                ids.append(manifest["snapshotId"])
+                expected.extend((output / "html" / row["markdown"]).read_bytes().decode()
+                                for row in manifest["representations"])
+            report = subprocess.check_output(
+                [BINARY, "diff", "--baseline", root / "before/api-surface/api-surface.json",
+                 "--current", root / "after/api-surface/api-surface.json", "--format", "json"],
+                timeout=TIMEOUT)
+            process = McpProcess(BINARY, (*paths, paths[0]))
+            try:
+                process.initialize()
+                process.mark_initialized()
+                for path in paths:
+                    path.parent.rename(path.parent.with_name("offline"))
+                first = process.result("resources/list")
+                second = process.result("resources/list", {"cursor": first["nextCursor"]})
+                self.assertNotIn("nextCursor", second)
+                rows = first["resources"] + second["resources"]
+                self.assertEqual(len({row["uri"] for row in rows}), len(expected))
+                self.assertFalse(any("hidden" in row["name"] for row in rows))
+                bodies = []
+                for row in rows:
+                    uri = row["uri"]
+                    content, = process.result("resources/read", {"uri": uri})["contents"]
+                    self.assertEqual((content["uri"], content["mimeType"]), (uri, "text/markdown"))
+                    bodies.append(content["text"])
+                self.assertCountEqual(bodies, expected)
+                guide, size = next((row["uri"], len(body.encode())) for row, body in zip(rows, bodies)
+                                   if "/guides/" in row["uri"] and "示例" in body)
+                self.assertGreater(size, 1024)
+                self.assertEqual(process.error("resources/read", {"uri": guide, "maxBytes": size - 1})["code"],
+                                 -32000)
+                self.assertIn("示例", process.result("resources/read", {
+                    "uri": guide, "maxBytes": size})["contents"][0]["text"])
+
+                args = {"baselineSnapshotId": ids[0], "currentSnapshotId": ids[1]}
+                def diff(**extra):
+                    return process.result("tools/call", {"name": "diff_api", "arguments": args | extra})
+
+                result = diff()
+                self.assertFalse(result["isError"])
+                self.assertEqual(result["structuredContent"], json.loads(report))
+                self.assertEqual(json.loads(result["content"][0]["text"]), json.loads(report))
+                self.assertGreater(result["structuredContent"]["summary"]["additive"], 0)
+                for invalid in ({"maxBytes": 1024}, {"baselineSnapshotId": "missing"}, {"path": "docs.json"}):
+                    failure = diff(**invalid)
+                    self.assertTrue(failure["isError"])
+                    self.assertNotIn("structuredContent", failure)
+            finally:
+                self.assertEqual(process.close(), 0)
 
 
 class ToolsCallTests(unittest.TestCase):
@@ -525,7 +626,7 @@ class LifecycleTests(unittest.TestCase):
         process = spawn_process()
         try:
             self.assertEqual(process.result("ping"), {})
-            for method in ("tools/list", "tools/call"):
+            for method in ("tools/list", "tools/call", "resources/list", "resources/read", "resources/templates/list"):
                 with self.subTest(method=method):
                     error = process.error(method, {"name": "search", "arguments": {}})
                     self.assertEqual(error["code"], INVALID_REQUEST)

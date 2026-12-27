@@ -26,7 +26,7 @@ SCOPES = {
         --min-parameter-coverage --require-language""",
     "generate check": "--build-context --doc-source --doc-inventory-pin --link-language --link-language-fallback --link-compatible",
     "generate render serve": "--output --force-owned --locale --agent-full --no-agent-full --html-font-sans --html-font-mono --api-order --api-order-config",
-    "generate render": "--stdout --doc-version --all-languages --validation-report --api-diff-report",
+    "generate render": "--stdout --doc-version --site-base-url --all-languages --validation-report --api-diff-report",
     "generate serve": "--repository-url --repository-revision --repository-root",
     "generate": "--stdlib-doc-version --stdlib-doc-base-url",
     "render": "--input",
@@ -75,6 +75,18 @@ def check_applicability(binary, root, project, common):
     assert json.loads(docs.stdout)["project"]["name"] == project.name
     path = root / "docs.json"
     path.write_text(docs.stdout, encoding="utf-8")
+    for command in (generate, [binary, "render", "--input", str(path)]):
+        base = "https://docs.example.test/library"
+        for case in (["--site-base-url", base], ["--site-base-url", base, "--stdout"],
+                     ["--format", "html", "--site-base-url", base, "--site-base-url", base]):
+            expect_usage_error(invoke(command, *case), "--site-base-url")
+        for value in ("", "file:///docs", "//docs.example.test", "https:///docs", base + "//",
+                      "https://user@docs.example.test", "https://docs.example.test:65536",
+                      base + "/../outside", base + "/%2e%2e", base + "/%2f", base + "/%zz",
+                      base + "?q", base + "#anchor", base + "\\dir", base + "/a b", base + "/<tag>",
+                      base + "/a\nb", base + "/" + "a" * 2048):
+            expect_usage_error(invoke(command, "--format", "html", "--site-base-url", value),
+                               "--site-base-url")
     rerendered = invoke([binary, "render"], "--input", str(path), "--stdout")
     assert rerendered.returncode == 0 and json.loads(rerendered.stdout) == json.loads(docs.stdout), rerendered
     api = invoke(generate, "--format", "api-surface", "--stdout")

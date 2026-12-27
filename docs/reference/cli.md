@@ -53,6 +53,7 @@
 | `--force-owned` | 标志 | 关闭 | generate、render、serve、compose |
 | `--max-doc-ir-mib N` | 整数 `1..64` | `64`，可被 `[limits]` 覆盖 | generate、check、serve、render |
 | `--doc-version TEXT` | 文本 | 无 | generate、render（要求 `--format html`） |
+| `--site-base-url URL` | `html/` 的公开 HTTP(S) 根地址 | 不生成站点地图 | generate、render（要求 HTML 目录输出） |
 | `--agent-full`、`--no-agent-full` | 标志 | 关闭 | generate、render、serve |
 | `--html-font-sans LIST` | 字体族列表 | 无 | generate、render、serve |
 | `--html-font-mono LIST` | 字体族列表 | 无 | generate、render、serve |
@@ -143,12 +144,14 @@
 | 场景 | 规则 |
 |---|---|
 | `--stdout` | 要求恰好一种 JSON 类格式（`json`、`api-surface`、`coverage`、`symbol-index`） |
-| `--stdout` 互斥 | `--output`、`--force-owned`、`--all-languages` |
+| `--stdout` 互斥 | `--output`、`--force-owned`、`--all-languages`、`--site-base-url` |
 | 错误文本 | `--format markdown --stdout` 或两种格式同用报 `--stdout requires exactly one JSON-producing format` |
 | 输出分流 | 结构化数据写 stdout，诊断写 stderr |
 | 目录输出 | 受 `--force-owned` 描述的所有权契约约束，不只是「覆盖已有文件」 |
 
 `--max-doc-ir-mib` 的 CLI 值覆盖 `[limits].max-doc-ir-mib`；`render` 不读项目配置，用默认值或自己的选项。
+
+`--site-base-url https://docs.example.test/library/` 生成 [`html/sitemap.xml`](artifacts.md#html-机器读取产物)。只指定一次，末尾的 `/` 可省略。使用以 `https://` 或 `http://` 开头的绝对地址，可带端口和部署子目录。主机名使用 ASCII 字母、数字和连字符，以点分段；路径中的非 ASCII 字符用 UTF-8 百分号编码。不要带用户名、密码、查询、片段、空格、反斜杠、空路径段、`.` 或 `..` 路径段，也不要用百分号编码 ASCII 字符。地址只用于写站点地图，`render` 无需访问站点。
 
 `--html-font-sans`、`--html-font-mono` 接受逗号分隔的字体族列表：
 
@@ -163,7 +166,7 @@
 
 ## 可选语义和高亮后端
 
-语义选项与高亮宿主选项适用于 `generate`、`check`、`serve`。高亮宿主的两个路径必须成对传入；`render` 使用 Doc IR 中已捕获的高亮信息。
+语义选项与高亮宿主选项适用于 `generate`、`check`、`serve`。仓颉、TOML、JSON 和 Bash 默认使用内置高亮。只有选择 Python 或 YAML 时才需要成对传入高亮宿主路径；`render` 使用 Doc IR 中已捕获的高亮信息。
 
 | 选项 | 取值与约束 | 默认 |
 |---|---|---|
@@ -188,7 +191,7 @@
 | 可用的生成类选项 | `--format`、`--output`、`--locale`、`--force-owned`、`--jobs`、`--audience`、`--lint-profile`、`--cfg`、依赖与缓存选项、`--repository-*`、`--require-language`、`--deny-warnings`、`--check-examples`、两个覆盖率门槛、`--api-surface-baseline`、`--max-doc-ir-mib`、`--agent-full`、`--api-order`、`--api-order-config`、字体选项 |
 | 语义选项 | `--semantic`、`--cjc`、`--chir-*` 与 generate/check 一致，便于预览与正式站点使用相同设置 |
 | 外部高亮 | 同时给出 `--highlight-adapter` 和 `--highlight-node`；启动与重建均使用这一组合 |
-| 不适用 | `--stdout`、`--build-context`、`--doc-source`、`--doc-inventory-pin`、`--link-language*`、`--link-compatible`、`--doc-version`、`--all-languages`、两个报告附加选项 |
+| 不适用 | `--stdout`、`--build-context`、`--doc-source`、`--doc-inventory-pin`、`--link-language*`、`--link-compatible`、`--doc-version`、`--site-base-url`、`--all-languages`、两个报告附加选项 |
 | 配置来源 | `[output].directory` 决定站点根，`[output].formats` 决定额外产物，`[output].agent-full` 与字体键生效 |
 
 监视范围是项目内的 `.cj`、`.md`、`cjpm.toml`、`cjpm.lock`、`cjdoc.toml`；跳过隐藏项、`target/`、`.git/`、输出目录与缓存目录。文件变更经短暂防抖后在后台线程重建，重建期间 HTTP 服务继续响应上一份成功站点。默认不修改页面，需手动刷新；传 `--live-reload` 后浏览器随成功重建自动刷新。

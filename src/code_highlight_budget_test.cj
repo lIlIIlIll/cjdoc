@@ -130,6 +130,26 @@ class CodeHighlightBudgetTest {
     }
 
     @TestCase
+    func builtinLimitsAreAtomicAndIncludeCacheHits(): Unit {
+        let nested = String.fromUtf8(Array<Byte>(MAX_HIGHLIGHT_SPANS_PER_BLOCK + 1, repeat: b'['))
+        let oversized = String.fromUtf8(Array<Byte>(MAX_HIGHLIGHT_BLOCK_BYTES + 1, repeat: b'x'))
+        let budget = HighlightGenerationBudget()
+        for ((language, source) in [("json", nested), ("toml", "values = " + nested),
+            ("bash", nested.replace("[", ";")), ("bash", oversized)]) {
+            let result = budget.prepare(source, language).getOrThrow()
+            @Expect(result.reason, Some("resource-limit"))
+            @Expect(result.spans.size, 0)
+            @Expect(result.matchesSource(source))
+        }
+        let shared = HighlightGenerationBudget(byteLimit: 13000)
+        @Expect(shared.prepare("true", "JSON").getOrThrow().state, "complete")
+        @Expect(shared.prepare("true", "json").getOrThrow().state, "complete")
+        @Expect(shared.prepare("x = 1", "toml").isNone())
+        @Expect(shared.prepare("echo", "bash").isNone())
+        @Expect(shared.diagnostics()[0].code, "CJDOC3028")
+    }
+
+    @TestCase
     func nearCodecLimitDropsHighlightingRatherThanDeclarations(): Unit {
         let input = DocumentationSet("near-codec-limit")
         let signature = String.fromUtf8(Array<Byte>(100, repeat: b'('))

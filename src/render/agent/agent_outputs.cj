@@ -53,7 +53,7 @@ private func agentRuneWidth(rune: Rune): Int64 {
     else if (code <= 0xFFFFu32) { 3 } else { 4 }
 }
 
-internal func agentTruncate(value: String, limit: Int64): String {
+protected func agentTruncate(value: String, limit: Int64): String {
     if (limit <= 0) { return "" }
     if (value.size <= limit) { return value }
     let contentLimit = if (limit > 3) { limit - 3 } else { limit }
@@ -145,8 +145,7 @@ private func agentMarkdownLabel(value: String): String {
 }
 
 private func agentMarkdownDestination(value: String): String {
-    let selected = value
-    let safe = selected.replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
+    let safe = value.replace("&", "%26").replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
     "<${safe}>"
 }
 private func agentLinkText(title: String, href: String): String {
@@ -240,6 +239,8 @@ internal func renderAgentLlms(context: DocumentationReadSnapshot,
     if (conceptsTruncated) {
         if (!agentAppendFixed(out, continuation, AGENT_LLMS_LIMIT)) { return out.toString() }
     }
+    let morePackages = "- Additional packages are listed in navigation-index.json.\n"
+    let packageLimit = AGENT_LLMS_LIMIT - morePackages.size
     var packageCount: Int64 = 0
     var packagesTruncated = false
     for (page in pages where page.source == "api-package") {
@@ -247,19 +248,16 @@ internal func renderAgentLlms(context: DocumentationReadSnapshot,
         let link = agentLinkText(page.title, page.href)
         if (packageCount == 0) {
             let heading = "\n## API packages\n\n"
-            if (heading.size + link.size > AGENT_LLMS_LIMIT - out.size) {
+            if (heading.size + link.size > packageLimit - out.size) {
                 packagesTruncated = true
                 break
             }
             out.append(heading)
         }
-        if (!agentAppendFixed(out, link, AGENT_LLMS_LIMIT)) { packagesTruncated = true; break }
+        if (!agentAppendFixed(out, link, packageLimit)) { packagesTruncated = true; break }
         packageCount++
     }
-    if (packagesTruncated) {
-        if (!agentAppendFixed(out, "- Additional packages are listed in navigation-index.json.\n",
-            AGENT_LLMS_LIMIT)) { return out.toString() }
-    }
+    if (packagesTruncated) { out.append(morePackages) }
     if (!agentAppendFixed(out,
         "\nUse symbol-index.json to resolve a stable symbol id to its canonical HTML page; use navigation-index.json to enumerate all pages without parsing HTML.\n",
         AGENT_LLMS_LIMIT)) { return out.toString() }

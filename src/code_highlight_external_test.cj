@@ -1,8 +1,8 @@
 package cjdoc
 
 import cjdoc.highlight.{
-    CANGJIE_HIGHLIGHT_ENGINE, EXTERNAL_HIGHLIGHT_ENGINE, EXTERNAL_HIGHLIGHT_REVISION, CodeHighlight,
-    CodeHighlightState, HighlightExternalOptions, codeKindName, publicCodeHighlight,
+    CANGJIE_HIGHLIGHT_ENGINE, EXTERNAL_HIGHLIGHT_ENGINE, EXTERNAL_HIGHLIGHT_REVISION,
+    CodeHighlightState, HighlightExternalOptions, HighlightGenerationBudget,
     validateExternalHighlightResponse}
 
 import cjdoc.digest.Sha256Digest
@@ -112,16 +112,28 @@ class CodeHighlightExternalTest {
     @TestCase
     func defaultAndBuiltinNeverLaunchExternalProcess(): Unit {
         let source = "let 名称 = 1\n"
-        let normal = publicCodeHighlight(source, "cj")
+        let defaults = HighlightGenerationBudget()
+        let normal = defaults.prepare(source, "cj").getOrThrow()
         @Expect(normal.state, "complete")
         @Expect(normal.engineId, CANGJIE_HIGHLIGHT_ENGINE)
-        @Expect(publicCodeHighlight("True", "python").reason, Some("backend-unavailable"))
+        @Expect(defaults.prepare("True", "python").getOrThrow().reason, Some("backend-unavailable"))
         // Even authorized nonexistent executables are ignored by the built-in route.
         let missing = HighlightExternalOptions(getWorkingDirectory().join("missing-cjdoc-node").toString(),
             getWorkingDirectory().join("missing-cjdoc-adapter").toString())
-        let builtin = publicCodeHighlight(source, "cj", externalOptions: Some(missing))
+        let authorized = HighlightGenerationBudget(externalOptions: Some(missing))
+        let builtin = authorized.prepare(source, "cj").getOrThrow()
         @Expect(builtin.state, normal.state)
         @Expect(builtin.spans.size, normal.spans.size)
+        for ((language, code) in [("toml", "valid = true"), ("json", "true"), ("bash", "echo 'hi'")]) {
+            let result = authorized.prepare(code, language).getOrThrow()
+            @Expect(result.engineId, "cjdoc-${language}-lexer")
+            @Expect(result.state, "complete")
+        }
+        for (language in ["py", "yml"]) {
+            let result = defaults.prepare("true", language).getOrThrow()
+            @Expect(result.engineId, EXTERNAL_HIGHLIGHT_ENGINE)
+            @Expect(result.reason, Some("backend-unavailable"))
+        }
     }
 
     @TestCase
@@ -150,8 +162,7 @@ class CodeHighlightExternalTest {
         let root = Directory.createTemp(getTempDirectory())
         try {
             Directory.create(root.join("src"))
-            // Highlighting a language is opt-in per project, so the fixture declares the
-            // languages it expects to highlight instead of relying on a default list.
+            // Exercise external and local fences in the same authorized generation.
             File.writeTo(root.join("cjpm.toml"), ("[package]\nname = \"external_test\"\nversion = \"1.0.0\"\n" +
                 "output-type = \"static\"\n").toArray())
             File.writeTo(root.join("cjdoc.toml"),
@@ -170,8 +181,12 @@ class CodeHighlightExternalTest {
                 let code = block["literal"].asString()
                 let highlight = block["metadata"].asObject()["codeHighlight"].asObject()
                 @Assert(highlight["state"].asString(), "complete")
-                @Assert(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
-                @Assert(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
+                if (code.trimAscii() == "True") {
+                    @Assert(highlight["engineId"].asString(), EXTERNAL_HIGHLIGHT_ENGINE)
+                    @Assert(highlight["engineRevision"].asString(), EXTERNAL_HIGHLIGHT_REVISION)
+                } else {
+                    @Assert(highlight["engineId"].asString(), "cjdoc-json-lexer")
+                }
                 let spans = highlight["spans"].asArray()
                 @Assert(spans.size() > 0)
                 let restored = StringBuilder()

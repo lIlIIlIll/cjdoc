@@ -12,13 +12,16 @@ from pathlib import Path
 from highlight_process import assert_stopped, cleanup_observed, observe_cancel_targets
 
 ROOT = Path(__file__).resolve().parents[1]
-LANGUAGES = {
+EXTERNAL = {
     "python": 'def greet(name):\n\treturn "中😀é<script>&amp;</code>"\n',
-    "json": '{"enabled": true, "name": "中😀"}\n',
-    "bash": '# comment\nprintf "%s\\n" "hello"\n',
-    "toml": '[app]\nname = "中"\nenabled = true\n',
     "yaml": 'app:\n  enabled: true\n  name: "中"\n',
 }
+BUILTIN = {
+    "json": '{"enabled": true, "name": "中😀</code><script>&amp;"}\n',
+    "bash": '# comment\nprintf "%s\\n" "中</code><script>&amp;"\n',
+    "toml": '[app]\nname = "中</code><script>&amp;"\nenabled = true\n',
+}
+LANGUAGES = {**EXTERNAL, **BUILTIN}
 
 
 CANGJIE_CORPUS = [
@@ -57,6 +60,23 @@ def check_bound_source(block):
         assert previous <= start < end <= len(raw)
         raw[:start].decode(); raw[:end].decode()
         previous = end
+
+
+def check_builtin_fences(document):
+    result = {}
+    for block in blocks(document):
+        highlight = block.get("metadata", {}).get("codeHighlight") or {}
+        language = highlight.get("language")
+        if language not in BUILTIN:
+            continue
+        check_bound_source(block)
+        assert block["literal"] == BUILTIN[language]
+        assert highlight["engineId"] == f"cjdoc-{language}-lexer"
+        assert highlight["state"] == "complete" and highlight["reason"] is None
+        assert any(span["kind"] == "string" for span in highlight["spans"])
+        result[language] = highlight
+    assert result.keys() == BUILTIN.keys()
+    return result
 
 
 def fixture(root):
@@ -213,7 +233,7 @@ def assert_threaded_consumer(document, records):
     assert helpers[0]['main'] is True and helpers[0]['code'] == 0
     assert helpers[0]['parent'] == starts[0]['pid']
     assert_stopped(helpers[0]['pid'])
-    corpus = list(LANGUAGES.items()) + [('python', f'value = {index}\n') for index in range(6)]
+    corpus = list(EXTERNAL.items()) + [('python', f'value = {index}\n') for index in range(6)]
     assert len(requests) == len(responses) == len(corpus)
     assert {(event['language'], event['code']) for event in requests} == set(corpus)
     first_request = next(index for index, event in enumerate(records) if event['event'] == 'request')
@@ -235,7 +255,7 @@ def assert_threaded_consumer(document, records):
             check_bound_source(block)
             assert block['metadata']['codeHighlight'] == expected
     return {'fileWorker': True, 'workerEmptyEnvironment': True, 'nestedForkEmptyEnvironment': True,
-            'commonJsMain': True, 'helperExitCode': 0, 'fixedCorpusLanguages': len(LANGUAGES),
+            'commonJsMain': True, 'helperExitCode': 0, 'fixedCorpusLanguages': len(EXTERNAL),
             'fixedCorpusRequests': len(corpus),
             'oracle': 'independent pinned handleRequest; exact metadata and spans'}
 
@@ -357,6 +377,8 @@ def _check_worker_mode(args, project, mode, original_literals, report):
     requests = [e for e in observed if e['event'] == 'request']
     assert all(not e['injected'] for e in starts)
     assert all('secret_private' not in e['code'] for e in requests)
+    assert all(e['language'] in EXTERNAL for e in requests)
+    check_builtin_fences(document)
     assert len(starts) == (1 if mode in ['real', 'threaded'] else 2 if mode in ['wrong-id', 'wrong-engine'] else 3), starts
     assert len({e['id'] for e in requests}) == len(requests)
     for e in observed:
@@ -370,7 +392,7 @@ def _check_worker_mode(args, project, mode, original_literals, report):
         assert all(b['metadata']['codeHighlight']['state'] == 'complete' for b in python)
         assert sum(e['language'] == 'python' and e['code'] == LANGUAGES['python'] for e in requests) == 1
         assert sum(e["language"] == "yaml" and e["code"] == LANGUAGES["yaml"] for e in requests) == 1
-        assert {e['language'] for e in requests} == set(LANGUAGES)
+        assert {e['language'] for e in requests} == set(EXTERNAL)
         for source in CANGJIE_CORPUS:
             matches = [b for b in prepared if b["literal"] == source]
             assert matches and all(b["metadata"]["codeHighlight"]["state"] == "complete" for b in matches), source

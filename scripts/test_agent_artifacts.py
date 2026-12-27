@@ -11,6 +11,8 @@ What is verified, all fail-closed:
 * `navigation-index.json` and every `navigation-index-part-N.json` continuation:
   stable offsets/counts/parts, one snapshot and query identity, unique page
   identities and routes, and only root-relative routes that exist on disk.
+* `llms.txt` links against the deployed manifest and, when present, `sitemap.xml`
+  against the HTML publication's canonical pages.
 * `llms-full.txt` and its parts against `agent-full-index.json`: byte counts and
   SHA-256 of the exact published part, contiguous unit ranges, no duplicate or
   missing unit, and only real continuation files.
@@ -776,6 +778,13 @@ def check_page_artifacts(root: Path, schema: dict, graph: dict) -> int:
                 raise ContractError(f"{name}: a package must carry a package and no page")
             recorded = graph["packages"].get(
                 (value["package"]["moduleId"], value["package"]["name"]))
+            # page/2 exposes the binding and its targets, not Doc IR's import selector.
+            if recorded and recorded["reExports"]:
+                recorded = {**recorded, "reExports": [
+                    {**export, "bindings": [
+                        {key: item for key, item in binding.items() if key != "importedName"}
+                        for binding in export["bindings"]]}
+                    for export in recorded["reExports"]]}
             if recorded is None or value["package"] != recorded:
                 raise ContractError(f"{name}: package differs from the packaged Doc IR")
             if value["scope"]["documentSet"] is None:
@@ -793,6 +802,11 @@ def check_navigation_representations(graph: dict) -> None:
     navigation = graph["navigation"]
     manifest = graph["manifest"]
     by_symbol = {page["symbolId"]: page for page in navigation["pages"] if page["symbolId"]}
+    directory = {page["href"] for page in navigation["pages"]
+                 if page["id"].startswith(("cjdoc:concept:", "cjdoc:package:"))}
+    if directory != {row["html"] for row in manifest["representations"]
+                     if row["kind"] in ("concept", "package")}:
+        raise ContractError("navigation and manifest disagree on conceptual and package pages")
     for representation in manifest["representations"]:
         if representation["kind"] != "symbol":
             continue
@@ -938,7 +952,12 @@ def load_schemas(schema_dir: Path) -> dict:
     return schemas
 
 
-def check(binary: Path, root: Path, schema_dir: Path) -> dict:
+def check(binary: Path, root: Path, schema_dir: Path, *, publication_root: Path | None = None,
+          site_base_url: str | None = None) -> dict:
+    if __package__:
+        from .validate_html_site import validate_llms, validate_sitemap
+    else:
+        from validate_html_site import validate_llms, validate_sitemap
     if not root.is_dir() or root.is_symlink():
         raise ContractError("--root must be an existing regular document root")
     schemas = load_schemas(schema_dir)
@@ -949,6 +968,10 @@ def check(binary: Path, root: Path, schema_dir: Path) -> dict:
     declarations = check_declaration_artifacts(root, schemas["declaration"], manifest)
     pages = check_page_artifacts(root, schemas["page"], manifest)
     check_navigation_representations(manifest)  # the manifest graph, not the raw document
+    if publication_root is not None and not root.is_relative_to(publication_root):
+        raise ContractError("document root must be inside its publication root")
+    validate_llms(root, manifest["manifest"])
+    validate_sitemap(publication_root or root, site_base_url)
     rejected_count = reject_mutations(root, schemas, manifest)
     exports = check_schema_exports(binary, schema_dir)
     return {"snapshotId": navigation["root"]["scope"]["snapshotId"],
@@ -966,11 +989,15 @@ def main() -> int:
                         help="compiled cjdoc executable whose schema exports are checked")
     parser.add_argument("--root", type=Path, required=True,
                         help="generated HTML document root that carries the agent artifacts")
+    parser.add_argument("--publication-root", type=Path, help="shared HTML root for a multilingual site")
+    parser.add_argument("--site-base-url", help="require sitemap.xml at this public HTML root")
     parser.add_argument("--schema-dir", type=Path,
                         default=Path(__file__).resolve().parent.parent / "docs" / "schema",
                         help="published schema directory (default: repository docs/schema)")
     args = parser.parse_args()
-    report = check(args.binary.resolve(), args.root.resolve(), args.schema_dir.resolve())
+    report = check(args.binary.resolve(), args.root.resolve(), args.schema_dir.resolve(),
+                   publication_root=args.publication_root.resolve() if args.publication_root else None,
+                   site_base_url=args.site_base_url)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     print("agent artifacts verified: navigation, full reference, manifest, declarations, pages")
     return 0

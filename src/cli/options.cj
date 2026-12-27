@@ -61,6 +61,7 @@ protected class NewCliOptions {
     protected var allLanguages = false
     protected let requiredLanguages = ArrayList<String>()
     protected var docVersion: ?String = None
+    protected var siteBaseUrl: ?String = None
     protected var standardLibraryDocsVersion: ?String = None
     protected var standardLibraryDocsBaseUrl: ?String = None
     protected var agentFull = false

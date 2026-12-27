@@ -43,7 +43,7 @@ internal class ApiRouteAllocator {
         for (page in documentation.pages) { claims.reserve(page.route) }
         for (file in ["index.html", "validation.html", "style.css", "search.js", "search-index.js",
             "search-index.json", "sidebar-index.js", "theme-bootstrap.js", "symbol-alias.js",
-            "symbol-index.json", "llms.txt", "llms-full.txt", "machine-manifest.json",
+            "symbol-index.json", "llms.txt", "llms-full.txt", "machine-manifest.json", "sitemap.xml",
             "site-manifest.json", "language-routes.js", "version-routes.js"]) {
             claims.reserve(file)
         }

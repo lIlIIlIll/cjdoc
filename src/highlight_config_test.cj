@@ -24,7 +24,7 @@ class HighlightConfigTest {
         try {
             let config = loadHighlightConfig(root.toString())
             @Expect(config.mode, "static")
-            @Expect(config.languages.toArray(), ["cangjie"])
+            @Expect(config.languages.toArray(), ["cangjie", "toml", "json", "bash"])
             @Expect(config.onError, "warn")
         } finally {
             let _ = removeIfExists(root, recursive: true)
@@ -45,13 +45,19 @@ class HighlightConfigTest {
     @TestCase
     func languageSelectionNormalizesCandidatesWithoutAuthorizingOthers(): Unit {
         let defaults = HighlightConfig()
-        @Expect(defaults.allowsLanguage(" CJ "))
+        let implicit = highlightConfigFromText("[highlight]\non-error = \"error\"")
+        for (language in [" CJ ", " TOML ", "json", "BaSh"]) {
+            @Expect(defaults.allowsLanguage(language))
+            @Expect(implicit.allowsLanguage(language))
+        }
+        @Expect(!defaults.allowsLanguage("sh"))
         @Expect(!defaults.allowsLanguage("python"))
         @Expect(!defaults.allowsLanguage("text"))
         let selected = HighlightConfig(languages: ["CJ", "py"])
         @Expect(selected.allowsLanguage("cangjie"))
         @Expect(selected.allowsLanguage(" PYTHON "))
         @Expect(!selected.allowsLanguage("javascript"))
+        @Expect(!selected.allowsLanguage("json"))
     }
 
 

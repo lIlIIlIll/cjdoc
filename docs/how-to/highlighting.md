@@ -1,12 +1,12 @@
 # 配置代码高亮
 
-仓颉代码围栏由内置 lexer 高亮，不需要 Node.js。本页确认默认效果、关闭高亮，并用仓库锁定的 adapter 为 JSON、Bash、Python、TOML、YAML 代码块启用外部高亮。生成的站点始终是静态文件：Node 只在生成时运行，读者和发布流程都不需要它。
+给 Markdown 围栏标上 `cangjie`（或 `cj`）、`toml`、`json`、`bash`，cjdoc 默认就会高亮，无需 Node.js。Python 和 YAML 需要另外启用外部适配器。高亮在生成时完成，读者无需安装工具。
 
 ## 什么时候用本页
 
-- 只想让仓颉代码有颜色：默认配置已经如此，读完“前提条件”即可。
+- 要检查内置高亮效果，或项目已有 `languages` 配置：看第 1 步。
 - 想让代码块保持纯文本、便于逐字对照：看“关闭高亮”。
-- 想给 JSON、Bash、Python、TOML、YAML 上色：需要 adapter 小节，涉及 Node.js 与仓库源码副本。
+- 想给 Python、YAML 上色：看第 3 步，需要 Node.js 与仓库源码副本。
 
 ## 前提条件
 
@@ -22,9 +22,11 @@ printf '%s\n' "$TASK_ROOT"
 
 后面所有命令都沿用 `$TASK_ROOT`。
 
-## 1. 确认内置高亮只处理仓颉
+## 1. 确认四种语言的内置高亮
 
-```bash
+下面的配置只指定指南首页，不设置 `[highlight]`，使用默认语言列表。
+
+````bash
 mkdir -p "$TASK_ROOT/src" "$TASK_ROOT/docs"
 
 cat > "$TASK_ROOT/cjpm.toml" <<'EOF'
@@ -45,20 +47,28 @@ EOF
 cat > "$TASK_ROOT/cjdoc.toml" <<'EOF'
 [docs]
 index = "docs/index.md"
-
-[highlight]
-mode = "static"
-languages = ["cangjie"]
-on-error = "warn"
 EOF
 
 cat > "$TASK_ROOT/docs/index.md" <<'EOF'
 # Code highlighting example
 
-内置 Cangjie lexer 处理第一个代码块，不需要 Node.js：
+这些代码块都不需要 Node.js：
 
 ```cangjie
 public func greet(name: String): String { "Hello, ${name}!" }
+```
+
+```toml
+[output]
+formats = ["html", "json"]
+```
+
+```json
+{"enabled": true, "count": 2}
+```
+
+```bash
+cjdoc generate --project . --format html # 生成站点
 ```
 
 在选择 Python 且配置外部 adapter 前，Python 块保持原文：
@@ -71,9 +81,11 @@ EOF
 
 cd "$TASK_ROOT"
 cjdoc generate --project . --format html --format json --output target/builtin
-```
+````
 
-**预期结果**：退出码 `0`，产物在 `$TASK_ROOT/target/builtin/html/concepts/index.html`。仓颉块里 `public`、`func`、`String` 等带颜色（`<span class="cj-tok-keyword">` 这类标记），Python 块是纯文本。默认的 `mode = "static"` 加 `languages = ["cangjie"]` 只启动内置 lexer，不会运行任何外部程序。
+**预期结果**：退出码 `0`，打开 `$TASK_ROOT/target/builtin/html/concepts/index.html`。仓颉的 `public`、TOML 的 `formats`、JSON 的 `true` 和 Bash 的注释都有颜色，Python 块是纯文本。
+
+项目已有 `[highlight].languages` 时，显式列表会**替换**默认列表。要恢复全部内置语言，删除该行或写 `languages = ["cangjie", "toml", "json", "bash"]`。只要仓颉高亮就写 `languages = ["cangjie"]`。`sh`、`zsh` 不会自动当作 `bash`。
 
 ## 2. 关闭高亮
 
@@ -86,15 +98,13 @@ index = "docs/index.md"
 
 [highlight]
 mode = "off"
-languages = ["cangjie"]
-on-error = "warn"
 EOF
 
 cd "$TASK_ROOT"
 cjdoc generate --project . --format html --format json --output target/off
 ```
 
-**预期结果**：打开 `$TASK_ROOT/target/off/html/concepts/index.html`，两段源码仍可读，但没有任何 `cj-tok-*` 标记，也没有颜色。`mode = "off"` 不删代码块、不改源码内容；想恢复内置高亮，把 `mode` 改回 `"static"`。
+**预期结果**：打开 `$TASK_ROOT/target/off/html/concepts/index.html`，五段源码仍可读，但没有任何 `cj-tok-*` 标记，也没有颜色。想恢复内置高亮，把 `mode` 改回 `"static"`。
 
 `mode` 只接受 `static` 与 `off`，其它值以 `2` 退出并提示 `error: [highlight].mode must be static or off`。
 
@@ -117,7 +127,7 @@ npm ci --ignore-scripts
 **预期结果**：`npm ci` 报告 `added 1 package`，`$HIGHLIGHT_DIR/node_modules/highlight.js` 存在。
 
 - `npm ci --ignore-scripts` 按 `package-lock.json` 安装锁定版本且不执行生命周期脚本；请勿改为 `npm install`。
-- `adapter.mjs` 提供 `json`、`bash`、`python`、`toml`、`yaml` 五种外部语言的高亮，仓颉代码始终由内置 lexer 处理。
+- 即使提供了 adapter 路径，cjdoc 也只向它发送已选中的 Python（`python` 或 `py`）和 YAML（`yaml` 或 `yml`）代码。
 
 把外部语言写进配置，并用两个成对的绝对路径选项启动 adapter：
 
@@ -128,7 +138,7 @@ index = "docs/index.md"
 
 [highlight]
 mode = "static"
-languages = ["cangjie", "python"]
+languages = ["cangjie", "toml", "json", "bash", "python", "yaml"]
 on-error = "warn"
 EOF
 
@@ -169,7 +179,7 @@ cjdoc generate --project . --format html --format json --output target/external 
 
 ## 失败时怎么办
 
-外部进程失败时，代码块保留原文、只是没有高亮，行为由 `[highlight].on-error` 决定：
+内置高亮遇到未闭合的引号时，整块保留原文，不会改用外部适配器，也不会因此触发严格模式。内置词法分析失败（例如 JSON 转义无效）或外部进程失败时，代码块同样保留原文，诊断由 `[highlight].on-error` 决定：
 
 | 配置 | 现象 |
 |---|---|
@@ -178,7 +188,7 @@ cjdoc generate --project . --format html --format json --output target/external 
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `CJDOC3120` 或 `CJDOC4027` | `--highlight-node`/`--highlight-adapter` 指错文件、adapter 目录没跑 `npm ci`、Node 不可执行，或返回结果无法解析 | 核对两个路径存在且可执行，在 adapter 目录重新 `npm ci`，再生成 |
+| `CJDOC3120` 或 `CJDOC4027` | 内置词法分析失败，或外部适配器不可用或返回无效数据 | 查看 `docs.json` 中 `codeHighlight.reason`；`lexer-failed` 时检查围栏语言、引号、转义和分隔符，`backend-unavailable` 时核对外部路径和依赖 |
 | `error: --highlight-adapter and --highlight-node must be supplied together`，退出码 `2` | 只给了一个选项 | 两个一起给；这时不会启动后端 |
 | `error: --highlight-node requires an absolute path` 或 `error: --highlight-adapter requires an absolute path` | 传了相对路径 | 用 `command -v node` 与 `$HIGHLIGHT_ADAPTER` 展开后的绝对路径 |
 | `error: --highlight-node requires a path without shell metacharacters` | 值里带空格、`;` 等字符 | 直接给可执行文件的绝对路径，不要写 `node --version` 这类命令 |
