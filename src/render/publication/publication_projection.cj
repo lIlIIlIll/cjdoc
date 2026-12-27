@@ -422,26 +422,19 @@ private func publicationProjectExternalDocumentation(root: JsonNode, kept: HashS
     publicationReplaceArray(root, "externalDocumentation", retained)
 }
 
-private func publicationProjectDiagnostics(root: JsonNode, kept: HashSet<String>,
-    redact: Bool): Unit {
-    let retained = ArrayList<JsonNode>()
-    for (diagnostic in publicationElements(root, "diagnostics")) {
-        match (publicationString(diagnostic, "symbolId")) {
-            case Some(symbolId) => if (kept.contains(symbolId)) { retained.add(diagnostic) }
-            case None =>
-                // An unbound diagnostic names no declaration whose audience can
-                // be proven, so its captured detail is omitted, not guessed.
-                if (redact) {
-                    match (publicationObject(diagnostic)) {
-                        case Some(object) =>
-                            object.put("message", JsonNode.string(PUBLICATION_DIAGNOSTIC_OMITTED))
-                        case None => ()
-                    }
-                }
-                retained.add(diagnostic)
+private func publicationProjectDiagnostics(documentation: DocumentationSet, kept: HashSet<String>,
+    redact: Bool): Array<Diagnostic> {
+    let retained = ArrayList<Diagnostic>()
+    for (item in documentation.diagnostics) {
+        if (let Some(id) <- item.symbolId) {
+            if (!kept.contains(id)) { continue }
         }
+        // Unbound details have no proven audience. Copy even unchanged rows:
+        // the producer's private highlight failure flag is not a captured fact.
+        let message = if (redact && item.symbolId.isNone()) { PUBLICATION_DIAGNOSTIC_OMITTED } else { item.message }
+        retained.add(Diagnostic(item.severity, item.code, message, source: item.source, symbolId: item.symbolId))
     }
-    publicationReplaceArray(root, "diagnostics", retained)
+    retained.toArray()
 }
 
 private func publicationProjectPackages(root: JsonNode, kept: HashSet<String>): Unit {
@@ -632,7 +625,7 @@ private func publicationProjectMetadata(root: JsonNode, retained: DocumentationM
 }
 
 private func publicationProjectTree(root: JsonNode, context: PublicationContext,
-    redact: Bool, metadata: DocumentationMetadata): Unit {
+    redact: Bool, metadata: DocumentationMetadata, diagnostics: Array<Diagnostic>): Unit {
     let hidden = context.hidden
     if (redact) {
         // Unbound author surfaces have no declaration whose audience is proven.
@@ -643,10 +636,9 @@ private func publicationProjectTree(root: JsonNode, context: PublicationContext,
     }
     publicationProjectDeclarations(root, hidden, redact)
     publicationProjectExternalDocumentation(root, context.kept)
-    publicationProjectDiagnostics(root, context.kept, redact)
     publicationProjectPackages(root, context.kept)
     publicationProjectPages(root, context.kept)
-    publicationProjectFileProvenance(root, redact)
+    publicationProjectFileProvenance(root, redact, diagnostics)
     let assets = HashSet<String>()
     publicationSanitizeReferences(root, hidden, assets)
     publicationProjectAssets(root, assets)
@@ -675,9 +667,8 @@ private func publicationProjectTree(root: JsonNode, context: PublicationContext,
  * @return Strict, detached Doc IR valid for the existing codec and renderer.
  */
 private func projectPublicationTree(documentation: DocumentationSet,
-    configured: String, selected: String): JsonNode {
-    // Stream compact tokens: the yjson stream cursor indexes every physical newline.
-    let root = publicationParse(encodeDocIrParts(documentation, pretty: false))
+    configured: String, selected: String): DocumentationSet {
+    let root = publicationParse(encodeDocIrParts(documentation, publicationBody: true))
     let documentSetAudiences = publicationDocumentSetAudiences(root)
     let redact = publicationAudienceRank(selected).getOrThrow() < 2
     // Select against the requested audience before changing the detached JSON.
@@ -701,8 +692,9 @@ private func projectPublicationTree(documentation: DocumentationSet,
     }
     let metadata = documentationMetadataForDeclarations(documentation.metadata,
         keptDeclarations.toArray())
-    publicationProjectTree(root, context, redact, metadata)
-    root
+    let diagnostics = publicationProjectDiagnostics(documentation, kept, redact)
+    publicationProjectTree(root, context, redact, metadata, diagnostics)
+    materializePublicationTree(root, diagnostics)
 }
 
 public func projectPublicationDocumentation(documentation: DocumentationSet,
@@ -725,5 +717,5 @@ public func projectPublicationDocumentation(documentation: DocumentationSet,
     }
     // Projection owns this detached DOM. Validate that exact tree rather than
     // allocating a second contiguous document just to parse it back.
-    materializePublicationTree(projectPublicationTree(documentation, configured, selected))
+    projectPublicationTree(documentation, configured, selected)
 }

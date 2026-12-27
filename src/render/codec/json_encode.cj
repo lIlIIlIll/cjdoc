@@ -403,9 +403,11 @@ private class DocIrParts {
 }
 
 protected func encodeDocIrParts(documentation: DocumentationSet,
-    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, pretty!: Bool = true): Array<String> {
+    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, publicationBody!: Bool = false): Array<String> {
+    // The private publication transform handles diagnostics as typed records.
+    // Both the original and the final document are budgeted with all diagnostics.
     let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes)
-    let chunks = DocIrParts(maxDocumentBytes, pretty)
+    let chunks = DocIrParts(maxDocumentBytes, !publicationBody)
     var out = StringBuilder(if (capacity < DOC_IR_PART_BYTES) { capacity } else { DOC_IR_PART_BYTES })
     out.append("{\"schemaVersion\":${escapeJsonString(documentation.schemaVersion)},")
     out.append("\"generator\":{\"name\":${escapeJsonString(documentation.generator.name)},")
@@ -509,16 +511,18 @@ protected func encodeDocIrParts(documentation: DocumentationSet,
         out.append("\"reason\":${escapeJsonString(item.reason)}}")
     }
     out.append("],\"diagnostics\":[")
-    first = true
-    for (diagnostic in documentation.diagnostics) {
-        if (!first) { out.append(",") }; first = false
-        if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
-            out.append("{\"severity\":${escapeJsonString(diagnostic.severity)},\"code\":${escapeJsonString(diagnostic.code)},")
-            out.append("\"message\":${escapeJsonString(diagnostic.message)},\"symbolId\":${nullableString(diagnostic.symbolId)},")
-            appendFlatRange(out, diagnostic.source.getOrThrow())
-            out.append("}")
-        } else { appendDiagnostic(out, diagnostic) }
-        out = chunks.flush(out)
+    if (!publicationBody) {
+        first = true
+        for (diagnostic in documentation.diagnostics) {
+            if (!first) { out.append(",") }; first = false
+            if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
+                out.append("{\"severity\":${escapeJsonString(diagnostic.severity)},\"code\":${escapeJsonString(diagnostic.code)},")
+                out.append("\"message\":${escapeJsonString(diagnostic.message)},\"symbolId\":${nullableString(diagnostic.symbolId)},")
+                appendFlatRange(out, diagnostic.source.getOrThrow())
+                out.append("}")
+            } else { appendDiagnostic(out, diagnostic) }
+            out = chunks.flush(out)
+        }
     }
     out.append("]}")
     let _ = chunks.flush(out, last: true)

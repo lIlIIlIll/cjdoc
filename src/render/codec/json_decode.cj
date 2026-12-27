@@ -16,22 +16,23 @@ public func decodeDocIr(text: String,
     validateRawSchemaShape(parsed)
     validatePortablePathFields(parsed, "$")
     validateDeclarativeSchema(parsed)
-    materializeDocIr(parsed, maxDocumentBytes)
+    materializeDocIr(parsed, maxDocumentBytes, decodeDiagnostics(parsed.asObject()))
 }
 
 // Only for the private tree produced by encodeDocIrParts and the audience
 // projection. Validate the transformed model with the same typed schema and
 // domain checks as the producer; wire inputs always enter through decodeDocIr.
-protected func materializePublicationTree(parsed: JsonNode): DocumentationSet {
+protected func materializePublicationTree(parsed: JsonNode, diagnostics: Array<Diagnostic>): DocumentationSet {
     validateRawSchemaShape(parsed)
     validatePortablePathFields(parsed, "$")
     if (stringAt(parsed.asObject(), "schemaVersion", "$") != DOC_IR_SCHEMA_VERSION) {
         fail("$.schemaVersion", "expected '${DOC_IR_SCHEMA_VERSION}'")
     }
-    materializeDocIr(parsed, DOC_IR_MAX_JSON_DOCUMENT_BYTES)
+    materializeDocIr(parsed, DOC_IR_MAX_JSON_DOCUMENT_BYTES, diagnostics)
 }
 
-private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64): DocumentationSet {
+private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64,
+    diagnostics: Array<Diagnostic>): DocumentationSet {
     let root = strictObject(parsed, "$", ["schemaVersion", "generator", "status", "apiCollectionState",
         "documentationRevision", "project", "configuration", "metadata", "providers", "modules", "packages", "files",
         "declarations", "assets", "orphanDocComments", "macroInvocations", "unsupportedDeclarations",
@@ -64,7 +65,7 @@ private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64): Docume
         macroInvocations: decodeMacros(root),
         unsupportedDeclarations: decodeUnsupported(root),
         unboundSemanticDeclarations: decodeUnbound(root),
-        diagnostics: decodeDiagnostics(root),
+        diagnostics: diagnostics,
         languageOptions: decodeDocumentationLanguageOptions(root.get("languageOptions"), "$.languageOptions"),
         pages: decodeDocumentationPages(root.get("pages")),
         readingLanguage: optionalDocumentationLanguage(root.get("readingLanguage"), "$.readingLanguage"),

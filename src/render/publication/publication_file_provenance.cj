@@ -1,5 +1,6 @@
 protected package cjdoc.render.publication
 
+import cjdoc.model.Diagnostic
 import std.collection.*
 import yjson.*
 
@@ -16,8 +17,7 @@ private func publicationRememberSource(keys: HashSet<String>, moduleId: String,
 }
 
 private func publicationRememberUnboundSource(root: JsonNode,
-    keys: HashSet<String>, sourceNode: JsonNode): Unit {
-    let path = publicationText(sourceNode, "path")
+    keys: HashSet<String>, path: String): Unit {
     if (path.isEmpty()) { return }
     var moduleId = ""
     var found = false
@@ -67,7 +67,7 @@ private func publicationProjectPackageSourceFiles(root: JsonNode,
     }
 }
 
-protected func publicationProjectFileProvenance(root: JsonNode, redact: Bool): Unit {
+internal func publicationProjectFileProvenance(root: JsonNode, redact: Bool, diagnostics: Array<Diagnostic>): Unit {
     let retainedKeys = HashSet<String>()
     let moduleBySymbol = HashMap<String, String>()
     for (declaration in publicationElements(root, "declarations")) {
@@ -88,27 +88,21 @@ protected func publicationProjectFileProvenance(root: JsonNode, redact: Bool): U
                 reExport.asObject().get("source").getOrThrow())
         }
     }
-    for (diagnostic in publicationElements(root, "diagnostics")) {
-        let symbolId = publicationText(diagnostic, "symbolId")
-        if (symbolId.isEmpty()) {
-            if (!redact) {
-                publicationRememberUnboundSource(root, retainedKeys,
-                    diagnostic.asObject().get("source").getOrThrow())
-            }
-        } else {
-            match (moduleBySymbol.get(symbolId)) {
-                case Some(moduleId) =>
-                    publicationRememberSource(retainedKeys, moduleId,
-                        diagnostic.asObject().get("source").getOrDefault({ => diagnostic }))
-                case None => ()
-            }
+    for (diagnostic in diagnostics) {
+        let source = match (diagnostic.source) { case Some(range) => range; case None => continue }
+        match (diagnostic.symbolId) {
+            case Some(id) =>
+                if (let Some(moduleId) <- moduleBySymbol.get(id)) {
+                    let _ = retainedKeys.add(publicationSourceKey(moduleId, source.path))
+                }
+            case None => if (!redact) { publicationRememberUnboundSource(root, retainedKeys, source.path) }
         }
     }
     if (!redact) {
         for (key in ["orphanDocComments", "unsupportedDeclarations", "macroInvocations"]) {
             for (record in publicationElements(root, key)) {
                 publicationRememberUnboundSource(root, retainedKeys,
-                    record.asObject().get("source").getOrThrow())
+                    publicationText(record.asObject().get("source").getOrThrow(), "path"))
             }
         }
     }
