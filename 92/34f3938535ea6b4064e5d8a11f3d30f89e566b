@@ -1,0 +1,16 @@
+src/output/render_cache.cj
+  h_e6f490028321ea 101-105
+src/render/html_render_cache_test.cj
+  h_e6f490028321ea 8,13,19-27,32-34,125,128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9234f3938535ea6b4064e5d8a11f3d30f89e566b",
+  "prompts": {},
+  "humans": {
+    "h_e6f490028321ea": {
+      "author": "lIlIIlIll <180488944+lIlIIlIll@users.noreply.github.com>"
+    }
+  }
+}
