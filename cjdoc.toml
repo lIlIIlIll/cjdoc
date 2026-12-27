@@ -1,2 +1,8 @@
+[analysis]
+# Keep self-hosting Doc IR comfortably inside the 147,456 hard array-item budget
+# without relaxing codec limits (standard lint emits ~4,100 style warnings on
+# internal/protected cjdoc implementation packages).
+lint-profile = "off"
+
 [docs]
 index = "docs/README.md"
