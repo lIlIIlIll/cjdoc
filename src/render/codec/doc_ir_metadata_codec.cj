@@ -4,7 +4,7 @@ import cjdoc.model.*
 import std.collection.*
 import yjson.*
 
-internal func appendDocumentationMetadata(out: StringBuilder, value: DocumentationMetadata): Unit {
+protected func appendDocumentationMetadata(out: StringBuilder, value: DocumentationMetadata): Unit {
     out.append("{\"groups\":[")
     var first = true
     for (group in value.groups) {

@@ -119,6 +119,12 @@ protected interface RenderArtifactStore {
     func replaceText(entry: Int64, content: String): Unit
 }
 
+/** Optional fail-closed page cache keyed by a content-addressed SHA-256 digest. */
+public interface RenderPageCache {
+    func lookup(key: String): ?String
+    func store(key: String, html: String): Unit
+}
+
 public class RenderArtifact {
     public let path: String
     public let mediaType: String

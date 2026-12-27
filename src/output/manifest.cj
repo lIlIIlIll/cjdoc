@@ -17,15 +17,18 @@ private func jsonArrayValues(value: JsonArray): Array<JsonNode> {
     result.toArray()
 }
 
-internal func digestRegularFile(path: Path, description: String,
-    budget: OutputHashBudget): String {
+internal func digestRegularFileChecked(path: Path, description: String,
+    scratch!: ?Array<Byte> = None): (Int64, String) {
     ensureNoSymbolicLinkAncestors(path, description)
     ensureRegularNonSymlink(path, description)
     let before = FileInfo(path)
     let beforeSize = before.size
     let beforeCreation = before.creationTime
     let beforeModification = before.lastModificationTime
-    budget.reserve(beforeSize, description)
+    if (beforeSize < 0 || beforeSize > OUTPUT_ARTIFACT_LIMIT) {
+        throw IllegalArgumentException(
+            "${description} exceeds per-artifact limit ${OUTPUT_ARTIFACT_LIMIT} bytes")
+    }
 
     let file = File(path, OpenMode.Read)
     let digest = StreamingSha256()
@@ -37,7 +40,10 @@ internal func digestRegularFile(path: Path, description: String,
             file.length != beforeSize) {
             throw IllegalArgumentException("${description} changed while opening: '${path}'")
         }
-        let buffer = budget.readBuffer()
+        let buffer = match (scratch) {
+            case Some(reused) => reused
+            case None => Array<Byte>(OUTPUT_HASH_CHUNK_BYTES, repeat: 0)
+        }
         while (true) {
             let count = file.read(buffer)
             if (count < 0 || count > buffer.size) {
@@ -60,7 +66,14 @@ internal func digestRegularFile(path: Path, description: String,
         after.creationTime != beforeCreation || after.lastModificationTime != beforeModification) {
         throw IllegalArgumentException("${description} changed while hashing: '${path}'")
     }
-    digest.finish()
+    (beforeSize, digest.finish())
+}
+
+internal func digestRegularFile(path: Path, description: String,
+    budget: OutputHashBudget): String {
+    let (size, digest) = digestRegularFileChecked(path, description, scratch: Some(budget.readBuffer()))
+    budget.reserve(size, description)
+    digest
 }
 
 internal func ensureOutputRoot(root: Path): Unit {

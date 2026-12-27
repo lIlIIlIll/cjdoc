@@ -37,7 +37,7 @@ protected func appendTypeNavigation(out: StringBuilder, value: ?TypeNavigation):
     }
 }
 
-internal func appendDependencyMetadata(out: StringBuilder, documentation: DocumentationSet): Unit {
+protected func appendDependencyMetadata(out: StringBuilder, documentation: DocumentationSet): Unit {
     out.append("\"dependencies\":[")
     var first = true
     for (value in documentation.dependencies) {

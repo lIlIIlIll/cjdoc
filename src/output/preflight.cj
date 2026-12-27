@@ -6,23 +6,111 @@ import std.collection.*
 import std.fs.*
 import std.sort.*
 
+internal func verifyDigestsInWaves(items: Array<(Path, String, String)>, jobs: Int64,
+    budget: OutputHashBudget): Unit {
+    if (items.isEmpty()) { return }
+    let workerCount = if (jobs < 1) { 1 } else { jobs }
+    if (workerCount == 1 || items.size <= 1) {
+        for ((path, expected, description) in items) {
+            verifiedDigest(path, expected, description, budget)
+        }
+        return
+    }
+    let chunkSize: Int64 = 16
+    let waveSize = workerCount * chunkSize
+    var waveStart: Int64 = 0
+    while (waveStart < items.size) {
+        let waveEnd = if (waveStart + waveSize < items.size) { waveStart + waveSize } else { items.size }
+        let futures = ArrayList<Future<ArrayList<(Int64, String, String, String, Path)>>>()
+        var cursor = waveStart
+        while (cursor < waveEnd) {
+            let chunkStart = cursor
+            let chunkEnd = if (cursor + chunkSize < waveEnd) { cursor + chunkSize } else { waveEnd }
+            futures.add(spawn {
+                let scratch = Array<Byte>(OUTPUT_HASH_CHUNK_BYTES, repeat: 0)
+                let results = ArrayList<(Int64, String, String, String, Path)>()
+                var index = chunkStart
+                while (index < chunkEnd) {
+                    let (path, expected, description) = items[index]
+                    let (size, actual) = digestRegularFileChecked(path, description, scratch: Some(scratch))
+                    results.add((size, actual, expected, description, path))
+                    index++
+                }
+                results
+            })
+            cursor = chunkEnd
+        }
+        for (future in futures) {
+            for ((size, actual, expected, description, path) in future.get()) {
+                budget.reserve(size, description)
+                if (actual != expected) {
+                    throw IllegalStateException("${description} digest does not match transaction plan: '${path}'")
+                }
+            }
+        }
+        waveStart = waveEnd
+    }
+}
+
 internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
-    nextFiles: Array<OwnedOutputFile>, forceOwned: Bool): Array<PreviousOutputFile> {
+    nextFiles: Array<OwnedOutputFile>, forceOwned: Bool, jobs!: Int64 = 1): Array<PreviousOutputFile> {
     let previousPaths = ArrayList<String>()
     let previousDigests = HashMap<String, String>()
     let rollbackFiles = ArrayList<PreviousOutputFile>()
     let budget = OutputHashBudget()
-    for (file in previous.files) {
+    let prevFiles = previous.files
+    for (file in prevFiles) {
         previousPaths.add(file.path)
         previousDigests.add(file.path, file.digest)
         ensureSafeExistingAncestors(root, file.path)
-        let target = root.join(file.path)
-        ensureRegularNonSymlink(target, "owned output artifact")
-        let actual = digestRegularFile(target, "owned output artifact", budget)
-        if (actual != file.digest && !forceOwned) {
-            throw IllegalStateException("owned output artifact '${file.path}' was modified; use --force-owned to replace it")
+        ensureRegularNonSymlink(root.join(file.path), "owned output artifact")
+    }
+    let workerCount = if (jobs < 1) { 1 } else { jobs }
+    if (workerCount == 1 || prevFiles.size <= 1) {
+        for (file in prevFiles) {
+            let actual = digestRegularFile(root.join(file.path), "owned output artifact", budget)
+            if (actual != file.digest && !forceOwned) {
+                throw IllegalStateException("owned output artifact '${file.path}' was modified; use --force-owned to replace it")
+            }
+            rollbackFiles.add(PreviousOutputFile(file.path, file.digest, actual))
         }
-        rollbackFiles.add(PreviousOutputFile(file.path, file.digest, actual))
+    } else {
+        let chunkSize: Int64 = 16
+        let waveSize = workerCount * chunkSize
+        var waveStart: Int64 = 0
+        while (waveStart < prevFiles.size) {
+            let waveEnd = if (waveStart + waveSize < prevFiles.size) { waveStart + waveSize } else { prevFiles.size }
+            let futures = ArrayList<Future<ArrayList<(OwnedOutputFile, Int64, String)>>>()
+            var cursor = waveStart
+            while (cursor < waveEnd) {
+                let chunkStart = cursor
+                let chunkEnd = if (cursor + chunkSize < waveEnd) { cursor + chunkSize } else { waveEnd }
+                futures.add(spawn {
+                    let scratch = Array<Byte>(OUTPUT_HASH_CHUNK_BYTES, repeat: 0)
+                    let batch = ArrayList<(OwnedOutputFile, Int64, String)>()
+                    var index = chunkStart
+                    while (index < chunkEnd) {
+                        let file = prevFiles[index]
+                        let (size, actual) = digestRegularFileChecked(root.join(file.path),
+                            "owned output artifact", scratch: Some(scratch))
+                        batch.add((file, size, actual))
+                        index++
+                    }
+                    batch
+                })
+                cursor = chunkEnd
+            }
+            for (future in futures) {
+                for ((file, size, actual) in future.get()) {
+                    budget.reserve(size, "owned output artifact")
+                    if (actual != file.digest && !forceOwned) {
+                        throw IllegalStateException("owned output artifact '${file.path}' was modified; use --force-owned to replace it")
+                    }
+                    rollbackFiles.add(PreviousOutputFile(file.path, file.digest, actual))
+                }
+            }
+            waveStart = waveEnd
+        }
     }
     if (hasTopologyCollision(previousPaths.toArray())) {
         throw IllegalArgumentException("invalid cjdoc output manifest path topology")
@@ -63,6 +151,7 @@ internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
 internal func ensureParentDirectories(root: Path, relativePath: String,
     created: ArrayList<Path>, lock: OutputLockHandle): Unit {
     let parts = relativePath.split("/")
+    if (parts.size <= 1) { return }
     var current = root
     var index: Int64 = 0
     while (index + 1 < parts.size) {
@@ -189,18 +278,21 @@ internal func manifestTextMatches(path: Path, expected: String): Bool {
     text == expected
 }
 
-internal func completeNextOutputIsPresent(root: Path, plan: OutputTransactionPlan): Bool {
+internal func completeNextOutputIsPresent(root: Path, plan: OutputTransactionPlan,
+    jobs!: Int64 = 1): Bool {
     if (!exists(root) ||
         !manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files))) {
         return false
     }
     let budget = OutputHashBudget()
+    let items = ArrayList<(Path, String, String)>()
     for (file in plan.next.files) {
-        let path = root.join(file.path)
-        try { verifiedDigest(path, file.digest, "committed output artifact", budget) }
-        catch (_: Exception) { return false }
+        items.add((root.join(file.path), file.digest, "committed output artifact"))
     }
-    true
+    try {
+        verifyDigestsInWaves(items.toArray(), jobs, budget)
+        true
+    } catch (_: Exception) { false }
 }
 
 internal func previousOutputIsPresent(root: Path, plan: OutputTransactionPlan): Bool {
@@ -259,7 +351,8 @@ internal func scanStagedTree(directory: Path, prefix: String,
     observed
 }
 
-internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile>): Unit {
+internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile>,
+    jobs!: Int64 = 1): Unit {
     let expectedFiles = HashSet<String>()
     let expectedDirectories = HashSet<String>()
     let _ = expectedFiles.add(OUTPUT_MANIFEST_NAME)
@@ -281,9 +374,11 @@ internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile
         throw IllegalStateException("staged output manifest does not match transaction plan")
     }
     let budget = OutputHashBudget()
+    let items = ArrayList<(Path, String, String)>()
     for (file in nextFiles) {
-        verifiedDigest(stage.join(file.path), file.digest, "staged output artifact", budget)
+        items.add((stage.join(file.path), file.digest, "staged output artifact"))
     }
+    verifyDigestsInWaves(items.toArray(), jobs, budget)
 }
 
 internal func ensureTransactionCollectionDirectory(path: Path, description: String): Unit {

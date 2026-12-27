@@ -2,7 +2,7 @@ protected package cjdoc.render.html
 
 import cjdoc.model.*
 import cjdoc.render.search.DocumentationSearchProjection
-import cjdoc.render.foundation.{RenderArtifactStore, renderInBoundedWaves}
+import cjdoc.render.foundation.{RenderArtifactStore, RenderPageCache, renderInBoundedWaves}
 import cjdoc.render.routes.{
     historicalPackagePagePath, selectedDocumentationPages, symbolPagePath, symbolReadablePagePath}
 import cjdoc.render.browser.{HTML_THEME_BOOTSTRAP_SCRIPT, htmlReaderBundle}
@@ -71,7 +71,7 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, buildSearch: () -> DocumentationSearchProjection, projection: RenderProjection,
     locale!: String = "en", docVersion!: ?String = None,
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(), mountPage!: Option<(String, String) -> Unit> = None,
-    jobs!: Int64 = 1): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
         let index = projection.visibleIndex
         let typeLinkIndex = HtmlTypeLinkIndex(documentation, projection)
         let projectedAssets = projectAssets(documentation, projection,
@@ -81,34 +81,49 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         let search = buildSearch()
         let searchIndex = renderSearchIndex(search)
         let searchSignatures = renderSearchSignatureIndex(documentation, projection)
+        let sidebarIndex = renderSidebarIndexScript(projection, locale)
+        let styleCss = renderHtmlStylesheet(htmlFonts)
         let _ = artifacts.addText("html/index.html", "text/html; charset=utf-8",
             renderHtmlIndex(documentation, projection, locale: locale, docVersion: docVersion))
         let _ = artifacts.addText("html/search-index.json", "application/json", searchIndex)
         let _ = artifacts.addText("html/search-index.js", "text/javascript; charset=utf-8",
             renderSearchIndexScript(searchIndex, searchSignatures))
-        let _ = artifacts.addText("html/sidebar-index.js", "text/javascript; charset=utf-8",
-            renderSidebarIndexScript(projection, locale))
+        let _ = artifacts.addText("html/sidebar-index.js", "text/javascript; charset=utf-8", sidebarIndex)
         let _ = artifacts.addText("html/theme-bootstrap.js", "text/javascript; charset=utf-8",
             HTML_THEME_BOOTSTRAP_SCRIPT)
         let _ = artifacts.addText("html/search.js", "text/javascript; charset=utf-8",
             htmlReaderBundle(!search.commentFieldDictionary.isEmpty()))
         let _ = artifacts.addText("html/symbol-alias.js", "text/javascript; charset=utf-8",
             HTML_SYMBOL_ALIAS_SCRIPT)
-        let _ = artifacts.addText("html/style.css", "text/css; charset=utf-8",
-            renderHtmlStylesheet(htmlFonts))
+        let _ = artifacts.addText("html/style.css", "text/css; charset=utf-8", styleCss)
         let routes = projection.apiRoutes.getOrThrow()
         let shouldMount = mountPage.isSome()
         if (jobs > 1) {
             projection.prepareForConcurrentRendering(documentation, locale)
         }
+        let cacheContext: ?HtmlRenderCacheContext = pageCache.map({ cache =>
+            HtmlRenderCacheContext(cache, documentation, projection, assetLookup,
+                sidebarIndex, styleCss, locale, docVersion)
+        })
         renderInBoundedWaves(projection.packages.toArray(), jobs, 4, { pkg =>
             let canonical = projection.packageFile(pkg.source.moduleId, pkg.source.name)
             let legacy = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
+            let renderPkgFile = { file: String =>
+                match (cacheContext) {
+                    case Some(ctx) =>
+                        let key = ctx.packagePageKey(pkg, file, projection, index)
+                        ctx.getOrRender(key, { =>
+                            renderPackagePage(documentation, projection, pkg, file,
+                                locale: locale, docVersion: docVersion)
+                        })
+                    case None =>
+                        renderPackagePage(documentation, projection, pkg, file,
+                            locale: locale, docVersion: docVersion)
+                }
+            }
             RenderedPackageBatchItem([
-                (canonical, renderPackagePage(documentation, projection, pkg, canonical,
-                    locale: locale, docVersion: docVersion)),
-                (legacy, renderPackagePage(documentation, projection, pkg, legacy,
-                    locale: locale, docVersion: docVersion))
+                (canonical, renderPkgFile(canonical)),
+                (legacy, renderPkgFile(legacy))
             ])
         }, { rendered => rendered.byteSize }, { rendered =>
             for ((file, html) in rendered.entries) {
@@ -123,11 +138,29 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
                 (aliasA, renderSymbolAlias(symbol, locale, aliasA, pageFile, projection.unprefixedApiLocale)),
                 (aliasB, renderSymbolAlias(symbol, locale, aliasB, pageFile, projection.unprefixedApiLocale))
             ]
-            let pageHtml = renderSymbolPage(documentation, projection, index, symbol, assetLookup,
-                typeLinkIndex, locale: locale, docVersion: docVersion)
+            let pageHtml = match (cacheContext) {
+                case Some(ctx) =>
+                    let key = ctx.symbolPageKey(symbol, pageFile, false, projection, index, typeLinkIndex)
+                    ctx.getOrRender(key, { =>
+                        renderSymbolPage(documentation, projection, index, symbol, assetLookup,
+                            typeLinkIndex, locale: locale, docVersion: docVersion)
+                    })
+                case None =>
+                    renderSymbolPage(documentation, projection, index, symbol, assetLookup,
+                        typeLinkIndex, locale: locale, docVersion: docVersion)
+            }
             let mountedHtml: ?String = if (shouldMount) {
-                Some(renderSymbolPage(documentation, projection, index, symbol,
-                    assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true))
+                Some(match (cacheContext) {
+                    case Some(ctx) =>
+                        let key = ctx.symbolPageKey(symbol, pageFile, true, projection, index, typeLinkIndex)
+                        ctx.getOrRender(key, { =>
+                            renderSymbolPage(documentation, projection, index, symbol,
+                                assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true)
+                        })
+                    case None =>
+                        renderSymbolPage(documentation, projection, index, symbol,
+                            assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true)
+                })
             } else { None }
             RenderedSymbolBatchItem(aliases, pageFile, pageHtml, mountedHtml)
         }, { rendered => rendered.byteSize }, { rendered =>
