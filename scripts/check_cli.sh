@@ -363,7 +363,7 @@ check_cli_output_ownership() {
         --force-owned >/dev/null
     test "$(cat "${check_dir}/ownership/CNAME")" = 'docs.example.test'
     test ! -e "${check_dir}/ownership/html"
-    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/3" and value["digestAlgorithm"]=="sha256"; expected=sorted({d for item in value["files"] for d in ["/".join(item["path"].split("/")[:i]) for i in range(1,len(item["path"].split("/")))]}); assert value["directories"]==expected; assert all(hashlib.sha256(open(root+"/"+item["path"],"rb").read()).hexdigest()==item["sha256"] for item in value["files"])' \
+    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/4" and value["digestAlgorithm"]=="sha256"; assert set(value["files"])=={"docs.json"}; assert all(hashlib.sha256(open(root+"/"+path,"rb").read()).hexdigest()==sha for path,sha in value["files"].items())' \
         "${check_dir}/ownership"
 
     mkdir -p "${check_dir}/missing-manifest"
@@ -379,7 +379,7 @@ check_cli_output_ownership() {
 
     mkdir -p "${check_dir}/unowned-collision"
     printf '%s\n' 'unowned' >"${check_dir}/unowned-collision/docs.json"
-    printf '%s\n' '{"schemaVersion":"cjdoc.output/3","digestAlgorithm":"sha256","files":[],"directories":[]}' \
+    printf '%s\n' '{"schemaVersion":"cjdoc.output/4","digestAlgorithm":"sha256","files":{}}' \
         >"${check_dir}/unowned-collision/.cjdoc-output.json"
     set +e
     "${binary}" generate --project tests/fixtures/projects/basic --format json \
@@ -394,7 +394,7 @@ check_cli_output_ownership() {
         MINGW*|MSYS*|CYGWIN*) ;;
         *)
             mkdir -p "${check_dir}/symlink-target" "${check_dir}/symlink-output"
-            printf '%s\n' '{"schemaVersion":"cjdoc.output/3","digestAlgorithm":"sha256","files":[],"directories":[]}' \
+            printf '%s\n' '{"schemaVersion":"cjdoc.output/4","digestAlgorithm":"sha256","files":{}}' \
                 >"${check_dir}/symlink-output/.cjdoc-output.json"
             ln -s "${check_dir}/symlink-target" "${check_dir}/symlink-output/html"
             set +e

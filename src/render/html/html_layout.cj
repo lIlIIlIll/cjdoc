@@ -291,8 +291,16 @@ internal func appendSidebarTree(w: HtmlWriter, projection: RenderProjection,
                 w.textElement("p", projected.source.name,
                     attrs: [htmlClass("cj-tree__module-label")])
             }
-            w.open("ul", attrs: [htmlClass("cj-tree__list")])
+            // Keep the active branch and the complete no-script index. Other
+            // package rows are identical on every API page and live in sidebar-index.js.
+            let sparse = currentPackagePath.isSome() && projected.packages.size > SIDEBAR_SERVER_WINDOW
+            let list = htmlClass("cj-tree__list")
+            w.open("ul", attrs: if (sparse) {
+                [list, htmlAttr("data-cjdoc-package-ordinals", projected.sidebarOrdinals.toString())]
+            } else { [list] })
             for (pkg in projected.packages) {
+                if (sparse && currentPackagePath != Some(projection.packageFileHref(pkg.source.moduleId,
+                    pkg.source.name))) { continue }
                 appendSidebarPackage(w, projection, pkg, rootPrefix, locale,
                     currentPackagePath, currentId, currentPagePath)
             }

@@ -94,6 +94,7 @@ protected class ProjectedPackage {
 protected class ProjectedModule {
     protected let source: ModuleDoc
     protected let packages = ArrayList<ProjectedPackage>()
+    let sidebarOrdinals = StringBuilder()
 
     init(source: ModuleDoc) { this.source = source }
 }
@@ -310,9 +311,13 @@ protected class RenderProjection {
             let projected = ProjectedModule(module)
             modulesById[module.id] = projected
         }
-        for (pkg in packages) {
+        for (ordinal in 0..packages.size) {
+            let pkg = packages[ordinal]
             match (modulesById.get(pkg.source.moduleId)) {
-                case Some(projected) => projected.packages.add(pkg)
+                case Some(projected) =>
+                    if (!projected.packages.isEmpty()) { projected.sidebarOrdinals.append(" ") }
+                    projected.sidebarOrdinals.append(ordinal.toString())
+                    projected.packages.add(pkg)
                 case None => () // Typed-domain validation reports the module mismatch first.
             }
         }

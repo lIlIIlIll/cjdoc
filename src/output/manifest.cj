@@ -154,35 +154,6 @@ internal func ownedManifest(files: Array<OwnedOutputFile>): OwnedOutputManifest 
     OwnedOutputManifest(files, directories: ownedDirectoriesForFiles(files))
 }
 
-internal func parseOwnedDirectoryEntries(entries: JsonArray): Array<String> {
-    let directories = ArrayList<String>()
-    let seen = HashSet<String>()
-    for (node in jsonArrayValues(entries)) {
-        if (directories.size >= OUTPUT_ENTRY_LIMIT) {
-            throw IllegalArgumentException(
-                "output manifest directories exceed ${OUTPUT_ENTRY_LIMIT} entries")
-        }
-        let path = try { node.asString() } catch (_: Exception) {
-            throw IllegalArgumentException("invalid output manifest directory entry")
-        }
-        if (!isSafeOutputPath(path) || !seen.add(path)) {
-            throw IllegalArgumentException("invalid owned output directory '${path}'")
-        }
-        directories.add(path)
-    }
-    let ordered = directories.toArray()
-    sort(ordered)
-    ordered
-}
-
-internal func sameStringArray(first: Array<String>, second: Array<String>): Bool {
-    if (first.size != second.size) { return false }
-    for (index in 0..first.size) {
-        if (first[index] != second[index]) { return false }
-    }
-    true
-}
-
 internal func parseOwnedManifest(text: String): OwnedOutputManifest {
     let parsed = JsonNode.parse(text, config: JsonReadOptions(duplicateKeyPolicy: JsonDuplicateKeyPolicy.Reject, maxDepth: 8, maxStringBytes: OUTPUT_MANIFEST_LIMIT, maxBufferedValueBytes: OUTPUT_MANIFEST_LIMIT, maxInputBytes: OUTPUT_MANIFEST_LIMIT))
     let object = try { parsed.asObject() } catch (_: Exception) {
@@ -198,7 +169,7 @@ internal func parseOwnedManifest(text: String): OwnedOutputManifest {
     if (schema != OUTPUT_MANIFEST_SCHEMA) {
         throw IllegalArgumentException("unsupported cjdoc output manifest '${schema}'")
     }
-    if (object.size() != 4 || object.get("directories").isNone()) {
+    if (object.size() != 3) {
         throw IllegalArgumentException("invalid cjdoc output manifest fields")
     }
     let algorithm = try { object["digestAlgorithm"].asString() } catch (_: Exception) {
@@ -207,20 +178,22 @@ internal func parseOwnedManifest(text: String): OwnedOutputManifest {
     if (algorithm != OUTPUT_DIGEST_ALGORITHM) {
         throw IllegalArgumentException("unsupported cjdoc output digest algorithm '${algorithm}'")
     }
-    let entries = try { object["files"].asArray() } catch (_: Exception) {
+    let entries = try { object["files"].asObject() } catch (_: Exception) {
         throw IllegalArgumentException("invalid cjdoc output manifest files")
     }
-    let files = parseOwnedFileEntries(entries, "output manifest")
-    let expectedDirectories = ownedDirectoriesForFiles(files)
-    let directoryEntries = try { object["directories"].asArray() } catch (_: Exception) {
-        throw IllegalArgumentException("invalid cjdoc output manifest directories")
+    let files = ArrayList<OwnedOutputFile>()
+    let paths = OutputArtifactPathBudget()
+    for (index in 0..entries.size()) {
+        let path = entries.nameAt(index)
+        let allowance = paths.check(path)
+        let digest = try { entries.valueAt(index).asString() } catch (_: Exception) {
+            throw IllegalArgumentException("invalid output manifest file digest")
+        }
+        if (!isSha256(digest)) { throw IllegalArgumentException("invalid owned output entry '${path}'") }
+        paths.commit(path, allowance)
+        files.add(OwnedOutputFile(path, digest))
     }
-    let directories = parseOwnedDirectoryEntries(directoryEntries)
-    if (!sameStringArray(directories, expectedDirectories)) {
-        throw IllegalArgumentException(
-            "cjdoc output manifest directory provenance does not match its files")
-    }
-    OwnedOutputManifest(files, directories: directories)
+    ownedManifest(files.toArray())
 }
 
 internal func readOwnedManifest(root: Path): OwnedOutputSnapshot {
@@ -257,40 +230,56 @@ internal func parseOwnedFileEntries(entries: JsonArray, description: String): Ar
     files.toArray()
 }
 
+private let MANIFEST_PREFIX = "{\"schemaVersion\":\"${OUTPUT_MANIFEST_SCHEMA}\",\"digestAlgorithm\":\"sha256\",\"files\":{"
+private let MANIFEST_SUFFIX = "}}\n"
+
 // Shared admission rules for both renderer spools and array output adapters.
 // Checking is side-effect free; a failed disk write must not reserve a path.
 internal class OutputArtifactPathBudget {
     private let ordinals = HashMap<String, Int64>()
     private let paths = ArrayList<String>()
-    private var manifestFileBytes: Int64 = 0
-    private var treeWorstCaseEntries: Int64 = 1
+    private let parents = HashSet<String>()
+    private var manifestFileBytes = MANIFEST_PREFIX.size + MANIFEST_SUFFIX.size
+    private var parentBytes: Int64 = 0
 
     func check(path: String): (Int64, Int64) {
-        if (paths.size >= OUTPUT_ENTRY_LIMIT) {
-            throw IllegalArgumentException("render artifacts exceed ${OUTPUT_ENTRY_LIMIT} entries")
-        }
-        if (!isSafeOutputPath(path) || ordinals.contains(path)) {
+        if (!isSafeOutputPath(path) || ordinals.contains(path) || parents.contains(path)) {
             throw IllegalArgumentException("duplicate or unsafe render artifact '${path}'")
         }
-        // Charge the actual UTF-8/JSON file row, including its fixed SHA-256.
-        // The writer separately bounds the complete manifest with its directories.
-        let entryBytes = manifestPathBytes(path) + "\n    {\"path\": ".size +
-            ", \"sha256\": \"".size + 64 + "\"}".size + (if (paths.isEmpty()) { 0 } else { 1 })
+        let entryBytes = manifestPathBytes(path) + 67 + (if (paths.isEmpty()) { 0 } else { 1 })
         if (entryBytes > OUTPUT_MANIFEST_LIMIT - manifestFileBytes) {
             throw IllegalArgumentException("render artifacts cannot fit the output manifest limit")
         }
-        let pathEntries = path.split("/").size
-        if (pathEntries > OUTPUT_ENTRY_LIMIT - treeWorstCaseEntries) {
+        // Count the manifest, each file and each distinct parent exactly once.
+        var entries = paths.size + parents.size + 2
+        var bytes: Int64 = 0
+        for (i in 0..path.size where path[i] == b'/') {
+            let parent = path[..i]
+            if (ordinals.contains(parent)) {
+                throw IllegalArgumentException("render artifacts have conflicting file/directory paths")
+            }
+            if (!parents.contains(parent)) {
+                entries++
+                bytes += manifestPathBytes(parent) + 6
+                if (bytes > OUTPUT_MANIFEST_LIMIT - parentBytes) {
+                    throw IllegalArgumentException("owned output directories exceed the output manifest limit")
+                }
+            }
+        }
+        if (entries > OUTPUT_ENTRY_LIMIT) {
             throw IllegalArgumentException("render artifacts exceed staged tree entry limit")
         }
-        (entryBytes, pathEntries)
+        (entryBytes, bytes)
     }
 
     func commit(path: String, allowance: (Int64, Int64)): Unit {
         ordinals[path] = paths.size
         paths.add(path)
         manifestFileBytes += allowance[0]
-        treeWorstCaseEntries += allowance[1]
+        if (allowance[1] > 0) {
+            addExpectedParentDirectories(path, parents)
+            parentBytes += allowance[1]
+        }
     }
 
     func ordinal(path: String): Int64 { ordinals[path] }
@@ -305,44 +294,24 @@ internal class OutputArtifactPathBudget {
     }
 }
 
-internal func ensurePlannedTreeEntryBudget(paths: Array<String>, description: String): Unit {
-    var worstCase: Int64 = 1
-    for (path in paths) {
-        let pathEntries = path.split("/").size
-        if (pathEntries > OUTPUT_ENTRY_LIMIT - worstCase) {
-            throw IllegalArgumentException("${description} exceeds transaction tree entry limit")
-        }
-        worstCase += pathEntries
-    }
+private func ensurePlannedTreeEntryBudget(paths: Array<String>): Unit {
+    let budget = OutputArtifactPathBudget()
+    for (path in paths) { budget.commit(path, budget.check(path)) }
 }
 
 internal func outputManifest(files: Array<OwnedOutputFile>): String {
-    let directories = ownedDirectoriesForFiles(files)
     let out = RenderTextBuffer(limit: OUTPUT_MANIFEST_LIMIT)
-    out.append("{\n  \"schemaVersion\": \"${OUTPUT_MANIFEST_SCHEMA}\",\n")
-    out.append("  \"digestAlgorithm\": \"${OUTPUT_DIGEST_ALGORITHM}\",\n")
-    out.append("  \"directories\": [")
-    var directoryIndex: Int64 = 0
-    while (directoryIndex < directories.size) {
-        if (directoryIndex > 0) { out.append(",") }
-        out.append("\n    ${escapeJsonString(directories[directoryIndex])}")
-        directoryIndex++
-    }
-    if (!directories.isEmpty()) { out.append("\n  ") }
-    out.append("],\n  \"files\": [")
-    var index: Int64 = 0
-    while (index < files.size) {
+    out.append(MANIFEST_PREFIX)
+    for (index in 0..files.size) {
         if (index > 0) { out.append(",") }
-        out.append("\n    {\"path\": ${escapeJsonString(files[index].path)}, ")
-        out.append("\"sha256\": ${escapeJsonString(files[index].digest)}}")
-        index++
+        out.append(escapeJsonString(files[index].path))
+        out.append(":\"${files[index].digest}\"")
     }
-    if (!files.isEmpty()) { out.append("\n  ") }
-    out.append("]\n}\n")
+    out.append(MANIFEST_SUFFIX)
     out.toString()
 }
 
-internal func appendOwnedFileArray(out: StringBuilder, files: Array<OwnedOutputFile>): Unit {
+internal func appendOwnedFileArray(out: RenderTextBuffer, files: Array<OwnedOutputFile>): Unit {
     out.append("[")
     var index: Int64 = 0
     while (index < files.size) {
@@ -354,7 +323,7 @@ internal func appendOwnedFileArray(out: StringBuilder, files: Array<OwnedOutputF
     out.append("]")
 }
 
-internal func appendPreviousFileArray(out: StringBuilder, files: Array<PreviousOutputFile>): Unit {
+internal func appendPreviousFileArray(out: RenderTextBuffer, files: Array<PreviousOutputFile>): Unit {
     out.append("[")
     var index: Int64 = 0
     while (index < files.size) {
@@ -368,7 +337,7 @@ internal func appendPreviousFileArray(out: StringBuilder, files: Array<PreviousO
 }
 
 internal func outputTransactionPlanContent(plan: OutputTransactionPlan): String {
-    let out = StringBuilder()
+    let out = RenderTextBuffer(limit: OUTPUT_TRANSACTION_PLAN_LIMIT)
     out.append("{\"schemaVersion\":${escapeJsonString(OUTPUT_TRANSACTION_PLAN_SCHEMA)},")
     out.append("\"rootName\":${escapeJsonString(plan.rootName)},")
     out.append("\"parentSha256\":${escapeJsonString(plan.parentDigest)},")
@@ -475,8 +444,8 @@ internal func readOutputTransactionPlan(transaction: Path): OutputTransactionPla
     for (file in previousFiles) { previousPaths.add(file.path) }
     let nextPaths = ArrayList<String>()
     for (file in nextFiles) { nextPaths.add(file.path) }
-    ensurePlannedTreeEntryBudget(previousPaths.toArray(), "output transaction previous files")
-    ensurePlannedTreeEntryBudget(nextPaths.toArray(), "output transaction next files")
+    ensurePlannedTreeEntryBudget(previousPaths.toArray())
+    ensurePlannedTreeEntryBudget(nextPaths.toArray())
     if (hasTopologyCollision(previousPaths.toArray()) || hasTopologyCollision(nextPaths.toArray())) {
         throw IllegalArgumentException("invalid cjdoc output transaction path topology")
     }

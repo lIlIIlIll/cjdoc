@@ -14,7 +14,9 @@
 - 已完成[生成第一个站点](../tutorials/first-site.md)，命令在 `docdemo/` 项目根运行。
 - 当前终端能运行 `cjdoc`，仓颉 SDK 环境可用。
 - 本页命令使用 Bash。
-- 输出路径要么尚不存在，要么是 cjdoc 先前生成的输出根。
+- 输出路径要么尚不存在，要么由当前格式的 `.cjdoc-output.json` 管理。
+
+**从旧版升级：** 如果看到 `unsupported cjdoc output manifest 'cjdoc.output/3'`，请保留旧目录，改用尚不存在的目录重新生成，核对站点后再切换发布路径。`--force-owned` 不会接管旧清单。不要手改版本号：`cjdoc.output/4` 的 `files` 是相对路径到 SHA-256 的映射，受管目录从这些路径推导。
 
 ## 1. 反复生成到同一目录
 

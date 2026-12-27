@@ -234,8 +234,32 @@ internal let HTML_SIDEBAR_SCRIPT = """
     });
   };
 
+  const packageItem = pkg => {
+    const item = treeItem("package", pkg.id);
+    const row = element("div", "cj-tree__row");
+    const toggle = addToggle(pkg.label);
+    toggle.hidden = true;
+    const link = treeLink(pkg.href, pkg.label);
+    link.setAttribute("data-cjdoc-api-link", "");
+    const count = element("span", "cj-tree__count");
+    count.textContent = String(pkg.types.length);
+    count.setAttribute("title", isChinese ? "顶层声明" : "Top-level declarations");
+    link.append(count);
+    row.append(toggle, link);
+    item.append(row);
+    return item;
+  };
+
   const initSidebarTree = () => {
     if (!tree || !data) return;
+    for (const list of tree.querySelectorAll("[data-cjdoc-package-ordinals]")) {
+      const existing = new Map([...list.children].map(item => [item.dataset.cjdocTreeKey, item]));
+      const rows = list.dataset.cjdocPackageOrdinals.split(" ").map(index => data.packages[index]);
+      if (rows.some(pkg => !pkg || !Array.isArray(pkg.types) || pkg.href !== pkg.id ||
+          !pkg.href.startsWith("packages/") || pkg.href.split("/").includes(".."))) continue;
+      if ([...existing.keys()].some(id => !rows.some(pkg => pkg.id === id))) continue;
+      list.replaceChildren(...rows.map(pkg => existing.get(pkg.id) || packageItem(pkg)));
+    }
     for (const item of tree.querySelectorAll("[data-cjdoc-tree-item='package']")) {
       const record = {
         item,
