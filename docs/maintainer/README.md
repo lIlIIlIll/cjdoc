@@ -21,6 +21,7 @@
 | 主题 | 入口 | 说明 |
 |---|---|---|
 | 仓库工作规范 | [AGENTS.md](../../AGENTS.md) | 架构边界、修改规则、代码风格、Review 规则 |
+| 0.8.0 实施计划 | [cjdoc-0.8.0-implementation-plan.md](cjdoc-0.8.0-implementation-plan.md) | 下一破坏性版本的 Phase 5–10、任务依赖与验收目标 |
 | 构建与本地验收 | [build.md](build.md) | SDK 1.2.1 STS + stdx 1.2.1.1 sidecar、产品 `-O2 --fno-chir-function-inlining -Woff deprecated` / 单测专属 `-O1`、`scripts/check.sh`、可选 CHIR worker |
 | Doc IR 与 schema | [doc-ir.md](doc-ir.md) | Doc IR v22、current-only decoder、schema/golden 更新、metadata 捕获、查询与声明 wire 版本 |
 | 跨文档链接 | [document-links.md](document-links.md) | `--doc-source`/`--doc-inventory-pin`/`--build-context` 契约、identity、DL05/E2E2、验收脚本 |
