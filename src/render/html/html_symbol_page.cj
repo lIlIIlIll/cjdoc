@@ -314,7 +314,7 @@ private func appendMemberGroupHead(w: HtmlWriter, title: String, kindAnchor: Str
     w.element("div", [htmlClass("cj-member-group__head")], { head =>
         head.open(heading, attrs: [htmlAttr("id", kindAnchor),
             htmlAttr("data-cjdoc-toc-role", "group"), htmlClass("cj-member-group__title")])
-        head.text(memberSectionLabel(title, locale))
+        head.text(title)
         head.close(heading)
         let noun = if (count == 1) { label(locale, "member", "个成员") } else { label(locale, "members", "个成员") }
         head.textElement("span", count.toString() + " " + noun,
@@ -690,8 +690,9 @@ private func appendSymbolMemberRoles(w: HtmlWriter, documentation: Documentation
         for (title in kinds) {
             let kindId = memberSectionAnchor(title)
             let kindAnchor = if (grouped) { role.kindPrefix + kindId } else { kindId }
+            // Only default sections use English kind keys. Configured titles are already resolved.
             appendMemberSection(w, documentation, projection, index,
-                sections.entries(role, title), title, assetLookup, typeLinkIndex,
+                sections.entries(role, title), memberSectionLabel(title, locale), assetLookup, typeLinkIndex,
                 locale, layout, kindAnchor, rootPrefix)
         }
         if (grouped) {

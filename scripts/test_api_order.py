@@ -185,8 +185,8 @@ class ApiOrderCliTest(unittest.TestCase):
         return subprocess.run([str(self.binary), *map(str, arguments)], check=False,
                               cwd=self.cwd, capture_output=True, text=True, timeout=180)
 
-    def generate(self, output, *arguments):
-        result = self.invoke("generate", "--project", self.project, "--locale", "en",
+    def generate(self, output, *arguments, locale="en"):
+        result = self.invoke("generate", "--project", self.project, "--locale", locale,
                              "--lint-profile", "off", "--no-cache",
                              "--format", "json", "--format", "html", "--format", "markdown",
                              "--output", output, *arguments)
@@ -349,6 +349,26 @@ class ApiOrderCliTest(unittest.TestCase):
         # extension-contributed members out of their natural kind section.
         self.assertEqual(remaining, {"value", "init", "+", "weight", "betaMethod",
                                      "alphaMethod", "extendedOnly", "extraValue", "area"})
+
+    def test_chinese_member_headings_resolve_once(self):
+        default = self.root / "default-zh"
+        self.generate(default, locale="zh-CN")
+        self.assertIn("zetaStatic", self.widget(default).section_members("函数"))
+
+        self.configure(
+            '[api-order.members.class]\n'
+            'order = ["static-method", "tools"]\n'
+            '[[api-order.members.class.sections]]\n'
+            'id = "tools"\ntitle = "工具与辅助"\nkinds = ["instance-method"]\n')
+        output = self.root / "configured-zh"
+        self.generate(output, locale="zh-CN")
+        widget = self.widget(output)
+        self.assertEqual(widget.section_members("静态函数"), ["zetaStatic"])
+        self.assertEqual(set(widget.section_members("工具与辅助")),
+                         {"alphaMethod", "betaMethod", "area", "extendedOnly"})
+        markdown = self.markdown_page(output, "symbols", "zetaStatic", "alphaMethod")
+        for title in ("静态函数", "工具与辅助"):
+            self.assertIn(title, markdown)
 
     def test_within_source_orders_members_by_declaration_position(self):
         name_config = self.root / "name.toml"

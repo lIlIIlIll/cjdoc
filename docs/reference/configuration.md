@@ -487,9 +487,11 @@ within = "name"
 
 | 类型 scope | `default` 预设顺序 | `stdlib` 预设顺序 |
 |---|---|---|
-| `members.class`、`members.struct` | `constructor`（含主构造与 `const init`）、`property`、`field`、`method`（含 `operator`）、`enum-case`（含 `expression`）、`nested-*`、`extension`、`other` | `field`、`property`、`primary-constructor`、`const-constructor`、`constructor`、`method`、`operator`、`nested-*`、`extension`、`other` |
-| `members.interface` | 同上 | `property`、`method`、`operator`、`nested-*`、`extension`、`other` |
-| `members.enum` | 同上 | `enum-case`、`expression`、`property`、`const-constructor`、`constructor`、`method`、`operator`、`nested-*`、`extension`、`other` |
+| `members.class`、`members.struct` | `constructor`（含主构造与 `const init`）、`property`、`field`、`method`（含 `operator`）、`enum-case`（含 `expression`）、`nested-*`、`extension`、`other` | `field`、`property`、`primary-constructor`、`const-constructor`、`constructor`、`method`、`operator`、`enum-case`、`expression`、`nested-*`、`extension`、`other` |
+| `members.interface` | 同上 | `property`、`method`、`operator`、`field`、`enum-case`、`expression`、`primary-constructor`、`const-constructor`、`constructor`、`nested-*`、`extension`、`other` |
+| `members.enum` | 同上 | `enum-case`、`expression`、`property`、`method`、`operator`、`field`、`primary-constructor`、`const-constructor`、`constructor`、`nested-*`、`extension`、`other` |
+
+表中列的是分节顺序。没有可见成员的小节不会显示。
 
 主构造、`const init` 与普通 `init` 是三类不同的构造器；`static`、`instance` 与 `operator` 也是不同的类别。把它们写进 `order` 就会各自成节，例如把 `static-method` 提到最前。
 
