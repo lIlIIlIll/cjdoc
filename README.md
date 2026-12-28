@@ -1,29 +1,29 @@
 # cjdoc · Repository metrics
 
-Last successful observation: 2026-12-27T13:38:39Z (UTC)
+Last successful observation: 2026-12-28T16:57:29Z (UTC)
 
 | Metric | Value |
 | :--- | ---: |
-| Clones — GitHub rolling 14 days | 4,119 |
-| Unique cloners — GitHub rolling 14 days | 585 |
-| Clones — sum of archived daily observations | 6,953 |
-| Archived dates | 27 |
-| Downloads — current stable release assets | 431 |
-| Downloads — current prerelease assets | 279 |
-| Downloads — all current public release assets | 710 |
+| Clones — GitHub rolling 14 days | 4,527 |
+| Unique cloners — GitHub rolling 14 days | 625 |
+| Clones — sum of archived daily observations | 7,543 |
+| Archived dates | 28 |
+| Downloads — current stable release assets | 434 |
+| Downloads — current prerelease assets | 288 |
+| Downloads — all current public release assets | 722 |
 
 ## Clone activity
 
 ![Daily clone count and daily unique cloners over the last 90 days](clones.svg)
 
-Archived dates: 2026-11-30 through 2026-12-26. The current UTC day is excluded from the daily archive.
+Archived dates: 2026-11-30 through 2026-12-27. The current UTC day is excluded from the daily archive.
 Missing dates are not inferred. Unique cloners are deduplicated by GitHub within each reporting period, not across days. CI and other automation may be included.
 
 | Completed UTC window | Observed clones | Coverage | Change vs prior window |
 | :--- | ---: | ---: | ---: |
-| 7 days | 2,774 | 7/7 | +106.2% |
-| 30 days | 6,953 | 27/30 | n/a |
-| 90 days | 6,953 | 27/90 | n/a |
+| 7 days | 3,066 | 7/7 | +109.9% |
+| 30 days | 7,543 | 28/30 | n/a |
+| 90 days | 7,543 | 28/90 | n/a |
 
 Window totals cover observed dates only; comparison requires both windows to be complete and a nonzero prior total.
 
@@ -37,20 +37,20 @@ Counts include only published releases and their current assets, not source arch
 
 | Metric | Downloads |
 | :--- | ---: |
-| Installable archives — total | 342 |
-| Stable archives | 236 |
-| Nightly archives | 95 |
+| Installable archives — total | 348 |
+| Stable archives | 239 |
+| Nightly archives | 98 |
 | Other prerelease archives | 11 |
 | Standalone executables (not included above) | 78 |
-| Other assets (checksums and unrecognized files) | 290 |
+| Other assets (checksums and unrecognized files) | 296 |
 
 ![Current installable archive downloads by platform](platforms.svg)
 
 | Platform | Archives | Standalone executables |
 | :--- | ---: | ---: |
-| linux-x64 | 248 | 26 |
-| macos-arm64 | 45 | 22 |
-| windows-x64 | 49 | 30 |
+| linux-x64 | 252 | 26 |
+| macos-arm64 | 46 | 22 |
+| windows-x64 | 50 | 30 |
 
 ### Observed archive download increases
 
@@ -58,9 +58,9 @@ Counts include only published releases and their current assets, not source arch
 
 Intervals use observation times, not midnight boundaries. A missing day is not zero; multi-day intervals are retained in JSON but not plotted as daily values. New assets are counted only if created after the previous observation; deleted, reclassified or reset counters can cause undercounting.
 
-Latest interval: 2026-12-26T13:27:10Z → 2026-12-27T13:38:39Z (UTC)
+Latest interval: 2026-12-27T13:38:39Z → 2026-12-28T16:57:29Z (UTC)
 
-Stable: 3 · Nightly: 0 · Other prerelease: 0. New assets: 0; unmatched/reset: 0; removed: 0.
+Stable: 3 · Nightly: 3 · Other prerelease: 0. New assets: 3; unmatched/reset: 0; removed: 0.
 
 ### Stable releases ranked by current archive downloads
 
@@ -68,22 +68,23 @@ Stable: 3 · Nightly: 0 · Other prerelease: 0. New assets: 0; unmatched/reset: 
 
 | Version | Archives | Standalone executables |
 | :--- | ---: | ---: |
-| <code>v0.7.8</code> | 139 | 6 |
+| <code>v0.7.8</code> | 141 | 6 |
 | <code>v0.7.7</code> | 44 | 7 |
 | <code>v0.7.9</code> | 18 | 10 |
 | <code>v0.7.4</code> | 8 | 8 |
 | <code>v0.7.3</code> | 8 | 13 |
 | <code>v0.7.1</code> | 7 | 9 |
 | <code>v0.7.6</code> | 6 | 7 |
-| <code>v0.7.10</code> | 3 | 3 |
+| <code>v0.7.10</code> | 4 | 3 |
 | <code>v0.7.0</code> | 3 | 4 |
 
 ### Most recent published releases
 
 | Release | Channel | Assets | All downloads | Archive downloads |
 | :--- | :--- | ---: | ---: | ---: |
+| <code>nightly-1.3.0-alpha.20261228001010-6621fffe34f1fc9dffcd3d495b0a3f3f1a823385</code> | Nightly | 6 | 9 | 3 |
 | <code>nightly-1.3.0-alpha.20261226001009-8a8ecd25e7d94b3f8941c704aab8a35486b18142</code> | Nightly | 4 | 7 | 3 |
-| <code>v0.7.10</code> | Stable | 12 | 12 | 3 |
+| <code>v0.7.10</code> | Stable | 12 | 13 | 4 |
 | <code>nightly-1.3.0-alpha.20261225001009-b5d3abcaa164e4b9bdb0ba539657b704184289d9</code> | Nightly | 4 | 7 | 3 |
 | <code>nightly-1.3.0-alpha.20261224001009-f954b4afeabe2b63b550a65e32085569ee16439c</code> | Nightly | 6 | 10 | 4 |
 | <code>nightly-1.3.0-alpha.20261221001010-f8db7a2665a3567d37fec5e06833f7fb0225eb4b</code> | Nightly | 6 | 9 | 3 |
@@ -96,6 +97,5 @@ Stable: 3 · Nightly: 0 · Other prerelease: 0. New assets: 0; unmatched/reset: 
 | <code>nightly-1.3.0-alpha.20261213001009-1719e29643df41c5eeac88d601e735d41b7af1c8</code> | Nightly | 6 | 15 | 9 |
 | <code>nightly-1.3.0-alpha.20261212001009-1719e29643df41c5eeac88d601e735d41b7af1c8</code> | Nightly | 6 | 10 | 4 |
 | <code>nightly-1.3.0-alpha.20261211001009-1719e29643df41c5eeac88d601e735d41b7af1c8</code> | Nightly | 6 | 10 | 4 |
-| <code>nightly-1.3.0-alpha.20261209001009-1719e29643df41c5eeac88d601e735d41b7af1c8</code> | Nightly | 6 | 10 | 4 |
 
 [Machine-readable archive and all release totals](metrics.json)
