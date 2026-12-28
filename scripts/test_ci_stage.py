@@ -438,6 +438,45 @@ class WorktreeIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ci build identity verified", output)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX script symlink")
+    def test_fixture_stages_reject_drift_in_the_selected_pair_before_running_it(self) -> None:
+        scripts = self.repo / "scripts"
+        scripts.mkdir()
+        (scripts / "ci_stage.py").symlink_to(ci_stage.__file__)
+        gate = Path(ci_stage.__file__).with_name("check.sh")
+        default = self.repo / "target/release/bin/main"
+        candidate = self.repo / "other build/main"
+        override = self.repo / "worker"
+        default.parent.mkdir(parents=True)
+        candidate.parent.mkdir()
+        default.write_bytes(b"stale main")
+        candidate.symlink_to(self.binary)
+        sibling = candidate.with_name("chir-worker-main")
+        sibling.write_bytes(b"stale worker")
+        worker = default.with_name("chir-worker-main")
+        worker.write_bytes(b"built worker")
+        override.write_bytes(b"other worker")
+        manifest = self.manifest()
+        document = json.loads(manifest.read_bytes())
+        document["workerBinary"] = {"sha256": ci_stage.sha256_file(worker), "size": worker.stat().st_size}
+        manifest.write_text(json.dumps(document), encoding="utf-8")
+
+        for stage in ("python-tools", "cli"):
+            for stale, key, flags in (
+                (default, "mainBinary", []),
+                (sibling, "workerBinary", ["--main-binary", "other build/main"]),
+                (override, "workerBinary", ["--main-binary", "other build/main", "--worker-binary", "worker"]),
+            ):
+                with self.subTest(stage=stage, flags=flags):
+                    result = subprocess.run(
+                        ["bash", gate, "--inner", stage, "--repo", self.repo, "--identity", manifest, *flags],
+                        cwd=self.repo, env=dict(os.environ, CJDOC_PYTHON=sys.executable),
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"{key}.sha256: manifest {document[key]['sha256']} "
+                                  f"!= actual {ci_stage.sha256_file(stale)}", result.stderr)
+                    self.assertEqual(result.stderr.count(".sha256: manifest"), 1)
+
     @unittest.skipUnless(os.name == "posix", "POSIX executable and PATH lookup")
     def test_version_runs_only_the_verified_local_candidate_after_all_identity_checks(self) -> None:
         main = self.root / "main"

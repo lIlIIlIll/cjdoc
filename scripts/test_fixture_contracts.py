@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import tomllib
@@ -59,22 +60,26 @@ CLI_CONTRACT_FIXTURES = {
 class FixtureContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        candidate = REPO / "target/release/bin/main"
-        if not candidate.is_file():
-            candidate = Path(f"{candidate}.exe")
-        if not candidate.is_file():
-            raise AssertionError("fixture contracts require the built cjdoc binary")
-        cls.binary = candidate
+        default = REPO / ("target/release/bin/main.exe" if os.name == "nt" else "target/release/bin/main")
+        cls.binary = Path(os.environ.get("CJDOC_BINARY", default)).absolute()
+        if not cls.binary.is_file():
+            raise AssertionError(f"fixture contracts require the selected cjdoc binary: {cls.binary}")
+        cls.worker = os.environ.get("CJDOC_CHIR_WORKER")
         manifest = tomllib.loads((REPO / "cjpm.toml").read_text(encoding="utf-8"))
         cls.package_version = manifest["package"]["version"]
 
-    def generate(self, fixture: str, *options: str,
+    def generate(self, fixture: str, *options: str, semantic: str | None = None,
                  expected_exit: int) -> tuple[dict[str, object], str]:
-        result = subprocess.run([
+        command = [
             str(self.binary), "generate",
             "--project", str(REPO / "tests/fixtures/projects" / fixture),
             "--format", "json", "--stdout", "--no-cache", *options,
-        ], text=True, capture_output=True, check=False)
+        ]
+        if semantic is not None:
+            command.extend(("--semantic", semantic))
+        if self.worker and semantic != "source":
+            command.extend(("--chir-worker", self.worker))
+        result = subprocess.run(command, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, expected_exit, msg=result.stderr)
         try:
             document = json.loads(result.stdout)
@@ -272,7 +277,7 @@ class FixtureContractTest(unittest.TestCase):
         self.assertTrue({"CJDOC3022", "CJDOC3023"}.issubset(self.codes(document)))
 
     def test_override_relationship_resolves_with_syntax_backend(self) -> None:
-        document, _ = self.generate("override", "--semantic", "source", expected_exit=0)
+        document, _ = self.generate("override", semantic="source", expected_exit=0)
         derived = [
             declaration for declaration in document["declarations"]
             if declaration["name"] == "read" and "DerivedReader" in (declaration.get("ownerId") or "")

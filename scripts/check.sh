@@ -526,9 +526,43 @@ stage_native() {
     fi
 }
 
+# Resolve before verification; a bare filename must not turn into a PATH lookup
+# when Bash or a Python test runs the measured executable.
+fixture_binary_path() {
+    local candidate="$1"
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -am "${candidate}"
+    elif [[ "${candidate}" == /* ]]; then
+        printf '%s' "${candidate}"
+    else
+        printf '%s/%s' "${PWD}" "${candidate}"
+    fi
+}
+
+require_fixture_binaries() {
+    if [[ -z "${main_binary}" ]]; then
+        main_binary="${PWD}/target/release/bin/main"
+        if [[ -f "${main_binary}.exe" ]]; then
+            main_binary="${main_binary}.exe"
+        fi
+    fi
+    main_binary="$(fixture_binary_path "${main_binary}")"
+    worker_binary="$(fixture_binary_path "${worker_binary:-$(resolve_worker_binary)}")"
+    if [[ ! -f "${main_binary}" ]]; then
+        echo "${stage_id} requires a cjdoc binary: ${main_binary}" >&2
+        return 2
+    fi
+    if [[ ! -f "${worker_binary}" ]]; then
+        echo "${stage_id} requires its paired CHIR worker: ${worker_binary}" >&2
+        return 2
+    fi
+    require_identity
+    export CJDOC_BINARY="${main_binary}" CJDOC_CHIR_WORKER="${worker_binary}"
+}
+
 stage_python_tools() {
     cd "${repo}"
-    require_identity
+    require_fixture_binaries
     # This stage can run without preflight; exercise the CI identity export here too.
     "${python_cmd}" -m unittest -v \
         scripts.test_with_stdx.WithStdxTest.test_print_env_exports_every_identity_key_for_the_selected_sidecar
