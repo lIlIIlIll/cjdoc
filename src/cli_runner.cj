@@ -51,14 +51,14 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None):
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None):
         public_model.DocumentationSet {
     try {
         if (injectResourceLimitForTest) {
             throw public_render.RenderResourceLimitException("injected renderer resource limit")
         }
         public_render.renderDocumentationInto(store, documentation, formats, locale: locale,
-            docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
+            docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
             reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
         documentation
     } catch (error: public_render.RenderResourceLimitException) {
@@ -68,7 +68,7 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
                 let fallback = boundGeneratedDocumentation(documentation, request, force: true,
                     reason: Some(error.message))
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
-                    docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
+                    docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
                     reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: None)
                 fallback
             case None => throw error
@@ -245,7 +245,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
                     mono: options.htmlFontMono), apiOrder: selectedApiOrder(options),
-                jobs: options.jobs, pageCache: pageCache)
+                jobs: options.jobs, pageCache: pageCache, siteBaseUrl: options.siteBaseUrl)
             match (options.docVersion) {
                 case Some(version) =>
                     appendDocumentVersionArtifactInto(store, version, rendered.project.name)
@@ -301,10 +301,10 @@ func runCli(args: Array<String>): Int64 {
     if (args.size == 1 && args[0] == "--version") { println("cjdoc " + CJDOC_PRODUCT_VERSION); return 0 }
     if (let Some(exitCode) <- runCommandHelp(args)) { return exitCode }
     if (!args.isEmpty() && (args[0] == "query" || args[0] == "mcp")) {
-        return runDocumentationReadCli(args, { paths =>
-            let session = DocumentationQuerySession(paths)
+        return runDocumentationReadCli(args, { execution =>
+            let session = DocumentationQuerySession(execution)
             { request: String => session.execute(request) }
-        }, documentationQueryExitCode)
+        }, documentationQueryExitCode, compareApiContracts)
     }
     let options = try {
         parseNewCli(args)

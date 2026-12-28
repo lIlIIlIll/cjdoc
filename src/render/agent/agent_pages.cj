@@ -89,6 +89,40 @@ private func agentPackageMarkdown(context: DocumentationReadSnapshot, pkg: Packa
     out.toString()
 }
 
+// The ordinal belongs to this exact snapshot. Resolve it against the same
+// visible lists as static publication; discovery never renders the body.
+protected func readingResourceCount(context: DocumentationReadSnapshot): Int64 {
+    1 + context.selectedPages().size + context.projection.packages.size + context.projection.visibleSymbols.size
+}
+
+protected func readingResource(context: DocumentationReadSnapshot, ordinal: Int64):
+    (String, String, () -> String) {
+    if (ordinal == 0) {
+        return ("project", context.documentation.project.name, { => agentProjectMarkdown(context) })
+    }
+    let pages = context.selectedPages()
+    if (ordinal <= pages.size) {
+        let page = pages[ordinal - 1]
+        return ("guides", page.title, { => context.renderPageMarkdown(page.id,
+            pagePath: agentPageMarkdownPath(page)).getOrThrow() })
+    }
+    let packages = context.projection.packages
+    let index = ordinal - 1 - pages.size
+    if (index < packages.size) {
+        let pkg = packages[index].source
+        return ("packages", pkg.name, { => agentPackageMarkdown(context, pkg) })
+    }
+    let symbol = context.projection.visibleSymbols[index - packages.size]
+    return ("symbols", symbol.qualifiedName, { => context.renderDeclarationMarkdown(symbol.id,
+        pagePath: agentDeclarationMarkdownPath(symbol)).getOrThrow() })
+}
+
+private func agentProjectMarkdown(context: DocumentationReadSnapshot): String {
+    "# " + context.documentation.project.name + "\n\nSnapshot: " + context.snapshotId +
+        "\n\n- [API reference](../../index.html)\n- [Navigation and continuation](../../navigation-index.json)\n" +
+        "- [Representations and machine data](../manifest.json)\n"
+}
+
 internal func appendAgentPageArtifacts(artifacts: RenderArtifactStore,
     context: DocumentationReadSnapshot): Unit {
     for (page in context.selectedPages()) {
@@ -117,9 +151,7 @@ internal func appendAgentPageArtifacts(artifacts: RenderArtifactStore,
                 context.projection.packageFile(source.moduleId, source.name),
                 markdownPath, jsonPath, markdown, packageJson: raw.toString()))
     }
-    let markdown = "# " + context.documentation.project.name + "\n\nSnapshot: " + context.snapshotId +
-        "\n\n- [API reference](../../index.html)\n- [Navigation and continuation](../../navigation-index.json)\n" +
-        "- [Representations and machine data](../manifest.json)\n"
+    let markdown = agentProjectMarkdown(context)
     let _ = artifacts.addText("html/agent/pages/index.md", "text/markdown; charset=utf-8", markdown)
     let _ = artifacts.addText("html/agent/pages/index.json", "application/json",
         agentPageEnvelope(context, "cjdoc:page:index", "project", None, "index.html",

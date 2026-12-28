@@ -240,14 +240,26 @@ cjdoc mcp --snapshot target/doc/html/agent/manifest.json
 ### 生命周期
 
 1. 客户端发送一次 `initialize` 请求，需含 `protocolVersion`、object `capabilities`、`clientInfo.name`、`clientInfo.version`。
-2. 服务端返回协议版本 `2025-11-25`、tools capability、server info 与说明；客户端随后必须发送 `notifications/initialized`。
-3. 收到初始化通知后进入 ready，可调用 `tools/list`、`tools/call`。ready 之前调用这两项、或重复 `initialize`，都返回 JSON-RPC `-32600`。
-4. 工具固定为 `resolve_docs`、`search`、`get_symbol`；`tools/list` 不分页、不接受 cursor，`listChanged` 为 `false`。tool arguments 直接是对应操作的字段，不能传 `operation`——工具名决定操作。
+2. 服务端返回协议版本 `2025-11-25`、`tools` 和 `resources` 能力、server info 与说明；客户端随后必须发送 `notifications/initialized`。
+3. 收到初始化通知后进入 ready，此时才能访问工具和资源。提前调用或重复 `initialize` 都返回 JSON-RPC `-32600`。
+4. 工具固定为 `resolve_docs`、`search`、`get_symbol`、`diff_api`；`tools/list` 不分页、不接受 cursor，`listChanged` 为 `false`。`tools/call` 的 `arguments` 不能传 `operation`，工具名决定操作。
 5. stdin EOF 是正常关闭，没有 shutdown RPC。空行忽略，CRLF 接受，单个 JSON-RPC batch 不支持。
+
+### 只读 Markdown 资源
+
+`resources/list` 首次不传参数，每页最多 32 项。有 `nextCursor` 时原样传给下一次的 `params.cursor`。目录按启动时的快照顺序列出项目、概念页、包、可见声明，同一 `snapshotId` 只列一次。名称和版本显示文本最多各 512 字节，身份以 `uri` 为准。没有资源模板、订阅或变更通知。
+
+`resources/read` 传 `{"uri":"从目录复制的完整 URI"}`。`cjdoc://snapshot/<snapshotId>/<project|guides|packages|symbols>/<序号>` 是快照内的键，不是文件路径。`contents[0].text` 为该版本的完整 Markdown；相对链接以对应的静态 Markdown 文件为基准。不会读取本地文件或下载链接目标。
+
+`resources/read` 和 `diff_api` 都可传 `maxBytes`，范围 1,024–67,108,864，默认 65,536，按完整正文或 JSON 报告的 UTF-8 字节计。资源参数或游标非法返回 `-32602`，未加载或越界返回 `-32002`，超预算返回 `-32000`，不返回截断内容。
+
+### 比较快照 `diff_api`
+
+`arguments` 必填 `baselineSnapshotId`（旧）和 `currentSnapshotId`（新），取自已加载的资源 URI。比较的是这两份阅读快照的可见 API；项目名、受众和 cfg profile 必须相同。成功时 `structuredContent` 为 `cjdoc.api-diff/2`，`content[0].text` 为同一报告的 JSON，字段见 `cjdoc schema api-diff`。检查 `comparisonState`，`partial` 不表示完整兼容。参数错误、快照不可用、范围不一致或超预算时 `isError: true`，原因在文本里，没有部分报告。此工具不扩展 CLI 的 `query-request/4`。
 
 ### 工具结果
 
-`tools/call` 结果的 `structuredContent` 是完整 `cjdoc.query-result/5` envelope，`content[0].text` 是同一 envelope 的 `text` 字段。`isError` 只对 `ok`、`ambiguous`、`not_found`、`source_incomplete` 为 `false`；其他查询状态是 tool execution error，但仍以正常工具结果结构返回，而不是 JSON-RPC 协议错误，因此调用方仍能读到完整状态与 `error` envelope。
+`resolve_docs`、`search` 和 `get_symbol` 的 `structuredContent` 是完整 `cjdoc.query-result/5`，`content[0].text` 是其中的 `text` 字段。`isError` 只对 `ok`、`ambiguous`、`not_found`、`source_incomplete` 为 `false`；其他查询状态仍以正常工具结果返回，调用方可读取完整状态和 `error`。
 
 ### 错误分层与限制
 

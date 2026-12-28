@@ -8,7 +8,7 @@ import std.fs.*
 internal let HIGHLIGHT_CONFIG_MAX_BYTES: Int64 = 64 * 1024
 
 // A language list selects presentation, never permission to execute a program.
-// Without explicit host authorization non-Cangjie languages stay explainably plain.
+// External grammars require separate host authorization.
 /** Static highlight policy; selecting languages never authorizes external execution. */
 public class HighlightConfig {
     public let mode: String
@@ -16,7 +16,7 @@ public class HighlightConfig {
     public prop languages: ReadOnlyList<String> { get() { languagesStorage } }
     public let onError: String
 
-    public init(mode!: String = "static", languages!: Array<String> = ["cangjie"],
+    public init(mode!: String = "static", languages!: Array<String> = ["cangjie", "toml", "json", "bash"],
         onError!: String = "warn") {
         if (mode != "static" && mode != "off") {
             throw IllegalArgumentException("[highlight].mode must be static or off")
@@ -124,7 +124,7 @@ internal func loadHighlightConfig(projectRoot: String): HighlightConfig {
     let text = readTextBounded(path, HIGHLIGHT_CONFIG_MAX_BYTES)
     var section = ""
     var mode = "static"
-    var languages: Array<String> = ["cangjie"]
+    var languages: ?Array<String> = None
     var onError = "warn"
     let seen = HashSet<String>()
     for (rawLine in text.split("\n")) {
@@ -143,10 +143,13 @@ internal func loadHighlightConfig(projectRoot: String): HighlightConfig {
         }
         match (key) {
             case "mode" => mode = highlightTomlValue(parts[1], key)
-            case "languages" => languages = highlightTomlLanguages(parts[1])
+            case "languages" => languages = Some(highlightTomlLanguages(parts[1]))
             case "on-error" => onError = highlightTomlValue(parts[1], key)
             case _ => throw IllegalArgumentException("unknown [highlight] setting '${key}'")
         }
     }
-    HighlightConfig(mode: mode, languages: languages, onError: onError)
+    match (languages) {
+        case Some(selected) => HighlightConfig(mode: mode, languages: selected, onError: onError)
+        case None => HighlightConfig(mode: mode, onError: onError)
+    }
 }

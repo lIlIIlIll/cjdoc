@@ -15,6 +15,7 @@ protected func newUsage(): String {
     "                 [--link-language <lang>] [--link-language-fallback] [--link-compatible]\n" +
     "                 [--cache-dir <dir>|--no-cache] [--force-owned] [--max-doc-ir-mib 1..64]\n" +
     "                 [--locale <lang>|--all-languages] [--require-language <lang>]...\n" +
+    "                 [--site-base-url <url>]\n" +
     "                 [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "                 [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "                 [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
@@ -30,6 +31,7 @@ protected func newUsage(): String {
     "  cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
     "  cjdoc render --input <docs.json> [--format json|markdown|html|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--force-owned] [--doc-version <version>]\n" +
     "               [--locale <lang>|--all-languages] [--max-doc-ir-mib 1..64]\n" +
+    "               [--site-base-url <url>]\n" +
     "               [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "               [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "               [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
@@ -89,7 +91,7 @@ func commandUsage(command: String): ?String {
                 "  --request <path|->                    one JSON request object; - reads standard input\n")
         case "mcp" =>
             Some("usage: cjdoc mcp --snapshot <docs.json|agent/manifest.json|versions.json>...\n\n" +
-                "Serves the documentation query tools over stdio JSON-RPC.\n\n" +
+                "Serves read-only Markdown resources, query tools and diff_api over stdio JSON-RPC.\n\n" +
                 "  --snapshot <path>                     frozen documentation input, 1..64 entries\n")
         case "schema" =>
             Some("usage: cjdoc schema <name>\n       cjdoc schema list\n\n" +

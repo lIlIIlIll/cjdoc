@@ -446,6 +446,21 @@ class RelayBudgetTests(unittest.TestCase):
         self.assertEqual(summary["initialize"], 1)
         self.assertEqual(summary["toolsList"], 1)
 
+    def test_resource_catalog_and_reads_share_document_and_call_budgets(self):
+        requests = [INITIALIZE, INITIALIZED, TOOLS_LIST,
+                    {"jsonrpc": "2.0", "id": 2, "method": "resources/list"},
+                    {"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                     "params": {"uri": "cjdoc://snapshot/test/project/0"}}]
+        for calls, limit, reason in ((1, 2048, "toolCalls"), (2, 900, "documentBytes")):
+            responses, _, summary = self.run_relay(requests, calls=calls, bytes_=limit)
+            by_id = {row["id"]: row for row in responses}
+            self.assertIn("result", by_id[2])
+            self.assertEqual(by_id[3]["error"]["code"], -32000)
+            self.assertEqual(summary["budget"]["exceeded"], reason)
+            self.assertEqual(summary["toolCalls"], 2)
+            self.assertTrue(summary["deliveryJournalComplete"])
+            self.assertEqual(summary["toolRequests"][1]["arguments"], requests[-1]["params"])
+
     def test_byte_budget_counts_delivered_results_and_refuses_without_truncating(self):
         requests = [INITIALIZE, INITIALIZED] + [
             call(index, "read_document", {}) for index in range(2, 6)]
@@ -1159,7 +1174,7 @@ NATIVE_STUB = '''#!/usr/bin/env python3
 """Stand-in for the native `cjdoc mcp` server: real stdio, real tool results."""
 import json, sys
 
-TOOLS = ("resolve_docs", "search", "get_symbol")
+TOOLS = ("resolve_docs", "search", "get_symbol", "diff_api")
 
 
 def respond(identifier, result):

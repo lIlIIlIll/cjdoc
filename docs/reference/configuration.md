@@ -19,7 +19,7 @@
 | 发布语言与缺译策略 | [`[i18n]`](#i18n发布语言) | 只需 `default-language`；最多两种语言 |
 | 质量规则严重级别 | [`[lint]`](#lint质量规则严重级别) | 规则可单独关闭或升级 |
 | 覆盖率门槛 | [`[coverage]`](#coverage覆盖率门槛) 及包级、翻译门槛 | `0..100` 整数 |
-| 代码高亮 | [`[highlight]`](#highlight代码高亮) | 内置只支持仓颉 |
+| 代码高亮 | [`[highlight]`](#highlight代码高亮) | 默认高亮仓颉、TOML、JSON、Bash |
 | API 分节与顺序 | [`[api-order]`](#api-orderapi-分节与顺序)、`[api-order.package]`、`[api-order.members.<类型>]` | 只改顺序与分节，不筛掉 API |
 | Doc IR 大小上限 | [`[limits]`](#limitsdoc-ir-json-大小) | `1..64` MiB |
 | 多仓源码来源登记 | [`[[source.repositories]]`](#sourcerepositories多仓源码来源登记) | 必须完整 commit SHA |
@@ -416,7 +416,7 @@ en = 90
 | 键 | 取值 | 默认 | 规则 |
 |---|---|---|---|
 | `mode` | `static`、`off` | `static` | 其他值报 `[highlight].mode must be static or off`；`off` 时所有代码块按纯文本输出 |
-| `languages` | 带引号的字符串数组 | `["cangjie"]` | 空数组报 `[highlight].languages must not be empty`；归一化后重复报 `[highlight].languages contains duplicate language '<值>'`；未列出的语言不高亮 |
+| `languages` | 带引号的字符串数组 | `["cangjie", "toml", "json", "bash"]` | 空数组报 `[highlight].languages must not be empty`；归一化后重复报 `[highlight].languages contains duplicate language '<值>'`；未列出的语言不高亮 |
 | `on-error` | `warn`、`error` | `warn` | 其他值报 `[highlight].on-error must be warn or error` |
 
 ```toml
@@ -428,7 +428,9 @@ on-error = "warn"
 
 未知键报 `unknown [highlight] setting '<键>'`，重复键报 `duplicate or empty [highlight] setting '<键>'`。`on-error = "warn"` 时高亮失败保留纯文本并报 `CJDOC3120` warning；`error` 时报 `CJDOC4027` error。
 
-内置高亮只支持仓颉。`json`、`bash`、`python`、`toml`、`yaml` 需要外部适配器：把语言列进 `languages` 不会授权执行外部程序，还必须同时提供 `--highlight-adapter` 与 `--highlight-node`（都是绝对路径，仅 generate/check 可用）。未配置后端时这些语言保持纯文本并可能报 warning。准备步骤见[代码高亮](../how-to/highlighting.md)。
+显式列表替换默认列表，上例只高亮仓颉和 JSON。仓颉（`cangjie`、`cj`）、`toml`、`json`、`bash` 由内置词法分析器处理，不需要 Node.js。`sh`、`zsh` 不作为 `bash` 的别名。
+
+`python`（`py`）、`yaml`（`yml`）需要外部适配器。把语言列进 `languages` 不会授权执行外部程序，还要在 `generate`、`check` 或 `serve` 时同时提供 `--highlight-adapter` 与 `--highlight-node` 的绝对路径。未授权时这些语言保持纯文本，按 `on-error` 报告诊断。准备步骤见[代码高亮](../how-to/highlighting.md)。
 
 ## `[api-order]`：API 分节与顺序
 

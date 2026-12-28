@@ -196,7 +196,7 @@ check_cli_agent_publication() {
         --static-site "${check_dir}/agent/html"
     "${binary}" generate --project tests/fixtures/projects/declaration-tags --semantic source \
         --format json --format html --format markdown --all-languages --agent-full \
-        --output "${check_dir}/declaration-tags" \
+        --site-base-url https://docs.example.test/library/ --output "${check_dir}/declaration-tags" \
         --cache-dir "${check_dir}/cache/declaration-tags" >/dev/null
     for language in en zh-CN; do
         run_cli_suite scripts/test_query_mcp.py --binary "${binary}" \
@@ -204,7 +204,8 @@ check_cli_agent_publication() {
             --search-cases tests/fixtures/query-semantics/cases.json \
             --static-site "${check_dir}/declaration-tags/html/${language}"
         run_driver scripts/test_agent_artifacts.py --binary "${binary}" \
-            --root "${check_dir}/declaration-tags/html/${language}"
+            --root "${check_dir}/declaration-tags/html/${language}" \
+            --publication-root "${check_dir}/declaration-tags/html" --site-base-url https://docs.example.test/library/
     done
     run_driver scripts/test_declaration_metadata.py --binary "${binary}" \
         --output-root "${check_dir}/metadata-replay"

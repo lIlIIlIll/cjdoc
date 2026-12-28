@@ -1,6 +1,6 @@
 # Install and run the optional highlighting adapter
 
-Add static highlighting to JSON, Bash, Python, TOML and YAML fences. Cangjie fences use the built-in highlighter and do not need this adapter. Node.js is needed when generating the site, not when reading it.
+Add static highlighting to Python and YAML fences. Cangjie, JSON, Bash and TOML use built-in highlighters even when you supply the adapter. Node.js is needed only when generating external highlights, not when reading the site.
 
 ## Install the adapter
 
@@ -20,7 +20,7 @@ Add or update `[highlight]` in the project's `cjdoc.toml`:
 ```toml
 [highlight]
 mode = "static"
-languages = ["cangjie", "python"]
+languages = ["cangjie", "toml", "json", "bash", "python", "yaml"]
 on-error = "warn"
 ```
 
@@ -36,7 +36,7 @@ Open `target/doc/html/index.html` (or the configured output directory) and find 
 
 ## Languages and licensing
 
-The adapter accepts five wire names. Highlight.js core and all five grammars are BSD-3-Clause; see the [license](highlight.js-LICENSE) and [notice](NOTICE).
+The standalone adapter still accepts five wire names. The generator sends only `python` and `yaml`. Highlight.js core and all five grammars are BSD-3-Clause; see the [license](highlight.js-LICENSE) and [notice](NOTICE).
 
 | Wire language | Upstream module |
 | --- | --- |
@@ -98,7 +98,7 @@ Normal EOF exits 0. I/O failure exits 2 with a bounded static stderr diagnostic.
 
 The Cangjie adapter in [`src/highlight/`](../../src/highlight/) must start this optional worker only when explicitly
 configured. It must never install npm packages or make generation depend on Node
-for the built-in Cangjie path. Send canonical allowed languages and original
+for any built-in path. Send canonical allowed languages and original
 source with a unique id; bound request size and response reads independently.
 Match protocol, id, language, exact engine revision, byteLength, SHA-256 and
 state/reason; validate kind membership, span count, sorted nonoverlapping ranges
@@ -140,7 +140,7 @@ python3 scripts/highlight_acceptance.py --binary target/release/bin/main \
 
 `--sdk-receipt <path>` records and verifies the pinned SDK/stdx archive receipt;
 only archive names, hashes and target/version facts enter the report, not paths.
-The built-in revision is a bounded Lexer-behavior witness plus mapping revision,
+The Cangjie revision is a bounded Lexer-behavior witness plus mapping revision,
 not a claim to identify every grammar behavior or the complete SDK build.
 `--baseline-binary <path>` additionally measures the same input against a prior
 binary. `report.json` records elapsed generation time and IR/HTML/DOM/span counts

@@ -1,6 +1,5 @@
 protected package cjdoc.highlight
 
-import cjdoc.digest.Sha256Digest
 import cjdoc.model as public_model
 import std.collection.*
 
@@ -16,11 +15,15 @@ private func highlightBackendFailureDiagnostic(strict: Bool): public_model.Diagn
     diagnostic
 }
 
-protected func highlightCacheKey(source: String, language: String, disabled: Bool,
-    builtinRevision!: String = CANGJIE_HIGHLIGHT_REVISION): String {
-    Sha256Digest.digest(source) + ":" + language + ":" + CANGJIE_HIGHLIGHT_ENGINE + ":" +
-        builtinRevision + ":" + EXTERNAL_HIGHLIGHT_PROTOCOL + ":" +
-        EXTERNAL_HIGHLIGHT_REVISION + ":ignoreIllegals=true:" + disabled.toString()
+private func highlightEngine(language: String, backend: String): (String, String) {
+    if (backend == "external") { return (EXTERNAL_HIGHLIGHT_ENGINE, EXTERNAL_HIGHLIGHT_REVISION) }
+    match (language) {
+        case "cangjie" => (CANGJIE_HIGHLIGHT_ENGINE, CANGJIE_HIGHLIGHT_REVISION)
+        case "toml" => ("cjdoc-toml-lexer", "1")
+        case "json" => ("cjdoc-json-lexer", "1")
+        case "bash" => ("cjdoc-bash-lexer", "1")
+        case _ => ("cjdoc-plain", "1")
+    }
 }
 
 // Shared by signatures, comment fences and @example trees in projection order.
@@ -32,7 +35,7 @@ protected class HighlightGenerationBudget {
     private var spans: Int64 = 0
     private var exhausted: Bool = false
     private var backendFailed: Bool = false
-    private var builtinRevision: String = ""
+    private var cangjieRevision: String = ""
     private let cache = HashMap<String, public_model.CodeHighlight>()
     private let externalOptions: ?HighlightExternalOptions
     private let allowLanguage: ?(String) -> Bool
@@ -67,21 +70,26 @@ protected class HighlightGenerationBudget {
         preparedBytes += source.size
         // Lexical data only: no owner, routes, audience identifiers or semantic links.
         // This cache lives only for this projected generation and is never exported.
-        let needsLexer = !disabled && public_model.codeLanguageBackend(normalized) == "builtin" &&
-            source.size <= MAX_HIGHLIGHT_BLOCK_BYTES
-        if (needsLexer && builtinRevision.isEmpty()) {
-            builtinRevision = try { cangjieLexerBehaviorRevision() }
+        let backend = public_model.codeLanguageBackend(normalized)
+        let (engine, mapping) = highlightEngine(normalized, backend)
+        let needsLexer = !disabled && normalized == "cangjie" && source.size <= MAX_HIGHLIGHT_BLOCK_BYTES
+        if (needsLexer && cangjieRevision.isEmpty()) {
+            cangjieRevision = try { cangjieLexerBehaviorRevision() }
                 catch (_: Exception) { CANGJIE_HIGHLIGHT_REVISION + "/lexer-witness-unavailable" }
         }
-        let revision = if (needsLexer) { builtinRevision } else { CANGJIE_HIGHLIGHT_REVISION }
-        let key = highlightCacheKey(source, normalized, disabled, builtinRevision: revision)
+        let revision = if (needsLexer) { cangjieRevision } else { mapping }
+        let protocol = if (backend == "external") { EXTERNAL_HIGHLIGHT_PROTOCOL + ":ignoreIllegals=true" } else { "" }
+        let sourceHash = public_model.contractFingerprint(source)
+        let key = "${sourceHash}:${engine}:${revision}:${protocol}:${disabled}:${normalized}"
         let value = match (cache.get(key)) {
             case Some(found) => found
             case None =>
-                let prepared = publicCodeHighlight(source, normalized, externalOptions: externalOptions,
-                    disabledReason: if (disabled) { Some("disabled") }
-                        else if (revision.endsWith("/lexer-witness-unavailable")) { Some("lexer-failed") }
-                        else { None }, witness: witness, builtinRevision: Some(revision))
+                let reason = if (disabled) { Some("disabled") }
+                    else if (revision.endsWith("/lexer-witness-unavailable")) { Some("lexer-failed") }
+                    else { None<String> }
+                let result = highlightCode(source, normalized, backend,
+                    externalOptions: externalOptions, disabledReason: reason, witness: witness)
+                let prepared = toPublicHighlight(sourceHash, result, revision)
                 if (prepared.state == "complete" || prepared.state == "partial" ||
                     ["disabled", "no-language", "unsupported"].contains(
                         prepared.reason.getOrDefault({ => "" }))) { cache[key] = prepared }
@@ -148,13 +156,7 @@ protected func retainedHighlightBackendDiagnostics(source: public_model.Document
     result.toArray()
 }
 
-protected func publicCodeHighlight(source: String, language: String,
-    externalOptions!: ?HighlightExternalOptions = None,
-    disabledReason!: ?String = None, witness!: Array<String> = [],
-    builtinRevision!: ?String = None): public_model.CodeHighlight {
-    let normalized = public_model.normalizeCodeLanguage(language)
-    let value = highlightCode(source, normalized, public_model.codeLanguageBackend(normalized),
-        externalOptions: externalOptions, disabledReason: disabledReason, witness: witness)
+private func toPublicHighlight(sourceHash: String, value: CodeHighlight, revision: String): public_model.CodeHighlight {
     let spans = ArrayList<public_model.CodeSpan>()
     for (span in value.spans()) {
         spans.add(public_model.CodeSpan(span.startByte, span.endByte, codeKindName(span.kind)))
@@ -164,39 +166,41 @@ protected func publicCodeHighlight(source: String, language: String,
         case CodeHighlightState.Partial => "partial"
         case CodeHighlightState.Plain => "plain"
     }
-    let revision = if (value.engineId == CANGJIE_HIGHLIGHT_ENGINE) {
-        builtinRevision.getOrDefault({ => value.engineRevision })
-    } else { value.engineRevision }
-    public_model.CodeHighlight(normalized, public_model.contractFingerprint(source), source.size,
+    public_model.CodeHighlight(value.language, sourceHash, value.byteLength,
         value.engineId, revision, state, value.reason, spans.toArray())
 }
 
 protected func highlightCode(source: String, language: String, backend: String,
     externalOptions!: ?HighlightExternalOptions = None,
     disabledReason!: ?String = None, witness!: Array<String> = []): CodeHighlight {
-    if (source.size > MAX_HIGHLIGHT_BLOCK_BYTES) {
-        return CodeHighlight(source, language, [], CodeHighlightState.Plain, Some("resource-limit"))
+    let (engine, revision) = highlightEngine(language, backend)
+    func plain(reason: String): CodeHighlight {
+        CodeHighlight(source, language, [], CodeHighlightState.Plain, Some(reason),
+            engineId: engine, engineRevision: revision)
     }
+    if (source.size > MAX_HIGHLIGHT_BLOCK_BYTES) { return plain("resource-limit") }
     // A configured-off language outranks the backend vocabulary: the block is not
     // colored because the project said so, not because a backend was missing.
     if (let Some(reason) <- disabledReason) {
         if (!language.isEmpty()) {
-            return CodeHighlight(source, language, [], CodeHighlightState.Plain, Some(reason))
+            return plain(reason)
         }
     }
     try {
         if (backend == "builtin") {
-            let (spans, state, reason) = if (witness.isEmpty()) { cangjieHighlightSpans(source) }
+            let (spans, state, reason) = if (language != "cangjie") { fenceHighlightSpans(source, language) }
+                else if (witness.isEmpty()) { cangjieHighlightSpans(source) }
                 else { cangjieSignatureHighlightSpans(source, witness) }
-            return CodeHighlight(source, language, spans, state, reason)
+            return CodeHighlight(source, language, spans, state, reason,
+                engineId: engine, engineRevision: revision)
         }
         if (backend == "external") {
             if (let Some(options) <- externalOptions) { return externalCodeHighlight(source, language, options) }
         }
         let reason = if (backend == "external") { "backend-unavailable" }
             else if (language.isEmpty()) { "no-language" } else { "unsupported" }
-        CodeHighlight(source, language, [], CodeHighlightState.Plain, Some(reason))
+        plain(reason)
     } catch (_: Exception) {
-        CodeHighlight(source, language, [], CodeHighlightState.Plain, Some("invalid-spans"))
+        plain("invalid-spans")
     }
 }

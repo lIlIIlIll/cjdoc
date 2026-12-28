@@ -3,7 +3,7 @@ package cjdoc.render
 import cjdoc.model.*
 import cjdoc.render.agent.{DocumentationReadSnapshot, DocumentationReportAttachment, appendAgentReadableArtifacts,
     appendSymbolIndexArtifacts, buildDocumentationSearchProjection, reportAttachmentViews}
-import cjdoc.render.foundation.ReportAttachmentView
+import cjdoc.render.foundation.{ReportAttachmentView, RenderTextBuffer, escapeHtml}
 import cjdoc.render.codec.{docIrFitsEncodedBudget, validateTypedDocumentationSet}
 import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderPageCache, RenderResourceLimitException}
 import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageArtifacts, appendHtmlArtifacts,
@@ -11,8 +11,10 @@ import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageA
 import cjdoc.render.markdown.site.appendMarkdownSiteArtifacts
 import cjdoc.render.publication.projectDocumentationLanguage
 public import cjdoc.render.reading.{ApiOrderGroup, ApiOrderOptions, ApiOrderScope}
+import cjdoc.render.routes.{apiHtmlWebPath, percentEncodeRouteComponent}
 import cjdoc.render.search.searchStaticProfileName
 import std.collection.*
+import std.sort.*
 
 public class HtmlDocumentationRenderer <: DocumentationRenderer {
     public prop format: String { get() { "html" } }
@@ -80,6 +82,61 @@ public class DocumentationCoverageRenderer <: DocumentationRenderer {
     }
 }
 
+protected func validateSiteBaseUrl(value: String): Unit {
+    let message = "--site-base-url requires an absolute HTTP(S) directory URL without credentials, query or fragment"
+    if (value.size >= 2048 || !isSafeAbsoluteDocumentationUrl(value, allowFragment: false, allowQuery: false)) {
+        throw IllegalArgumentException(message)
+    }
+    let location = value.split("://", 2)[1]
+    let host = location.split("/", 2)[0].split(":", 2)[0]
+    if (location.contains("//") || host.size > 253) { throw IllegalArgumentException(message) }
+    for (part in host.split(".") where part.size > 63) { throw IllegalArgumentException(message) }
+    // The navigation profile also accepts IRIs. Sitemap loc values must be URLs.
+    for (index in 0..location.size) {
+        let byte = location[index]
+        if (byte >= 0x80 || byte == b'[' || byte == b']' || byte == b'^' || byte == b'`' ||
+            byte == b'{' || byte == b'|' || byte == b'}') { throw IllegalArgumentException(message) }
+    }
+}
+
+private func collectSitemapRoutes(paths: ArrayList<String>, prefix: String,
+    context: DocumentationReadSnapshot, projection: RenderProjection): Unit {
+    paths.add(prefix + "index.html")
+    paths.add(prefix + "validation.html")
+    for (page in context.selectedPages()) {
+        paths.add(prefix + percentEncodeRouteComponent(page.route, ""))
+    }
+    for (pkg in projection.packages) {
+        paths.add(prefix + apiHtmlWebPath(projection.packageFile(pkg.source.moduleId, pkg.source.name)))
+    }
+    // Only declarations and overload selectors have a default-language mount.
+    let apiPrefix = if (projection.unprefixedApiLocale.isEmpty()) { prefix } else { "" }
+    let routes = projection.apiRoutes.getOrThrow()
+    for (symbol in projection.visibleSymbols) { paths.add(apiPrefix + routes.webPath(symbol.id)) }
+    for (choice in routes.selectionPages) { paths.add(apiPrefix + apiHtmlWebPath(choice.file)) }
+}
+
+private func appendSitemap(artifacts: RenderArtifactStore, base: String, paths: ArrayList<String>): Unit {
+    if (paths.size > 50000) { throw IllegalArgumentException("sitemap.xml exceeds 50000 URLs") }
+    let prefix = base.removeSuffix("/") + "/"
+    let escaped = escapeHtml(prefix)
+    let out = RenderTextBuffer(limit: 50 * 1024 * 1024)
+    out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.append("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    sort(paths)
+    for (path in paths) {
+        if (prefix.size + path.size >= 2048) {
+            throw IllegalArgumentException("--site-base-url produces a sitemap URL of 2048 characters or more")
+        }
+        out.append("  <url><loc>")
+        out.append(escaped)
+        out.append(path)
+        out.append("</loc></url>\n")
+    }
+    out.append("</urlset>\n")
+    let _ = artifacts.addTextParts("html/sitemap.xml", "application/xml; charset=utf-8", out.parts())
+}
+
 /**
  * Render every requested format into the caller's artifact store. This is the
  * single renderer chain: the public array entry points wrap it with an in-memory
@@ -92,15 +149,21 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None): Unit {
+    let sitemap = siteBaseUrl.map({ base =>
+        if (!formats.contains("html")) { throw IllegalArgumentException("--site-base-url requires HTML directory output") }
+        validateSiteBaseUrl(base)
+        ArrayList<String>()
+    })
     if (allLanguages) {
         renderAllDocumentationLanguagesInto(artifacts, documentation, formats, docVersion,
             agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder,
-            jobs: jobs, pageCache: pageCache)
-        return
+            jobs: jobs, pageCache: pageCache, sitemap: sitemap)
+    } else {
+        renderDocumentationLocaleInto(artifacts, documentation, formats, documentationLanguage(locale), docVersion,
+            agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache, sitemap: sitemap)
     }
-    renderDocumentationLocaleInto(artifacts, documentation, formats, documentationLanguage(locale), docVersion,
-        agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache)
+    if (let Some(paths) <- sitemap) { appendSitemap(artifacts, siteBaseUrl.getOrThrow(), paths) }
 }
 
 internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
@@ -108,7 +171,8 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     agentFull: Bool, reports: Array<DocumentationReportAttachment>, htmlFonts: HtmlFontOptions,
     apiOrder: ApiOrderOptions,
     mountedApi!: ?LanguageArtifactStore = None,
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None,
+    sitemap!: ?ArrayList<String> = None, sitePrefix!: String = ""): Unit {
     let localized = projectDocumentationLanguage(documentation, locale)
     if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
         throw RenderResourceLimitException(
@@ -171,25 +235,29 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
         // Machine companions are emitted at their original position, after the
         // validation page, through the same store instead of a second collector.
         match (htmlSnapshot) {
-            case Some(context) => appendAgentReadableArtifacts(artifacts, context,
-                includeFull: agentFull, version: docVersion, includeValidation: true,
-                reports: reports)
+            case Some(context) =>
+                appendAgentReadableArtifacts(artifacts, context, includeFull: agentFull,
+                    version: docVersion, includeValidation: true, reports: reports)
+                if (let Some(paths) <- sitemap) {
+                    collectSitemapRoutes(paths, sitePrefix, context, htmlProjection.getOrThrow())
+                }
             case None => ()
         }
     }
 }
 
+/** Set siteBaseUrl to the public HTTP(S) root of html/ to include a canonical sitemap. */
 public func renderDocumentationFormatsWithOptions(documentation: DocumentationSet,
     formats: Array<String>, locale!: String = "zh-CN", docVersion!: ?String = None,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None):
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None):
     Array<RenderArtifact> {
     let collected = RenderArtifactCollector()
     renderDocumentationInto(collected, documentation, formats, locale: locale,
-        docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
+        docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
         reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
     collected.toArray()
 }

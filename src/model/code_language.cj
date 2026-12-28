@@ -37,14 +37,13 @@ public func normalizeCodeLanguage(value: String): String {
  *
  * The result is a selection, not an authorization: `"external"` only says that
  * the language is in the supported grammar table, and the caller still decides
- * whether an external adapter may run. Cangjie always stays on the built-in
- * backend and is never handed to an external grammar.
+ * whether an external adapter may run. Built-in languages never use the adapter.
  */
 public func codeLanguageBackend(value: String): String {
     match (normalizeCodeLanguage(value)) {
         case "" => "plain"
-        case "cangjie" => "builtin"
-        case "json" | "bash" | "python" | "toml" | "yaml" => "external"
+        case "cangjie" | "toml" | "json" | "bash" => "builtin"
+        case "python" | "yaml" => "external"
         case _ => "plain"
     }
 }

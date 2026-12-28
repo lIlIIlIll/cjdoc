@@ -26,6 +26,10 @@ import yjson.*
 public class DocumentationQuerySession {
     private let execution: QueryExecution
 
+    internal init(execution: QueryExecution) {
+        this.execution = execution
+    }
+
     /** Load explicit frozen snapshots through the bounded caller-supplied loader. */
     public init(snapshotPaths: Array<String>) {
         execution = QueryExecution(loadDocumentationQuerySources(snapshotPaths))

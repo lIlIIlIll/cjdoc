@@ -202,7 +202,7 @@ NATIVE_SERVER_KIND = "native-cjdoc-mcp"
 # never contacts its server, or contacts one without these tools, has not
 # performed the arm under evaluation.
 BASELINE_TOOLS = ("list_documents", "read_document")
-NATIVE_TOOLS = ("resolve_docs", "search", "get_symbol")
+NATIVE_TOOLS = ("resolve_docs", "search", "get_symbol", "diff_api")
 
 
 def codex_command(options: "RunOptions", session: Path, prompt: str,
@@ -538,7 +538,7 @@ def run_one(options: RunOptions, run: dict, session: Path) -> dict:
             "requests": options.placeholders.scrub(transport.get("toolRequests")),
             "results": transport.get("toolResults"),
             "resultBytes": result_bytes,
-            "measurement": ("sum of serialized tools/call result JSON delivered over stdio, "
+            "measurement": ("sum of serialized tool and resource result/error JSON delivered over stdio, "
                             "never deduplicated; the relay enforces the fixed limits"),
             "transport": options.placeholders.scrub(transport),
         },

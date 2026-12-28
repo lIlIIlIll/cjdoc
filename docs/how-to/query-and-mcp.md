@@ -205,7 +205,7 @@ codex mcp list
 **预期结果**：`codex mcp add` 输出 `Added global MCP server 'cjdoc'.`，`codex mcp list` 里出现名为 `cjdoc` 的条目及其命令与参数。
 
 > [!NOTE]
-> 上述输出表示配置已登记，实际生效需启动客户端并确认 `cjdoc` 已连接、工具列表包含 `resolve_docs`、`search`、`get_symbol`。
+> 上述输出表示配置已登记。启动客户端后，确认 `cjdoc` 已连接，工具列表包含 `resolve_docs`、`search`、`get_symbol`、`diff_api`。
 
 其它客户端使用相同的绝对 `command` 和三个 `args`。运行库环境变量按平台设置：Linux 传 `LD_LIBRARY_PATH`，macOS 传 SDK 环境脚本设置的 `DYLD` 变量，Windows 传原生 `PATH`（可执行文件与清单使用 Windows 原生绝对路径）。客户端不继承终端环境时，需在 MCP 配置里显式填写这些变量。
 
@@ -239,9 +239,27 @@ for line in p.stdout.splitlines():
 PY
 ```
 
-**预期结果**：前两行类似 `server: {'name': 'cjdoc', 'version': '0.7.10'}`、`tools: ['resolve_docs', 'search', 'get_symbol']`，第三行 `isError: False status: ok`。`structuredContent` 是完整结果，`content[0].text` 只是其中的可读 `text`。
+**预期结果**：前两行类似 `server: {'name': 'cjdoc', 'version': '0.7.10'}`、`tools: ['resolve_docs', 'search', 'get_symbol', 'diff_api']`，第三行 `isError: False status: ok`。`search` 的 `structuredContent` 是完整结果，`content[0].text` 是其中的可读 `text`。
 
 `isError` 只对 `ok`、`ambiguous`、`not_found`、`source_incomplete` 为 `false`；其余查询状态仍是正常工具结果，只是带 `isError: true` 和完整的 `error` envelope，所以你能读到原因而不是猜协议错误。
+
+### 阅读指南或比较两个版本
+
+在支持资源浏览的客户端打开 `cjdoc` 的资源列表，选择 `guides` 下的页面。直接发协议消息时，先调用 `resources/list`，再把选中条目的 `uri` 原样传给 `resources/read`。`contents[0].text` 就是 Markdown 正文。列表有 `nextCursor` 时，用它作为下一页的 `cursor`。
+
+比较两个已生成的版本时，在启动参数中分别指定两个清单：
+
+```bash
+cjdoc mcp --snapshot old/html/agent/manifest.json --snapshot new/html/agent/manifest.json
+```
+
+完成初始化后，把两个清单里的 `snapshotId` 分别填入以下 `tools/call` 参数：
+
+```json
+{"name":"diff_api","arguments":{"baselineSnapshotId":"旧快照 ID","currentSnapshotId":"新快照 ID","maxBytes":1048576}}
+```
+
+先检查 `isError`，再看 `structuredContent.comparisonState` 和 `summary.breaking`。`partial` 表示比较依据不完整，即使破坏性变更数为零，也不能据此断言兼容。报告放不下时按提示调整 `maxBytes`，详见[查询协议](../reference/query-protocol.md#比较快照-diff_api)。
 
 ## 失败时怎么办
 

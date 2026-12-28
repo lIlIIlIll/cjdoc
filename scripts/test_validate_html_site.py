@@ -123,6 +123,15 @@ class ValidateHtmlSiteTest(unittest.TestCase):
             '<script defer src="search.js"></script></body></html>'
         )
         (root / "index.html").write_text(index, encoding="utf-8", newline="\n")
+        (root / "agent").mkdir()
+        (root / "agent/manifest.json").write_text(
+            '{"fullReference":null,"representations":[]}', encoding="utf-8")
+        for name in ("symbol-index.json", "navigation-index.json"):
+            (root / name).write_text("{}", encoding="utf-8")
+        (root / "llms.txt").write_text(
+            "# Fixture\n\n## Start here\n\n- [API](index.html)\n- [Navigation](navigation-index.json)\n"
+            "- [Symbols](symbol-index.json)\n- [Search](search-index.json)\n- [Manifest](agent/manifest.json)\n",
+            encoding="utf-8", newline="\n")
         (root / "theme-bootstrap.js").write_text(
             canonical_theme_bootstrap_script(), encoding="utf-8", newline="\n"
         )
@@ -323,6 +332,42 @@ class ValidateHtmlSiteTest(unittest.TestCase):
         )
         return canonical, alias
 
+    def test_discovery_rejects_missing_links_aliases_and_nonpages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_site(root)
+            self.write_package_pair(root)
+            declaration = root / "Fixture/example/index.html"
+            declaration.write_text(declaration.read_text(encoding="utf-8").replace(
+                "</head>", '<link rel="canonical" href="../../Fixture/example/"></head>'), encoding="utf-8")
+            (root / "agent/manifest.json").write_text(json.dumps({
+                "fullReference": None,
+                "representations": [{"kind": "package", "html": "packages/fixture/index.html"}],
+            }), encoding="utf-8")
+            llms = root / "llms.txt"
+            directory_text = (llms.read_text(encoding="utf-8") +
+                              "\n## API packages\n\n- [Fixture](<packages/fixture/index.html>)\n")
+            llms.write_text(directory_text, encoding="utf-8", newline="\n")
+            sitemap = root / "sitemap.xml"
+            prefix = "https://docs.example.test/lib/"
+            xml = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+                   "".join(f"<url><loc>{prefix}{route}</loc></url>"
+                           for route in ("Fixture/example/", "index.html", "packages/fixture/")) +
+                   "</urlset>")
+            sitemap.write_text(xml, encoding="utf-8")
+            result = self.validate(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for replacement in ("packages/package-fixture.html", "search-index.json", "index.html",
+                                "../outside", "missing.html", "https://other.example.test/"):
+                with self.subTest(replacement=replacement):
+                    url = replacement if "://" in replacement else prefix + replacement
+                    sitemap.write_text(xml.replace(prefix + "packages/fixture/", url), encoding="utf-8")
+                    self.assertIn("sitemap.xml", self.validate(root).stderr)
+            sitemap.write_text(xml, encoding="utf-8")
+            for link in ("- [Manifest](agent/manifest.json)\n", "- [Fixture](<packages/fixture/index.html>)\n"):
+                llms.write_text(directory_text.replace(link, ""), encoding="utf-8", newline="\n")
+                self.assertIn("llms.txt", self.validate(root).stderr)
+
     def test_accepts_bound_package_compatibility_body(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -341,8 +386,6 @@ class ValidateHtmlSiteTest(unittest.TestCase):
                 mount.mkdir(parents=True)
                 self.write_site(mount)
                 self.write_package_pair(mount)
-                (mount / "agent").mkdir()
-                (mount / "agent" / "manifest.json").write_text("{}", encoding="utf-8")
 
             result = self.validate(root)
             self.assertEqual(result.returncode, 0, result.stderr)

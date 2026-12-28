@@ -81,6 +81,15 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory "$OUT/html"
 
 ## 5. 发布整个 HTML 目录
 
+默认生成的 `llms.txt` 将指南、包入口和 `agent/manifest.json` 列在一起。若还需要搜索引擎用的站点地图，把下面的示例地址换成实际托管 `$OUT/html/` 的地址，保留部署子目录：
+
+```bash
+cjdoc generate --project . --format html --output "$OUT" \
+  --site-base-url https://docs.example.test/library/
+```
+
+打开 `$OUT/html/sitemap.xml`，确认 `<loc>` 里的地址都以部署地址开头。已有 `docs.json` 时也可以用 `cjdoc render --input docs.json --format html --output "$OUT" --site-base-url https://docs.example.test/library/`。用 `--all-languages` 发布时，地址不要附加语言目录，所有语言共用一份[站点地图](../reference/artifacts.md#多语言产物布局)。
+
 确认生成命令以 `0` 结束，再把 `$OUT/html/` 的**全部内容**上传到托管平台的文档根目录。保留子目录、相对路径和文件名大小写。若有多语言或多版本，发布共同的站点根，不要只传一棵语言或版本子树。
 
 从托管地址打开首页，搜索一个声明，再直接打开它的链接。若首页可用但搜索、样式或深链失效，检查是否漏传了资源、索引或页面子目录。发布前检查报告、源码链接以及 `agent/` 中的机器文档是否适合公开；[选择受众不等于脱敏](select-inputs.md)。
