@@ -472,13 +472,15 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
             self.git(repo, "add", "scripts")
             self.git(repo, "commit", "-q", "-m", "add verifier")
 
+            environment = os.environ.copy()
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
             result = subprocess.run(
                 [sys.executable, "scripts/verify_repository_inputs.py", "--require-tracked"],
-                cwd=repo, text=True, capture_output=True, check=False,
+                cwd=repo, env=environment, text=True, capture_output=True, check=False,
             )
 
             self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
-            self.assertFalse((scripts / "__pycache__").exists())
+            self.assertEqual(list(scripts.rglob("__pycache__")), [])
 
     @unittest.skipIf(os.name == "nt", "fake validator uses a POSIX shebang")
     def test_real_binary_path_round_trips_all_v9_goldens_and_rejects_corruption(self) -> None:

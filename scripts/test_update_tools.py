@@ -201,7 +201,8 @@ class UpdateToolsTest(unittest.TestCase):
         result = subprocess.run(
             UpdateToolsTest.bash_command(f"scripts/{script}"), cwd=repo,
             text=True, capture_output=True, check=False,
-            env={**os.environ, **(environment or {})},
+            # Golden fixtures own their producer, not the acceptance stage's binary.
+            env={**os.environ, "CJDOC_BINARY": "", **(environment or {})},
         )
         return result
 
@@ -393,11 +394,9 @@ class UpdateToolsTest(unittest.TestCase):
             self.make_repo(repo)
             override = Path(temporary) / "override"
             self.make_repo(override)
-            environment = os.environ.copy()
-            environment["CJDOC_SOURCE_EDGES_PROJECT"] = str(
-                override / "tests/fixtures/projects/basic"
-            )
-            result = self.run_script(repo, "update_goldens.sh", environment)
+            result = self.run_script(repo, "update_goldens.sh", {
+                "CJDOC_SOURCE_EDGES_PROJECT": str(override / "tests/fixtures/projects/basic"),
+            })
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("requires expected commit and subtree tree ids", result.stderr)
             self.assertFalse((repo / "tests/fixtures/golden-v22").exists())
@@ -416,13 +415,11 @@ class UpdateToolsTest(unittest.TestCase):
             tree = self.git(
                 override, "rev-parse", "HEAD:tests/fixtures/projects/basic"
             )
-            environment = os.environ.copy()
-            environment.update({
+            result = self.run_script(repo, "update_goldens.sh", {
                 "CJDOC_SOURCE_EDGES_PROJECT": str(project),
                 "CJDOC_SOURCE_EDGES_COMMIT": commit,
                 "CJDOC_SOURCE_EDGES_TREE": tree,
             })
-            result = self.run_script(repo, "update_goldens.sh", environment)
             self.assertEqual(result.returncode, 0, msg=result.stderr)
             receipt = json.loads(
                 (repo / "target/golden-update/fixture-snapshot.json").read_text()

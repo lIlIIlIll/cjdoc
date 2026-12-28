@@ -14,7 +14,7 @@ verify_cli_suites() {
 stage_cli() {
     local -a completed_cli_suites=()
     cd "${repo}"
-    require_identity
+    require_fixture_binaries
     refuse_existing_outputs fixtures
     if [[ -n "${output_root}" ]]; then
         check_dir="${output_root}"
@@ -39,16 +39,6 @@ stage_cli() {
     }
     trap cleanup_cli EXIT
 
-    if [[ -z "${main_binary}" ]]; then
-        main_binary="${repo}/target/release/bin/main"
-        if [[ -f "${main_binary}.exe" ]]; then
-            main_binary="${main_binary}.exe"
-        fi
-    fi
-    if [[ -z "${worker_binary}" ]]; then
-        worker_binary="$(resolve_worker_binary)"
-    fi
-    export CJDOC_CHIR_WORKER="${worker_binary}"
     local binary="${main_binary}"
     check_cli_wire "${binary}" "${check_dir}"
     check_cli_roundtrip "${binary}" "${check_dir}"
