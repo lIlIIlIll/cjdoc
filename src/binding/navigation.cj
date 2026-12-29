@@ -6,6 +6,26 @@ import cjdoc.semantic.SymbolRelationship
 import cjdoc.source.model.{SourceDeclaration, SourceFileOrigin, SourceSnapshot, TypeRef}
 import std.collection.*
 
+// Navigation needs source visibility (not provider visibility), top-level aliases,
+// and the original owner ordinal. Ordinary leaf functions need only their key.
+internal class NavigationSources {
+    let sourceFileOrigins: ArrayList<SourceFileOrigin>
+    let candidates = ArrayList<SourceDeclaration>()
+    let owners = ArrayList<(Int64, SourceDeclaration)>()
+    let keys: ArrayList<String>
+
+    init(source: SourceSnapshot) {
+        sourceFileOrigins = source.sourceFileOrigins
+        keys = ArrayList<String>(source.declarations.size)
+    }
+
+    func record(declaration: SourceDeclaration): Unit {
+        if (typeTargetCandidate(declaration) || declaration.kind == "typeAlias") { candidates.add(declaration) }
+        if (!declaration.relationships.isEmpty()) { owners.add((keys.size, declaration)) }
+        keys.add(declaration.sourceKey)
+    }
+}
+
 protected class NavigationTarget {
     protected let symbolId: ?String
     protected let ambiguous: Bool
@@ -103,13 +123,13 @@ private func unavailableNavigationTarget(ambiguous!: Bool = false): NavigationTa
 }
 
 private func findNavigationTarget(spelling: String, owner: SourceDeclaration,
-    source: SourceSnapshot, idsBySourceKey: HashMap<String, String>): NavigationTarget {
+    source: NavigationSources, idsBySourceKey: HashMap<String, String>): NavigationTarget {
     let head = navigationHead(spelling)
     var bestScore: Int64 = -1
     var best = ArrayList<Int64>()
     var index: Int64 = 0
-    while (index < source.declarations.size) {
-        let candidate = source.declarations[index]
+    while (index < source.candidates.size) {
+        let candidate = source.candidates[index]
         if (!matchesNavigationTarget(head, owner, candidate)) {
             index++
             continue
@@ -125,7 +145,7 @@ private func findNavigationTarget(spelling: String, owner: SourceDeclaration,
     }
     if (best.isEmpty()) { return unavailableNavigationTarget() }
     if (best.size > 1) { return unavailableNavigationTarget(ambiguous: true) }
-    match (idsBySourceKey.get(source.declarations[best[0]].sourceKey)) {
+    match (idsBySourceKey.get(source.candidates[best[0]].sourceKey)) {
         case Some(id) => NavigationTarget(Some(id))
         case None => unavailableNavigationTarget()
     }
@@ -157,7 +177,7 @@ private class NavigationImports {
         false
     }
 
-    func names(source: SourceSnapshot, owner: SourceDeclaration, head: String): HashSet<String> {
+    func names(source: NavigationSources, owner: SourceDeclaration, head: String): HashSet<String> {
         let key = "${owner.moduleId}\n${owner.source.path}"
         if (let Some(index) <- indexes.get(key)) {
             return HashSet<String>(index.candidates(head, work))
@@ -178,12 +198,12 @@ private class NavigationImports {
 }
 
 private func importedNavigationTarget(spelling: String, owner: SourceDeclaration,
-    source: SourceSnapshot, idsBySourceKey: HashMap<String, String>, imports: NavigationImports): NavigationTarget {
+    source: NavigationSources, idsBySourceKey: HashMap<String, String>, imports: NavigationImports): NavigationTarget {
     let head = navigationTypeKey(navigationHead(spelling))
     let names = imports.names(source, owner, head)
     if (names.isEmpty()) { return unavailableNavigationTarget() }
     var selected: ?SourceDeclaration = None
-    for (candidate in source.declarations where candidate.ownerIndex < 0) {
+    for (candidate in source.candidates where candidate.ownerIndex < 0) {
         if (candidate.kind == "typeAlias" && candidate.moduleId == owner.moduleId &&
             candidate.packageName == owner.packageName && candidate.name == head) {
             return unavailableNavigationTarget()
@@ -282,16 +302,11 @@ private func addReverseRelationship(target: SymbolDoc, source: SymbolDoc, kind: 
         targetSymbolId: Some(source.id)))
 }
 
-private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: DocumentationSet,
+private func resolveSourceTypeRelations(source: NavigationSources, documentation: DocumentationSet,
     idsBySourceKey: HashMap<String, String>, omittedIndices: HashSet<Int64>): Unit {
     let imports = NavigationImports(documentation)
-    var index: Int64 = 0
-    while (index < source.declarations.size && index < documentation.symbols.size) {
-        if (omittedIndices.contains(index)) {
-            index++
-            continue
-        }
-        let sourceDeclaration = source.declarations[index]
+    for ((index, sourceDeclaration) in source.owners) {
+        if (omittedIndices.contains(index)) { continue }
         let symbol = documentation.symbols[index]
         if (supportsNavigation(documentation, symbol.moduleId)) {
             for (relationship in sourceDeclaration.relationships) {
@@ -305,10 +320,8 @@ private func resolveSourceTypeRelations(source: SourceSnapshot, documentation: D
                 setNavigationRelationship(symbol, relationship.kind, relationship.targetSpelling, target)
             }
         }
-        index++
     }
 }
-
 
 private func ownerSymbol(symbols: ArrayList<SymbolDoc>, symbol: SymbolDoc): ?SymbolDoc {
     match (symbol.ownerId) {
@@ -393,7 +406,7 @@ private func resolveReverseRelations(documentation: DocumentationSet,
     }
 }
 
-internal func resolveNavigationRelations(source: SourceSnapshot, documentation: DocumentationSet,
+internal func resolveNavigationRelations(source: NavigationSources, documentation: DocumentationSet,
     idsBySourceKey: HashMap<String, String>, omittedIndices: HashSet<Int64>): Unit {
     resolveSourceTypeRelations(source, documentation, idsBySourceKey, omittedIndices)
     resolveOverrideRelations(documentation, omittedIndices)

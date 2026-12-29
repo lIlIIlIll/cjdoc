@@ -11,6 +11,7 @@ import cjdoc.quality.lintDocumentation
 import cjdoc.documentation.loadDocumentationQualityConfig
 import cjdoc.model as public_model
 import cjdoc.render as public_render
+import cjdoc.render.codec.validateBundleModel
 import std.collection.*
 
 internal class GeneratedDocumentation {
@@ -30,7 +31,7 @@ internal func generateDocumentationWithSource(request: GenerationRequest,
     GeneratedDocumentation(documentation, finishGeneratedDocumentation(documentation, request))
 }
 
-private func finishGeneratedDocumentation(documentation: DocumentationSet,
+internal func finishGeneratedDocumentation(documentation: DocumentationSet,
     request: GenerationRequest): public_model.DocumentationSet {
     let qualityConfig = measureStage("quality.i18n_lint_examples", { =>
         prepareDocumentationMetadata(documentation)
@@ -62,11 +63,19 @@ private func finishGeneratedDocumentation(documentation: DocumentationSet,
     // Every diagnostic in this generation uses the same quality policy.
     let result = measureStage("projection.public", { =>
         let captured = publicDocumentation(documentation, request, qualityConfig, capturePages: true)
+        // Only a directory CLI request owns this graph exclusively. Highlight retries,
+        // metadata and cross-module navigation have all finished at this point.
+        if (request.directoryBundle) {
+            documentation.symbols.clear()
+            documentation.diagnostics.clear()
+            documentation.sourceFileOrigins.clear()
+        }
         let translated = withTranslationDiagnostics(captured, qualityConfig, request.requiredLanguages)
         boundGeneratedDocumentation(translated, request)
     })
     let _ = measureStage("doc_ir.validate", { =>
-        public_render.validateDocumentationSet(result, maxDocumentBytes: request.maxDocIrBytes)
+        if (request.directoryBundle) { validateBundleModel(result) }
+        else { public_render.validateDocumentationSet(result, maxDocumentBytes: request.maxDocIrBytes) }
         true
     })
     if (result.schemaVersion != public_model.DOC_IR_SCHEMA_VERSION) {

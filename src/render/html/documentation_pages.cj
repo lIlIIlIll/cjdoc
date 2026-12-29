@@ -161,7 +161,8 @@ private func appendCapturedPageHtmlBody(w: HtmlWriter, documentation: Documentat
 
 protected func appendCapturedPageArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, formats: Array<String>, locale: String,
-    version: ?String, htmlProjection: ?RenderProjection): Unit {
+    version: ?String, htmlProjection: ?RenderProjection,
+    readerOnly!: Bool = false): Unit {
     let pages = selectedDocumentationPages(documentation, locale)
     let projection = htmlProjection.getOrDefault({ => RenderProjection(documentation) })
     let assets = projectAssets(documentation, projection, pages: pages)
@@ -180,7 +181,8 @@ protected func appendCapturedPageArtifacts(artifacts: RenderArtifactStore,
             let _ = artifacts.addText("html/" + page.route, "text/html; charset=utf-8",
                 renderConceptualHtmlPage(documentation, projection, title, body, prefix,
                     source: Some(page.source), locale: locale, docVersion: version,
-                    pageRoute: Some(page.route), agentMarkdown: Some(agentPageMarkdownPath(page))))
+                    pageRoute: Some(page.route),
+                    agentMarkdown: if (readerOnly) { None } else { Some(agentPageMarkdownPath(page)) }))
         }
         if (formats.contains("markdown")) {
             let markdown = RenderTextBuffer()
@@ -198,9 +200,15 @@ protected func appendCapturedPageArtifacts(artifacts: RenderArtifactStore,
 }
 
 internal class CapturedApiGuideIndex {
+    private let fallbackSources = HashSet<String>()
     private let pagesBySymbol = HashMap<String, ArrayList<DocumentationPage>>()
 
     init(documentation: DocumentationSet, projection: RenderProjection, locale: String) {
+        if (!documentation.pages.isEmpty()) {
+            for (diagnostic in documentation.diagnostics where diagnostic.code == "CJDOC3026") {
+                if (let Some(source) <- diagnostic.source) { let _ = fallbackSources.add(source.path) }
+            }
+        }
         for (page in selectedDocumentationPages(documentation, locale)) {
             let related = HashSet<String>()
             for (id in page.targetSymbolIds) {
@@ -217,6 +225,8 @@ internal class CapturedApiGuideIndex {
             }
         }
     }
+
+    func hasMarkdownFallback(source: String): Bool { fallbackSources.contains(source) }
 
     private func add(page: DocumentationPage, symbolId: String, related: HashSet<String>): Unit {
         if (!related.add(symbolId)) { return }

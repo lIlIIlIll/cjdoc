@@ -2,7 +2,8 @@ protected package cjdoc.documentation.markdown
 
 import cjdoc.documentation.assets.LocalAssetCollector
 import cjdoc.model as public_model
-import markdown.{CodeBlockKind, ListDelimiter, ListKind, MarkdownEngine, MarkdownProfile, NodeKind, NodeRef, 
+import cjdoc.documentation.comments.DOCUMENTATION_MARKDOWN
+import markdown.{CodeBlockKind, ListDelimiter, ListKind, NodeKind, NodeRef,
     SourceBuffer, TableAlignment, TaskState}
 import std.collection.*
 
@@ -326,7 +327,7 @@ protected func publicMarkdown(body: String, assetCollector: LocalAssetCollector,
     if (body.isEmpty()) {
         return public_model.MarkdownNode("document")
     }
-    let result = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).build().parse(body)
+    let result = DOCUMENTATION_MARKDOWN.parse(body)
     publicMarkdownNode(result.document.root(), result.source, assetCollector, sourcePath, declarationSource, symbolId,
         context, 0, bindingPositions: bindingPositions)
 }
@@ -336,7 +337,7 @@ protected func publicAdmonitionMarkdown(level: String, body: String,
     if (!public_model.isAdmonitionLevel(level) || body.trimAscii().isEmpty()) {
         return public_model.MarkdownNode("document")
     }
-    let parsed = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).build().parse(body)
+    let parsed = DOCUMENTATION_MARKDOWN.parse(body)
     let children = ArrayList<public_model.MarkdownNode>()
     let sourceChildren = parsed.document.root().children()
     var index: Int64 = 0
@@ -382,7 +383,7 @@ protected func publicExampleMarkdown(body: String, assetCollector: LocalAssetCol
     declarationSource: public_model.SourceRange, symbolId: String,
     context: MarkdownGenerationContext): ?public_model.MarkdownNode {
     if (body.isEmpty()) { return None }
-    let result = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).build().parse(body)
+    let result = DOCUMENTATION_MARKDOWN.parse(body)
     let root = result.document.root()
     let hasCode = try {
         let (found, _) = exampleMarkdownCodeInspection(root, 0, MAX_GENERATED_MARKDOWN_NODES)

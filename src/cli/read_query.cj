@@ -3,7 +3,7 @@ protected package cjdoc.cli
 import cjdoc.digest.Sha256Digest
 import cjdoc.filesystem.{ensureNoSymbolicLinkAncestors, readTextBounded}
 import cjdoc.query.{DocumentationQueryException, QueryExecution, QUERY_INPUT_BYTES,
-    loadDocumentationQuerySources, queryStartupFailure}
+    loadDocumentationQuerySources, loadDocumentationTouchedQuerySources, queryStartupFailure}
 import cjdoc.model.{ApiContractSnapshot, ApiDiffReport}
 import std.collection.*
 import std.fs.*
@@ -11,6 +11,8 @@ import std.fs.*
 private class DocumentationReadCommand {
     let snapshots = ArrayList<String>()
     var request: ?String = None
+    var verificationScope: String = "whole_bundle"
+    var verificationScopeExplicit: Bool = false
 }
 
 private func parseDocumentationReadCommand(args: Array<String>): DocumentationReadCommand {
@@ -18,17 +20,28 @@ private func parseDocumentationReadCommand(args: Array<String>): DocumentationRe
     var index: Int64 = 1
     while (index < args.size) {
         let name = args[index]
-        if (name != "--snapshot" && name != "--request") {
+        if (name != "--snapshot" && name != "--request" && name != "--verification-scope") {
             throw DocumentationQueryException("invalid_request", "read_command_option",
                 "${name} is not valid for ${args[0]}.")
         }
         if (index + 1 >= args.size) {
-            throw DocumentationQueryException("invalid_request", "read_command_option", "${name} requires a path.")
+            throw DocumentationQueryException("invalid_request", "read_command_option", "${name} requires a value.")
         }
         let value = args[index + 1]
-        if (value.isEmpty()) { throw IllegalArgumentException("read command paths must not be empty") }
+        if (value.isEmpty()) { throw IllegalArgumentException("read command option values must not be empty") }
         if (name == "--snapshot") {
             options.snapshots.add(value)
+        } else if (name == "--verification-scope") {
+            if (options.verificationScopeExplicit) {
+                throw DocumentationQueryException("invalid_request", "verification_scope",
+                    "--verification-scope may only be specified once.")
+            }
+            if (value != "whole_bundle" && value != "touched_shards") {
+                throw DocumentationQueryException("invalid_request", "verification_scope",
+                    "--verification-scope must be whole_bundle or touched_shards.")
+            }
+            options.verificationScope = value
+            options.verificationScopeExplicit = true
         } else {
             if (args[0] != "query" || options.request.isSome()) {
                 throw DocumentationQueryException("invalid_request", "request_option",
@@ -99,7 +112,12 @@ protected func runDocumentationReadCli(args: Array<String>,
         let options = parseDocumentationReadCommand(args)
         // Loading explicit captured bytes is the only startup I/O. This path is
         // deliberately before generation, output locks, cache and SDK preflight.
-        let execution = QueryExecution(loadDocumentationQuerySources(options.snapshots.toArray()))
+        let execution = if (options.verificationScope == "touched_shards") {
+            QueryExecution.forTouchedSources(
+                loadDocumentationTouchedQuerySources(options.snapshots.toArray()))
+        } else {
+            QueryExecution(loadDocumentationQuerySources(options.snapshots.toArray()))
+        }
         let execute = open(execution)
         if (args[0] == "mcp") {
             return runDocumentationMcp(execute, McpCatalog(execution, compare))

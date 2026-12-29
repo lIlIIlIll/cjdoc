@@ -14,14 +14,129 @@ import sys
 sys.dont_write_bytecode = True
 try:
     from .reader_process import measured_process
-    from .strict_json import strict_dumps, strict_load
+    from .strict_json import strict_dumps, strict_load, strict_loads
 except ImportError:
     from reader_process import measured_process
-    from strict_json import strict_dumps, strict_load
+    from strict_json import strict_dumps, strict_load, strict_loads
 
 REPO = Path(__file__).resolve().parent.parent
 LIMITS = {"docIrMiB": 64, "artifactMiB": 64, "artifactTotalMiB": 512,
           "outputEntries": 65536, "typeOccurrences": 32768}
+LARGE_READER_TARGET_DECLARATIONS = 50000
+LARGE_READER_HEAP = "2GB"
+LARGE_READER_LIMITS = {"docIrMiB": 2048, "artifactMiB": 96, "artifactTotalMiB": 1536,
+                       "outputEntries": 65536, "typeOccurrences": 32768}
+MAX_RECORDED_ERRORS = 20
+
+
+def is_large_reader_corpus(manifest: dict) -> bool:
+    """Return True only for the generated 50,000-declaration Reader corpus."""
+    provenance = manifest.get("provenance")
+    kind = provenance.get("kind", "generated-source") if isinstance(provenance, dict) else "generated-source"
+    return (kind == "generated-source"
+            and manifest.get("targetDeclarations") == LARGE_READER_TARGET_DECLARATIONS)
+
+
+def verify_doc_ir_bundle(bundle_dir: Path, root: Path | None = None, *,
+                         expected_manifest_sha256: str | None = None,
+                         expected_total_bytes: int | None = None) -> dict:
+    """Validate a v23 Doc IR bundle directory, manifest, and every shard on disk."""
+    manifest_path = bundle_dir / "manifest.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise ValueError("native Doc IR manifest missing or symbolic link")
+    if root is not None and any(p.is_symlink() for p in manifest_path.parents if p.is_relative_to(root)):
+        raise ValueError("native Doc IR directory cannot be a symlink")
+    encoded = manifest_path.read_bytes()
+    manifest_sha256 = hashlib.sha256(encoded).hexdigest()
+    if expected_manifest_sha256 is not None and manifest_sha256 != expected_manifest_sha256:
+        raise ValueError("native Doc IR receipt hash mismatch")
+    manifest = strict_loads(encoded, description="native Doc IR manifest")
+    if manifest.get("schemaVersion") != "cjdoc.doc-ir-manifest/23":
+        raise ValueError("invalid bundle version")
+    shards = manifest.get("shards")
+    if not isinstance(shards, list) or not shards:
+        raise ValueError("native Doc IR manifest shards missing")
+    seen = {"manifest.json"}
+    total = len(encoded)
+    shard_bytes_sum = 0
+    for entry in shards:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ValueError("native Doc IR manifest shard entry invalid")
+        relative = entry["path"]
+        if (relative in seen or "\\" in relative or ":" in relative
+                or any(part in ("", ".", "..") for part in relative.split("/"))):
+            raise ValueError("invalid shard path")
+        seen.add(relative)
+        shard_path = bundle_dir / relative
+        if root is not None and any(p.is_symlink() for p in shard_path.parents if p.is_relative_to(root)):
+            raise ValueError("native Doc IR directory cannot be a symlink")
+        if not shard_path.is_file() or shard_path.is_symlink():
+            raise ValueError(f"native Doc IR shard missing: {relative}")
+        shard_bytes = shard_path.read_bytes()
+        if (len(shard_bytes) != entry.get("bytes")
+                or "sha256:" + hashlib.sha256(shard_bytes).hexdigest() != entry.get("sha256")):
+            raise ValueError(f"native Doc IR shard digest mismatch: {relative}")
+        total += len(shard_bytes)
+        shard_bytes_sum += len(shard_bytes)
+    if expected_total_bytes is not None and total != expected_total_bytes:
+        raise ValueError("native Doc IR inventory mismatch")
+    actual_files = {p.relative_to(bundle_dir).as_posix() for p in bundle_dir.rglob("*") if p.is_file()}
+    if seen != actual_files:
+        raise ValueError("native Doc IR inventory mismatch")
+    summary = manifest.get("summary")
+    if isinstance(summary, dict) and "totalShardBytes" in summary and summary["totalShardBytes"] != shard_bytes_sum:
+        raise ValueError("native Doc IR manifest totalShardBytes mismatch")
+    return {"manifest": manifest, "manifestSha256": manifest_sha256, "totalBytes": total}
+
+
+def inspect_doc_ir_bundle(bundle_dir: Path, root: Path | None = None) -> dict:
+    """Verify a v23 bundle and scan diagnostics shards without materializing export JSON."""
+    verified = verify_doc_ir_bundle(bundle_dir, root=root)
+    manifest = verified["manifest"]
+    summary = manifest.get("summary")
+    if not isinstance(summary, dict) or type(summary.get("declarationCount")) is not int:
+        raise ValueError("native Doc IR manifest summary missing declarationCount")
+    shards = manifest["shards"]
+    decl_count = sum(entry["entryCount"] for entry in shards if entry.get("role") == "declarations")
+    if decl_count != summary["declarationCount"]:
+        raise ValueError("native Doc IR declarationCount disagrees with shard entries")
+    diagnostic_count = 0
+    severity_counts: dict[str, int] = {}
+    errors: list[dict] = []
+    error_count = 0
+    has_cjdoc3027 = False
+    for entry in shards:
+        if entry.get("role") != "diagnostics":
+            continue
+        shard = strict_load(bundle_dir / entry["path"])
+        items = shard.get("diagnostics")
+        if not isinstance(items, list):
+            raise ValueError(f"native Doc IR diagnostics shard malformed: {entry['path']}")
+        if len(items) != entry.get("entryCount"):
+            raise ValueError(f"native Doc IR diagnostics shard entryCount mismatch: {entry['path']}")
+        diagnostic_count += len(items)
+        for item in items:
+            severity = item.get("severity", "unknown")
+            severity_counts[severity] = severity_counts.get(severity, 0) + 1
+            if item.get("code") == "CJDOC3027":
+                has_cjdoc3027 = True
+            if severity == "error":
+                error_count += 1
+                if len(errors) < MAX_RECORDED_ERRORS:
+                    errors.append(item)
+    if "diagnosticCount" in summary and summary["diagnosticCount"] != diagnostic_count:
+        raise ValueError("native Doc IR diagnosticCount disagrees with shard entries")
+    return {
+        "declarations": summary["declarationCount"],
+        "status": manifest.get("status"),
+        "diagnostics": errors,
+        "diagnosticCount": diagnostic_count,
+        "diagnosticCountsBySeverity": severity_counts,
+        "errorCount": error_count,
+        "hasResourceLimitDiagnostic": has_cjdoc3027,
+        "docIrSha256": verified["manifestSha256"],
+        "docIrBytes": verified["totalBytes"],
+    }
 
 
 def file_digest(path: Path) -> str:
@@ -78,9 +193,9 @@ def resource_failure(text: str, diagnostics: list[dict], result: dict) -> str | 
 
 
 def capture(command: list[str], name: str, root: Path, timeout: float,
-            paths: dict[Path, str]) -> dict:
+            paths: dict[Path, str], env: dict[str, str] | None = None) -> dict:
     stdout, stderr = root / (name + ".stdout.log"), root / (name + ".stderr.log")
-    result = measured_process(command, stdout, stderr, timeout)
+    result = measured_process(command, stdout, stderr, timeout, env=env)
     for path in (stdout, stderr):
         path.write_text(scrub(path.read_text(encoding="utf-8", errors="replace"), paths), encoding="utf-8")
     result["command"] = [scrub(argument, paths) for argument in command]
@@ -120,6 +235,27 @@ def run(args: argparse.Namespace) -> int:
     args.manifest = args.manifest.resolve(strict=True)
     manifest = strict_load(args.manifest)
     verify_corpus(project, manifest)
+    large_reader = is_large_reader_corpus(manifest)
+    configured_heap = os.environ.get("cjHeapSize")
+    if large_reader:
+        if configured_heap is not None and configured_heap != LARGE_READER_HEAP:
+            raise ValueError(
+                f"generated 50000 reader corpus requires cjHeapSize={LARGE_READER_HEAP}, got {configured_heap}"
+            )
+        native_heap = LARGE_READER_HEAP
+        subprocess_env = {**os.environ, "cjHeapSize": LARGE_READER_HEAP}
+    else:
+        native_heap = configured_heap or "runtime-default"
+        subprocess_env = None
+    configuration = {
+        "audience": "external", "semantic": "source", "lintProfile": "off",
+        "sourceCache": "disabled", "nativeHeap": native_heap,
+        "limits": LARGE_READER_LIMITS if large_reader else LIMITS,
+        "locales": args.locales,
+        "osFileCache": "uncontrolled; no cold-OS-cache claim",
+    }
+    if large_reader:
+        configuration["renderFormat"] = "reader"
     root = args.output.absolute()
     root.mkdir(parents=True, exist_ok=False)
     paths = {Path.home(): "$HOME", REPO: "<repo>", project: "<corpus>",
@@ -132,10 +268,7 @@ def run(args: argparse.Namespace) -> int:
               "recipe": manifest["recipe"], "sourceSha256": manifest["sourceSha256"],
               "taskManifestSha256": file_digest(args.manifest), "sources": manifest["sources"],
               "provenance": manifest.get("provenance", {"kind": "generated-source", "recipe": manifest["recipe"]}),
-              "configuration": {"audience": "external", "semantic": "source", "lintProfile": "off",
-                                "sourceCache": "disabled", "nativeHeap": os.environ.get("cjHeapSize", "runtime-default"),
-                                "limits": LIMITS, "locales": args.locales,
-                                "osFileCache": "uncontrolled; no cold-OS-cache claim"},
+              "configuration": configuration,
               "toolchain": {key: os.environ.get(key) for key in
                             ("CJDOC_TOOLCHAIN_VERSION", "CJDOC_TOOLCHAIN_TARGET", "CJDOC_TOOLCHAIN_FINGERPRINT", "CJDOC_STDX_DIGEST")},
               "stages": [], "locales": [], "status": "running"}
@@ -156,34 +289,100 @@ def run(args: argparse.Namespace) -> int:
         command = [str(binary), "generate", "--project", str(project), "--format", "json",
                    "--audience", "external", "--semantic", "source", "--lint-profile", "off",
                    "--no-cache", "--output", str(ir_root)]
-        generated = capture(command, "generate", root, args.timeout, paths)
+        generated = capture(command, "generate", root, args.timeout, paths, env=subprocess_env)
         report["stages"].append({"name": "source-to-doc-ir", **generated})
-        document_path = ir_root / "docs.json"
-        document = strict_load(document_path) if document_path.is_file() else {}
-        diagnostics = document.get("diagnostics", [])
-        report["nativeResult"] = {"declarations": len(document.get("declarations", [])),
-                                  "status": document.get("status"),
-                                  "diagnostics": diagnostics,
-                                  "docIrSha256": file_digest(document_path) if document else None,
-                                  "docIrBytes": document_path.stat().st_size if document else None}
+        bundle_dir = ir_root / "doc-ir"
+        manifest_path = bundle_dir / "manifest.json"
+        legacy_docs_path = ir_root / "docs.json"
+        has_bundle = manifest_path.exists()
+        has_legacy = legacy_docs_path.exists()
+        if has_bundle and has_legacy:
+            raise ValueError("ambiguous native Doc IR output: both doc-ir/manifest.json and docs.json exist")
+        document = {}
+        bundle_info = None
+        render_input = None
+        if not generated["exitCode"] and not generated["timedOut"]:
+            if has_bundle:
+                render_input = bundle_dir
+                if large_reader:
+                    bundle_info = inspect_doc_ir_bundle(bundle_dir, root=root)
+                else:
+                    exported = capture([str(binary), "export", "--input", str(bundle_dir),
+                                        "--format", "json", "--stdout"], "export", root, args.timeout, paths,
+                                       env=subprocess_env)
+                    report["stages"].append({"name": "doc-ir-export", **exported})
+                    if not exported["exitCode"] and not exported["timedOut"]:
+                        document = strict_load(root / exported["stdout"])
+            elif has_legacy:
+                if large_reader:
+                    raise ValueError("generated 50000 reader corpus requires a v23 doc-ir bundle")
+                if legacy_docs_path.is_symlink():
+                    raise ValueError("native Doc IR docs.json cannot be a symbolic link")
+                render_input = legacy_docs_path
+                document = strict_load(legacy_docs_path)
+        if bundle_info is not None:
+            diagnostics = bundle_info["diagnostics"]
+            declaration_count = bundle_info["declarations"]
+            has_output = True
+            has_errors = bundle_info["errorCount"] > 0
+            has_cjdoc3027 = bundle_info["hasResourceLimitDiagnostic"]
+            report["nativeResult"] = {
+                "irMode": "bundle",
+                "declarations": declaration_count,
+                "status": bundle_info["status"],
+                "diagnostics": diagnostics,
+                "diagnosticCount": bundle_info["diagnosticCount"],
+                "diagnosticCountsBySeverity": bundle_info["diagnosticCountsBySeverity"],
+                "hasResourceLimitDiagnostic": has_cjdoc3027,
+                "docIrSha256": bundle_info["docIrSha256"],
+                "docIrBytes": bundle_info["docIrBytes"],
+                "exportSha256": None,
+            }
+        else:
+            diagnostics = document.get("diagnostics", [])
+            declaration_count = len(document.get("declarations", []))
+            has_output = bool(document)
+            has_errors = any(item.get("severity") == "error" for item in diagnostics)
+            has_cjdoc3027 = any(item.get("code") == "CJDOC3027" for item in diagnostics)
+            if has_bundle:
+                doc_ir_sha256 = file_digest(manifest_path) if manifest_path.is_file() else None
+                doc_ir_bytes = sum(p.stat().st_size for p in bundle_dir.rglob("*") if p.is_file())
+            elif has_legacy and not legacy_docs_path.is_symlink():
+                doc_ir_sha256 = file_digest(legacy_docs_path)
+                doc_ir_bytes = legacy_docs_path.stat().st_size
+            else:
+                doc_ir_sha256 = None
+                doc_ir_bytes = None
+            report["nativeResult"] = {
+                "declarations": declaration_count,
+                "status": document.get("status"),
+                "diagnostics": diagnostics,
+                "docIrSha256": doc_ir_sha256,
+                "docIrBytes": doc_ir_bytes,
+                "exportSha256": file_digest(root / "export.stdout.log") if (has_bundle and document) else None,
+            }
         text = (root / generated["stderr"]).read_text(encoding="utf-8")
-        limited = resource_failure(text, diagnostics, generated)
+        limited = (
+            "native Doc IR resource budget rejected the corpus (CJDOC3027)"
+            if (has_cjdoc3027 and not generated["timedOut"])
+            else resource_failure(text, diagnostics, generated)
+        )
         if limited:
             report.update(status="resource-limited", reason=limited)
             return 1
-        errors = [item for item in diagnostics if item.get("severity") == "error"]
-        if generated["exitCode"] or generated["timedOut"] or errors or not document:
+        if generated["exitCode"] or generated["timedOut"] or has_errors or not has_output:
             report.update(status="failed", reason="native source generation exceeded the fixed observation timeout"
                           if generated["timedOut"] else "native source generation failed")
             return 1
-        if len(document.get("declarations", [])) < manifest["targetDeclarations"]:
+        if declaration_count < manifest["targetDeclarations"]:
             report.update(status="failed", reason="native corpus contains fewer declarations than the fixed target")
             return 1
+        render_format = "reader" if large_reader else "html"
         for locale in args.locales:
             destination = root / ("locale-" + locale)
-            rendered = capture([str(binary), "render", "--input", str(document_path), "--format", "html",
+            rendered = capture([str(binary), "render", "--input", str(render_input), "--format", render_format,
                                 "--locale", locale, "--output", str(destination)], "render-" + locale,
-                               root, args.timeout, paths)
+                               root, args.timeout, paths, env=subprocess_env)
             report["stages"].append({"name": "doc-ir-to-html", "locale": locale, **rendered})
             text = (root / rendered["stderr"]).read_text(encoding="utf-8")
             limited = resource_failure(text, [], rendered)

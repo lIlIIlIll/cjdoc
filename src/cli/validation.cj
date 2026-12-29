@@ -13,7 +13,7 @@ private func validateHtmlFontOptions(options: NewCliOptions): Unit {
             case Some(list) => list
             case None => continue
         }
-        if (options.command != "serve" && !options.formats.contains("html")) {
+        if (options.command != "serve" && !options.formats.contains("html") && !options.formats.contains("reader")) {
             throw IllegalArgumentException("${option} requires --format html")
         }
         if (!public_render.isValidHtmlFontFamilyList(list)) {
@@ -92,11 +92,31 @@ private func validateRenderCommandOptions(options: NewCliOptions): Unit {
 
 private func validateRenderOutputOptions(options: NewCliOptions): Unit {
     if (options.formats.isEmpty() && options.command != "check") { options.formats.add("json") }
-    if (options.docVersion.isSome() && !options.formats.contains("html")) {
+    let hasHtml = options.formats.contains("html")
+    let hasReader = options.formats.contains("reader")
+    let hasHtmlSite = hasHtml || hasReader
+    if (hasReader) {
+        if (options.command != "generate" && options.command != "render") {
+            throw IllegalArgumentException("--format reader requires generate or render")
+        }
+        if (options.stdout) {
+            throw IllegalArgumentException("--format reader requires directory output")
+        }
+        if (options.allLanguages) {
+            throw IllegalArgumentException("--format reader does not support --all-languages")
+        }
+        if (options.agentFull) {
+            throw IllegalArgumentException("--format reader does not support --agent-full")
+        }
+        for (format in options.formats where format != "reader" && format != "json") {
+            throw IllegalArgumentException("--format reader cannot be combined with --format ${format}")
+        }
+    }
+    if (options.docVersion.isSome() && !hasHtmlSite) {
         throw IllegalArgumentException("--doc-version requires --format html")
     }
     if (let Some(baseUrl) <- options.siteBaseUrl) {
-        if (!options.formats.contains("html") || options.stdout) {
+        if (!hasHtmlSite || options.stdout) {
             throw IllegalArgumentException("--site-base-url requires HTML directory output")
         }
         public_render.validateSiteBaseUrl(baseUrl)

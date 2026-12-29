@@ -219,10 +219,12 @@ class Acceptance:
         if compatible:
             command += ['--link-compatible']
         self.run(name + '-cli', command, runtime=True)
-        api, cli = load(api_output), load(cli_output / 'docs.json')
+        cli_exported = subprocess.run([str(self.binary), 'export', '--input', str(cli_output / 'doc-ir'),
+                                       '--format', 'json', '--stdout'], capture_output=True, text=True, check=True)
+        api, cli = load(api_output), json.loads(cli_exported.stdout)
         difference = first_difference(api, cli)
         assert difference is None, 'public API and CLI Doc IR differ at ' + str(difference)
-        assert api['schemaVersion'] == 'cjdoc.doc-ir/22'
+        assert api['schemaVersion'] == 'cjdoc.doc-ir/23'
         assert any(item["name"] == "echo" for item in api["declarations"]), "preflight/source collection produced no consumer API"
         assert api['documentationRevision'] == revision
         assert api['generator']['toolchain'] == '', 'ambient SDK metadata authenticated an unknown linked parser'
@@ -232,7 +234,7 @@ class Acceptance:
             assert local not in published, 'local path leaked into public IR'
         self.cases.append({'case': name, 'state': 'equivalent', 'apiCliCompleteIrEqual': True,
                            'resolvedExternalPositions': len(list(navigations(api))),
-                           'apiIrSha256': sha(api_output), 'cliIrSha256': sha(cli_output / 'docs.json')})
+                           'apiIrSha256': sha(api_output), 'cliIrSha256': sha(cli_output / 'doc-ir/manifest.json')})
         return api
 
     def compile_caller(self):
@@ -295,7 +297,9 @@ class Acceptance:
                  '--output', producer_site, '--format', 'json', '--format', 'html', '--format', 'symbol-index',
                  '--locale', 'en', '--lint-profile', 'off', '--build-context', producer_context,
                  '--doc-version', 'producer-publication-one'], runtime=True)
-        producer = load(producer_site / 'docs.json')
+        producer_exported = subprocess.run([str(self.binary), 'export', '--input', str(producer_site / 'doc-ir'),
+                                            '--format', 'json', '--stdout'], capture_output=True, text=True, check=True)
+        producer = json.loads(producer_exported.stdout)
         produced_index = producer_site / 'html/symbol-index.json'
         inventory = load(produced_index)
         assert inventory['schemaVersion'] == 'cjdoc.symbol-index/2'

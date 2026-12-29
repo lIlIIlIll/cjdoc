@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-package-index.schema.json",
+  "title": "cjdoc Doc IR v23 Package Location Index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "entries"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-package-index/23" },
+    "entries": {
+      "type": "array", "maxItems": 65536,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["moduleId", "packageName", "bucketCount", "declShards", "commentShards"],
+        "properties": {
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "packageName": { "type": "string", "minLength": 1 },
+          "bucketCount": { "enum": [1, 2, 4, 8, 16, 32] },
+          "declShards": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" } },
+          "commentShards": {
+            "type": "array", "maxItems": 544,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["language", "shard"],
+              "properties": {
+                "language": { "$ref": "doc-ir-v23-common.schema.json#/$defs/shardLanguageBucket" },
+                "shard": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

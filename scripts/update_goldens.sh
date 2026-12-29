@@ -6,9 +6,9 @@ export PYTHONDONTWRITEBYTECODE=1
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 binary="${CJDOC_BINARY:-${repo_root}/target/release/bin/main}"
 update_dir="${repo_root}/target/golden-update"
-golden_dir="${repo_root}/tests/fixtures/golden-v22"
+golden_dir="${repo_root}/tests/fixtures/golden-v23"
 golden_parent="${repo_root}/tests/fixtures"
-obsolete_golden_dir="${golden_parent}/golden-v21"
+obsolete_golden_dir="${golden_parent}/golden-v22"
 python_cmd="${CJDOC_PYTHON:-python3}"
 source_edges_override="${CJDOC_SOURCE_EDGES_PROJECT:-}"
 source_edges_commit="${CJDOC_SOURCE_EDGES_COMMIT:-}"
@@ -63,7 +63,7 @@ if [[ -L "${obsolete_golden_dir}" || ( -e "${obsolete_golden_dir}" && ! -d "${ob
     echo "obsolete golden inventory path is not a regular directory" >&2
     exit 1
 fi
-stage_dir="$(mktemp -d "${golden_parent}/.golden-v22.XXXXXX")"
+stage_dir="$(mktemp -d "${golden_parent}/.golden-v23.XXXXXX")"
 snapshot_dir="${update_dir}/fixture-snapshot"
 snapshot_receipt="${update_dir}/fixture-snapshot.json"
 
@@ -86,7 +86,7 @@ fixture_root="${snapshot_dir}/tests/fixtures/projects"
 source_edges_project="${fixture_root}/source_edges"
 
 "${binary}" schema list | tr -d '\r' >"${update_dir}/schema-list.txt"
-"${python_cmd}" -c 'import sys; names=set(open(sys.argv[1], encoding="utf-8").read().splitlines()); assert {"doc-ir","doc-ir-v22","source-provenance"} <= names and {n for n in names if n.startswith("doc-ir-v")} == {"doc-ir-v22"}' \
+"${python_cmd}" -c 'import sys; from scripts.repository_inputs.contracts import DOC_IR_BUNDLE_SCHEMA_NAMES; names=set(open(sys.argv[1], encoding="utf-8").read().splitlines()); expected_v={"doc-ir-v23", *DOC_IR_BUNDLE_SCHEMA_NAMES}; assert {"doc-ir","doc-ir-v23","source-provenance"} <= names and {n for n in names if n.startswith("doc-ir-v")} == expected_v' \
     "${update_dir}/schema-list.txt"
 
 update_golden() {
@@ -95,7 +95,8 @@ update_golden() {
     shift 2
     "${binary}" generate --project "${project}" --semantic source --format json \
         --output "${update_dir}/${name}" --no-cache "$@" >/dev/null
-    cp -f "${update_dir}/${name}/docs.json" "${stage_dir}/${name}.docs.json"
+    test -d "${update_dir}/${name}/doc-ir"
+    cp -R "${update_dir}/${name}/doc-ir" "${stage_dir}/${name}"
 }
 
 update_golden basic "${fixture_root}/basic"
@@ -111,30 +112,39 @@ update_golden path-dependencies "${fixture_root}/path_dependencies" --include-pa
 "${python_cmd}" - "${stage_dir}" <<'PY'
 from pathlib import Path
 import sys
+from scripts.repository_inputs.contracts import GOLDEN_NAMES
+from scripts.repository_inputs.files import safe_relative
 from scripts.strict_json import strict_load
 
 root = Path(sys.argv[1])
-expected = {
-    "basic.docs.json", "functions.docs.json", "types.docs.json", "extend.docs.json",
-    "source-edges.docs.json", "unsupported.docs.json", "workspace.docs.json",
-    "conditional-linux.docs.json", "path-dependencies.docs.json",
-}
-actual = {path.name for path in root.glob("*.docs.json")}
+expected = set(GOLDEN_NAMES)
+actual = {path.name for path in root.iterdir()}
 if actual != expected:
     raise SystemExit(
-        "v22 golden set mismatch: missing=" + ",".join(sorted(expected - actual)) +
+        "v23 golden set mismatch: missing=" + ",".join(sorted(expected - actual)) +
         " unexpected=" + ",".join(sorted(actual - expected))
     )
-for path in root.glob("*.docs.json"):
-    value = strict_load(path, description=f"generated v22 golden {path.name}")
-    if value.get("schemaVersion") != "cjdoc.doc-ir/22":
-        raise SystemExit(f"non-v22 golden generated: {path.name}")
+for name in sorted(expected):
+    bundle = root / name
+    manifest_path = bundle / "manifest.json"
+    value = strict_load(manifest_path, description=f"generated v23 golden {name}/manifest.json")
+    if value.get("schemaVersion") != "cjdoc.doc-ir-manifest/23":
+        raise SystemExit(f"non-v23 golden generated: {name}")
+    shards = value.get("shards")
+    if not isinstance(shards, list) or not shards:
+        raise SystemExit(f"missing shards in generated v23 golden: {name}")
+    for entry in shards:
+        rel = safe_relative(entry.get("path") if isinstance(entry, dict) else None,
+                            f"generated v23 shard path in {name}")
+        shard_path = bundle / rel
+        if shard_path.is_symlink() or not shard_path.is_file():
+            raise SystemExit(f"missing shard in generated v23 golden: {name}/{rel}")
 PY
 
 "${python_cmd}" scripts/fixture_snapshot.py verify --receipt "${snapshot_receipt}"
 
 if [[ -e "${golden_dir}" ]]; then
-    backup_dir="${golden_parent}/.golden-v22.backup.$$"
+    backup_dir="${golden_parent}/.golden-v23.backup.$$"
     test ! -e "${backup_dir}"
     mv "${golden_dir}" "${backup_dir}"
 fi
@@ -157,4 +167,4 @@ fi
 
 trap - EXIT
 
-echo "updated Doc IR v22 goldens"
+echo "updated Doc IR v23 goldens"

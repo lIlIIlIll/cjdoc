@@ -1,5 +1,6 @@
 package cjdoc
 
+import cjdoc.filesystem.testRepositoryRoot
 import cjdoc.model.*
 import cjdoc.model as api_model
 import cjdoc.render as api_render
@@ -588,6 +589,48 @@ class DocumentationQueryPublicTest {
     }
 
     @TestCase
+    func diagnosticChaptersMatchFrozenAgentRowsAfterAudienceFiltering(): Unit {
+        let doc = queryDocumentation()
+        let hidden = chainSymbolId("function", "secret", "")
+        let located = api_model.Diagnostic("warning", "CJDOC9002", "second",
+            source: Some(testRange(41)), symbolId: Some(addIntId()))
+        doc.appendDiagnostic(api_model.Diagnostic("warning", "CJDOC9003", "hidden", symbolId: Some(hidden)))
+        doc.appendDiagnostic(api_model.Diagnostic("warning", "CJDOC9004", "file only", source: Some(testRange(7))))
+        doc.appendDiagnostic(located)
+        doc.appendDiagnostic(api_model.Diagnostic("warning", "CJDOC9005", "other", symbolId: Some(addStringId())))
+        doc.appendDiagnostic(api_model.Diagnostic("warning", "CJDOC9006", "global"))
+        doc.appendDiagnostic(located)
+        let snapshot = api_render.DocumentationReadSnapshot(doc)
+        let query = DocumentationQuerySession(doc)
+        doc.appendDiagnostic(api_model.Diagnostic("warning", "CJDOC9007", "late", symbolId: Some(addIntId())))
+
+        @Expect(snapshot.renderDeclarationJson(hidden).isNone())
+        let frozen = snapshot.readDocumentation()
+        @Assert(frozen.diagnostics.size, 6)
+        @Expect(frozen.diagnostics[1].source.getOrThrow().start.line, 7)
+        @Expect(frozen.diagnostics[4].symbolId.isNone())
+        for ((id, count) in [(addIntId(), 3), (addStringId(), 1), (catalogId(), 0)]) {
+            let agent = JsonNode.parse(snapshot.renderDeclarationJson(id).getOrThrow()).asObject()
+                .get("diagnostics").getOrThrow().asArray()
+            let reply = queryResult(query, "{\"operation\":\"get_symbol\",\"symbolId\":\"${id}\"," +
+                "\"sections\":[\"diagnostics\"]}")
+            let section = querySearchItems(reply)[0].asObject().get("sections").getOrThrow().asArray()[0].asObject()
+            @Expect(section.get("state").getOrThrow().asString(), if (count == 0) { "missing" } else { "available" })
+            @Assert(agent.size(), count)
+            @Expect(section.get("value").getOrThrow().toJson(), agent.toJson())
+            if (id == addIntId()) {
+                @Expect(agent[0].asObject().get("code").getOrThrow().asString(), "CJDOC9001")
+                @Expect(agent[1].asObject().get("source").getOrThrow().asObject()
+                    .get("start").getOrThrow().asObject().get("line").getOrThrow().toJson(), "41")
+                @Expect(agent[2].toJson(), agent[1].toJson())
+            }
+            if (id == addStringId()) {
+                @Expect(agent[0].asObject().get("message").getOrThrow().asString(), "other")
+            }
+        }
+    }
+
+    @TestCase
     func getSymbolKeepsMandatoryChaptersAndReportsOmisionsSeparately(): Unit {
         let query = session()
         let result = queryResult(query,
@@ -1013,5 +1056,30 @@ class DocumentationQueryPublicTest {
                     documentation.declarations[0].headerSpelling)
             }
         }
+    }
+
+    @TestCase
+    func touchedShardsQuerySessionLooksUpSymbolByIdAndReportsScope(): Unit {
+        let bundle = testRepositoryRoot().join("tests/fixtures/golden-v23/basic").toString()
+        let session = DocumentationQuerySession([bundle], verificationScope: "touched_shards")
+        let parserId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::class:Parser#g1()"
+        let ok = queryResult(session,
+            "{\"operation\":\"get_symbol\",\"symbolId\":\"${parserId}\",\"preset\":\"summary\"}")
+        @Expect(ok.get("status").getOrThrow().asString(), "ok")
+        @Expect(ok.get("scope").getOrThrow().asObject().get("verificationScope").getOrThrow().asString(),
+            "touched_shards")
+        let items = ok.get("result").getOrThrow().asObject().get("items").getOrThrow().asArray()
+        @Expect(items.size(), 1)
+        let first = ok.get("scope").getOrThrow().asObject().get("snapshots").getOrThrow().asArray()[0].asObject()
+        let pinned = first.get("snapshotId").getOrThrow().asString()
+        let missing = queryResult(session,
+            "{\"operation\":\"get_symbol\",\"snapshotId\":\"${pinned}\",\"symbolId\":\"cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::class:Absent#g0()\"}")
+        @Expect(missing.get("status").getOrThrow().asString(), "not_found")
+        @Expect(missing.get("scope").getOrThrow().asObject().get("verificationScope").getOrThrow().asString(),
+            "touched_shards")
+        let searchRejected = queryResult(session, "{\"operation\":\"search\",\"name\":\"Parser\"}")
+        @Expect(searchRejected.get("status").getOrThrow().asString(), "invalid_request")
+        @Expect(searchRejected.get("scope").getOrThrow().asObject().get("verificationScope").getOrThrow().asString(),
+            "touched_shards")
     }
 }

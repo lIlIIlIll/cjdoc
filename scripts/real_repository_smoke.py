@@ -19,12 +19,12 @@ try:
     from .repository_inputs.contracts import CURRENT_GOLDEN_VERSION
     from .safe_output_root import safe_output_file, safe_regular_file
     from .source_identity import source_identity as capture_source_identity
-    from .strict_json import strict_dumps, strict_load
+    from .strict_json import strict_dumps, strict_load, strict_loads
 except ImportError:  # Direct script execution.
     from repository_inputs.contracts import CURRENT_GOLDEN_VERSION
     from safe_output_root import safe_output_file, safe_regular_file
     from source_identity import source_identity as capture_source_identity
-    from strict_json import strict_dumps, strict_load
+    from strict_json import strict_dumps, strict_load, strict_loads
 
 
 def file_sha256(path: Path) -> str:
@@ -148,9 +148,15 @@ def main() -> int:
                     raise ValueError(
                         f"non-deterministic output for {project}: missing={missing}, changed={changed}"
                     )
-                document = strict_load(
-                    outputs[0] / "docs.json", description="real-repository Doc IR"
-                )
+                bundle = outputs[0] / "doc-ir"
+                if not (bundle / "manifest.json").is_file():
+                    raise ValueError(f"real repository did not emit Doc IR manifest: {project}")
+                if (outputs[0] / "docs.json").exists():
+                    raise ValueError(f"real repository unexpectedly emitted legacy docs.json: {project}")
+                exported = run([
+                    str(binary), "export", "--input", str(bundle), "--format", "json", "--stdout",
+                ], repo)
+                document = strict_loads(exported.stdout, description="real-repository Doc IR")
                 if document.get("schemaVersion") != f"cjdoc.doc-ir/{CURRENT_GOLDEN_VERSION}":
                     raise ValueError(f"real repository emitted non-current Doc IR: {project}")
                 declarations = document.get("declarations")
@@ -169,7 +175,7 @@ def main() -> int:
                     "declarations": len(declarations),
                     "diagnostics": len(diagnostics),
                     "artifactCount": len(first),
-                    "docsSha256": first.get("docs.json"),
+                    "docsSha256": first.get("doc-ir/manifest.json"),
                     "elapsedMs": round((time.perf_counter() - started) * 1000),
                     "sourceIdentity": project_identities[index],
                 })

@@ -164,7 +164,7 @@ def cost(output):
         raw = page.read_bytes()
         html_bytes += len(raw)
         parser.feed(raw.decode())
-    return {'ir_bytes': (output / 'docs.json').stat().st_size,
+    return {'ir_bytes': sum(p.stat().st_size for p in (output / 'doc-ir').rglob('*') if p.is_file()),
             'html_bytes': html_bytes, 'dom_elements': parser.nodes, 'code_spans': parser.spans}
 
 
@@ -176,9 +176,19 @@ def replay(binary, document, output):
     assert result.returncode == 0, result.stderr.decode()
 
 
+def export_ir(binary, site):
+    return json.loads(subprocess.run(
+        [str(binary), 'export', '--input', str(site / 'doc-ir'), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, encoding='utf-8', check=True, timeout=30).stdout)
+
+
 def compare_outputs(left, right):
-    paths = {'docs.json'} | {str(p.relative_to(left)) for p in (left / 'html').rglob('*') if p.is_file()}
-    reproduced = {'docs.json'} | {str(p.relative_to(right)) for p in (right / 'html').rglob('*') if p.is_file()}
+    def inventory(root):
+        assert (root / 'doc-ir/manifest.json').is_file()
+        return {p.relative_to(root) for prefix in ('doc-ir', 'html')
+                for p in (root / prefix).rglob('*') if p.is_file()}
+
+    paths, reproduced = inventory(left), inventory(right)
     assert paths == reproduced, (sorted(paths - reproduced), sorted(reproduced - paths))
     for name in sorted(paths):
         assert (left / name).read_bytes() == (right / name).read_bytes(), name
@@ -305,7 +315,7 @@ def check_highlight_policy(args, project, report):
     plain = args.workdir / 'unauthorized'
     no_node = without_tools_environment(os.environ, ("node",))
     generate(args.binary.resolve(), project, plain, environment=no_node)
-    document = json.loads((plain / 'docs.json').read_text(encoding='utf-8'))
+    document = export_ir(args.binary.resolve(), plain)
     assert {n.get('language') for n in walk(document) if n.get('reason') == 'backend-unavailable'} == set(EXTERNAL)
     local = check_builtin_fences(document)
     assert any(n.get('language') == 'cangjie' and n.get('state') == 'complete' for n in walk(document))
@@ -323,8 +333,8 @@ def check_highlight_policy(args, project, report):
     assert b'CJDOC4027' in result.stderr
     # generate deliberately publishes complete diagnostic-bearing output on an
     # error; preserve that existing transaction policy instead of weakening it.
-    strict_document = json.loads((strict_output / 'docs.json').read_text(encoding='utf-8'))
-    original_document = json.loads((args.workdir / 'real/docs.json').read_text(encoding='utf-8'))
+    strict_document = export_ir(args.binary.resolve(), strict_output)
+    original_document = export_ir(args.binary.resolve(), args.workdir / 'real')
     assert check_builtin_fences(original_document) == local == check_builtin_fences(strict_document)
     report['builtin_revisions'] = {lang: item['engineRevision'] for lang, item in local.items()}
     assert {s['id']: s['headerSpelling'] for s in strict_document['declarations']} == {
@@ -340,7 +350,7 @@ def check_highlight_policy(args, project, report):
 
 
 def check_frozen_replay(args, binary, project, real, report):
-    captured = json.loads((real / 'docs.json').read_text(encoding='utf-8'))
+    captured = export_ir(binary, real)
     report['captured_guide_image'] = assert_captured_guide_image(project, real, captured)
     assert (real / 'html/concepts/guides/empty.html').is_file(), 'explicit empty page was lost'
     assert any('Frozen author overview.' in page.read_text(encoding='utf-8') for page in (real / 'html').rglob('*.html'))
@@ -352,7 +362,7 @@ def check_frozen_replay(args, binary, project, real, report):
     detached_project = args.workdir / "detached-project"
     project.rename(detached_project)
     try:
-        replay(binary, real / "docs.json", frozen)
+        replay(binary, real / "doc-ir", frozen)
     finally:
         detached_project.rename(project)
     compare_outputs(real, frozen)
@@ -370,17 +380,18 @@ def compare_plain_render_and_cost(args, binary, project, real, report):
     off = args.workdir / 'off'
     _, off_seconds = generate(binary, off_project, off)
     report["source_surface_comparison"] = {"off": compare_plain_source_surfaces(real, off)}
-    legacy_document = json.loads((real / 'docs.json').read_text(encoding='utf-8'))
+    from doc_ir_v23_fixture import encode_v23_bundle
+    legacy_document = export_ir(binary, real)
     for node in walk(legacy_document):
         node.pop('signatureHighlight', None)
         node.pop('codeHighlight', None)
-    legacy_ir = args.workdir / 'missing-metadata.json'
-    legacy_ir.write_text(json.dumps(legacy_document, ensure_ascii=False), encoding='utf-8', newline='\n')
+    legacy_ir = args.workdir / 'missing-metadata-doc-ir'
+    encode_v23_bundle(legacy_document, legacy_ir)
     legacy = args.workdir / 'missing-metadata'
     replay(binary, legacy_ir, legacy)
     report["source_surface_comparison"]["missing_metadata"] = compare_plain_source_surfaces(real, legacy)
     surfaces = []
-    for document in [real / 'docs.json', off / 'docs.json', legacy_ir]:
+    for document in [real / 'doc-ir', off / 'doc-ir', legacy_ir]:
         result = subprocess.run([str(binary), 'render', '--input', str(document), '--format',
                                  'api-surface', '--stdout'], env=render_environment(),
                                 capture_output=True, timeout=30, check=True)
@@ -412,7 +423,8 @@ def compare_plain_render_and_cost(args, binary, project, real, report):
 
 def check_crlf_replay(args, binary, real, report):
     # Exercise the public frozen-IR rendering boundary with genuine CRLF literals.
-    crlf_document = json.loads((real / 'docs.json').read_text(encoding='utf-8'))
+    from doc_ir_v23_fixture import encode_v23_bundle
+    crlf_document = export_ir(binary, real)
     for block in blocks(crlf_document):
         if block.get('metadata', {}).get('codeHighlight', {}).get('language') != 'python':
             continue
@@ -425,8 +437,8 @@ def check_crlf_replay(args, binary, real, report):
         for span in highlight['spans']:
             for bound in ['startByte', 'endByte']:
                 span[bound] += old[:span[bound]].count(b'\n')
-    crlf_path = args.workdir / 'crlf-input.json'
-    crlf_path.write_text(json.dumps(crlf_document, ensure_ascii=False), encoding='utf-8', newline='\n')
+    crlf_path = args.workdir / 'crlf-doc-ir'
+    encode_v23_bundle(crlf_document, crlf_path)
     replay(binary, crlf_path, args.workdir / 'crlf')
     report['crlf'] = 'public frozen IR rendered; browser fixture crlf/html retains bound original'
 
@@ -475,9 +487,9 @@ def _record_input_provenance(args, project, real, report):
     report["provenance"]["renderer_sources"] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted((ROOT / "src/render").rglob("*.cj"))}
     report["provenance"]["adapter_version"] = json.loads((ROOT / "tools/highlight/package-lock.json").read_text(encoding='utf-8'))["packages"]["node_modules/highlight.js"]["version"]
-    report['provenance']['doc_ir_sha256'] = hashlib.sha256((real / 'docs.json').read_bytes()).hexdigest()
+    report['provenance']['doc_ir_sha256'] = hashlib.sha256((real / 'doc-ir/manifest.json').read_bytes()).hexdigest()
     report['provenance']['lexer_behavior_revisions'] = sorted({
-        b['metadata']['codeHighlight']['engineRevision'] for b in blocks(json.loads((real / 'docs.json').read_text(encoding='utf-8')))
+        b['metadata']['codeHighlight']['engineRevision'] for b in blocks(export_ir(args.binary, real))
         if b.get('metadata', {}).get('codeHighlight', {}).get('language') == 'cangjie'})
     assert hashlib.sha256(args.binary.read_bytes()).hexdigest() == report['provenance']['binary_sha256'], 'binary changed during acceptance'
 

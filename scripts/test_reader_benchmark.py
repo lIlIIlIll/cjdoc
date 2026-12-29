@@ -17,9 +17,11 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from reader_benchmark import file_digest, run, scrub, verify_corpus
+from reader_benchmark import (LARGE_READER_HEAP, LARGE_READER_LIMITS, LIMITS, file_digest,
+                              inspect_doc_ir_bundle, is_large_reader_corpus, run, scrub,
+                              verify_corpus, verify_doc_ir_bundle)
 from reader_compare import (EvidenceError, FONT_INVENTORY_FAMILIES, check_font_usage, check_native_ir,
-                            check_search_transition, check_visuals, compare_browser, p95)
+                            check_search_transition, check_visuals, compare_browser, load_native_doc_ir, p95)
 from reader_baseline_compat import profiles_compatible, supports_canonical_tags, write_not_comparable
 from reader_contract_review import (GUIDE_TASKS, copy_sources, extract_guide_programs,
                                     validate_guide_result)
@@ -55,7 +57,7 @@ def ir_transition_pair():
         }],
     }
     after = deepcopy(before)
-    after["schemaVersion"] = "cjdoc.doc-ir/22"
+    after["schemaVersion"] = "cjdoc.doc-ir/23"
     after["metadata"]["fields"] = []
     del after["modules"][0]["repositoryPath"]
     after["files"][0]["provenance"] = {
@@ -559,6 +561,269 @@ def presentation_pair():
 
 
 class EvidenceIntegrityTests(unittest.TestCase):
+    def test_native_bundle_binds_every_member_and_the_logical_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "native-json/doc-ir"
+            golden = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/basic"
+            shutil.copytree(golden, bundle)
+            manifest = bundle / "manifest.json"
+            export = root / "export.stdout.log"
+            export.write_bytes(b'{"schemaVersion":"cjdoc.doc-ir/23"}\n')
+            receipt = {"nativeResult": {"docIrSha256": file_digest(manifest),
+                                        "docIrBytes": sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file()),
+                                        "exportSha256": file_digest(export)},
+                       "stages": [{"name": "doc-ir-export", "stdout": export.name, "exitCode": 0, "timedOut": False}]}
+            self.assertEqual(load_native_doc_ir(root, receipt), json.loads(export.read_bytes()))
+            for path in (bundle / "tables/files.json", export):
+                with self.subTest(path=path.name):
+                    original = path.read_bytes()
+                    path.write_bytes(b" " + original[1:])
+                    with self.assertRaisesRegex(EvidenceError, "digest mismatch"):
+                        load_native_doc_ir(root, receipt)
+                    path.write_bytes(original)
+
+    def test_large_reader_corpus_detection_is_exclusive_to_generated_50k(self):
+        self.assertTrue(is_large_reader_corpus({"targetDeclarations": 50000}))
+        self.assertTrue(is_large_reader_corpus({"targetDeclarations": 50000, "provenance": {"kind": "generated-source"}}))
+        self.assertFalse(is_large_reader_corpus({"targetDeclarations": 1000}))
+        self.assertFalse(is_large_reader_corpus({"targetDeclarations": 10000}))
+        self.assertFalse(is_large_reader_corpus({"targetDeclarations": 50000, "provenance": {"kind": "external-library"}}))
+
+    def test_inspect_doc_ir_bundle_validates_and_bounds_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "native-json/doc-ir"
+            golden = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/basic"
+            shutil.copytree(golden, bundle)
+            info = inspect_doc_ir_bundle(bundle, root=root)
+            self.assertEqual(info["declarations"], json.loads((bundle / "manifest.json").read_text())["summary"]["declarationCount"])
+            self.assertEqual(info["errorCount"], 0)
+            self.assertFalse(info["hasResourceLimitDiagnostic"])
+            # Tamper with shard entry and verify fail-closed.
+            extra = bundle / "extra.json"
+            extra.write_text("{}\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                verify_doc_ir_bundle(bundle, root=root)
+            extra.unlink()
+            # Ambiguous output (both manifest.json and docs.json) fails closed.
+            docs_json = root / "native-json/docs.json"
+            docs_json.write_text("{}\n", encoding="utf-8")
+            with self.assertRaisesRegex(EvidenceError, "ambiguous"):
+                load_native_doc_ir(root, {"nativeResult": {}})
+            docs_json.unlink()
+
+    def test_inspect_doc_ir_bundle_detects_error_and_cjdoc3027_and_bounds_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "native-json/doc-ir"
+            golden = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/basic"
+            shutil.copytree(golden, bundle)
+            manifest_path = bundle / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            diag_entry = next(entry for entry in manifest["shards"] if entry["role"] == "diagnostics")
+            diag_path = bundle / diag_entry["path"]
+            diag = json.loads(diag_path.read_text(encoding="utf-8"))
+            items = [{"code": "CJDOC3027", "severity": "error", "message": "budget"}]
+            items += [{"code": "CJDOC9001", "severity": "error", "message": f"err-{i}"} for i in range(25)]
+            items.append({"code": "CJDOC3108", "severity": "warning", "message": "fallback"})
+            diag["diagnostics"] = items
+            encoded = json.dumps(diag, ensure_ascii=False).encode("utf-8")
+            old_bytes = diag_entry["bytes"]
+            diag_path.write_bytes(encoded)
+            diag_entry["bytes"] = len(encoded)
+            diag_entry["entryCount"] = len(items)
+            diag_entry["sha256"] = "sha256:" + hashlib.sha256(encoded).hexdigest()
+            manifest["summary"]["totalShardBytes"] += len(encoded) - old_bytes
+            manifest["summary"]["diagnosticCount"] = sum(
+                entry["entryCount"] for entry in manifest["shards"] if entry["role"] == "diagnostics"
+            )
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            info = inspect_doc_ir_bundle(bundle, root=root)
+            self.assertEqual(info["errorCount"], 26)
+            self.assertEqual(len(info["diagnostics"]), 20)
+            self.assertTrue(info["hasResourceLimitDiagnostic"])
+            self.assertEqual(info["diagnosticCountsBySeverity"]["warning"], 1)
+
+    def test_check_native_ir_bundle_only_rules_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            left, right = root / "left", root / "right"
+            golden = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/basic"
+            for side in (left, right):
+                shutil.copytree(golden, side / "native-json/doc-ir")
+            manifest = left / "native-json/doc-ir/manifest.json"
+            total = sum(p.stat().st_size for p in (left / "native-json/doc-ir").rglob("*") if p.is_file())
+            receipt = {"nativeResult": {"irMode": "bundle", "docIrSha256": file_digest(manifest),
+                                        "docIrBytes": total, "exportSha256": None}, "stages": []}
+            check_native_ir(left, right, receipt, receipt, None, None)
+            with self.assertRaisesRegex(EvidenceError, "requires logical export"):
+                check_native_ir(left, right, receipt, receipt, None, {"native": {}})
+            non_bundle = {"nativeResult": {"docIrSha256": file_digest(manifest), "docIrBytes": total}, "stages": []}
+            with self.assertRaisesRegex(EvidenceError, "cannot pair"):
+                check_native_ir(left, right, receipt, non_bundle, None, None)
+            changed = right / "native-json/doc-ir/tables/files.json"
+            changed.write_bytes(b" " + changed.read_bytes()[1:])
+            with self.assertRaisesRegex(EvidenceError, "digest mismatch"):
+                check_native_ir(left, right, receipt, receipt, None, None)
+
+    def test_run_rejects_non_2gb_heap_for_generated_50k(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "corpus"
+            project.mkdir()
+            (project / "src").mkdir()
+            (project / "src/main.cj").write_text("package p\npublic func f(): Int64 { 1 }\n", encoding="utf-8")
+            sources = [{"path": "src/main.cj", "sha256": file_digest(project / "src/main.cj")}]
+            manifest = {"schemaVersion": "cjdoc.reader-corpus/1", "recipe": "test",
+                        "targetDeclarations": 50000, "sources": sources,
+                        "sourceSha256": hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+            manifest_file = project / "reader-corpus.json"
+            manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+            fake_bin = root / "cjdoc"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            options = argparse.Namespace(binary=fake_bin, project=project, manifest=manifest_file,
+                                         output=root / "out", revision="0" * 40, label="after",
+                                         locales=["en"], samples=20, transports="file",
+                                         screenshots=False, no_browser=True, timeout=30, browser_timeout=30)
+            old_heap = os.environ.get("cjHeapSize")
+            os.environ["cjHeapSize"] = "512MB"
+            try:
+                with self.assertRaisesRegex(ValueError, "requires cjHeapSize=2GB"):
+                    run(options)
+            finally:
+                if old_heap is None:
+                    os.environ.pop("cjHeapSize", None)
+                else:
+                    os.environ["cjHeapSize"] = old_heap
+
+    def test_run_legacy_v17_binary_skips_export_and_renders_docs_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "corpus"
+            generate_corpus(project, 1000)
+            log_file = root / "calls.log"
+            fake_bin = root / "cjdoc-v17"
+            fake_bin.write_text(f"""#!/usr/bin/env python3
+import json, pathlib, sys
+with open({str(log_file)!r}, "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("cjdoc 0.7.0")
+elif args[0] == "generate":
+    out = pathlib.Path(args[args.index("--output") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    doc = {{"schemaVersion": "cjdoc.doc-ir/17", "status": "complete",
+            "declarations": [{{"id": i}} for i in range(1000)], "diagnostics": []}}
+    (out / "docs.json").write_text(json.dumps(doc), encoding="utf-8")
+elif args[0] == "export":
+    sys.exit(2)
+elif args[0] == "render":
+    inp = pathlib.Path(args[args.index("--input") + 1])
+    assert inp.is_file() and inp.name == "docs.json", f"bad input: {{inp}}"
+    assert args[args.index("--format") + 1] == "html"
+    out = pathlib.Path(args[args.index("--output") + 1]) / "html"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text("ok", encoding="utf-8")
+else:
+    sys.exit(1)
+""", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            options = argparse.Namespace(binary=fake_bin, project=project,
+                                         manifest=project / "reader-corpus.json",
+                                         output=root / "out", revision="0" * 40, label="baseline",
+                                         locales=["en"], samples=20, transports="file",
+                                         screenshots=False, no_browser=True, timeout=30, browser_timeout=30)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            for tool in ("cjc", "cjpm"):
+                stub = stub_bin / tool
+                stub.write_text(f"#!/bin/sh\necho '{tool} stub 1.0'\n", encoding="utf-8")
+                stub.chmod(0o755)
+            with patch.dict(os.environ, {"cjHeapSize": "512MB", "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"}):
+                self.assertEqual(run(options), 0)
+            calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+            self.assertFalse(any(call[0] == "export" for call in calls))
+            report = json.loads((root / "out/reader-generation.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["configuration"]["limits"], LIMITS)
+            self.assertEqual(report["configuration"]["nativeHeap"], "512MB")
+            self.assertNotIn("renderFormat", report["configuration"])
+            self.assertIsNone(report["nativeResult"]["exportSha256"])
+            self.assertEqual(report["nativeResult"]["docIrSha256"],
+                             file_digest(root / "out/native-json/docs.json"))
+
+    def test_run_generated_50k_uses_2gb_bundle_mode_and_format_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "corpus"
+            project.mkdir()
+            (project / "src").mkdir()
+            (project / "src/main.cj").write_text("package p\npublic func f(): Int64 { 1 }\n", encoding="utf-8")
+            sources = [{"path": "src/main.cj", "sha256": file_digest(project / "src/main.cj")}]
+            golden = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/basic"
+            golden_decls = json.loads((golden / "manifest.json").read_text(encoding="utf-8"))["summary"]["declarationCount"]
+            manifest = {"schemaVersion": "cjdoc.reader-corpus/1", "recipe": "test-50k",
+                        "targetDeclarations": golden_decls, "sources": sources,
+                        "sourceSha256": hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+            manifest_file = project / "reader-corpus.json"
+            manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+            log_file = root / "calls.log"
+            fake_bin = root / "cjdoc-v23"
+            fake_bin.write_text(f"""#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+with open({str(log_file)!r}, "a", encoding="utf-8") as log:
+    log.write(json.dumps({{"argv": sys.argv[1:], "heap": os.environ.get("cjHeapSize")}}) + "\\n")
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("cjdoc 0.8.0")
+elif args[0] == "generate":
+    assert os.environ.get("cjHeapSize") == "2GB"
+    out = pathlib.Path(args[args.index("--output") + 1]) / "doc-ir"
+    shutil.copytree({str(golden)!r}, out)
+elif args[0] == "export":
+    sys.exit(99)
+elif args[0] == "render":
+    assert os.environ.get("cjHeapSize") == "2GB"
+    assert args[args.index("--format") + 1] == "reader"
+    assert "--agent-full" not in args
+    out = pathlib.Path(args[args.index("--output") + 1]) / "html"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text("ok", encoding="utf-8")
+else:
+    sys.exit(1)
+""", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            for tool in ("cjc", "cjpm"):
+                stub = stub_bin / tool
+                stub.write_text(f"#!/bin/sh\necho '{tool} stub 1.0'\n", encoding="utf-8")
+                stub.chmod(0o755)
+            options = argparse.Namespace(binary=fake_bin, project=project, manifest=manifest_file,
+                                         output=root / "out", revision="0" * 40, label="after",
+                                         locales=["en"], samples=20, transports="file",
+                                         screenshots=False, no_browser=True, timeout=30, browser_timeout=30)
+            env = {k: v for k, v in os.environ.items() if k != "cjHeapSize"}
+            env["PATH"] = f"{stub_bin}:{os.environ.get('PATH', '')}"
+            with patch("reader_benchmark.LARGE_READER_TARGET_DECLARATIONS", golden_decls), \
+                    patch.dict(os.environ, env, clear=True):
+                self.assertEqual(run(options), 0)
+            calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+            self.assertFalse(any(call["argv"][0] == "export" for call in calls))
+            render_calls = [call for call in calls if call["argv"][0] == "render"]
+            self.assertEqual(len(render_calls), 1)
+            self.assertEqual(render_calls[0]["argv"][render_calls[0]["argv"].index("--format") + 1], "reader")
+            self.assertNotIn("--agent-full", render_calls[0]["argv"])
+            report = json.loads((root / "out/reader-generation.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["configuration"]["nativeHeap"], LARGE_READER_HEAP)
+            self.assertEqual(report["configuration"]["limits"], LARGE_READER_LIMITS)
+            self.assertEqual(report["configuration"]["renderFormat"], "reader")
+            self.assertEqual(report["nativeResult"]["irMode"], "bundle")
+            self.assertEqual(report["nativeResult"]["declarations"], golden_decls)
+            self.assertIsNone(report["nativeResult"]["exportSha256"])
+
     def test_overload_contract_rejects_semantic_changes_and_author_whitespace_changes(self):
         changes = [
             lambda row: row.update(signature="public func choose(value: Choice01): Int64"),

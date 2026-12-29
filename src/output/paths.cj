@@ -24,7 +24,7 @@ internal func portablePathContains(ancestor: Path, candidate: Path): Bool {
     candidateKey == ancestorKey || candidateKey.startsWith(ancestorKey + "/")
 }
 
-internal func pathsOverlapIncludingPortableAliases(first: Path, second: Path): Bool {
+protected func pathsOverlapIncludingPortableAliases(first: Path, second: Path): Bool {
     pathContains(first, second) || pathContains(second, first) ||
         portablePathContains(first, second) || portablePathContains(second, first)
 }

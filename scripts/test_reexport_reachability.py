@@ -10,6 +10,18 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .doc_ir_v23_fixture import encode_v23_bundle
+else:
+    from doc_ir_v23_fixture import encode_v23_bundle
+
+
+def freeze(document, path):
+    if path.exists():
+        shutil.rmtree(path)
+    encode_v23_bundle(document, path)
+
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "reexport_probe"
 # The 1000-package chain is scanned, not rendered, so it needs a scale-only
@@ -118,8 +130,8 @@ class ReExportReachabilityTest(unittest.TestCase):
                         else:
                             self.assertEqual(selected_bindings(doc), selected_bindings(pristine))
                 shutil.rmtree(project)
-                capture = root / f"{name}.json"
-                capture.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                capture = root / f"{name}-doc-ir"
+                freeze(doc, capture)
                 replay = run([self.binary, "render", "--input", capture, "--format", "json", "--stdout"])
                 self.assertEqual(selected_bindings(json.loads(replay.stdout)), selected_bindings(doc))
                 output = root / f"rendered-{name}"
@@ -148,14 +160,14 @@ class ReExportReachabilityTest(unittest.TestCase):
 
     def reject_nonexposed_targets(self, root, pristine):
         declarations = {decl["name"]: decl["id"] for decl in pristine["declarations"]}
-        capture = root / "forged.json"
+        capture = root / "forged-doc-ir"
         for forged in ("nearby", "hiddenValue", "unrelatedValue", "absent_symbol"):
             with self.subTest(forged=forged):
                 changed = copy.deepcopy(pristine)
                 relay = next(entry for entry in exports(changed) if entry["targetPackageName"].endswith(".relay"))
                 relay["bindings"][0]["targetSymbolIds"] = [declarations[forged] if forged != "absent_symbol"
                                                             else declarations["value"].replace("function:value", "function:absent_symbol")]
-                capture.write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
+                freeze(changed, capture)
                 result = run([self.binary, "render", "--input", capture, "--format", "json", "--stdout"],
                              expect=2)
                 self.assertIn("reExports", result.stderr)
@@ -165,14 +177,14 @@ class ReExportReachabilityTest(unittest.TestCase):
                 changed = copy.deepcopy(pristine)
                 entry, = exports(changed, f"{PACKAGE}.{package}")
                 entry["bindings"][0]["importedName"] = "missing"
-                capture.write_text(json.dumps(changed), encoding="utf-8")
+                freeze(changed, capture)
                 result = run([self.binary, "render", "--input", capture, "--format", "json", "--stdout"],
                              expect=2)
                 self.assertIn("re-export target must be", result.stderr)
         changed = copy.deepcopy(pristine)
         alias, = exports(changed, f"{PACKAGE}.alias_hop")
         del alias["bindings"][0]["importedName"]
-        capture.write_text(json.dumps(changed), encoding="utf-8")
+        freeze(changed, capture)
         result = run([self.binary, "render", "--input", capture, "--format", "json", "--stdout"], expect=2)
         self.assertIn("importedName", result.stderr)
 
@@ -199,8 +211,8 @@ class ReExportReachabilityTest(unittest.TestCase):
                         for binding in entry["bindings"]]
             self.assertEqual(bindings, [("resolved", [target])] * 1000)
             shutil.rmtree(project)
-            capture = root / "chain.json"
-            capture.write_text(json.dumps(doc), encoding="utf-8")
+            capture = root / "chain-doc-ir"
+            freeze(doc, capture)
             render = [self.binary, "render", "--input", capture, "--format", "json", "--stdout"]
             self.assertEqual(selected_bindings(json.loads(run(render).stdout)), selected_bindings(doc))
 
@@ -212,7 +224,7 @@ class ReExportReachabilityTest(unittest.TestCase):
                           alias="value", targetPackageName=packages[-1])
             forged["bindings"][0]["importedName"] = "nonexistent"
             relay.insert(0, forged)
-            capture.write_text(json.dumps(doc), encoding="utf-8")
+            freeze(doc, capture)
             self.assertIn("re-export target must be", run(render, expect=2).stderr)
 
     def test_wide_wildcard_surface_encodes_and_replays_every_binding(self):
@@ -246,15 +258,15 @@ class ReExportReachabilityTest(unittest.TestCase):
                                    tuple(sorted(row["targetSymbolIds"]))) for row in exported["bindings"]}, expected)
 
             shutil.rmtree(project)
-            capture = root / "wide.json"
-            capture.write_text(json.dumps(doc), encoding="utf-8")
+            capture = root / "wide-doc-ir"
+            freeze(doc, capture)
             replay = [self.binary, "render", "--input", capture, "--format", "json", "--stdout"]
             restored = json.loads(run(replay).stdout)
             for package in (PACKAGE, f"{PACKAGE}.relay"):
                 self.assertEqual(exports(restored, package), exports(doc, package))
             wrong_name, = (row for row in exports(doc)[0]["bindings"] if row["exposedName"] == names[0])
             wrong_name["targetSymbolIds"] = targets[names[-1]][:1]
-            capture.write_text(json.dumps(doc), encoding="utf-8")
+            freeze(doc, capture)
             self.assertIn("re-export target must be", run(replay, expect=2).stderr)
 
     def test_backing_declaration_is_required_even_through_cycles(self):
@@ -273,8 +285,8 @@ class ReExportReachabilityTest(unittest.TestCase):
                 exported["state"] = "resolved"
                 exported["bindings"] = [{"exposedName": "missing", "importedName": "missing",
                                          "targetSymbolIds": [forged_id]}]
-            capture = root / "cycle.json"
-            capture.write_text(json.dumps(doc), encoding="utf-8")
+            capture = root / "cycle-doc-ir"
+            freeze(doc, capture)
             rejection = run([self.binary, "render", "--input", capture, "--format", "json", "--stdout"],
                             expect=2)
             self.assertIn("re-export target must be", rejection.stderr)

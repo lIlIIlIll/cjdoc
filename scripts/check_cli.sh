@@ -71,17 +71,17 @@ run_cli_golden() {
         --output "${check_dir}/${name}/first" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
     "${binary}" generate --project "${project}" --semantic source --format json \
         --output "${check_dir}/${name}/second" --cache-dir "${check_dir}/cache/${name}" "$@" >/dev/null
-    if ! cmp -s "${expected}" "${check_dir}/${name}/first/docs.json"; then
-        diff -u --label "expected ${name}" --label "generated ${name}" \
-            "${expected}" "${check_dir}/${name}/first/docs.json" \
-            >"${check_dir}/${name}/golden.diff" 2>&1 || true
+    if ! diff -qr "${expected}" "${check_dir}/${name}/first/doc-ir" >"${check_dir}/${name}/golden.diff" 2>&1; then
         cat "${check_dir}/${name}/golden.diff"
         return 1
     fi
-    cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/second/docs.json"
-    "${binary}" render --input "${check_dir}/${name}/first/docs.json" \
+    diff -qr "${check_dir}/${name}/first/doc-ir" "${check_dir}/${name}/second/doc-ir"
+    "${binary}" verify --input "${check_dir}/${name}/first/doc-ir" >/dev/null
+    "${binary}" export --input "${check_dir}/${name}/first/doc-ir" \
+        --format json --stdout | tr -d '\r' >"${check_dir}/${name}/exported.json"
+    "${binary}" render --input "${check_dir}/${name}/first/doc-ir" \
         --format json --stdout | tr -d '\r' >"${check_dir}/${name}/validated.json"
-    cmp "${check_dir}/${name}/first/docs.json" "${check_dir}/${name}/validated.json"
+    cmp "${check_dir}/${name}/exported.json" "${check_dir}/${name}/validated.json"
 }
 
 check_cli_wire() {
@@ -91,17 +91,17 @@ check_cli_wire() {
     run_driver scripts/check_schemas.py --repo . --binary "${binary}" \
         --output "${check_dir}/schemas"
 
-    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v22/basic.docs.json
-    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v22/functions.docs.json
-    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v22/types.docs.json
-    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v22/extend.docs.json
-    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v22/source-edges.docs.json
-    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v22/unsupported.docs.json
-    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v22/workspace.docs.json
+    run_cli_golden "${binary}" "${check_dir}" basic tests/fixtures/projects/basic tests/fixtures/golden-v23/basic
+    run_cli_golden "${binary}" "${check_dir}" functions tests/fixtures/projects/functions tests/fixtures/golden-v23/functions
+    run_cli_golden "${binary}" "${check_dir}" types tests/fixtures/projects/types tests/fixtures/golden-v23/types
+    run_cli_golden "${binary}" "${check_dir}" extend tests/fixtures/projects/extend_visibility tests/fixtures/golden-v23/extend
+    run_cli_golden "${binary}" "${check_dir}" source-edges "${source_edges_project}" tests/fixtures/golden-v23/source-edges
+    run_cli_golden "${binary}" "${check_dir}" unsupported tests/fixtures/projects/unsupported tests/fixtures/golden-v23/unsupported
+    run_cli_golden "${binary}" "${check_dir}" workspace tests/fixtures/projects/workspace tests/fixtures/golden-v23/workspace
     run_cli_golden "${binary}" "${check_dir}" conditional-linux tests/fixtures/projects/conditional \
-        tests/fixtures/golden-v22/conditional-linux.docs.json --cfg os=Linux
+        tests/fixtures/golden-v23/conditional-linux --cfg os=Linux
     run_cli_golden "${binary}" "${check_dir}" path-dependencies tests/fixtures/projects/path_dependencies \
-        tests/fixtures/golden-v22/path-dependencies.docs.json --include-path-dependencies
+        tests/fixtures/golden-v23/path-dependencies --include-path-dependencies
 
     "${binary}" generate --project tests/fixtures/projects/chir_semantics \
         --semantic chir --chir-worker "${worker_binary}" --format json --stdout \
@@ -143,14 +143,14 @@ check_cli_roundtrip() {
     "${binary}" generate --project tests/fixtures/projects/basic \
         --format json --format markdown --format html --output "${check_dir}/all/second" \
         --cache-dir "${check_dir}/cache/all" >/dev/null
-    cmp "${check_dir}/all/first/docs.json" "${check_dir}/all/second/docs.json"
+    diff -qr "${check_dir}/all/first/doc-ir" "${check_dir}/all/second/doc-ir"
     diff -qr "${check_dir}/all/first/markdown" "${check_dir}/all/second/markdown"
     diff -qr "${check_dir}/all/first/html" "${check_dir}/all/second/html"
     run_driver scripts/validate_html_site.py "${check_dir}/all/first/html"
 
-    "${binary}" render --input "${check_dir}/all/first/docs.json" \
+    "${binary}" render --input "${check_dir}/all/first/doc-ir" \
         --format json --format markdown --format html --output "${check_dir}/roundtrip" >/dev/null
-    cmp "${check_dir}/all/first/docs.json" "${check_dir}/roundtrip/docs.json"
+    diff -qr "${check_dir}/all/first/doc-ir" "${check_dir}/roundtrip/doc-ir"
     diff -qr "${check_dir}/all/first/markdown" "${check_dir}/roundtrip/markdown"
     diff -qr "${check_dir}/all/first/html" "${check_dir}/roundtrip/html"
     run_driver scripts/test_package_overviews.py --binary "${binary}" \
@@ -205,7 +205,7 @@ check_cli_agent_publication() {
         --output "${check_dir}/source-provenance"
     run_driver scripts/test_api_order.py --binary "${binary}"
     run_cli_suite scripts/test_doc_ir_gc.py --binary "${binary}" \
-        --snapshot "${check_dir}/all/first/docs.json"
+        --snapshot "${check_dir}/all/first/doc-ir"
     "${python_cmd}" -c 'import json,sys; root=sys.argv[1]; nav=json.load(open(root+"/navigation-index.json", encoding="utf-8")); assert nav["schemaVersion"]=="cjdoc.navigation-index/2" and nav["project"]["version"]=="1.3.0" and any(page["kind"]=="symbol" for page in nav["pages"]); assert "1.3.0" in open(root+"/llms.txt", encoding="utf-8").read() and len(open(root+"/llms-full.txt", encoding="utf-8").read().encode()) <= 16*1024*1024' "${check_dir}/agent/html"
 }
 
@@ -287,7 +287,7 @@ check_cli_rejections() {
     local strict_code invalid_code render_invalid_code resource_limit_code
     "${binary}" generate --project tests/fixtures/projects/basic --format json --stdout \
         --cache-dir "${check_dir}/cache/stdout" >"${check_dir}/stdout.json"
-    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/22" and len(value["declarations"]) == 25' \
+    "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert value["schemaVersion"] == "cjdoc.doc-ir/23" and len(value["declarations"]) == 25' \
         "${check_dir}/stdout.json"
 
     set +e
@@ -296,7 +296,7 @@ check_cli_rejections() {
     strict_code=$?
     "${binary}" unknown-command >/dev/null 2>"${check_dir}/invalid.stderr"
     invalid_code=$?
-    "${binary}" render --input "${check_dir}/all/first/docs.json" --project . \
+    "${binary}" render --input "${check_dir}/all/first/doc-ir" --project . \
         >/dev/null 2>"${check_dir}/render-invalid.stderr"
     render_invalid_code=$?
     set -e
@@ -320,8 +320,10 @@ check_cli_rejections() {
     resource_limit_code=$?
     set -e
     test "${resource_limit_code}" -eq 1
+    "${binary}" export --input "${check_dir}/resource-limit-output/doc-ir" --format json --stdout \
+        >"${check_dir}/resource-limit-output.json"
     "${python_cmd}" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")); assert any(item["code"] == "CJDOC1026" for item in value["diagnostics"])' \
-        "${check_dir}/resource-limit-output/docs.json"
+        "${check_dir}/resource-limit-output.json"
 }
 
 check_cli_output_ownership() {
@@ -332,14 +334,14 @@ check_cli_output_ownership() {
     test -f "${check_dir}/stale/html/index.html"
     "${binary}" generate --project tests/fixtures/projects/basic --format json \
         --output "${check_dir}/stale" --cache-dir "${check_dir}/cache/stale" >/dev/null
-    test -f "${check_dir}/stale/docs.json"
+    test -f "${check_dir}/stale/doc-ir/manifest.json"
     test ! -e "${check_dir}/stale/html"
 
     "${binary}" generate --project tests/fixtures/projects/basic \
         --format json --format html --output "${check_dir}/ownership" \
         --cache-dir "${check_dir}/cache/ownership" >/dev/null
     printf '%s\n' 'docs.example.test' >"${check_dir}/ownership/CNAME"
-    printf '%s\n' 'user-owned edit' >"${check_dir}/ownership/docs.json"
+    printf '%s\n' 'user-owned edit' >"${check_dir}/ownership/doc-ir/manifest.json"
     cp -R "${check_dir}/ownership" "${check_dir}/ownership-before"
     set +e
     "${binary}" generate --project tests/fixtures/projects/basic --format json \
@@ -354,11 +356,11 @@ check_cli_output_ownership() {
         --force-owned >/dev/null
     test "$(cat "${check_dir}/ownership/CNAME")" = 'docs.example.test'
     test ! -e "${check_dir}/ownership/html"
-    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/4" and value["digestAlgorithm"]=="sha256"; assert set(value["files"])=={"docs.json"}; assert all(hashlib.sha256(open(root+"/"+path,"rb").read()).hexdigest()==sha for path,sha in value["files"].items())' \
+    "${python_cmd}" -c 'import hashlib,json,sys; root=sys.argv[1]; value=json.load(open(root+"/.cjdoc-output.json", encoding="utf-8")); assert value["schemaVersion"]=="cjdoc.output/4" and value["digestAlgorithm"]=="sha256"; assert "doc-ir/manifest.json" in value["files"] and all(p.startswith("doc-ir/") for p in value["files"]); assert all(hashlib.sha256(open(root+"/"+path,"rb").read()).hexdigest()==sha for path,sha in value["files"].items())' \
         "${check_dir}/ownership"
 
-    mkdir -p "${check_dir}/missing-manifest"
-    printf '%s\n' 'preserve me' >"${check_dir}/missing-manifest/docs.json"
+    mkdir -p "${check_dir}/missing-manifest/doc-ir"
+    printf '%s\n' 'preserve me' >"${check_dir}/missing-manifest/doc-ir/manifest.json"
     set +e
     "${binary}" generate --project tests/fixtures/projects/basic --format json \
         --output "${check_dir}/missing-manifest" --no-cache --force-owned \
@@ -366,10 +368,10 @@ check_cli_output_ownership() {
     missing_manifest_code=$?
     set -e
     test "${missing_manifest_code}" -eq 2
-    test "$(cat "${check_dir}/missing-manifest/docs.json")" = 'preserve me'
+    test "$(cat "${check_dir}/missing-manifest/doc-ir/manifest.json")" = 'preserve me'
 
-    mkdir -p "${check_dir}/unowned-collision"
-    printf '%s\n' 'unowned' >"${check_dir}/unowned-collision/docs.json"
+    mkdir -p "${check_dir}/unowned-collision/doc-ir"
+    printf '%s\n' 'unowned' >"${check_dir}/unowned-collision/doc-ir/manifest.json"
     printf '%s\n' '{"schemaVersion":"cjdoc.output/4","digestAlgorithm":"sha256","files":{}}' \
         >"${check_dir}/unowned-collision/.cjdoc-output.json"
     set +e
@@ -379,7 +381,7 @@ check_cli_output_ownership() {
     unowned_collision_code=$?
     set -e
     test "${unowned_collision_code}" -eq 2
-    test "$(cat "${check_dir}/unowned-collision/docs.json")" = 'unowned'
+    test "$(cat "${check_dir}/unowned-collision/doc-ir/manifest.json")" = 'unowned'
 
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*) ;;

@@ -12,6 +12,12 @@
 
 `reader-corpus.json` 保存固定源码清单、输入摘要和任务。测量前后都会验证源码；加入未登记的 `.cj`、丢失文件或修改已登记内容都会拒绝测量。不要为了改后数据变好而删除正文、改变受众、缩短 fixture、换排序或放宽应用上限。
 
+## 50k 容量配方
+
+生成的 50k 语料固定使用 `cjHeapSize=2GB`。先生成 v23 目录，再以 `render --format reader` 分语言发布，避免导出整个逻辑 JSON 或为每个符号生成别名与 Agent 副本。核对清单摘要、声明与诊断计数、搜索和导航中的规范路径。Reader 单文件上限 96 MiB，总计 1,536 MiB，文件数仍为 65,536；事务另计目录和清单，合计最多 131,072 项。堆大小与进程峰值 RSS 分开报告。
+
+1k、10k 保留 `cjHeapSize=512MB` 对照。50k 的 512 MB OOM 是历史压力记录，不是验收条件；不要把 2 GB 的 Reader 观测与 512 MB 的 v17 普通站点作性能配对。下文的 512 MB 复跑示例适用于 1k。
+
 ## 历史已采集的本地基线
 
 固定生成源码为 `2ef643c5d795ab2e3dfd1035517baeec3a88b0aa`，实际版本为 cjdoc 0.7.3 / `cjdoc.doc-ir/16`。本阶段不改变任何已发布 Doc IR、schema 或 golden。完整凭据摘要、原生 CPU/墙钟/RSS 和原始报告摘要见 [`reader-scale-baseline.json`](reader-scale-baseline.json)。这些是该次观测，不是其它机器或 GitHub runner 的结果。
@@ -75,7 +81,7 @@
 
 - 上述留存测量使用 Cangjie 1.2.0 STS、静态 stdx 1.2.0.1 和 `-O2 --fno-chir-function-inlining -Woff deprecated` wrapper。新的 Reader workflow 使用[构建指南](build.md)中的当前 STS 固定点。比较样本时保留各次实际工具链身份，不把历史测量改标为新版本。sidecar 在 SDK 的父级布局中解析。
 - 浏览器依赖使用 `tests/browser/package-lock.json` 的 Playwright 1.63.0 / Chromium 153.0.8010.12；本地 Node v26.12.0。浏览器上下文 `en-US`，文档分别选择 `en`、`zh-CN`，基准视口 1440×900、DPR 1、light、CPU throttle 1、JS old-space 512 MiB。报告没有物理 CPU 隔离或跨设备速度可比性声明。
-- 应用硬上限保持：Doc IR/单 artifact 64 MiB、artifact 总量 512 MiB、65,536 个输出条目、32,768 个类型出现次数。项目配置可以更严；冻结配置也在输入摘要中。源码缓存关闭；操作系统文件缓存不受控制，不声称冷 OS 缓存。
+- 普通 HTML 基线的应用硬上限：Doc IR/单 artifact 64 MiB、artifact 总量 512 MiB、65,536 个输出条目、32,768 个类型出现次数。项目配置可以更严；冻结配置也在输入摘要中。源码缓存关闭；操作系统文件缓存不受控制，不声称冷 OS 缓存。
 - 真实 HTTP root、HTTP subpath 与 `file://` 分开记录。HTTP 服务不启用传输压缩；gzip 数字只是相同文件的离线体积统计，不是压缩传输耗时。
 - 原生生成和 Doc IR→HTML replay 分别记录 CPU、墙钟、退出码、最大单进程 RSS。`wait4` RSS 不是同时存活的进程树总内存；不支持 POSIX `wait4` 的原生观测明确拒绝，不伪造 Windows 资源数据。
 - 查询与成员筛选保留全部原始样本和 nearest-rank P50/P95。成员序列交替清空/精确目标；不能把它写成仅测更容易的同值重复。`frameMs` 是下一次 `requestAnimationFrame` 的时刻，不保证像素已经绘制。

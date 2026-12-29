@@ -14,7 +14,7 @@ class OfflineRuntimeTraceTest(unittest.TestCase):
     def trace(self, extra=''):
         return '\n'.join([
             '10 execve("/lib64/ld-linux-x86-64.so.2", ["loader", "render"], 0x0) = 0',
-            '10 openat(AT_FDCWD, "frozen.json", O_RDONLY) = 3</acceptance/release-layout/frozen.json>',
+            '10 openat(AT_FDCWD, "frozen-doc-ir/manifest.json", O_RDONLY) = 3</acceptance/release-layout/frozen-doc-ir/manifest.json>',
             '10 openat(AT_FDCWD, "/acceptance/release-layout/lib/libcangjie-std-ast.so", O_RDONLY) = 3</acceptance/release-layout/lib/libcangjie-std-ast.so>',
             extra,
             '10 +++ exited with 0 +++',
@@ -75,16 +75,16 @@ class OfflineRuntimeTraceTest(unittest.TestCase):
             '10 lstat("/acceptance", {st_mode=S_IFDIR}, 0) = 0',
             '10 readlink("/proc/self/cwd", "/acceptance/release-layout", 4096) = 26',
             '10 readlink("/proc/10/exe", "/acceptance/release-layout/bin/cjdoc", 4096) = 36',
-            '10 readlink("/proc/self/fd/3", "/acceptance/release-layout/frozen.json", 4096) = 38',
+            '10 readlink("/proc/self/fd/3", "/acceptance/release-layout/frozen-doc-ir/manifest.json", 4096) = 38',
             '10 openat(AT_FDCWD, "/etc/ld.so.cache", O_RDONLY) = 4</etc/ld.so.cache>',
             '10 openat(AT_FDCWD, "/proc/10/status", O_RDONLY) = 4</proc/10/status>',
-            '10 openat(AT_FDCWD, "lib/../frozen.json", O_RDONLY) = 3</acceptance/release-layout/frozen.json>',
+            '10 openat(AT_FDCWD, "lib/../frozen-doc-ir/manifest.json", O_RDONLY) = 3</acceptance/release-layout/frozen-doc-ir/manifest.json>',
         ])
         for flavor in (PurePosixPath, PureWindowsPath):
             with self.subTest(flavor=flavor.__name__):
                 result = audit_trace(self.trace(extra), flavor(self.layout.as_posix()),
                                      flavor(self.loader.as_posix()), [flavor(self.sdk.as_posix())])
-                self.assertIn('frozen.json', result['filePaths'])
+                self.assertIn('frozen-doc-ir/manifest.json', result['filePaths'])
                 self.assertIn('/proc/self/cwd', result['osPaths'])
                 self.assertIn('/proc/<pid>/exe', result['osPaths'])
                 self.assertIn('/proc/self/fd/3', result['osPaths'])

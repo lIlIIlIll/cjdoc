@@ -118,7 +118,10 @@ private func compiledMemberWitness(queue: stdCollection.ArrayDeque<Int64>, value
             '--link-compatible', '--link-language', 'en', '--doc-inventory-pin', inventory_pin,
             '--format', 'json', '--format', 'html', '--format', 'markdown',
             '--output', site, '--lint-profile', 'off'], repo, output / 'generate.log')
-    document = json.loads((site / 'docs.json').read_text())
+    encoded = subprocess.run(
+        [str(binary), 'export', '--input', str(site / 'doc-ir'), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, encoding='utf-8', check=True).stdout
+    document = json.loads(encoded)
     components = {item['name']: item for item in document['dependencies'] if item['name'] in ['std', 'stdx', 'toolchain']}
     assert all(components[name]['state'] == 'verified' for name in ['std', 'stdx', 'toolchain'])
     assert components['std']['identity'] != components['stdx']['identity']
@@ -147,7 +150,6 @@ private func compiledMemberWitness(queue: stdCollection.ArrayDeque<Int64>, value
     shutil.copytree(official / 'official-pages', site / 'html/official-pages')
     # The local receipt is intentionally not a distributable output. Only portable
     # identities and verified scope are published, never the observation paths.
-    encoded = (site / 'docs.json').read_text()
     assert str(output) not in encoded and str(sdk) not in encoded and str(stdx) not in encoded
     negative = {}
     for name, allow_compatible, selected_catalog in [
@@ -166,7 +168,9 @@ private func compiledMemberWitness(queue: stdCollection.ArrayDeque<Int64>, value
         if allow_compatible:
             command.append('--link-compatible')
         invoke(command, repo, output / (name + '.log'))
-        rejected = json.loads((destination / 'docs.json').read_text())
+        rejected = json.loads(subprocess.run(
+            [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+            capture_output=True, text=True, encoding='utf-8', check=True).stdout)
         rejected_public = [item for item in rejected['declarations'] if item['name'] in ('deque', 'json')]
         rejected_types = [parameter['type'] for declaration in rejected_public for parameter in declaration['parameters']]
         rejected_types += [declaration['returnType'] for declaration in rejected_public if declaration.get('returnType')]

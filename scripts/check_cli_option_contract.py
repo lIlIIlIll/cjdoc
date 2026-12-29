@@ -73,8 +73,12 @@ def check_applicability(binary, root, project, common):
     docs = invoke(generate, "--stdout")
     assert docs.returncode == 0, docs
     assert json.loads(docs.stdout)["project"]["name"] == project.name
-    path = root / "docs.json"
-    path.write_text(docs.stdout, encoding="utf-8")
+    bundle_out = root / "bundle-out"
+    emitted = invoke(generate, "--output", str(bundle_out))
+    assert emitted.returncode == 0, emitted
+    path = bundle_out / "doc-ir"
+    assert (path / "manifest.json").is_file()
+    assert not (bundle_out / "docs.json").exists()
     for command in (generate, [binary, "render", "--input", str(path)]):
         base = "https://docs.example.test/library"
         for case in (["--site-base-url", base], ["--site-base-url", base, "--stdout"],
@@ -196,7 +200,10 @@ def check_ports(binary, root, common, highlight, browser_check):
                 assert receipt.read_text(encoding="utf-8").strip() == url, diagnostic
                 assert opened.read_text(encoding="utf-8").strip() == url, diagnostic
             if value == 0 and highlight:
-                docs = json.loads((work / "output" / "docs.json").read_text(encoding="utf-8"))
+                exported = invoke([binary, "export", "--input", str(work / "output" / "doc-ir"),
+                                   "--format", "json", "--stdout"])
+                assert exported.returncode == 0, exported
+                docs = json.loads(exported.stdout)
                 def highlights(value):
                     if isinstance(value, dict):
                         if value.get("engineId") == "highlight.js":

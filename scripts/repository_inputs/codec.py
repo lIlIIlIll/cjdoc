@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -45,6 +46,14 @@ def run_doc_ir_render(binary: Path, source: Path) -> bytes:
     return result.stdout
 
 
+def _bundle_snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
 def verify_current_goldens(repo: Path, binary_value: Path) -> list[str]:
     """Exercise the repository's real yjson-backed Doc IR decoder on every current golden."""
     binary = resolve_binary(binary_value)
@@ -52,28 +61,42 @@ def verify_current_goldens(repo: Path, binary_value: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="cjdoc-current-golden-") as temporary:
         work = Path(temporary)
         for name in GOLDEN_NAMES:
-            relative = f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}.docs.json"
+            relative = f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}"
             source = repo / relative
-            output = run_doc_ir_render(binary, source)
-            if output != source.read_bytes():
+            verify_result = subprocess.run(
+                [str(binary), "verify", "--input", str(source)],
+                capture_output=True, check=False, timeout=30,
+            )
+            if verify_result.returncode != 0:
+                detail = (verify_result.stderr or verify_result.stdout).decode("utf-8", "replace").strip()
+                raise ValueError(f"current golden verify failed for {relative}: {detail}")
+            run_doc_ir_render(binary, source)
+            roundtrip = work / f"rt-{name}"
+            render_result = subprocess.run(
+                [str(binary), "render", "--input", str(source), "--format", "json", "--output", str(roundtrip)],
+                capture_output=True, check=False, timeout=30,
+            )
+            if render_result.returncode != 0:
+                detail = (render_result.stderr or render_result.stdout).decode("utf-8", "replace").strip()
+                raise ValueError(f"current golden render failed for {relative}: {detail}")
+            if _bundle_snapshot(roundtrip / "doc-ir") != _bundle_snapshot(source):
                 raise ValueError(f"current golden is not an exact strict round-trip: {relative}")
-            verified.append(relative)
+            verified.append(f"{relative}/manifest.json")
 
-        corrupted = strict_load(
-            repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic.docs.json",
-            description="current corruption regression source",
-        )
+        corrupt_dir = work / "missing-generator"
+        shutil.copytree(repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic", corrupt_dir)
+        manifest_path = corrupt_dir / "manifest.json"
+        corrupted = strict_load(manifest_path, description="current corruption regression source")
         if not isinstance(corrupted, dict) or "generator" not in corrupted:
             raise ValueError("current corruption regression source is malformed")
         del corrupted["generator"]
-        corrupt_path = work / "missing-generator.docs.json"
-        corrupt_path.write_text(
+        manifest_path.write_text(
             strict_dumps(corrupted, ensure_ascii=False, sort_keys=True) + "\n",
             encoding="utf-8", newline="\n",
         )
         try:
             result = subprocess.run(
-                [str(binary), "render", "--input", str(corrupt_path),
+                [str(binary), "render", "--input", str(corrupt_dir),
                  "--format", "json", "--stdout"],
                 capture_output=True, check=False, timeout=30,
             )

@@ -2,7 +2,7 @@ protected package cjdoc.binding
 
 import cjdoc.semantic.{ModuleSemanticResult, SemanticBindingStats, SemanticCapabilities, SemanticDeclaration, SemanticResult}
 import cjdoc.source.{Diagnostic, moduleId}
-import cjdoc.source.model.SourceSnapshot
+import cjdoc.source.model.{SourceDeclaration, SourceSnapshot}
 import std.collection.*
 
 protected class DocumentationBinder {
@@ -23,7 +23,28 @@ protected class DocumentationBinder {
         documentation.diagnostics.add(all: source.diagnostics)
         documentation.diagnostics.add(all: semanticResult.diagnostics)
 
-        let sourceIndexByKey = HashMap<String, Int64>()
+        let pendingProviderDiagnostics = ArrayList<PendingProviderDiagnostic>()
+        let navigation = projectDeclarations(source, semanticResult, expectedProvider, documentation, pendingProviderDiagnostics)
+        finalizeIdentities(documentation.symbols)
+        let omittedIndices = duplicatePrunePlan(documentation)
+        let (idsBySourceKey, moduleBySymbolId) = survivingIdentityMaps(navigation.keys, documentation.symbols,
+            omittedIndices)
+        documentation.metadataInventory.captureSurvivingIds(idsBySourceKey)
+        resolveSymbolRelationshipSourceKeys(documentation.symbols, omittedIndices, idsBySourceKey)
+        resolveNavigationRelations(navigation, documentation, idsBySourceKey, omittedIndices)
+        sanitizeDanglingReferences(documentation, omittedIndices, moduleBySymbolId)
+        appendProviderDiagnostics(documentation, pendingProviderDiagnostics, moduleBySymbolId)
+        removeOmittedSymbols(documentation, omittedIndices)
+        rebuildPackageSymbolIds(documentation)
+        resolveReExports(documentation, source)
+        resolveDocumentationReferences(documentation)
+        return documentation
+    }
+
+    private func projectDeclarations(source: SourceSnapshot, semanticResult: SemanticResult,
+        expectedProvider: ?String, documentation: DocumentationSet,
+        pendingProviderDiagnostics: ArrayList<PendingProviderDiagnostic>): NavigationSources {
+        let sourceIndexByKey = HashMap<String, Int64>(source.declarations.size)
         var index: Int64 = 0
         while (index < source.declarations.size) {
             sourceIndexByKey[source.declarations[index].sourceKey] = index
@@ -59,7 +80,7 @@ protected class DocumentationBinder {
         let statsByModule = HashMap<String, SemanticBindingStats>()
         let semanticBySource = HashMap<String, SemanticDeclaration>()
         let ambiguousSourceKeys = HashSet<String>()
-        let pendingProviderDiagnostics = ArrayList<PendingProviderDiagnostic>()
+
         for (module in source.modules) {
             let reported: ?ModuleSemanticResult = if (duplicateModuleResults.contains(module.id)) {
                 None
@@ -142,10 +163,21 @@ protected class DocumentationBinder {
             }
         }
 
-        for (declaration in source.declarations) {
+        // bind owns both intermediate graphs. Provider validation has finished;
+        // retire source rows in their original order, before identity allocation.
+        let navigation = NavigationSources(source)
+        let pending = Array<?SourceDeclaration>(source.declarations.size, { i => Some(source.declarations[i]) })
+        source.declarations.clear()
+        for (i in 0..pending.size) {
+            let declaration = pending[i].getOrThrow()
+            pending[i] = None
+            navigation.record(declaration)
             let moduleResult = effectiveByModule[declaration.moduleId]
             let stats = statsByModule[declaration.moduleId]
-            let semantic = if (ambiguousSourceKeys.contains(declaration.sourceKey)) {
+            let semantic = if (semanticResult.fromSource) {
+                stats.matched++
+                semanticFallback(declaration, moduleResult.provider, "partial")
+            } else if (ambiguousSourceKeys.contains(declaration.sourceKey)) {
                 stats.ambiguous++
                 documentation
                     .diagnostics
@@ -188,20 +220,7 @@ protected class DocumentationBinder {
             }
             documentation.symbols.add(symbol)
         }
-
-        finalizeIdentities(documentation.symbols)
-        let omittedIndices = duplicatePrunePlan(documentation, source)
-        let (idsBySourceKey, survivingIds, moduleBySymbolId) = survivingIdentityMaps(source, documentation.symbols,
-            omittedIndices)
-        documentation.metadataInventory.captureSurvivingIds(idsBySourceKey)
-        resolveSymbolRelationshipSourceKeys(documentation.symbols, omittedIndices, idsBySourceKey)
-        resolveNavigationRelations(source, documentation, idsBySourceKey, omittedIndices)
-        sanitizeDanglingReferences(documentation, omittedIndices, survivingIds)
-        appendProviderDiagnostics(documentation, pendingProviderDiagnostics, moduleBySymbolId)
-        removeOmittedSymbols(documentation, omittedIndices)
-        rebuildPackageSymbolIds(documentation)
-        resolveReExports(documentation, source)
-        resolveDocumentationReferences(documentation)
-        return documentation
+        semanticResult.modules.clear()
+        navigation
     }
 }

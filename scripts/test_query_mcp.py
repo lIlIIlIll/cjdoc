@@ -9,7 +9,7 @@ are compared field-for-field with the CLI contract (`cjdoc query --snapshot ...
 
 Usage:
     python3 scripts/test_query_mcp.py --binary target/release/bin/cjdoc \
-        --snapshot docs.json
+        --snapshot doc-ir/
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,8 +72,11 @@ def _decode_exactly(text: bytes, label: str) -> object:
 class McpProcess:
     """One live `cjdoc mcp` child process with message-level assertions."""
 
-    def __init__(self, binary: Path, snapshots: tuple[Path, ...], timeout: float = TIMEOUT):
+    def __init__(self, binary: Path, snapshots: tuple[Path, ...], timeout: float = TIMEOUT,
+                 *, touched: bool = False):
         command = [os.fspath(binary), "mcp"]
+        if touched:
+            command.extend(("--verification-scope", "touched_shards"))
         for snapshot in snapshots:
             command.extend(("--snapshot", os.fspath(snapshot)))
         self.timeout = timeout
@@ -536,6 +540,36 @@ class ToolsCallTests(unittest.TestCase):
         self.assertEqual(structured["schemaVersion"], "cjdoc.query-result/5")
 
 
+class TouchedShardsTests(unittest.TestCase):
+    def test_session_checks_only_requested_content_against_opening_manifest(self):
+        source = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/workspace"
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = shutil.copytree(source, Path(tmp) / "doc-ir")
+            first, second = json.loads((bundle / "indexes/symbols.json").read_bytes())["entries"]
+            process = McpProcess(BINARY, (bundle,), touched=True)
+            try:
+                self.assertNotIn("resources", process.initialize()["capabilities"])
+                process.mark_initialized()
+                self.assertEqual([t["name"] for t in process.result("tools/list")["tools"]], ["get_symbol"])
+
+                def lookup(entry):
+                    args = {"symbolId": entry["symbolId"], "preset": "summary"}
+                    result = process.result("tools/call", {"name": "get_symbol", "arguments": args})
+                    value = result["structuredContent"]
+                    self.assertEqual(value["scope"]["verificationScope"], "touched_shards")
+                    return value
+
+                good = lookup(first)
+                self.assertEqual(good["status"], "ok")
+                path = bundle / second["declShard"]
+                path.write_bytes(b" " * path.stat().st_size)
+                self.assertEqual(lookup(second)["status"], "unavailable")
+                self.assertEqual(lookup(first), good)
+                self.assertEqual(process.error("resources/list")["code"], METHOD_NOT_FOUND)
+            finally:
+                self.assertEqual(process.close(), 0)
+
+
 class MalformedRequestTests(unittest.TestCase):
     def test_parse_invalid_and_batch_failures_carry_null_id(self):
         process = initialized_process()
@@ -734,7 +768,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--binary", type=Path, required=True,
                         help="compiled cjdoc executable that implements `mcp` and `query`")
     parser.add_argument("--snapshot", type=Path, action="append", required=True,
-                        help="current Doc IR snapshot or machine manifest (repeatable)")
+                        help="Doc IR bundle directory, machine manifest or versions catalog (repeatable)")
     parser.add_argument("--timeout", type=float, default=TIMEOUT,
                         help="seconds to wait for one protocol response or process exit")
     parser.add_argument("--search-cases", type=Path,
@@ -744,7 +778,11 @@ def main(argv: list[str] | None = None) -> None:
     known, remaining = parser.parse_known_args(argv)
     if bool(known.search_cases) != bool(known.static_site):
         parser.error("--search-cases and --static-site must be supplied together")
-    configure(known.binary.resolve(), [item.resolve() for item in known.snapshot],
+    for snapshot in known.snapshot:
+        if not ((snapshot / "manifest.json").is_file() or
+                (snapshot.is_file() and snapshot.name in ("manifest.json", "versions.json"))):
+            parser.error("expected a Doc IR directory, machine manifest or versions catalog")
+    configure(known.binary.resolve(), [item.absolute() for item in known.snapshot],
               known.timeout)
     if known.search_cases:
         from test_search_semantics import run_search_cases

@@ -20,7 +20,7 @@ protected func cliErrorText(message: String, includeUsage: Bool): String {
 }
 
 internal func isCliDocumentationFormat(value: String): Bool {
-    value == "json" || value == "markdown" || value == "html" ||
+    value == "json" || value == "markdown" || value == "html" || value == "reader" ||
         value == "api-surface" || value == "coverage" || value == "symbol-index"
 }
 

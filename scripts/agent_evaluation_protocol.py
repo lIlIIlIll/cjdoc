@@ -681,7 +681,7 @@ class RunOptions:
         self.codex = args.codex
         self.baseline = _directory(args.baseline, "--baseline") if args.baseline else None
         self.baseline_sites = _baseline_sites(args.site, self.baseline)
-        self.snapshots = [_regular(path, "--snapshot") for path in args.snapshot]
+        self.snapshots = [Path(os.path.abspath(path)) for path in args.snapshot]
         self.output = Path(os.path.abspath(args.output))
         self.budgets = dict(protocol["budgets"])
         self.budgets.update({
@@ -722,8 +722,12 @@ class RunOptions:
                 raise SystemExit("error: the baseline-html-index arm needs at least one "
                                  "--site NAME=RELATIVE_PATH to name the allowed sites")
         for snapshot in self.snapshots:
-            if snapshot.suffix != ".json" and not snapshot.is_dir():
-                raise SystemExit(f"error: --snapshot must be a docs.json or a directory: {snapshot}")
+            bundle = snapshot.is_dir()
+            manifest = _regular(snapshot / "manifest.json" if bundle else snapshot, "--snapshot")
+            version = strict_load(manifest, description="snapshot manifest").get("schemaVersion")
+            if not (version == "cjdoc.doc-ir-manifest/23" if bundle else
+                    isinstance(version, str) and version.startswith(("cjdoc.machine-manifest/", "cjdoc.versions/"))):
+                raise SystemExit(f"error: --snapshot requires a Doc IR directory, machine manifest or catalog: {snapshot}")
 
 
 def _executable(path: Path, option: str) -> Path:

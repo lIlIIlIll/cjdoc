@@ -37,6 +37,12 @@ private func localizedFieldIdentity(symbol: SymbolDoc, item: LocalizedCommentIte
 protected func bindLocalizedDocumentationItems(documentation: DocumentationSet): Unit {
     for (symbol in documentation.symbols) {
         if (let Some(comment) <- symbol.documentation) {
+            // Single-value fields already have their identities from validation.
+            var needsPairing = false
+            for (item in comment.languageItems) {
+                if (!localizedSingleField(item.tag.name)) { needsPairing = true; break }
+            }
+            if (!needsPairing) { continue }
             let counts = HashMap<String, Int64>()
             let languages = HashMap<String, HashSet<String>>()
             let explicitSubjects = HashMap<String, String>()
@@ -45,7 +51,7 @@ protected func bindLocalizedDocumentationItems(documentation: DocumentationSet):
             let incompatibleIds = HashSet<String>()
             for (item in comment.languageItems) {
                 // Pairing uses local identities. Reference lint waits for import-aware binding.
-                if (["summary", "description", "param", "return", "deprecated"].contains(item.tag.name)) { continue }
+                if (localizedSingleField(item.tag.name)) { continue }
                 let key = localizedRepeatableKey(symbol, item)
                 let group = if (key.isEmpty()) { item.tag.name } else { key }
                 if (item.entryId.isSome()) {
@@ -78,7 +84,7 @@ protected func bindLocalizedDocumentationItems(documentation: DocumentationSet):
             let reportedInvalidId = HashSet<String>()
             let reportedAdmonitionConflict = HashSet<String>()
             for (item in comment.languageItems) {
-                if (["summary", "description", "param", "return", "deprecated"].contains(item.tag.name)) { continue }
+                if (localizedSingleField(item.tag.name)) { continue }
                 let key = localizedRepeatableKey(symbol, item)
                 let group = if (key.isEmpty()) { item.tag.name } else { key }
                 var ambiguous = item.fieldId.isEmpty() || incompatibleIds.contains(group)

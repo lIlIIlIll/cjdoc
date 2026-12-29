@@ -40,10 +40,27 @@ GOLDEN_NAMES = (
     "path-dependencies",
 )
 
-CURRENT_GOLDEN_VERSION = 22
+CURRENT_GOLDEN_VERSION = 23
+
+DOC_IR_BUNDLE_SCHEMA_NAMES = (
+    "doc-ir-v23-common",
+    "doc-ir-v23-manifest",
+    "doc-ir-v23-files",
+    "doc-ir-v23-sig-vocab",
+    "doc-ir-v23-modules",
+    "doc-ir-v23-decl-shard",
+    "doc-ir-v23-comment-shard",
+    "doc-ir-v23-relations",
+    "doc-ir-v23-relations-reverse",
+    "doc-ir-v23-diagnostics",
+    "doc-ir-v23-pages",
+    "doc-ir-v23-assets",
+    "doc-ir-v23-symbol-index",
+    "doc-ir-v23-package-index",
+)
 
 SCHEMA_NAMES = (
-    "doc-ir", "doc-ir-v22", "diagnostics", "cfg-matrix",
+    "doc-ir", "doc-ir-v23", *DOC_IR_BUNDLE_SCHEMA_NAMES, "diagnostics", "cfg-matrix",
     "search-index", "search-index-v12", "symbol-index",
     "navigation-index", "api-surface", "api-surface-v3",
     "api-diff", "api-diff-v2", "documentation-coverage",
@@ -53,7 +70,7 @@ SCHEMA_NAMES = (
     "query-request", "query-result", "source-provenance",
 )
 SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir.schema.json',
-            'cjdoc.doc-ir/22',
+            'cjdoc.doc-ir/23',
             ('schemaVersion',
              'generator',
              'status',
@@ -75,8 +92,8 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
              'diagnostics',
              'dependencies',
              'documentSets')),
- 'doc-ir-v22': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v22.schema.json',
-                'cjdoc.doc-ir/22',
+ 'doc-ir-v23': ('https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23.schema.json',
+                'cjdoc.doc-ir/23',
                 ('schemaVersion',
                  'generator',
                  'status',
@@ -192,7 +209,7 @@ SCHEMA_CONTRACTS = {'doc-ir': ('https://github.com/lIlIIlIll/cjdoc/blob/main/doc
 }
 SCHEMA_OPTIONAL_PROPERTIES = {
     "doc-ir": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
-    "doc-ir-v22": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
+    "doc-ir-v23": ("languageOptions", "pages", "readingLanguage", "externalDocumentation"),
     "symbol-index": ("provenance", "version"),
     "site-manifest": ("defaultLanguage",),
     "query-request": (

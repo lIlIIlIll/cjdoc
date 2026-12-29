@@ -49,6 +49,11 @@ private func localizedAdmonitionItem(head: CommentTagHeader, defaultLanguage: ?S
 
 protected func parseLocalizedComment(base: DocComment, defaultLanguage: ?String,
     diagnostics: ArrayList<Diagnostic>, symbolId: String): DocComment {
+    // The base parser already split the same Markdown body. Keep language items
+    // on a fresh view so binding cannot mutate the source/cache comment.
+    if (!base.raw.contains("@")) {
+        return localizedBody(base, defaultLanguage, base.summaryMarkdown, base.descriptionMarkdown)
+    }
     let prepared = base.preparedPolicy
     let lines = match (prepared) {
         case Some(value) => value.lines
@@ -138,10 +143,7 @@ protected func parseLocalizedComment(base: DocComment, defaultLanguage: ?String,
         index++
     }
     let (summary, description) = splitMarkdownBody(body)
-    let result = DocComment(base.raw, summary, description)
-    result.commentSource = base.commentSource
-    result.defaultLanguage = defaultLanguage
-    result.localizationScope = "all"
+    let result = localizedBody(base, defaultLanguage, summary, description)
     result.since = base.since; result.version = base.version; result.authors.add(all: base.authors)
     // Policy facts belong to the comment, not to one language: without them a
     // rule or a published field would disappear whenever i18n is configured.
@@ -152,6 +154,19 @@ protected func parseLocalizedComment(base: DocComment, defaultLanguage: ?String,
     for (tag in base.contracts where tag.name == "group" || tag.name == "tag") {
         result.contracts.add(tag)
     }
+    for (item in items) {
+        item.tag.description = item.tag.description.trimAscii()
+        if (isAdmonitionKind(item.tag.name)) { result.admonitions.add(item.tag) }
+    }
+    result.languageItems.add(all: items)
+    result
+}
+
+private func localizedBody(base: DocComment, defaultLanguage: ?String,
+    summary: String, description: String): DocComment {
+    let result = DocComment(base.raw, summary, description)
+    result.commentSource = base.commentSource
+    result.defaultLanguage = defaultLanguage
     if (!summary.isEmpty()) {
         result.languageItems.add(LocalizedCommentItem(DocTag("summary", "", summary),
             defaultLanguage, base.commentSource))
@@ -160,11 +175,6 @@ protected func parseLocalizedComment(base: DocComment, defaultLanguage: ?String,
         result.languageItems.add(LocalizedCommentItem(DocTag("description", "", description),
             defaultLanguage, base.commentSource))
     }
-    for (item in items) {
-        item.tag.description = item.tag.description.trimAscii()
-        if (isAdmonitionKind(item.tag.name)) { result.admonitions.add(item.tag) }
-    }
-    result.languageItems.add(all: items)
     result
 }
 
@@ -253,6 +263,7 @@ private func associateLocalizedPolicyTag(prepared: ?CommentSpecLines, index: Int
 
 /** Detect localized syntax from the same authored headers both parsers consume. */
 protected func localizedCommentFeatures(comment: DocComment): (Bool, Bool) {
+    if (!comment.raw.contains("@")) { return (false, false) }
     let prepared = comment.preparedPolicy
     let lines = prepared.map({ value => value.lines }).getOrDefault({ => cleanDocLines(comment.raw) })
     let eligible = prepared.map({ value => value.eligible }).getOrDefault({ =>

@@ -10,8 +10,13 @@ protected class OutputPublication {
 
     internal init(lock: OutputLockHandle) { this.lock = lock }
 
-    protected func begin(): RenderArtifactStore {
-        let draft = OutputArtifactSpool(lock)
+    protected func begin(readerOnly!: Bool = false): RenderArtifactStore {
+        let draft = if (readerOnly) {
+            OutputArtifactSpool(lock, artifactLimit: OUTPUT_READER_ARTIFACT_LIMIT,
+                totalLimit: OUTPUT_READER_ARTIFACT_TOTAL_LIMIT, readerOnly: true)
+        } else {
+            OutputArtifactSpool(lock)
+        }
         spool = Some(draft)
         draft
     }

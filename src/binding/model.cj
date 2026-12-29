@@ -7,7 +7,7 @@ import cjdoc.model.DocumentationMetadata
 import cjdoc.semantic.{SemanticBindingStats, SymbolRelationship, TypeRelationship}
 import cjdoc.source.{Diagnostic, moduleId, SourceLocation}
 import cjdoc.source.cfg.CfgProfile
-import cjdoc.source.lexing.sourceApiSignatureTokens
+
 import cjdoc.source.model.{DeclarationOrigin, MacroInvocation, OrphanDocComment, SourceFileOrigin, SourceSnapshot, TypeRef, UnsupportedDeclaration}
 import std.collection.*
 
@@ -57,7 +57,7 @@ protected class SymbolDoc {
     protected var documentation: ?DocComment = None
     protected let source: SourceLocation
     protected let sourceSignature: String
-    protected let sourceApiSignatureTokens = ArrayList<String>()
+    protected let sourceApiSignatureTokens: ReadOnlyList<String>
     protected let semanticState: String
     protected let semanticProvider: String
     protected let canonicalSignature: ?String
@@ -71,7 +71,7 @@ protected class SymbolDoc {
         semanticState!: String = "partial", semanticProvider!: String = "ast",
         canonicalSignature!: ?String = None, enumNonExhaustive!: ?Bool = None,
         origin!: DeclarationOrigin = DeclarationOrigin("source"),
-        sourceApiSignatureTokens!: Array<String> = []) {
+        sourceApiSignatureTokens!: ReadOnlyList<String> = ArrayList<String>()) {
         this.kind = kind
         this.name = name
         this.packageName = packageName
@@ -79,7 +79,7 @@ protected class SymbolDoc {
         this.visibility = visibility
         this.source = source
         this.sourceSignature = sourceSignature
-        this.sourceApiSignatureTokens.add(all: sourceApiSignatureTokens)
+        this.sourceApiSignatureTokens = sourceApiSignatureTokens
         this.semanticState = semanticState
         this.semanticProvider = semanticProvider
         this.canonicalSignature = canonicalSignature

@@ -46,9 +46,8 @@ def main() -> int:
     status = observation["status"]
     print(json.dumps({"corpus": args.corpus, "status": status,
                       "semantics": "measurement completed is not a claim of supported scale or human usability"}))
-    # The supported 1k cohort must complete. Larger/manual cohorts may measure
-    # a native rejection, but an arbitrary failure must still fail the workflow.
-    if code and args.corpus != "1000" and status == "resource-limited":
+    # The dedicated 2GB Reader profile must publish, not merely record an OOM.
+    if code and args.corpus in ("10000", "external") and status == "resource-limited":
         return 0
     return code
 

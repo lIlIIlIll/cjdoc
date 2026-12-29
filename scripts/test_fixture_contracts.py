@@ -9,6 +9,7 @@ import tomllib
 import tempfile
 import unittest
 
+from scripts.doc_ir_v23_fixture import encode_v23_bundle
 from scripts.test_agent_artifacts import ContractError, check_schema
 
 
@@ -85,7 +86,7 @@ class FixtureContractTest(unittest.TestCase):
             document = json.loads(result.stdout)
         except json.JSONDecodeError as error:
             self.fail(f"{fixture} did not emit one valid JSON document: {error}; stderr={result.stderr}")
-        self.assertEqual(document.get("schemaVersion"), "cjdoc.doc-ir/22")
+        self.assertEqual(document.get("schemaVersion"), "cjdoc.doc-ir/23")
         metadata = document.get("metadata")
         self.assertIsInstance(metadata, dict)
         self.assertEqual(set(metadata), {"groups", "tags", "fields"})
@@ -156,8 +157,8 @@ class FixtureContractTest(unittest.TestCase):
                            "sections": ["relations"]}
                 with tempfile.TemporaryDirectory() as temporary:
                     # Snapshot readers reject symlink ancestors, including temporary-root aliases.
-                    snapshot = Path(temporary).resolve() / "docs.json"
-                    snapshot.write_text(json.dumps(document), encoding="utf-8")
+                    snapshot = Path(temporary).resolve() / "doc-ir"
+                    encode_v23_bundle(document, snapshot)
                     result = subprocess.run(
                         [str(self.binary), "query", "--snapshot", str(snapshot), "--request", "-"],
                         input=json.dumps(request), text=True, capture_output=True, check=False)

@@ -110,6 +110,23 @@ internal class InvalidBatchSession <: api_provider.SemanticProviderSession {
             return api_provider.SemanticBatch(capabilities,
                 declarations: [api_provider.SemanticDeclaration(declarations[0].id, "partial", returnType: Some(nested))])
         }
+        if (mode == "type-nodes-at-limit" || mode == "type-nodes-over-limit") {
+            // Count occurrences, not distinct instances. Both cases stay under
+            // the independent argument and relationship limits.
+            let leaf = api_model.TypeRef("primitive", "Int64", api_model.SemanticType("partial"))
+            let pair = api_model.TypeRef("tuple", "(Int64, Int64)", api_model.SemanticType("partial"),
+                arguments: [leaf, leaf])
+            let edge = api_provider.SemanticTypeRelationship("related", pair)
+            let single = api_provider.SemanticTypeRelationship("related", leaf)
+            let roots = if (mode == "type-nodes-at-limit") { 8192 } else { 8193 }
+            let edges = Array<api_provider.SemanticTypeRelationship>(roots, { i =>
+                if (i < 6144) { edge } else { single }
+            })
+            return api_provider.SemanticBatch(
+                api_model.SemanticCapabilities(true, false, false, false, false, relationships: true),
+                declarations: [api_provider.SemanticDeclaration(declarations[0].id, "partial",
+                    typeRelationships: edges)])
+        }
         if (mode == "type-budget") {
             let arguments = ArrayList<api_model.TypeRef>()
             var index: Int64 = 0

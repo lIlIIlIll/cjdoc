@@ -133,10 +133,12 @@ cjdoc generate --project "$TASK_ROOT/consumer" \
 
 两个路径基准不同：catalog 里的 `index` 相对 **catalog 文件所在目录**解释，`--doc-source` 与 `--doc-inventory-pin` 的相对路径相对 **`--project` 指定的项目根**。本页都使用绝对路径以避免混淆。`--doc-source` 可以重复，也可以直接给一个含 `cjdoc-documents.json` 的目录。
 
-**预期结果**：退出码为 `0`。`@see linklib.Label` 在外部索引中找到唯一目标后，不再因缺少本地声明报告 `CJDOC3008`。类型仍可能报告 `CJDOC3041`（未解析类型链接）。用 `docs.json` 确认外部链接：
+**预期结果**：退出码为 `0`。`@see linklib.Label` 在外部索引中找到唯一目标后，不再因缺少本地声明报告 `CJDOC3008`。类型仍可能报告 `CJDOC3041`（未解析类型链接）。导出到 bundle 目录外的逻辑 JSON 确认外部链接：
 
 ```bash
-python3 - "$TASK_ROOT/consumer-site/docs.json" <<'PY'
+cjdoc export --input "$TASK_ROOT/consumer-site/doc-ir" --format json --stdout \
+  > "$TASK_ROOT/consumer-site.logical.json"
+python3 - "$TASK_ROOT/consumer-site.logical.json" <<'PY'
 import json
 import sys
 
@@ -208,10 +210,10 @@ cjdoc generate --project . --format html \
 
 ```bash
 cjdoc generate --project . --format json --output target/source-snapshot
-cjdoc render --input target/source-snapshot/docs.json --format html --output target/source-replay
+cjdoc render --input target/source-snapshot/doc-ir --format html --output target/source-replay
 ```
 
-在 `docs.json` 的 `files[].provenance` 中检查 `state` 是否为 `verified`、`evidenceKind` 是否为 `caller_pinned_receipt`。打开 `target/source-replay/html/index.html`，进入声明页。上例中 `src/api.cj` 第 4 行的源码链接应指向仓库根下的 `/-/blob/<revision>/src/api.cj#L4`。重放保留快照中的来源证据，不会重新访问仓库或校验回执。
+用 `cjdoc export --input target/source-snapshot/doc-ir --format json --stdout` 导出逻辑视图后，在 `files[].provenance` 中检查 `state` 是否为 `verified`、`evidenceKind` 是否为 `caller_pinned_receipt`。打开 `target/source-replay/html/index.html`，进入声明页。上例中 `src/api.cj` 第 4 行的源码链接应指向仓库根下的 `/-/blob/<revision>/src/api.cj#L4`。重放保留快照中的来源证据，不会重新访问仓库或校验回执。
 
 如果收到 `CJDOC1032`，查看同一文件的 `reason`，核对仓库、提交号、回执 pin 和文件摘要。校验失败时仍可阅读声明，但不会显示该文件的源码链接。
 
@@ -260,7 +262,7 @@ cjdoc generate --project "$TASK_ROOT/stdlib" \
 | warning `CJDOC2313: … invalid href for record …` | 外部符号索引记录缺少 `href`，或它的值不是字符串、含换行或空格等不安全内容 | 按索引文件名和记录名修正 `href`。名称过长或无法安全显示时，`record #N` 指索引数组中的第 N 条记录，从 1 开始计数。若提示已达诊断上限，重新生成索引。被拒绝的地址不会生成链接。若同时看到 `CJDOC3027`，请从 `generate` 或 `check` 的标准错误输出查找记录名，资源受限的快照不保留这些明细 |
 | warning `CJDOC2310` / `CJDOC2311: ... no documentation symbol in the selected module dependency context` | 没有可用的库文档匹配，或库版本与消费方使用的不一致 | 用消费方所用版本重新生成库文档，同步索引、摘要与已发布的 HTML |
 | 链接已生成但打开是 404 | 库 HTML 树没复制，或位置与 `baseUrl` 不一致 | 把整个 `library-site/html` 复制到 `consumer-site/html/dependencies/linklib`，并确认发布平台保留文件名大小写 |
-| 目标仍不确定 | 存在多个候选文档集、版本或语言 | 读 `docs.json` 里的导航状态收窄条件，不要按同名类型任选一份 |
+| 目标仍不确定 | 存在多个候选文档集、版本或语言 | 导出逻辑视图（`cjdoc export --input <dir>/doc-ir --format json --stdout`）查看导航状态收窄条件，不要按同名类型任选一份 |
 | `error: repository URL must be a canonical HTTPS root matching its provider`，退出码 `2` | 传了 SSH 地址、非仓库根地址或不能自动识别的域名 | 改用 HTTPS 仓库根地址；自建域名改用 `[[source.repositories]]` 并指定 `provider` |
 | `error: --repository-url and --repository-revision must be provided together` | 只给了其中一个 | 三个源码链接选项一起给 |
 | `error: repository root must be an accessible directory` | `--repository-root` 不存在 | 指向仓库根的真实路径 |

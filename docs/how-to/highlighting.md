@@ -188,7 +188,7 @@ cjdoc generate --project . --format html --format json --output target/external 
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `CJDOC3120` 或 `CJDOC4027` | 内置词法分析失败，或外部适配器不可用或返回无效数据 | 查看 `docs.json` 中 `codeHighlight.reason`；`lexer-failed` 时检查围栏语言、引号、转义和分隔符，`backend-unavailable` 时核对外部路径和依赖 |
+| `CJDOC3120` 或 `CJDOC4027` | 内置词法分析失败，或外部适配器不可用或返回无效数据 | 用 `cjdoc export --input <dir>/doc-ir --format json --stdout` 导出逻辑视图并查看 `codeHighlight.reason`；`lexer-failed` 时检查围栏语言、引号、转义和分隔符，`backend-unavailable` 时核对外部路径和依赖 |
 | `error: --highlight-adapter and --highlight-node must be supplied together`，退出码 `2` | 只给了一个选项 | 两个一起给；这时不会启动后端 |
 | `error: --highlight-node requires an absolute path` 或 `error: --highlight-adapter requires an absolute path` | 传了相对路径 | 用 `command -v node` 与 `$HIGHLIGHT_ADAPTER` 展开后的绝对路径 |
 | `error: --highlight-node requires a path without shell metacharacters` | 值里带空格、`;` 等字符 | 直接给可执行文件的绝对路径，不要写 `node --version` 这类命令 |

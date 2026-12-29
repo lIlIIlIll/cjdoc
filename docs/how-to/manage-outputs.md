@@ -35,7 +35,7 @@ cjdoc generate --project . --format html --output "$OUT"
 cjdoc generate --project . --format json --output "$OUT"
 ```
 
-**预期结果**：目录里出现 `docs.json`；上次生成的 `html/` 文件已被移除，因为这次不再生成 HTML。你自己放进 `$OUT` 的文件（例如 `notes.txt`）原样保留。
+**预期结果**：目录里出现 `doc-ir/`（`manifest.json` 及分片目录）；上次生成的 `html/` 文件已被移除，因为这次不再生成 HTML。你自己放进 `$OUT` 的文件（例如 `notes.txt`）原样保留。
 
 改回 HTML 就重新得到可发布站点：
 
@@ -43,7 +43,7 @@ cjdoc generate --project . --format json --output "$OUT"
 cjdoc generate --project . --format html --output "$OUT"
 ```
 
-发布时只上传站点目录，例如 `$OUT/html/` 的完整内容。`docs.json`、`api-surface/` 和 `coverage/` 是给后续工具读取的产物，不放进站点根。
+发布时只上传站点目录，例如 `$OUT/html/` 的完整内容。`doc-ir/`、`api-surface/` 和 `coverage/` 是给后续工具读取的产物，不放进站点根。
 
 ## 2. 处理输出冲突
 

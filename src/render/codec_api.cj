@@ -10,4 +10,5 @@ public import cjdoc.render.html.{
 public import cjdoc.render.publication.{SourceReference, sourceReferenceJson, projectPublicationDocumentation,
     projectDocumentationLanguage}
 public import cjdoc.render.agent.{
-    DocumentationReadSnapshot, DocumentationReportAttachment, documentationSnapshotId, renderAgentReadableArtifacts}
+    DocumentationReadSnapshot, DocumentationReportAttachment, DocumentationStore, DocumentationStoreManifest,
+    documentationSnapshotId, renderAgentReadableArtifacts}

@@ -96,7 +96,8 @@ private func appendReferenceEntries(w: HtmlWriter, projection: RenderProjection,
 }
 
 private func appendReferencePackage(w: HtmlWriter, projection: RenderProjection,
-    pkg: ProjectedPackage, duplicateName: Bool, expand: Bool, locale: String): Bool {
+    pkg: ProjectedPackage, duplicateName: Bool, expand: Bool, locale: String,
+    readerOnly!: Bool = false): Bool {
     let source = pkg.source
     let module = if (duplicateName) { packageReferenceModule(projection, source) + " · " } else { "" }
     w.open("li")
@@ -106,6 +107,10 @@ private func appendReferencePackage(w: HtmlWriter, projection: RenderProjection,
     }
     w.textElement("span", module + "${pkg.symbols.size} ${label(locale, "declarations", "个声明")}",
         attrs: [htmlClass("cj-meta")])
+    if (readerOnly) {
+        w.close("li")
+        return false
+    }
     let roots: ?ArrayList<SymbolDoc> = if (projection.apiOrder.has("package")) {
         let ordered = sidebarPackageOrder(projection, source.moduleId, source.name)
         if (ordered.isEmpty()) { None } else { Some(ordered) }
@@ -126,7 +131,7 @@ private func appendReferencePackage(w: HtmlWriter, projection: RenderProjection,
 }
 
 internal func appendHomePackageIndex(w: HtmlWriter, projection: RenderProjection,
-    locale: String): Unit {
+    locale: String, readerOnly!: Bool = false): Unit {
     w.textElement("span", "", attrs: [htmlAttr("id", "api-overview"), htmlClass("cj-anchor-alias"),
         htmlAttr("aria-hidden", "true")])
     w.textElement("h2", label(locale, "API reference", "API 参考"), attrs: [htmlAttr("id", "packages")])
@@ -138,7 +143,8 @@ internal func appendHomePackageIndex(w: HtmlWriter, projection: RenderProjection
     w.open("ul", attrs: [htmlClass("cj-package-index")])
     var opened = false
     for (pkg in projection.packages) {
-        let hasEntries = appendReferencePackage(w, projection, pkg, nameCounts[pkg.source.name] > 1, !opened, locale)
+        let hasEntries = appendReferencePackage(w, projection, pkg, nameCounts[pkg.source.name] > 1, !opened, locale,
+            readerOnly: readerOnly)
         opened = opened || hasEntries
     }
     w.close("ul")
@@ -170,7 +176,40 @@ private func hasErrorDiagnostic(documentation: DocumentationSet): Bool {
 }
 
 private func appendGenerationDiagnostics(w: HtmlWriter, documentation: DocumentationSet,
-    projection: RenderProjection, locale: String): Unit {
+    projection: RenderProjection, locale: String, readerOnly!: Bool = false): Unit {
+    if (readerOnly) {
+        var errorCount: Int64 = 0
+        var warningCount: Int64 = 0
+        var infoCount: Int64 = 0
+        var otherCount: Int64 = 0
+        for (diagnostic in documentation.diagnostics) {
+            if (let Some(symbolId) <- diagnostic.symbolId) {
+                if (!projection.visibleIndex.contains(symbolId)) { continue }
+            }
+            match (diagnostic.severity) {
+                case "error" => errorCount += 1
+                case "warning" => warningCount += 1
+                case "info" => infoCount += 1
+                case _ => otherCount += 1
+            }
+        }
+        let total = errorCount + warningCount + infoCount + otherCount
+        if (total == 0) { return }
+        let openAttrs = ArrayList<HtmlAttr>([htmlAttr("id", "diagnostics"),
+            htmlClass("cj-disclosure cj-generation")])
+        if (errorCount > 0) { openAttrs.add(htmlFlag("open")) }
+        w.open("details", attrs: openAttrs.toArray())
+        w.textElement("summary", label(locale, "Build status and diagnostics", "构建状态与诊断"),
+            attrs: [htmlClass("cj-disclosure__summary")])
+        let otherEn = if (otherCount > 0) { ", ${otherCount} other" } else { "" }
+        let otherZh = if (otherCount > 0) { "，${otherCount} 其他" } else { "" }
+        w.textElement("p", label(locale,
+            "${total} diagnostics (${errorCount} errors, ${warningCount} warnings, ${infoCount} info${otherEn}). Full diagnostics are omitted from the reader index.",
+            "${total} 条诊断（${errorCount} 错误，${warningCount} 警告，${infoCount} 提示${otherZh}）。完整诊断未内联到阅读器首页。"))
+        w.close("details")
+        w.newline()
+        return
+    }
     let openAttrs = ArrayList<HtmlAttr>([htmlAttr("id", "diagnostics"),
         htmlClass("cj-disclosure cj-generation")])
     if (hasErrorDiagnostic(documentation)) { openAttrs.add(htmlFlag("open")) }
@@ -190,7 +229,7 @@ private func appendGenerationDiagnostics(w: HtmlWriter, documentation: Documenta
 }
 
 internal func appendHomeGenerationDetails(w: HtmlWriter, documentation: DocumentationSet,
-    projection: RenderProjection, locale: String): Unit {
+    projection: RenderProjection, locale: String, readerOnly!: Bool = false): Unit {
     if (!projection.modules.isEmpty()) {
         w.open("details", attrs: [htmlClass("cj-disclosure cj-generation")])
         w.textElement("summary", label(locale, "Modules and sources", "模块与来源"),
@@ -218,5 +257,5 @@ internal func appendHomeGenerationDetails(w: HtmlWriter, documentation: Document
         w.newline()
     }
     if (documentation.diagnostics.isEmpty()) { return }
-    appendGenerationDiagnostics(w, documentation, projection, locale)
+    appendGenerationDiagnostics(w, documentation, projection, locale, readerOnly: readerOnly)
 }

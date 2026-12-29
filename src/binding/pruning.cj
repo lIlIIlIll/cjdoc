@@ -3,15 +3,14 @@ protected package cjdoc.binding
 import cjdoc.semantic.SemanticBindingStats
 import cjdoc.source.{Diagnostic, moduleId}
 import cjdoc.source.cfg.isExactWhenAnnotation
-import cjdoc.source.model.SourceSnapshot
 import std.collection.*
 
-internal func isConditionallyOwned(source: SourceSnapshot, symbols: ArrayList<SymbolDoc>, index: Int64): Bool {
+internal func isConditionallyOwned(symbols: ArrayList<SymbolDoc>, index: Int64): Bool {
     var current = index
     var remaining = symbols.size + 1
-    while (current >= 0 && current < source.declarations.size && current < symbols.size && remaining > 0) {
-        for (annotation in source.declarations[current].annotations) {
-            if (isExactWhenAnnotation(annotation)) {
+    while (current >= 0 && current < symbols.size && remaining > 0) {
+        for (annotation in symbols[current].annotations) {
+            if (annotation.provenance == "source" && isExactWhenAnnotation(annotation.spelling)) {
                 return true
             }
         }
@@ -69,21 +68,21 @@ internal func expandOmittedDescendants(symbols: ArrayList<SymbolDoc>, omittedInd
     }
 }
 
-internal func duplicatePrunePlan(documentation: DocumentationSet, source: SourceSnapshot): HashSet<Int64> {
+internal func duplicatePrunePlan(documentation: DocumentationSet): HashSet<Int64> {
+    let firstIndex = HashMap<String, Int64>(documentation.symbols.size)
     let groups = HashMap<String, ArrayList<Int64>>()
     let duplicateIds = ArrayList<String>()
-    var index: Int64 = 0
-    while (index < documentation.symbols.size) {
+    for (index in 0..documentation.symbols.size) {
         let id = documentation.symbols[index].id
-        match (groups.get(id)) {
-            case Some(indices) =>
-                indices.add(index)
-                if (indices.size == 2) {
+        match (firstIndex.get(id)) {
+            case None => firstIndex[id] = index
+            case Some(first) => match (groups.get(id)) {
+                case Some(indices) => indices.add(index)
+                case None =>
+                    groups[id] = ArrayList<Int64>([first, index])
                     duplicateIds.add(id)
-                }
-            case None => groups[id] = ArrayList<Int64>([index])
+            }
         }
-        index++
     }
 
     let omittedIndices = HashSet<Int64>()
@@ -102,7 +101,7 @@ internal func duplicatePrunePlan(documentation: DocumentationSet, source: Source
         var conditional = false
         for (candidate in indices) {
             if (!isOmittedByIndexOrOwner(documentation.symbols, candidate, omittedIndices) && isConditionallyOwned(
-                source, documentation.symbols, candidate)) {
+                documentation.symbols, candidate)) {
                 conditional = true
                 break
             }
@@ -138,7 +137,7 @@ internal func duplicatePrunePlan(documentation: DocumentationSet, source: Source
             }
         }
     }
-    expandOmittedDescendants(documentation.symbols, omittedIndices)
+    if (!omittedIndices.isEmpty()) { expandOmittedDescendants(documentation.symbols, omittedIndices) }
     omittedIndices
 }
 
@@ -153,21 +152,15 @@ internal func getDocPackage(documentation: DocumentationSet, moduleId: String, n
     return pkg
 }
 
-internal func survivingIdentityMaps(source: SourceSnapshot, symbols: ArrayList<SymbolDoc>, omittedIndices: HashSet<Int64>): (HashMap<String,
-    String>, HashSet<String>, HashMap<String, String>) {
-    let idsBySourceKey = HashMap<String, String>()
-    let survivingIds = HashSet<String>()
-    let moduleBySymbolId = HashMap<String, String>()
-    var index: Int64 = 0
-    while (index < source.declarations.size && index < symbols.size) {
-        if (!omittedIndices.contains(index)) {
-            idsBySourceKey[source.declarations[index].sourceKey] = symbols[index].id
-            let _ = survivingIds.add(symbols[index].id)
-            moduleBySymbolId[symbols[index].id] = symbols[index].moduleId
-        }
-        index++
+internal func survivingIdentityMaps(keys: ArrayList<String>, symbols: ArrayList<SymbolDoc>,
+    omittedIndices: HashSet<Int64>): (HashMap<String, String>, HashMap<String, String>) {
+    let idsBySourceKey = HashMap<String, String>(symbols.size)
+    let moduleBySymbolId = HashMap<String, String>(symbols.size)
+    for (index in 0..symbols.size where !omittedIndices.contains(index)) {
+        idsBySourceKey[keys[index]] = symbols[index].id
+        moduleBySymbolId[symbols[index].id] = symbols[index].moduleId
     }
-    (idsBySourceKey, survivingIds, moduleBySymbolId)
+    (idsBySourceKey, moduleBySymbolId)
 }
 
 internal func recordLateRelationshipViolation(documentation: DocumentationSet, symbol: SymbolDoc, targetId: String): Unit {
@@ -221,7 +214,7 @@ internal func appendProviderDiagnostics(documentation: DocumentationSet, pending
 }
 
 internal func sanitizeDanglingReferences(documentation: DocumentationSet, omittedIndices: HashSet<Int64>,
-    survivingIds: HashSet<String>): Unit {
+    survivingIds: HashMap<String, String>): Unit {
     var index: Int64 = 0
     while (index < documentation.symbols.size) {
         if (!omittedIndices.contains(index)) {

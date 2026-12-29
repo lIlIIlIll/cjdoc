@@ -112,11 +112,12 @@ internal class HtmlRenderCacheContext {
 
     init(cache: RenderPageCache, documentation: DocumentationSet, projection: RenderProjection,
         assetLookup: HashMap<String, String>, sidebarIndex: String, styleCss: String,
-        locale: String, docVersion: ?String) {
+        locale: String, docVersion: ?String, readerOnly!: Bool = false) {
         this.cache = cache
         let out = StringBuilder()
         appendGlobalContextDigestInput(out, documentation, projection, assetLookup,
             sidebarIndex, styleCss, locale, docVersion)
+        if (readerOnly) { out.append("|reader=1") }
         this.globalDigest = contractFingerprint(out.toString())
     }
 

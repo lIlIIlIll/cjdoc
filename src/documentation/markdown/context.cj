@@ -30,6 +30,10 @@ protected class MarkdownGenerationContext {
     private let failedSymbols = HashSet<String>()
     protected var incomplete: Bool = false
 
+    // Package shards have independent node budgets. Do not reset aggregate text,
+    // highlighting, errors, or asset collection when moving to the next package.
+    protected func beginPackage(): Unit { nodes = 0 }
+
     func consumeNode(depth: Int64): Unit {
         if (depth < 0 || depth > MAX_GENERATED_MARKDOWN_DEPTH || nodes >= MAX_GENERATED_MARKDOWN_NODES) {
             throw IllegalArgumentException("generated Markdown exceeds node/depth budget")

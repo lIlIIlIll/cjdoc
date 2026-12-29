@@ -4,7 +4,7 @@ import cjdoc.model.*
 import std.collection.*
 import yjson.*
 
-internal func decodeSymbol(node: JsonNode, path: String): SymbolDoc {
+protected func decodeSymbol(node: JsonNode, path: String): SymbolDoc {
     let value = strictObject(node, path, ["id", "kind", "name", "qualifiedName", "packageName", "moduleId",
         "ownerId", "visibility", "genericParameters", "parameters", "returnType", "annotations",
         "typeRelationships", "symbolRelationships", "documentation", "source", "headerSpelling",
@@ -84,7 +84,7 @@ internal func decodeModules(root: JsonObject): Array<ModuleDoc> {
     result.toArray()
 }
 
-internal func decodePackages(root: JsonObject): Array<PackageDoc> {
+protected func decodePackages(root: JsonObject): Array<PackageDoc> {
     let result = ArrayList<PackageDoc>()
     var index: Int64 = 0
     for (node in jsonArrayValues(arrayAt(root, "packages", "$"))) {
@@ -184,26 +184,30 @@ internal func decodeFlatRange(value: JsonObject, path: String): SourceRange {
         SourcePosition(intAt(value, "endLine", path), intAt(value, "endColumn", path), intAt(value, "endByte", path)))
 }
 
+protected func decodeShardDiagnostic(node: JsonNode, path!: String = "$.diagnostics[]"): Diagnostic {
+    let located = node.asObject().contains("path")
+    let value = if (located) {
+        strictObject(node, path, ["severity", "code", "message", "symbolId", "path",
+            "startLine", "startColumn", "startByte", "endLine", "endColumn", "endByte"])
+    } else { strictObject(node, path, ["severity", "code", "message", "source", "symbolId"]) }
+    let source: ?SourceRange = if (located) {
+        Some(decodeFlatRange(value, path))
+    } else {
+        let sourceNode = required(value, "source", path)
+        if (sourceNode.isNull) { None } else { Some(decodeRange(sourceNode, "${path}.source")) }
+    }
+    let symbol = if (located) { Some(stringAt(value, "symbolId", path)) }
+        else { nullableStringAt(value, "symbolId", path) }
+    Diagnostic(stringAt(value, "severity", path), stringAt(value, "code", path),
+        stringAt(value, "message", path), source: source, symbolId: symbol)
+}
+
 internal func decodeDiagnostics(root: JsonObject): Array<Diagnostic> {
     let result = ArrayList<Diagnostic>()
     var index: Int64 = 0
     for (node in jsonArrayValues(arrayAt(root, "diagnostics", "$"))) {
         let path = "$.diagnostics[${index}]"
-        let located = node.asObject().contains("path")
-        let value = if (located) {
-            strictObject(node, path, ["severity", "code", "message", "symbolId", "path",
-                "startLine", "startColumn", "startByte", "endLine", "endColumn", "endByte"])
-        } else { strictObject(node, path, ["severity", "code", "message", "source", "symbolId"]) }
-        let source: ?SourceRange = if (located) {
-            Some(decodeFlatRange(value, path))
-        } else {
-            let sourceNode = required(value, "source", path)
-            if (sourceNode.isNull) { None } else { Some(decodeRange(sourceNode, "${path}.source")) }
-        }
-        let symbol = if (located) { Some(stringAt(value, "symbolId", path)) }
-            else { nullableStringAt(value, "symbolId", path) }
-        result.add(Diagnostic(stringAt(value, "severity", path), stringAt(value, "code", path),
-            stringAt(value, "message", path), source: source, symbolId: symbol))
+        result.add(decodeShardDiagnostic(node, path: path))
         index++
     }
     result.toArray()

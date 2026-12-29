@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-symbol-index.schema.json",
+  "title": "cjdoc Doc IR v23 Symbol Location Index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "entries"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-symbol-index/23" },
+    "entries": {
+      "type": "array", "maxItems": 524288,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["symbolId", "moduleId", "packageName", "kind", "declShard", "commentShards"],
+        "properties": {
+          "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "packageName": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "minLength": 1 },
+          "declShard": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" },
+          "commentShards": {
+            "type": "array", "maxItems": 17,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["language", "shard"],
+              "properties": {
+                "language": { "$ref": "doc-ir-v23-common.schema.json#/$defs/shardLanguageBucket" },
+                "shard": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

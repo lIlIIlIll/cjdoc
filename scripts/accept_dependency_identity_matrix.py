@@ -171,8 +171,10 @@ class Matrix:
                 path = catalog.parent / source['index']
                 command += ['--doc-inventory-pin', str(path.resolve()) + '=' + sha(path)]
         self.run(name + '-generate', self.wrapped('a', [*command, *extra]))
-        document = load(destination / 'docs.json')
-        assert document['schemaVersion'] == 'cjdoc.doc-ir/22'
+        exported = self.run(name + '-export', self.wrapped('a', [
+            self.args.binary, 'export', '--input', destination / 'doc-ir', '--format', 'json', '--stdout']))
+        document = json.loads(exported.stdout)
+        assert document['schemaVersion'] == 'cjdoc.doc-ir/23'
         encoded = json.dumps(document)
         for local in [str(self.root), str(self.repo), *(str(item['root']) for item in self.sdk.values())]:
             assert local not in encoded, 'published Doc IR leaked a local root'
@@ -489,9 +491,9 @@ class Matrix:
         identity_after = self.dependency(after, 'git_consumer', 'basic')['identity']
         assert identity_before != identity_after
         assert not any(nav['state'] == 'resolved' and nav['documentSetId'] for nav in navigations(after)), 'dirty Git source retained an old exact documentation target'
-        cold = sha(destination / 'docs.json')
+        cold = sha(destination / 'doc-ir/manifest.json')
         self.generate(consumer, 'git-consumer-after', after_context, catalog)
-        assert sha(destination / 'docs.json') == cold, 'same-mtime dirty source changed between cold and hot generation'
+        assert sha(destination / 'doc-ir/manifest.json') == cold, 'same-mtime dirty source changed between cold and hot generation'
         assert source.stat().st_mtime_ns == metadata.st_mtime_ns
         return {'actualConsumerCompiles': 2, 'unchangedCommit': before_head,
                 'sourceIdentities': [identity_before, identity_after], 'sourceMtime': 'restored',

@@ -63,7 +63,7 @@ class Evidence:
                 first = requirement["dependencies"][0]
                 primary = next(item for item in observed if item["path"] == first["path"])
                 self._primary[scope_name] = primary
-        captured_digests = {item.get("sha256") for item in capture.manifest.get("snapshots", [])
+        captured_digests = {item.get("exportSha256") for item in capture.manifest.get("snapshots", [])
                             if isinstance(item, dict)}
         for label, path in doc_ir.items():
             require(path.is_file() and not path.is_symlink(), "Doc IR must be a regular captured file")
@@ -72,8 +72,8 @@ class Evidence:
                     "Doc IR " + label + " bytes were not captured in the evaluator run")
             document = strict_load(path, description="Doc IR " + label)
             require(digest_of(path) == before, "Doc IR changed while loading " + label)
-            require(isinstance(document, dict) and document.get("schemaVersion") == "cjdoc.doc-ir/22",
-                    "Doc IR " + label + " is not the current captured v22 format")
+            require(isinstance(document, dict) and document.get("schemaVersion") == "cjdoc.doc-ir/23",
+                    "Doc IR " + label + " is not the current captured v23 format")
             self._documents[label] = document
             self._doc_digests[label] = before
             self._declarations[label] = _declaration_index(document)

@@ -35,7 +35,7 @@ internal func publishedRepositorySchema(repository: JsonNode): JsonNode {
 public func sourceProvenanceReceiptSchema(): String {
     let schema = JsonNode.parse(SOURCE_PROVENANCE_SCHEMA_TEMPLATE).asObject()
     let definitions = schema.get("$defs").getOrThrow().asObject()
-    let frozen = JsonNode.parse(DOC_IR_V22_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
+    let frozen = JsonNode.parse(DOC_IR_V23_SCHEMA).asObject().get("$defs").getOrThrow().asObject()
     let repository = publishedRepositorySchema(frozen.get("repository").getOrThrow())
     repository.asObject().get("properties").getOrThrow().asObject().put("revision",
         JsonNode.parse(##"{"type":"string","pattern":"^[0-9a-f]{40}$","maxLength":40}"##))

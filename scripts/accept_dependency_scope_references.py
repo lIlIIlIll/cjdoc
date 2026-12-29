@@ -175,7 +175,9 @@ def main():
         if kind == 'alias':
             command += ['--doc-source', catalog, '--doc-inventory-pin', str(inventory) + '=' + pin]
         run(command, output, evidence, 'generate-' + kind)
-        document = decode_document_navigation(json.loads((destination / 'docs.json').read_text(encoding='utf-8')))
+        document = decode_document_navigation(json.loads(subprocess.run(
+            [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+            capture_output=True, text=True, encoding='utf-8', check=True).stdout))
         cases = verify(document, destination, [('shadow', bare, qualified), ('fromOwner', bare, qualified)])
         reports += [{'context': kind, **case} for case in cases]
         replay = output / (kind + '-replay')
@@ -183,7 +185,7 @@ def main():
         hidden_inventory = inventory.with_suffix('.hidden')
         inventory.rename(hidden_inventory)
         try:
-            run([binary, 'render', '--input', destination / 'docs.json', '--output', replay,
+            run([binary, 'render', '--input', destination / 'doc-ir', '--output', replay,
                  '--format', 'html', '--format', 'markdown', '--all-languages'], output, evidence, 'detached-' + kind)
         finally:
             hidden_inventory.rename(inventory)

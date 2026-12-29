@@ -115,7 +115,9 @@ class Acceptance:
         path = destination / "html/symbol-index.json"
         inventory = load(path)
         assert inventory["schemaVersion"] == "cjdoc.symbol-index/2"
-        document = load(destination / "docs.json")
+        document = json.loads(subprocess.run(
+            [str(self.binary), "export", "--input", str(destination / "doc-ir"), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout)
         by_key = {entry["symbolKey"]: entry for entry in inventory["entries"]}
         observed = []
         for key in EXPECTED[library]:
@@ -198,7 +200,9 @@ private func actualMemberWitness(queue: stdCollection.ArrayDeque<Int64>, values:
         if compatible:
             command.append("--link-compatible")
         self.run(name, command)
-        return load(destination / "docs.json"), destination
+        return json.loads(subprocess.run(
+            [str(self.binary), "export", "--input", str(destination / "doc-ir"), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout), destination
 
     def validate(self, document, site):
         components = {item["kind"]: item for item in document["dependencies"] if item["kind"] in ("std", "stdx", "toolchain")}
@@ -223,7 +227,9 @@ private func actualMemberWitness(queue: stdCollection.ArrayDeque<Int64>, values:
         links = [href for path in (site / "html/symbols").glob("*.html") for href in Page(path).links]
         for nav in decisions:
             assert "../" + nav["url"].removeprefix("./") in links, "resolved type/member navigation not rendered"
-        encoded = (site / "docs.json").read_text(encoding="utf-8")
+        encoded = subprocess.run(
+            [str(self.binary), "export", "--input", str(site / "doc-ir"), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout
         assert all(str(path) not in encoded for path in [self.sdk, self.stdx, self.sources, self.output])
         return decisions
 

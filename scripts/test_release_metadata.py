@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -70,7 +71,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
     def test_repository_inputs_require_every_generated_file_to_be_tracked(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo, _ = self.make_release_repo(Path(temporary))
-            missing = f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic.docs.json"
+            missing = f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic/manifest.json"
             self.git(repo, "rm", "-q", "--cached", "--", missing)
             with self.assertRaisesRegex(ValueError, "not tracked"):
                 verify_repository_inputs.verify_repository_inputs(
@@ -80,18 +81,20 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
     def test_repository_inputs_reject_missing_extra_and_modified_vendor_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo, _ = self.make_release_repo(Path(temporary))
-            missing = repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic.docs.json"
+            missing = repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic/manifest.json"
             original = missing.read_bytes()
             missing.unlink()
             with self.assertRaisesRegex(ValueError, "missing"):
                 verify_repository_inputs.verify_repository_inputs(repo)
             missing.write_bytes(original)
 
-            extra = repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/not-a-fixture.docs.json"
+            extra = repo / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/not-a-fixture/manifest.json"
+            extra.parent.mkdir(parents=True, exist_ok=True)
             extra.write_text("{}\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unexpected"):
                 verify_repository_inputs.verify_repository_inputs(repo)
             extra.unlink()
+            extra.parent.rmdir()
 
             vendor = repo / "vendor/yjson_algorithms/src/work_limits.cj"
             vendor.write_text(vendor.read_text(encoding="utf-8") + "\n", encoding="utf-8")
@@ -191,15 +194,29 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             list(dict.fromkeys(SCHEMA_NAMES)),
             "schema inventory contains a duplicate name",
         )
-        self.assertEqual(set(SCHEMA_NAMES), set(SCHEMA_CONTRACTS))
+        from repository_inputs.contracts import DOC_IR_BUNDLE_SCHEMA_NAMES
+        self.assertEqual(
+            set(SCHEMA_NAMES) - set(DOC_IR_BUNDLE_SCHEMA_NAMES),
+            set(SCHEMA_CONTRACTS),
+        )
         published = {
             path.name.removesuffix(".schema.json")
             for path in (PROJECT_ROOT / "docs/schema").glob("*.schema.json")
         }
         self.assertEqual(published, set(SCHEMA_NAMES))
         for name in SCHEMA_NAMES:
-            schema_id, version, required = SCHEMA_CONTRACTS[name]
             value = json.loads((PROJECT_ROOT / f"docs/schema/{name}.schema.json").read_text())
+            if name in DOC_IR_BUNDLE_SCHEMA_NAMES:
+                expected_id = f"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/{name}.schema.json"
+                self.assertEqual(value["$id"], expected_id, name)
+                if name == "doc-ir-v23-common":
+                    self.assertIsInstance(value.get("$defs"), dict)
+                    self.assertTrue(value["$defs"])
+                else:
+                    self.assertEqual(value.get("type"), "object", name)
+                    self.assertIs(value.get("additionalProperties"), False, name)
+                continue
+            schema_id, version, required = SCHEMA_CONTRACTS[name]
             self.assertEqual(value["$id"], schema_id, name)
             if name == "machine-manifest":
                 pairs = [("cjdoc.machine-manifest/1", "cjdoc.read/1"),
@@ -216,7 +233,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             self.assertEqual(tuple(value["required"]), required, name)
         self.assertEqual(
             {name for name in SCHEMA_NAMES if name.startswith("doc-ir")},
-            {"doc-ir", "doc-ir-v22"},
+            {"doc-ir", "doc-ir-v23", *DOC_IR_BUNDLE_SCHEMA_NAMES},
         )
         self.assertEqual(
             {name for name in SCHEMA_NAMES if name.startswith("search-index")},
@@ -235,7 +252,7 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
                      "machine-manifest", "query-request", "query-result", "source-provenance"):
             self.assertIn(name, SCHEMA_NAMES)
         self.assertIn("navigation-index", SCHEMA_NAMES)
-        for name in ("doc-ir", "doc-ir-v22"):
+        for name in ("doc-ir", "doc-ir-v23"):
             value = json.loads((PROJECT_ROOT / f"docs/schema/{name}.schema.json").read_text())
             self.assertNotIn("evidenceKey", value["$defs"]["tag"]["properties"])
             self.assertIn("navigation", value["$defs"]["tag"]["properties"])
@@ -258,7 +275,19 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             repo, _ = self.make_release_repo(Path(temporary))
             binary = repo / "fake-cjdoc"
             binary.write_bytes(b"binary")
-            with mock.patch.object(repository_input_codec, "run_doc_ir_render", return_value=b"{}"):
+
+            def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+                if "--output" in command:
+                    out = Path(command[command.index("--output") + 1]) / "doc-ir"
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "manifest.json").write_bytes(b"{}\n")
+                return subprocess.CompletedProcess(command, 0, b"", b"")
+
+            with mock.patch.object(
+                repository_input_codec, "run_doc_ir_render", return_value=b"{}",
+            ), mock.patch.object(
+                repository_input_codec.subprocess, "run", side_effect=fake_run,
+            ):
                 with self.assertRaisesRegex(ValueError, "exact strict round-trip"):
                     repository_input_codec.verify_current_goldens(repo, binary)
 
@@ -267,12 +296,18 @@ class ReleaseMetadataTest(ReleaseToolsTestSupport, unittest.TestCase):
             repo, _ = self.make_release_repo(Path(temporary))
             binary = repo / "fake-cjdoc"
             binary.write_bytes(b"binary")
+
+            def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+                if "--output" in command:
+                    source = Path(command[command.index("--input") + 1])
+                    out = Path(command[command.index("--output") + 1]) / "doc-ir"
+                    shutil.copytree(source, out)
+                return subprocess.CompletedProcess(command, 0, b"", b"")
+
             with mock.patch.object(
-                repository_input_codec, "run_doc_ir_render",
-                side_effect=lambda _binary, source: source.read_bytes(),
+                repository_input_codec, "run_doc_ir_render", return_value=b"{}",
             ), mock.patch.object(
-                repository_input_codec.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], 0),
+                repository_input_codec.subprocess, "run", side_effect=fake_run,
             ):
                 with self.assertRaisesRegex(ValueError, "accepted a missing required field"):
                     repository_input_codec.verify_current_goldens(repo, binary)

@@ -52,14 +52,15 @@ EOF
 cjdoc generate --project . --format json --format html --output target/doc-chir
 ```
 
-产物是 `target/doc-chir/docs.json` 和 `target/doc-chir/html/index.html`。worker 会分析捕获到的源码；项目无法编译或某条声明无法对应时，终端报告 `CJDOC2101`–`CJDOC2106`，源码声明仍然保留。
+产物是 `target/doc-chir/doc-ir/`（`manifest.json` 及分片目录）和 `target/doc-chir/html/index.html`。worker 会分析捕获到的源码；项目无法编译或某条声明无法对应时，终端报告 `CJDOC2101`–`CJDOC2106`，源码声明仍然保留。
 
 ## 3. 查看记录下来的语义结果
 
-读取这次生成的 `docs.json`：
+先导出到 bundle 目录外的逻辑 JSON，再读取：
 
 ```bash
-python3 - target/doc-chir/docs.json <<'PY'
+cjdoc export --input target/doc-chir/doc-ir --format json --stdout > target/doc-chir.logical.json
+python3 - target/doc-chir.logical.json <<'PY'
 import json
 import sys
 from pathlib import Path

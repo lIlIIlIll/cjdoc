@@ -21,7 +21,8 @@ public let DOCUMENTATION_QUERY_RESULT_SCHEMA_TEMPLATE = """
     "operation":{"type":"string"},
     "scope":{"type":"object","additionalProperties":false,"required":["requested","catalogId","snapshots"],"properties":{
       "requested":{"type":"object"},"catalogId":{"type":["string","null"]},
-      "snapshots":{"type":"array","maxItems":64,"items":{"$ref":"#/$defs/querySnapshot"}}
+      "snapshots":{"type":"array","maxItems":64,"items":{"$ref":"#/$defs/querySnapshot"}},
+      "verificationScope":{"enum":["whole_bundle","touched_shards"]}
     }},
     "selection":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["strategy","selected","candidates"],"properties":{
       "strategy":{"enum":["captured-dependency-policy","explicit-latest-alias"]},

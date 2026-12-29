@@ -102,9 +102,10 @@ def exercise_receipt_record_limits(binary: Path, output: Path) -> None:
         )
         limited = second_count == 40001
         assert result.returncode == int(limited), result.stderr.decode(errors="replace")
-        snapshot = output / f"record-limits-{second_count}.json"
-        snapshot.write_bytes(result.stdout)
+        from doc_ir_v23_fixture import encode_v23_bundle
+        snapshot = output / f"record-limits-{second_count}-doc-ir"
         document = json.loads(result.stdout)
+        encode_v23_bundle(document, snapshot)
         assert sorted(row["name"] for row in document["declarations"]) == [
             "firstApi", "secondApi", "unrelatedApi",
         ], "receipt rejection must not truncate source API collection"
@@ -147,15 +148,15 @@ def exercise_self_hosted_replay(binary: Path, output: Path) -> None:
     captured = output / "gitlab-captured"
     run(binary, "generate", "--project", project, "--format", "json", "--no-cache",
         "--semantic", "source", "--output", captured)
-    snapshot = captured / "docs.json"
-    origin = read_json(snapshot)["files"][0]["provenance"]
+    snapshot = captured / "doc-ir"
+    origin = json.loads(run(binary, "export", "--input", snapshot, "--format", "json", "--stdout"))["files"][0]["provenance"]
     assert origin["repository"] == repository and origin["state"] == "verified"
     assert origin["evidenceIdentity"] == "sha256:" + pin
     shutil.rmtree(project)
     replay = output / "gitlab-replay"
     run(binary, "render", "--input", snapshot, "--format", "json", "--format", "html",
         "--format", "markdown", "--agent-full", "--output", replay)
-    assert read_json(replay / "docs.json")["files"][0]["provenance"] == origin
+    assert json.loads(run(binary, "export", "--input", replay / "doc-ir", "--format", "json", "--stdout"))["files"][0]["provenance"] == origin
     agent = find_agent_declaration(replay, "inspectSnapshot")
     expected = f"{url}/-/blob/{EXPECTED_REVISION}/src/api.cj#L4"
     source = agent["source"]
@@ -182,8 +183,8 @@ def main() -> None:
     captured = output / "captured"
     run(binary, "generate", "--project", FIXTURE, "--format", "json", "--format", "html",
         "--format", "markdown", "--agent-full", "--output", captured, "--no-cache")
-    document = read_json(captured / "docs.json")
-    assert document.get("schemaVersion") == "cjdoc.doc-ir/22"
+    document = json.loads(run(binary, "export", "--input", captured / "doc-ir", "--format", "json", "--stdout"))
+    assert document.get("schemaVersion") == "cjdoc.doc-ir/23"
     assert all("repositoryPath" not in module for module in document["modules"])
     declaration = find_declaration(document, "inspectSnapshot")
     file_doc = next(file for file in document["files"] if file["path"] == "src/api.cj")
@@ -219,7 +220,7 @@ def main() -> None:
     assert f"{EXPECTED_URL}#L4" in symbol_markdown
     assert "verified/receipt_matched" in symbol_markdown
 
-    query = query_cli(binary, captured / "docs.json", {
+    query = query_cli(binary, captured / "doc-ir", {
         "operation": "get_symbol", "symbolId": symbol_id, "sections": ["source"],
         "maxBytes": 65536,
     })
@@ -240,13 +241,13 @@ def main() -> None:
     shutil.rmtree(source_free_project / "src")
     (source_free_project / "evidence/source.json").unlink()
     replay = output / "replay"
-    run(binary, "render", "--input", source_free_capture / "docs.json", "--format", "json",
+    run(binary, "render", "--input", source_free_capture / "doc-ir", "--format", "json",
         "--format", "html", "--format", "markdown", "--agent-full", "--output", replay)
     replay_agent = find_agent_declaration(replay, "inspectSnapshot")
     assert replay_agent["source"] == source
     replay_markdown = (replay / "markdown" / markdown_route).read_text(encoding="utf-8")
     assert f"{EXPECTED_URL}#L4" in replay_markdown
-    replay_query = query_cli(binary, replay / "docs.json", {
+    replay_query = query_cli(binary, replay / "doc-ir", {
         "operation": "get_symbol", "symbolId": symbol_id, "sections": ["source"],
         "maxBytes": 65536,
     })
@@ -261,7 +262,7 @@ def main() -> None:
     run(binary, "generate", "--project", mismatch_project, "--format", "json",
         "--format", "html", "--format", "markdown", "--agent-full",
         "--output", mismatch, "--no-cache")
-    mismatch_doc = read_json(mismatch / "docs.json")
+    mismatch_doc = json.loads(run(binary, "export", "--input", mismatch / "doc-ir", "--format", "json", "--stdout"))
     mismatch_file = next(file for file in mismatch_doc["files"] if file["path"] == "src/api.cj")
     assert mismatch_file["provenance"]["state"] == "unavailable"
     assert mismatch_file["provenance"]["reason"] == "digest_mismatch"

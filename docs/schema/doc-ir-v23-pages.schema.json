@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-pages.schema.json",
+  "title": "cjdoc Doc IR v23 Documentation Pages Shard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "language", "localFiles", "pages"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-pages/23" },
+    "language": { "$ref": "doc-ir-v23-common.schema.json#/$defs/shardLanguageBucket" },
+    "localFiles": {
+      "type": "array", "maxItems": 4096, "uniqueItems": true,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+    },
+    "pages": {
+      "type": "array", "maxItems": 128,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["ordinal", "id", "source", "route", "title", "kind", "packageName", "language", "defaultLanguage", "text", "markdown", "sections", "targetSymbolIds"],
+        "properties": {
+          "ordinal": { "type": "integer", "minimum": 0 },
+          "id": { "type": "string", "minLength": 1 },
+          "source": { "type": "string" },
+          "route": { "type": "string" },
+          "title": { "type": "string" },
+          "kind": { "enum": ["project", "package", "module", "guide"] },
+          "packageName": { "type": "string" },
+          "language": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableDocumentationLanguage" },
+          "defaultLanguage": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableDocumentationLanguage" },
+          "text": { "type": "string" },
+          "markdown": { "$ref": "doc-ir-v23-common.schema.json#/$defs/markdownDocument" },
+          "targetSymbolIds": { "type": "array", "uniqueItems": true, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" } },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["target", "selector", "provenance", "version", "sourceLine", "language", "state", "targetSymbolId", "navigation"],
+              "properties": {
+                "target": { "type": "string" },
+                "selector": { "type": "string" },
+                "provenance": { "type": "string" },
+                "version": { "type": "string" },
+                "sourceLine": { "type": "integer", "minimum": 1 },
+                "language": { "type": "string" },
+                "state": { "enum": ["resolved", "unresolved", "ambiguous", "unavailable", "conflict"] },
+                "targetSymbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableSymbolId" },
+                "navigation": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableTypeNavigation" }
+              }
+            }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["id", "anchor"],
+              "properties": { "id": { "type": "string" }, "anchor": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

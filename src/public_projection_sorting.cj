@@ -111,7 +111,7 @@ protected func boundGeneratedDocumentation(candidate: public_model.Documentation
     let budgetDetail: ?String = if (force) {
         reason
     } else {
-        match (render_codec.docIrEncodingBudgetFailure(candidate, request.maxDocIrBytes)) {
+        match (render_codec.docIrEncodingBudgetFailure(candidate, request.maxDocIrBytes, bundle: request.directoryBundle)) {
             case None => return candidate
             case Some(detail) => Some(detail)
         }

@@ -4,6 +4,7 @@ import cjdoc.cli.{parseNewCli, schemaTextForCli}
 import cjdoc.output.{prepareOutputAndCacheDirectories, withOutputPublication}
 import cjdoc.model as public_model
 import cjdoc.render as api_render
+import cjdoc.storage.{appendDocIrBundle, readDocIrBundle}
 import cjdoc.schema_data.*
 import std.env.*
 import std.fs.*
@@ -55,13 +56,33 @@ class NewCliRegressionTest {
     }
 
     @TestCase
-    func docIrInputMustBeRegularAndWithinTheReadLimit(): Unit {
+    func docIrInputMustBeBundleDirectoryAndRejectRawJsonOrOverlap(): Unit {
         let parent = createNewCliTestTempDirectory()
         try {
+            // Empty directory has no manifest.
             @Expect(runCli(["render", "--input", parent.toString(), "--stdout"]), 2)
-            let oversized = parent.join("oversized.json")
-            File.writeTo(oversized, Array<Byte>(64 * 1024 * 1024 + 1, repeat: 0))
-            @Expect(runCli(["render", "--input", oversized.toString(), "--stdout"]), 2)
+            @Expect(runCli(["verify", "--input", parent.toString()]), 2)
+            // Raw logical /23 and /22 JSON files are rejected by render/verify/export/query.
+            let rawV23 = parent.join("logical-v23.json")
+            File.writeTo(rawV23, api_render.encodeDocIr(cliSpoolInputDocumentation()).toArray())
+            let rawV22 = parent.join("logical-v22.json")
+            File.writeTo(rawV22, "{\"schemaVersion\":\"cjdoc.doc-ir/22\"}".toArray())
+            for (raw in [rawV23, rawV22]) {
+                @Expect(runCli(["render", "--input", raw.toString(), "--stdout"]), 2)
+                @Expect(runCli(["verify", "--input", raw.toString()]), 2)
+                @Expect(runCli(["export", "--input", raw.toString(), "--format", "json", "--stdout"]), 2)
+                @Expect(runCli(["query", "--snapshot", raw.toString(), "--request", raw.toString()]), 2)
+            }
+            let input = cliSpoolWriteInput(parent.join("input-site"), cliSpoolInputDocumentation())
+            @Expect(runCli(["verify", "--input", input.toString()]), 0)
+            @Expect(runCli(["verify", "--help"]), 0)
+            @Expect(runCli(["export", "--help"]), 0)
+            // Source/output overlap must fail before creating output or lock state.
+            let subOutput = input.join("nested-out")
+            @Expect(runCli(["render", "--input", input.toString(), "--output", input.toString()]), 2)
+            @Expect(runCli(["render", "--input", input.toString(), "--output", subOutput.toString()]), 2)
+            @Expect(runCli(["render", "--input", input.toString(), "--output", parent.join("input-site").toString()]), 2)
+            @Expect(!exists(subOutput))
         } finally { let _ = removeIfExists(parent, recursive: true) }
     }
 
@@ -144,8 +165,12 @@ private func cliSpoolInputDocumentation(
         diagnostics: diagnostics)
 }
 
-private func cliSpoolWriteInput(path: Path, documentation: public_model.DocumentationSet): Unit {
-    File.writeTo(path, api_render.encodeDocIr(documentation).toArray())
+private func cliSpoolWriteInput(root: Path, documentation: public_model.DocumentationSet): Path {
+    let _ = withOutputPublication(root.toString(), true, { publication =>
+        appendDocIrBundle(publication.begin(), documentation)
+        0
+    })
+    root.join("doc-ir")
 }
 
 @Test
@@ -154,9 +179,9 @@ class CliOutputSpoolTest {
     func rejectedWriteOnFailureRebuildKeepsOldOwnedAndUnownedFiles(): Unit {
         let parent = createNewCliTestTempDirectory()
         let output = parent.join("site")
-        let input = parent.join("docs.json")
+        let inputRoot = parent.join("input-site")
         try {
-            cliSpoolWriteInput(input, cliSpoolInputDocumentation())
+            let input = cliSpoolWriteInput(inputRoot, cliSpoolInputDocumentation())
             let options = parseNewCli(["render", "--input", input.toString(),
                 "--format", "html", "--output", output.toString()])
             let (prepared, cache) = prepareOutputAndCacheDirectories(output.toString(), None<String>)
@@ -165,7 +190,7 @@ class CliOutputSpoolTest {
             @Expect(runServeRebuild(options, prepared, cache, false), 0)
             let accepted = File.readFrom(output.join("html/index.html"))
             File.writeTo(output.join("CNAME"), "docs.example.test\n".toArray())
-            cliSpoolWriteInput(input, cliSpoolInputDocumentation(
+            let _ = cliSpoolWriteInput(inputRoot, cliSpoolInputDocumentation(
                 diagnostics: [public_model.Diagnostic("error", "CJDOC4027", "Presentation failed")]))
             @Expect(runServeRebuild(options, prepared, cache, false), 1)
             @Expect(File.readFrom(output.join("html/index.html")), accepted)
@@ -194,8 +219,9 @@ class CliOutputSpoolTest {
                 0
             }), 0)
             @Expect(!exists(output.join("stale.html")))
-            let published = api_render.decodeDocIr(
-                String.fromUtf8(File.readFrom(output.join("docs.json"))))
+            @Expect(!exists(output.join("docs.json")))
+            @Expect(exists(output.join("doc-ir/manifest.json")))
+            let published = readDocIrBundle(output.join("doc-ir"))
             @Expect(published.project.name, "resource-limited")
         } finally { let _ = removeIfExists(parent, recursive: true) }
     }
@@ -204,9 +230,8 @@ class CliOutputSpoolTest {
     func directoryOutputPublishesVersionAndLanguageHomes(): Unit {
         let parent = createNewCliTestTempDirectory()
         let output = parent.join("multilingual")
-        let input = parent.join("docs.json")
         try {
-            cliSpoolWriteInput(input, public_model.DocumentationSet(
+            let input = cliSpoolWriteInput(parent.join("input-site"), public_model.DocumentationSet(
                 public_model.GeneratorInfo("cjdoc", "test"), "partial",
                 public_model.ProjectInfo("spool-multilingual"),
                 public_model.ConfigurationSnapshot(lintProfile: "off"),

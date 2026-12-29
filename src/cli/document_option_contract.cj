@@ -17,7 +17,7 @@ private let documentOptionContract: Array<(String, UInt8, String)> = [
     ("--port", SERVE, " <0..65535>  Loopback port (default: 8080; 0 selects a free port)"),
     ("--open", SERVE, "  Open a browser after the first build"),
     ("--live-reload", SERVE, "  Inject preview live-reload script into served HTML responses"),
-    ("--input", RENDER, " <docs.json>  Captured Doc IR (required)"),
+    ("--input", RENDER, " <doc-ir/>  Captured Doc IR bundle directory (required)"),
     ("--baseline", DIFF, " <file>  Previous API surface snapshot"),
     ("--current", DIFF, " <file>  Current API surface snapshot"),
     ("--format", SITE | DIFF, " <name>  Output format"),
@@ -112,6 +112,7 @@ internal func documentOptionHelp(command: String): String {
                 help.append(" <text|json|markdown>  Report format (default: text)")
             } else {
                 help.append(" <name>  json, markdown, html, api-surface, coverage, symbol-index; repeatable")
+                if (command != "serve") { help.append("; reader (single locale, optionally with json)") }
             }
         } else {
             help.append(description)

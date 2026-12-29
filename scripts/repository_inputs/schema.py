@@ -4,6 +4,7 @@ import re
 
 from .contracts import (
     DOC_IR_ARRAY_REFS,
+    DOC_IR_BUNDLE_SCHEMA_NAMES,
     DOC_IR_CORE_DEFS,
     JSON_SCHEMA_DRAFT,
     SCHEMA_CONTRACTS,
@@ -455,7 +456,7 @@ def validate_doc_ir_schema(name: str, value: dict, properties: dict) -> None:
         raise ValueError(f"{name} schema critical definitions are missing")
     validate_doc_ir_collection_shapes(name, properties)
     validate_doc_ir_provenance(name, value, definitions)
-    if name in ("doc-ir", "doc-ir-v22"):
+    if name in ("doc-ir", "doc-ir-v23"):
         validate_doc_ir_metadata(name, value, properties)
         validate_doc_ir_markdown(name, definitions)
 
@@ -764,9 +765,9 @@ def validate_schema_version(name: str, value: dict, properties: dict) -> None:
 
 
 def validate_graph_binding(name: str, value: dict, properties: dict) -> None:
-    if name in ("doc-ir", "doc-ir-v22") and properties["documentationRevision"] != {"type": "string"}:
+    if name in ("doc-ir", "doc-ir-v23") and properties["documentationRevision"] != {"type": "string"}:
         raise ValueError(f"{name} schema documentation revision shape is invalid")
-    if name in ("doc-ir", "doc-ir-v22", "symbol-index"):
+    if name in ("doc-ir", "doc-ir-v23", "symbol-index"):
         definitions = value.get("$defs")
         for definition_name, graph_field in (
             ("dependencyInstance", "componentModuleId"), ("documentSetIdentity", "moduleId"),
@@ -778,14 +779,47 @@ def validate_graph_binding(name: str, value: dict, properties: dict) -> None:
                 raise ValueError(f"{name} schema graph binding field is missing: {definition_name}.{graph_field}")
 
 
+def validate_bundle_schema(name: str, value: object,
+                           common_definitions: dict | None = None) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} schema root must be an object")
+    expected_id = f"https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/{name}.schema.json"
+    if value.get("$schema") != JSON_SCHEMA_DRAFT or value.get("$id") != expected_id:
+        raise ValueError(f"{name} schema draft/id contract is invalid")
+    for pattern in schema_patterns(value):
+        if LOOKAROUND.search(pattern):
+            raise ValueError(f"{name} schema contains unsupported lookaround pattern")
+    if name == "doc-ir-v23-common":
+        definitions = value.get("$defs")
+        if not isinstance(definitions, dict) or not definitions:
+            raise ValueError("doc-ir-v23-common schema definitions are missing")
+        for reference in schema_refs(value):
+            if not reference.startswith("#/$defs/") or reference[len("#/$defs/"):] not in definitions:
+                raise ValueError(f"doc-ir-v23-common contains invalid ref: {reference}")
+        return
+    if value.get("type") != "object" or value.get("additionalProperties") is not False:
+        raise ValueError(f"{name} schema root shape is invalid")
+    for reference in schema_refs(value):
+        if reference.startswith("doc-ir-v23-common.schema.json#/$defs/"):
+            target = reference[len("doc-ir-v23-common.schema.json#/$defs/"):]
+            if common_definitions is not None and target not in common_definitions:
+                raise ValueError(f"{name} references missing common definition: {target}")
+        elif not reference.startswith("#/$defs/"):
+            raise ValueError(f"{name} contains unsupported external ref: {reference}")
+
+
 def validate_schema_document(name: str, value: object,
-                             frozen_definitions: dict | None = None) -> None:
+                             frozen_definitions: dict | None = None,
+                             common_definitions: dict | None = None) -> None:
+    if name in DOC_IR_BUNDLE_SCHEMA_NAMES:
+        validate_bundle_schema(name, value, common_definitions)
+        return
     properties, required = validate_schema_root(name, value)
     validate_schema_version(name, value, properties)
     if name in ARTIFACT_SCHEMAS:
         validate_artifact_schema(name, value, properties, frozen_definitions)
     validate_graph_binding(name, value, properties)
-    if name.startswith("doc-ir"):
+    if name in ("doc-ir", "doc-ir-v23"):
         validate_doc_ir_schema(name, value, properties)
     elif name == "source-provenance":
         validate_source_provenance_schema(value, properties)

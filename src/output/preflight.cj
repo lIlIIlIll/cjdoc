@@ -32,7 +32,8 @@ internal func verifyDigestsInWaves(items: Array<(Path, String, String)>, jobs: I
                 var index = chunkStart
                 while (index < chunkEnd) {
                     let (path, expected, description) = items[index]
-                    let (size, actual) = digestRegularFileChecked(path, description, scratch: Some(scratch))
+                    let (size, actual) = digestRegularFileChecked(path, description,
+                        scratch: Some(scratch), limit: budget.perArtifactLimit)
                     results.add((size, actual, expected, description, path))
                     index++
                 }
@@ -53,11 +54,12 @@ internal func verifyDigestsInWaves(items: Array<(Path, String, String)>, jobs: I
 }
 
 internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
-    nextFiles: Array<OwnedOutputFile>, forceOwned: Bool, jobs!: Int64 = 1): Array<PreviousOutputFile> {
+    nextFiles: Array<OwnedOutputFile>, forceOwned: Bool, jobs!: Int64 = 1,
+    nextReaderOnly!: Bool = false): Array<PreviousOutputFile> {
     let previousPaths = ArrayList<String>()
     let previousDigests = HashMap<String, String>()
     let rollbackFiles = ArrayList<PreviousOutputFile>()
-    let budget = OutputHashBudget()
+    let budget = outputHashBudget(previous.readerOnly)
     let prevFiles = previous.files
     for (file in prevFiles) {
         previousPaths.add(file.path)
@@ -92,7 +94,7 @@ internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
                     while (index < chunkEnd) {
                         let file = prevFiles[index]
                         let (size, actual) = digestRegularFileChecked(root.join(file.path),
-                            "owned output artifact", scratch: Some(scratch))
+                            "owned output artifact", scratch: Some(scratch), limit: budget.perArtifactLimit)
                         batch.add((file, size, actual))
                         index++
                     }
@@ -120,7 +122,7 @@ internal func preflightOutput(root: Path, previous: OwnedOutputManifest,
     for (directory in previous.directories) {
         let _ = previouslyOwnedDirectories.add(directory)
     }
-    for (directory in ownedDirectoriesForFiles(nextFiles)) {
+    for (directory in ownedDirectoriesForFiles(nextFiles, readerOnly: nextReaderOnly)) {
         let target = root.join(directory)
         if (!exists(target)) { continue }
         let info = FileInfo(target)
@@ -272,6 +274,14 @@ internal func verifiedDigest(path: Path, expected: String, description: String,
     }
 }
 
+internal func manifestTextMatches(path: Path, expected: Array<String>): Bool {
+    if (!exists(path)) { return false }
+    let (size, digest) = digestRegularFileChecked(path, "cjdoc output manifest", limit: OUTPUT_MANIFEST_LIMIT)
+    var expectedSize: Int64 = 0
+    for (part in expected) { expectedSize += part.size }
+    size == expectedSize && digest == metadataDigest(expected)
+}
+
 internal func manifestTextMatches(path: Path, expected: String): Bool {
     if (!exists(path)) { return false }
     let text = readCappedRegularText(path, "cjdoc output manifest", OUTPUT_MANIFEST_LIMIT)
@@ -281,10 +291,10 @@ internal func manifestTextMatches(path: Path, expected: String): Bool {
 internal func completeNextOutputIsPresent(root: Path, plan: OutputTransactionPlan,
     jobs!: Int64 = 1): Bool {
     if (!exists(root) ||
-        !manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files))) {
+        !manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files, readerOnly: plan.next.readerOnly))) {
         return false
     }
-    let budget = OutputHashBudget()
+    let budget = outputHashBudget(plan.next.readerOnly)
     let items = ArrayList<(Path, String, String)>()
     for (file in plan.next.files) {
         items.add((root.join(file.path), file.digest, "committed output artifact"))
@@ -301,7 +311,7 @@ internal func previousOutputIsPresent(root: Path, plan: OutputTransactionPlan): 
         !manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), plan.previousManifestText)) {
         return false
     }
-    let budget = OutputHashBudget()
+    let budget = outputHashBudget(plan.previousReaderOnly)
     for (file in plan.previous) {
         try { verifiedDigest(root.join(file.path), file.rollbackDigest,
             "rolled-back output artifact", budget) }
@@ -323,11 +333,12 @@ internal func addExpectedParentDirectories(path: String, directories: HashSet<St
 }
 
 internal func scanStagedTree(directory: Path, prefix: String,
-    expectedDirectories: HashSet<String>, actualFiles: HashSet<String>, count: Int64): Int64 {
+    expectedDirectories: HashSet<String>, actualFiles: HashSet<String>, count: Int64,
+    entryLimit!: Int64 = OUTPUT_ENTRY_LIMIT): Int64 {
     var observed = count
     for (entry in Directory.readFrom(directory)) {
         observed++
-        if (observed > OUTPUT_ENTRY_LIMIT) {
+        if (observed > entryLimit) {
             throw IllegalStateException("staged output tree exceeds entry limit")
         }
         let relative = if (prefix.isEmpty()) { entry.name } else { "${prefix}/${entry.name}" }
@@ -339,7 +350,8 @@ internal func scanStagedTree(directory: Path, prefix: String,
             if (!expectedDirectories.contains(relative)) {
                 throw IllegalStateException("staged output contains unexpected directory '${relative}'")
             }
-            observed = scanStagedTree(entry.path, relative, expectedDirectories, actualFiles, observed)
+            observed = scanStagedTree(entry.path, relative, expectedDirectories, actualFiles, observed,
+                entryLimit: entryLimit)
         } else if (info.isRegular()) {
             if (!actualFiles.add(relative)) {
                 throw IllegalStateException("staged output contains duplicate file '${relative}'")
@@ -352,7 +364,7 @@ internal func scanStagedTree(directory: Path, prefix: String,
 }
 
 internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile>,
-    jobs!: Int64 = 1): Unit {
+    jobs!: Int64 = 1, readerOnly!: Bool = false): Unit {
     let expectedFiles = HashSet<String>()
     let expectedDirectories = HashSet<String>()
     let _ = expectedFiles.add(OUTPUT_MANIFEST_NAME)
@@ -361,7 +373,8 @@ internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile
         addExpectedParentDirectories(file.path, expectedDirectories)
     }
     let actualFiles = HashSet<String>()
-    let _ = scanStagedTree(stage, "", expectedDirectories, actualFiles, 0)
+    let _ = scanStagedTree(stage, "", expectedDirectories, actualFiles, 0,
+        entryLimit: outputTreeEntryLimit(readerOnly))
     if (actualFiles.size != expectedFiles.size) {
         throw IllegalStateException("staged output file collection does not match transaction plan")
     }
@@ -370,10 +383,10 @@ internal func validateStagedOutput(stage: Path, nextFiles: Array<OwnedOutputFile
             throw IllegalStateException("staged output is missing planned file '${path}'")
         }
     }
-    if (!manifestTextMatches(stage.join(OUTPUT_MANIFEST_NAME), outputManifest(nextFiles))) {
+    if (!manifestTextMatches(stage.join(OUTPUT_MANIFEST_NAME), outputManifest(nextFiles, readerOnly: readerOnly))) {
         throw IllegalStateException("staged output manifest does not match transaction plan")
     }
-    let budget = OutputHashBudget()
+    let budget = outputHashBudget(readerOnly)
     let items = ArrayList<(Path, String, String)>()
     for (file in nextFiles) {
         items.add((stage.join(file.path), file.digest, "staged output artifact"))

@@ -11,7 +11,7 @@ OUT=target/doc-publish
 cjdoc generate --project . --format html --output "$OUT"
 ```
 
-命令成功后打开 `$OUT/html/index.html`。如果没有 `[output].formats` 且省略 `--format`，命令只生成 `$OUT/docs.json`。想让项目平时直接生成 HTML，可以在 `cjdoc.toml` 保存默认值：
+命令成功后打开 `$OUT/html/index.html`。如果没有 `[output].formats` 且省略 `--format`，命令只生成 `$OUT/doc-ir/`（`manifest.json` 及分片目录）。想让项目平时直接生成 HTML，可以在 `cjdoc.toml` 保存默认值：
 
 ```toml
 [output]
@@ -88,7 +88,7 @@ cjdoc generate --project . --format html --output "$OUT" \
   --site-base-url https://docs.example.test/library/
 ```
 
-打开 `$OUT/html/sitemap.xml`，确认 `<loc>` 里的地址都以部署地址开头。已有 `docs.json` 时也可以用 `cjdoc render --input docs.json --format html --output "$OUT" --site-base-url https://docs.example.test/library/`。用 `--all-languages` 发布时，地址不要附加语言目录，所有语言共用一份[站点地图](../reference/artifacts.md#多语言产物布局)。
+打开 `$OUT/html/sitemap.xml`，确认 `<loc>` 里的地址都以部署地址开头。已有 `doc-ir/` bundle 目录时也可以用 `cjdoc render --input doc-ir --format html --output "$OUT" --site-base-url https://docs.example.test/library/`（输出目录不得与输入目录重叠）。用 `--all-languages` 发布时，地址不要附加语言目录，所有语言共用一份[站点地图](../reference/artifacts.md#多语言产物布局)。
 
 确认生成命令以 `0` 结束，再把 `$OUT/html/` 的**全部内容**上传到托管平台的文档根目录。保留子目录、相对路径和文件名大小写。若有多语言或多版本，发布共同的站点根，不要只传一棵语言或版本子树。
 
@@ -111,7 +111,7 @@ cjdoc generate --project . \
 |---|---|
 | `html/index.html` | 阅读或发布站点 |
 | `markdown/index.md` | 阅读 Markdown 文档 |
-| `docs.json` | 查询或重渲染快照 |
+| `doc-ir/` | 校验、导出、查询或重渲染快照 |
 | `api-surface/api-surface.json` | 比较版本间的 API |
 | `coverage/coverage.json`、`coverage/quality.json` | 检查覆盖率和文档质量 |
 | `symbol-index/symbol-index.json` | 让其他项目链接到本站文档 |
@@ -122,10 +122,10 @@ cjdoc generate --project . \
 
 ```bash
 mkdir -p target
-cjdoc generate --project . --format json --stdout > target/project.docs.json
+cjdoc generate --project . --format json --stdout > target/project.logical.json
 ```
 
-退出码为 `0` 后再读取 `target/project.docs.json`；诊断写到标准错误。`--stdout` 要求恰好一个 JSON 类格式（`json`、`api-surface`、`coverage` 或 `symbol-index`），不能与 `--output`、`--force-owned`、`--all-languages` 同用。
+退出码为 `0` 后再读取 `target/project.logical.json`；诊断写到标准错误。`--stdout` 的 `--format json` 输出逻辑调试视图 `cjdoc.doc-ir/23`（不能再作为 CLI `--input`/`--snapshot` 读回）；`--stdout` 要求恰好一个 JSON 类格式（`json`、`api-surface`、`coverage` 或 `symbol-index`），不能与 `--output`、`--force-owned`、`--all-languages` 同用。
 
 ## 失败时怎么办
 

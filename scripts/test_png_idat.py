@@ -101,8 +101,9 @@ def main():
         assert assets == accepted
         for data in assets.values():
             verify_pixels(data)
-        snapshot = root / "png.docs.json"
-        snapshot.write_text(captured, encoding="utf-8")
+        from doc_ir_v23_fixture import encode_v23_bundle
+        snapshot = root / "png-doc-ir"
+        encode_v23_bundle(document, snapshot)
         shutil.rmtree(positive)
         execute(binary, "render", "--input", snapshot, "--format", "html", "--output", root / "replayed")
         published = {path.read_bytes() for path in (root / "replayed" / "html" / "assets").glob("*.png")}

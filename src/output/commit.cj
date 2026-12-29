@@ -1,7 +1,7 @@
 protected package cjdoc.output
 
-import cjdoc.filesystem.{canonicalForWrite, readFileBounded}
-import cjdoc.digest.Sha256Digest
+import cjdoc.filesystem.canonicalForWrite
+import cjdoc.digest.{Sha256Digest, StreamingSha256}
 import cjdoc.render.*
 import std.collection.*
 import std.env.*
@@ -9,13 +9,29 @@ import std.fs.*
 import std.process.*
 import std.sort.*
 
+internal func metadataDigest(parts: Array<String>): String {
+    let digest = StreamingSha256()
+    for (part in parts) { digest.update(part.toArray(), part.size) }
+    digest.finish()
+}
+
+private func lockedMetadataWrite(path: Path, parts: Array<String>, lock: OutputLockHandle): Unit {
+    ensureOutputLockCurrent(lock)
+    if (exists(path)) { throw IllegalStateException("transaction metadata already exists") }
+    let file = File(path, OpenMode.Write)
+    try {
+        for (part in parts) { file.write(part.toArray()) }
+    } finally { file.close() }
+    ensureOutputLockCurrent(lock)
+}
+
 internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputFile>,
     spool: OutputArtifactSpool, previous: OwnedOutputSnapshot,
     previousFiles: Array<PreviousOutputFile>, initialRootExisted: Bool,
-    faults: TransactionFaultController, lock: OutputLockHandle, jobs!: Int64 = 1): Path {
+    faults: TransactionFaultController, lock: OutputLockHandle, jobs!: Int64 = 1): OutputTransactionPlan {
     let parent = root.parent
-    let manifestBytes = try {
-        outputManifest(nextFiles).toArray()
+    let manifestParts = try {
+        outputManifest(nextFiles, readerOnly: spool.readerOnly)
     } catch (_: RenderResourceLimitException) {
         throw IllegalArgumentException("cjdoc output manifest exceeds limit")
     }
@@ -33,13 +49,14 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
     let transactionId = Sha256Digest.digest(
         "${pid}|${startTime}|${bootstrap}|${rootName}|${parentDigest}")
     let plan = OutputTransactionPlan(rootName, parentDigest, transactionId, initialRootExisted,
-        previous.exactText, previousFiles, ownedManifest(nextFiles), "")
-    let planBytes = try {
-        outputTransactionPlanContent(plan).toArray()
+        previous.exactText, previousFiles, ownedManifest(nextFiles, readerOnly: spool.readerOnly), "",
+        previousReaderOnly: previous.manifest.readerOnly)
+    let planParts = try {
+        outputTransactionPlanContent(plan)
     } catch (_: RenderResourceLimitException) {
         throw IllegalArgumentException("cjdoc output transaction plan exceeds limit")
     }
-    let planDigest = Sha256Digest.digestBytes(planBytes)
+    let planDigest = metadataDigest(planParts)
     let marker = OutputPreparationMarker(pid, startTime, rootName, parentDigest,
         planDigest, transactionId)
     let markerContent = preparationMarkerContent(marker)
@@ -60,19 +77,21 @@ internal func prepareOutputTransaction(root: Path, nextFiles: Array<OwnedOutputF
         // inventory before moving a single payload and keeps no payload array.
         spool.stageInto(stage, jobs: jobs)
         let stagedManifest = stage.join(OUTPUT_MANIFEST_NAME)
-        lockedFileWrite(stagedManifest, manifestBytes, lock)
-        if (readFileBounded(stagedManifest, OUTPUT_MANIFEST_LIMIT) != manifestBytes) {
+        lockedMetadataWrite(stagedManifest, manifestParts, lock)
+        if (!manifestTextMatches(stagedManifest, manifestParts)) {
             throw IllegalStateException("staged output manifest does not match planned bytes")
         }
-        validateStagedOutput(stage, nextFiles, jobs: jobs)
+        validateStagedOutput(stage, nextFiles, jobs: jobs, readerOnly: spool.readerOnly)
         let planPath = preparing.join(OUTPUT_TRANSACTION_PLAN_NAME)
-        lockedFileWrite(planPath, planBytes, lock)
-        if (Sha256Digest.digestBytes(readFileBounded(planPath, OUTPUT_TRANSACTION_PLAN_LIMIT)) != planDigest) {
+        lockedMetadataWrite(planPath, planParts, lock)
+        if (digestRegularFileChecked(planPath, "written output plan", limit: OUTPUT_TRANSACTION_PLAN_LIMIT)[1] != planDigest) {
             throw IllegalStateException("written output transaction plan digest mismatch")
         }
         lockedRename(preparing, transaction, lock)
         faults.hit("after-transaction-publish")
-        transaction
+        OutputTransactionPlan(rootName, parentDigest, transactionId, initialRootExisted,
+            previous.exactText, previousFiles, plan.next, planDigest,
+            previousReaderOnly: previous.manifest.readerOnly)
     } catch (error: Exception) {
         if (!faults.wasInterrupted()) {
             let pending = if (exists(preparing)) { Some(preparing) }
@@ -100,7 +119,8 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
     var committed = false
     try {
         ensureOutputLockCurrent(lock)
-        validateStagedOutput(stage, plan.next.files, jobs: jobs)
+        let nextManifestParts = outputManifest(plan.next.files, readerOnly: plan.next.readerOnly)
+        validateStagedOutput(stage, plan.next.files, jobs: jobs, readerOnly: plan.next.readerOnly)
         if (!plan.rootExisted) {
             if (exists(root)) {
                 throw IllegalStateException("output root appeared after transaction preflight")
@@ -129,8 +149,8 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
                 }
             }
         }
-        let backupBudget = OutputHashBudget()
-        let movedBackupBudget = OutputHashBudget()
+        let backupBudget = outputHashBudget(plan.previousReaderOnly)
+        let movedBackupBudget = outputHashBudget(plan.previousReaderOnly)
         let unchangedVerify = ArrayList<(Path, String, String)>()
         for (path in orderedPrevious) {
             let previous = previousByPath[path]
@@ -164,8 +184,8 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
             }
             fault.operationCompleted()
         }
-        let stageBudget = OutputHashBudget()
-        let installedBudget = OutputHashBudget()
+        let stageBudget = outputHashBudget(plan.next.readerOnly)
+        let installedBudget = outputHashBudget(plan.next.readerOnly)
         let unchangedStageVerify = ArrayList<(Path, String, String)>()
         let unchangedRootVerify = ArrayList<(Path, String, String)>()
         for (file in plan.next.files) {
@@ -191,12 +211,12 @@ internal func commitOutput(root: Path, transaction: Path, plan: OutputTransactio
         }
         verifyDigestsInWaves(unchangedStageVerify.toArray(), jobs, stageBudget)
         verifyDigestsInWaves(unchangedRootVerify.toArray(), jobs, installedBudget)
-        if (!manifestTextMatches(stage.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files)) ||
+        if (!manifestTextMatches(stage.join(OUTPUT_MANIFEST_NAME), nextManifestParts) ||
             exists(root.join(OUTPUT_MANIFEST_NAME))) {
             throw IllegalStateException("staged output manifest changed before install")
         }
         lockedRename(stage.join(OUTPUT_MANIFEST_NAME), root.join(OUTPUT_MANIFEST_NAME), lock)
-        if (!manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), outputManifest(plan.next.files))) {
+        if (!manifestTextMatches(root.join(OUTPUT_MANIFEST_NAME), nextManifestParts)) {
             throw IllegalStateException("output manifest changed during install move")
         }
         // The manifest is the authoritative ownership record. Once it is
@@ -260,11 +280,19 @@ internal func writeOwnedSpoolLocked(outputDirectory: String, spool: OutputArtifa
         OwnedOutputSnapshot(ownedManifest([]), "")
     }
     let previousFiles = if (rootExisted) {
-        preflightOutput(root, previous.manifest, nextFiles, forceOwned, jobs: jobs)
+        preflightOutput(root, previous.manifest, nextFiles, forceOwned, jobs: jobs,
+            nextReaderOnly: spool.readerOnly)
     } else { Array<PreviousOutputFile>() }
-    let transaction = prepareOutputTransaction(root, nextFiles, spool, previous, previousFiles,
+    let transaction = transactionPath(root)
+    let plan = prepareOutputTransaction(root, nextFiles, spool, previous, previousFiles,
         rootExisted, faults, lock, jobs: jobs)
-    let plan = readOutputTransactionPlan(transaction)
+    // Reuse the sealed plan only after checking its published bytes. Recovery,
+    // which has no in-memory original, always parses the on-disk plan.
+    let (_, actual) = digestRegularFileChecked(transaction.join(OUTPUT_TRANSACTION_PLAN_NAME),
+        "published output plan", limit: OUTPUT_TRANSACTION_PLAN_LIMIT)
+    if (actual != plan.sourceDigest) { throw IllegalStateException("published transaction plan changed") }
+    let _ = validatePlanInventory(plan.previous, plan.next.files, plan.previousManifestText,
+        plan.rootExisted, nextReaderOnly: plan.next.readerOnly)
     validateTransactionIdentity(transaction, plan)
     if (plan.rootName != outputRootName(root) || plan.parentDigest != canonicalParentDigest(root.parent)) {
         throw IllegalStateException("prepared output transaction root does not match '${root}'")

@@ -74,7 +74,7 @@ private func internalGreeting(): String {
 cjdoc generate --project . --format html
 ```
 
-生成成功后出现 `target/doc/html/index.html`。省略 `--format` 且没有设置 `[output].formats` 时，生成的是 `target/doc/docs.json`，不是站点。
+生成成功后出现 `target/doc/html/index.html`。省略 `--format` 且没有设置 `[output].formats` 时，生成的是 `target/doc/doc-ir/`（`manifest.json` 及分片目录），不是站点。
 
 ## 4. 在浏览器里阅读 `greet`
 

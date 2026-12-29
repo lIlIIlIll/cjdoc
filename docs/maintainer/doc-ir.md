@@ -4,9 +4,10 @@ Doc IR 是 renderer 的唯一输入：源码声明、注释和位置先由 front
 
 ## 当前版本与硬约束
 
-- 当前输出版本是 **`cjdoc.doc-ir/22`**（`cjdoc schema doc-ir` 会打印当前版本的 schema）。
-- decoder **只接受当前版本**，不迁移旧输入。`render --input docs.json` 会严格验证当前 schema 与引用关系；未知属性、重复 JSON 键和不满足当前约束的输入都会被拒绝。
-- `/21` 和更早的 schema 与 golden 不属于 current-only 库存；只分发当前 Doc IR schema，不保留旧版副本或迁移 receipt。
+- 当前逻辑视图版本是 **`cjdoc.doc-ir/23`**（`cjdoc schema doc-ir` 与 `cjdoc schema doc-ir-v23` 均为逻辑 schema 的别名），磁盘产物为分片 bundle **`doc-ir/manifest.json`**（`cjdoc.doc-ir-manifest/23`）及配套分片（物理 schema `doc-ir-v23-*` 与逻辑 schema 并列发布）。
+- decoder **只接受当前版本**，不迁移旧输入，拒绝 `/22` 及更早版本。`render --input <doc-ir/>`、`verify --input <dir>`、`export --input <dir> --format json --stdout` 以及 `query`/`mcp --snapshot <doc-ir/>` 读取物理 bundle 目录并严格验证 schema、哈希与引用关系；独立逻辑 JSON 文件不被 CLI 当作输入接受。
+- `generate`/`render --format json --stdout` 与库 API `encodeDocIr`/`decodeDocIr` 仍使用严格逻辑视图 `cjdoc.doc-ir/23`（内存与 Agent 传输）；`html/agent/docs.json` 是 `agent/manifest.json` 内嵌的逻辑 `/23` 伴随文件，不是独立 CLI 输入。
+- `/22` 和更早的 schema 与 golden 不属于 current-only 库存；只分发当前 Doc IR schema，不保留旧版副本或迁移 receipt。
 - 根字段 `apiCollectionState` 取 `resolved`、`partial` 或 `unavailable`，独立于展示用的 `status`。它在 source/provider 绑定后、highlight/lint/i18n/导航处理前采集；呈现错误不会把已采集的 API 改成不完整。
 - `generator.toolchain` 自动生成时为空字符串：运行时 `cjc --version`、`--cjc` 或包装器变量都不能认证真正链接的 parser SDK 构建。目标项目的 compiler/std/stdx 身份由构建记录（`--build-context`）单独绑定，见 [document-links.md](document-links.md)。
 
@@ -17,7 +18,9 @@ Doc IR 是 renderer 的唯一输入：源码声明、注释和位置先由 front
 ```bash
 cjdoc schema list
 cjdoc schema doc-ir
-cjdoc schema doc-ir-v22
+cjdoc schema doc-ir-v23
+cjdoc schema doc-ir-v23-manifest
+cjdoc schema doc-ir-v23-common
 cjdoc schema search-index
 cjdoc schema search-index-v12
 cjdoc schema query-request
@@ -27,7 +30,7 @@ cjdoc schema page
 cjdoc schema source-provenance
 ```
 
-`docs/schema/` 的生成清单见 [`SCHEMA_NAMES`](../../scripts/repository_inputs/contracts.py)。当前公开 wire 为 Doc IR/22、declaration/3、page/2、query-request/4、query-result/5、search-index/12 与 search-contract/3；独立来源回执为 `cjdoc.source-provenance/1`。
+`docs/schema/` 的生成清单见 [`SCHEMA_NAMES`](../../scripts/repository_inputs/contracts.py)。当前公开 wire 为 Doc IR/23（逻辑 `cjdoc.doc-ir/23` 及物理 bundle 14 个 `doc-ir-v23-*` schema）、declaration/3、page/2、query-request/4、query-result/5、search-index/12 与 search-contract/3；独立来源回执为 `cjdoc.source-provenance/1`。
 
 `just schema` 和 `scripts/check.sh cli` 使用同一校验器：核对 `cjdoc schema list`，逐个导出 schema 并与 `docs/schema/` 逐字节比较。release 包也包含当前发布 schema 与 `release-manifest.json`；发布校验要求当前 schema 与 golden 都被 Git 跟踪。
 
@@ -41,7 +44,7 @@ cjdoc schema source-provenance
 4. schema source：`src/schema_data/schema_doc_ir.cj` 按发布顺序组装根 schema、外部导航、声明与文档注释；对应定义在 `schema_doc_ir_*.cj`。独立发布契约按文件维护，例如 `agent_schemas.cj`、`query_schemas.cj`（请求）、`query_result_schema.cj`（结果）和 `language_artifact_schemas.cj`。
 5. 重新构建后运行 `bash scripts/update_schemas.sh`，把构建产物同步到 `docs/schema/`。
 6. 更新 public-contract tests 与相应单测；不要为了让测试变绿而放宽 strict codec 或手改期望产物。
-7. 运行 `bash scripts/update_goldens.sh` 生成 `tests/fixtures/golden-v22/`，再检查 diff。golden 不手改；更新脚本自己生成并校验。
+7. 运行 `bash scripts/update_goldens.sh` 生成 `tests/fixtures/golden-v23/<name>/manifest.json` 等文件（golden 目录内不包一层 `doc-ir/`，生成产物位于 `out/doc-ir/`），再检查 diff。golden 不手改；更新脚本自己生成并校验。
 8. 若生成输出的 Doc IR 字节发生变化，还要刷新 `tests/perf/baseline.json` 的 Doc IR identity：CI 每个 push 都跑 `python3 scripts/perf_gate.py identities --binary target/release/bin/main --evidence target/ci-evidence/perf-identities.json`，未刷新的 baseline 会让 CI 失败。性能基线的刷新与冻结规则见 [release-process.md](release-process.md) 的“Performance baseline”。
 9. 跑 `bash scripts/check.sh`（至少 `native`、`cli`）确认 current-only codec round-trip、两次生成确定性、HTML 全站校验和 schema 同步。
 
@@ -50,13 +53,13 @@ cjdoc schema source-provenance
 ### `scripts/update_schemas.sh`
 
 - 从 `target/release/bin/main`（或 `main.exe`）导出一整套发布 schema，先写入 staging 再原子替换。
-- 严格解析全部 schema（拒绝重复键与非有限数字），校验 `$id`、draft、版本与根契约，然后更新当前 v22 与共享 schema。
+- 严格解析全部 schema（拒绝重复键与非有限数字），校验 `$id`、draft、版本与根契约，然后更新当前 v23 与共享 schema。
 - 不发布冻结的历史 Doc IR schema；它不实现完整的官方 Draft 2020-12 meta-schema，真正的严格验证在构建的 yjson-backed decoder 与 `check.sh` 的 round-trip 中。
 - 需要先构建 binary；不要手工 normalize 一个失败的期望产物。
 
 ### `scripts/update_goldens.sh`
 
-- 先把已提交的 fixture 树归档成不可变快照，只从该快照生成，生成后再核对摘要与 Git identity，最后发布完整的 current v22 golden 集合。
+- 先把已提交的 fixture 树归档成不可变快照，只从该快照生成，生成后再核对摘要与 Git identity，最后发布完整的 current v23 golden 集合。
 - 拒绝脏的或混合来源的 fixture 输入；不保留 legacy Doc IR golden。
 - `source_edges` 使用干净的外部 checkout 时，三个变量必须同时提供，且 expected commit/subtree 在生成前后都要匹配该 Git worktree：
 
@@ -75,7 +78,7 @@ bash scripts/update_goldens.sh
 
 生成时 metadata 配置先绑定完整源码声明 scope，再随公开声明投影捕获。公开 Doc IR 只保存当前发布声明实际使用的定义；audience/cfg 等发布范围收窄后，未再被使用的定义会移除。metadata 计入原有 Doc IR 字节和对象预算，不会扩大 64 MiB 总上限。metadata title/order 不进入 SymbolId 或 API fingerprint。
 
-`render --input` 只使用已捕获的 Doc IR/22，不读取源码目录、`cjdoc.toml` 或来源回执。Doc IR/21 及更早版本不接受迁移；若要重放旧项目内容，必须从保存的源码重新生成当前格式。
+`render --input` 只使用已捕获的 Doc IR/23，不读取源码目录、`cjdoc.toml` 或来源回执。Doc IR/22 及更早版本不接受迁移；若要重放旧项目内容，必须从保存的源码重新生成当前格式。
 
 `scripts/test_declaration_metadata.py --binary PATH --output-root DIR` 从真实源码捕获双语站点，移走任务副本的源码与配置后，以 compiler guard 验证重放、查询、manifest 完整性和非 breaking 的文档变更。同页 inherited/declared owner 冲突另用明确标注的公开 Doc IR 模型输入检查：syntax provider 的 `superType` 不是 `inheritedMember` 证据，测试不会把模型场景记作编译器产出的继承语义。
 
@@ -107,13 +110,27 @@ bash scripts/update_goldens.sh
 
 Windows source-free 回放必须保留子进程的原生运行时 PATH，同时从工具定位入口排除 compiler/cjpm。用无编译器调用断言隔离工具链，不要通过缩窄 PATH 造成运行时 DLL 加载失败。
 
-## Doc IR/22 的紧凑记录
+## 只读访问
+
+`cjdoc.render.DocumentationStore(directory)` 打开并校验完整作者目录，`verificationScope()` 返回 `whole_bundle`。`manifest().bundleDigest` 是本次读取的规范化清单字节的 `sha256:` 摘要。默认模式打开后不再访问磁盘。两种模式都提供作者数据，不按受众删除非公开声明。
+
+只读单个符号时，使用 `DocumentationStore(directory, verificationScope: "touched_shards")`。打开时校验清单、文件表、词表、模块和索引；读取符号时再按原清单校验声明、注释、诊断、正向关系及必要的引用。`manifest()` 的统计来自清单，不代表已遍历所有分片。此模式不支持 `metadata()`、枚举模块、包或声明，以及 `diagnostics(None)`；这些操作抛出 `IllegalStateException`。全量核验仍用 `cjdoc verify --input doc-ir`。
+
+- `modules()`、`packages(moduleId)`、`declarations(moduleId, packageName)` 按模块区分同名包。`metadata()` 返回捕获的项目元数据。
+- `declaration(symbolId)`、`documentation(symbolId, language)`、`relations(symbolId)` 在符号不存在时返回 `None`。关系返回类型关系和符号关系；注释使用与呈现器相同的语言选择规则。
+- `diagnostics(Some(symbolId))` 保留原顺序和重复项，`diagnostics(None)` 返回未绑定到符号的诊断。`close()` 可重复调用，关闭后不能再次查询，已经取得的值仍可使用。
+
+需要按受众发布时用 `DocumentationReadSnapshot`，不要直接发布作者目录。
+
+## Doc IR/23 的紧凑记录
+
+`pages/<language>/pages.json` 按语言拆分，`ordinal` 记录原始页面序号；全包必须恰好覆盖 `0..N-1`。重放按序号合并，不按页面 ID 排序，否则导航顺序和发布快照 ID 会变化。
 
 `origin: "source"` 精确表示 `{"kind":"source","macroSymbolId":null}`。其余来源继续使用完整对象。带符号和位置的诊断将 `path`、`startLine`、`startColumn`、`startByte`、`endLine`、`endColumn`、`endByte` 直接写在记录上。行列从 1 开始，列和从 0 开始的偏移都按 UTF-8 字节计算。无符号或无位置时仍用 `source` 字段。
 
 `documentation.plainSummary` 只表示一个有位置的默认语言摘要。它保留 `rawText`、`defaultLanguage`、`fieldId`、平铺位置及 `translationState`。正文是字面文本，不再解析 Markdown。解码后摘要、唯一的 `valid` 本地化字段以及可选的阅读标签共享同一棵 `document → paragraph → text` 树，计入三个节点、两条边。`translationState` 为 `null` 时没有阅读标签；`complete` 和 `fallback` 保留原文语言。若有多份译文、格式、节点位置、额外标签或引用证据，就使用完整注释。
 
-`declaration/3` 和 `query-result/5` 保持展开的记录形状。核对机器产物时，按上述规则还原 `docs.json` 的紧凑字段后再逐字段比较。不要把 `plainSummary` 当作缺失注释。
+`declaration/3` 和 `query-result/5` 保持展开的记录形状。核对机器产物时，按上述规则还原逻辑视图（`export --input <doc-ir/> --format json --stdout` 或 `html/agent/docs.json`）的紧凑字段后再逐字段比较。不要把 `plainSummary` 当作缺失注释。
 
 ## Doc IR/21 的项目注释字段
 
@@ -144,8 +161,11 @@ Doc IR `/18` 继续把三项类型语义事实命名平铺为必需的 `semantic
 
 ## 资源预算与回退
 
-- Doc IR 最多有 **131,072** 个物理 JSON 对象和 **147,456** 个累计数组项，编码器与严格 decoder 共用边界。数组项按整个文档中各数组长度累计，包括嵌套数组和重复编码的出现次数，不是每个数组独立享有上限。
-- 完整文档默认上限仍为 **64 MiB**；可通过 `[limits].max-doc-ir-mib` 或 `--max-doc-ir-mib` 收紧到 `1..64` MiB，配置规则见 [配置参考](../reference/configuration.md)。单字符串、类型/Markdown 出现次数与边数、嵌套深度等独立预算不变；来源证明、提示 AST、身份和来源范围都计入原预算。
+- 分片包按实际字节和物理结构分别计费。清单与普通 JSON 分片各最多 8 MiB；全局符号索引可达 32 MiB。单片最多 262,144 个对象、524,288 个数组项，类型与签名共享 1,048,576 步展开上限。目录发布还受 512 MiB 事务总量限制。
+- 单文件逻辑视图最多有 **167,936** 个物理 JSON 对象和 **167,936** 个累计数组项，编码器与严格 decoder 共用边界。数组项按整个文档中各数组长度累计，包括嵌套数组和重复编码的出现次数，不是每个数组独立享有上限。
+- 每个 provider 模块批次最多 20,480 个类型节点，类型参数边仍单独限制为 16,384 条。重复引用按出现次数计数，超限保留模块级回退。旧版消费者不兼容 v23，发布及离线重放请使用同版本工具。
+- 完整 Doc IR 的 Schema 正则累计上限为 57,671,680 步，独立于结构校验工作量。写盘时分块生成所有权清单和事务计划，仍校验发布后的文件与准备标记；恢复时从磁盘解析完整计划。
+- 单文件逻辑视图默认上限为 **64 MiB**；可通过 `[limits].max-doc-ir-mib` 或 `--max-doc-ir-mib` 收紧到 `1..64` MiB，配置规则见 [配置参考](../reference/configuration.md)。单字符串、类型/Markdown 出现次数与边数、嵌套深度等独立预算不变；来源证明、提示 AST、身份和来源范围都计入原预算。
 - 导航诊断最多 **4096** 条；导航绑定/解析的累计工作预算为 **262144 步与 32 MiB**，不逐索引或递归子图重置（该预算与依赖文档解析共用，细节见 [document-links.md](document-links.md)）。
 - 超限时按既有有界回退编码：保留仍可按 codec 边界编码的部分，并记录 `CJDOC3027`（文档产物超过资源限制）或 `CJDOC3026`（Markdown/概念页解析退化）等诊断。
 - 渲染器只读 Doc IR；普通 `render` 不读取原项目、receipt、索引、SDK 或网络，也不重新选版本。
@@ -164,4 +184,4 @@ JSON 解析、raw shape/资源检查、完整 schema 验证、严格模型解码
 bash scripts/check.sh cli --repo . --worker-binary target/release/bin/chir-worker-main
 ```
 
-`check.sh cli` 覆盖：逐 schema 与 `docs/schema/` 比较、current v22 golden 双次生成与 round-trip、多格式 HTML 全站校验、输出所有权/安全、i18n 门禁、外部快照门禁。完整门禁与各阶段见 [build.md](build.md)。
+`check.sh cli` 覆盖：逐 schema 与 `docs/schema/` 比较、current v23 golden 双次生成与 round-trip、多格式 HTML 全站校验、输出所有权/安全、i18n 门禁、外部快照门禁。完整门禁与各阶段见 [build.md](build.md)。

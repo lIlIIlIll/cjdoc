@@ -645,24 +645,32 @@ protected func appendAssetArtifacts(artifacts: RenderArtifactStore,
     }
 }
 
-protected func validateHtmlRouting(projection: RenderProjection, assets: ArrayList<AssetDoc>): Unit {
+protected func validateHtmlRouting(projection: RenderProjection, assets: ArrayList<AssetDoc>,
+    readerOnly!: Bool = false): Unit {
     let paths = HashSet<String>()
-    for (path in ["index.html", "search-index.json", "search-index.js", "sidebar-index.js", "search.js", "theme-bootstrap.js", "symbol-alias.js", "style.css"]) {
+    for (path in ["index.html", "search-index.json", "search-index.js", "sidebar-index.js", "search.js", "theme-bootstrap.js", "style.css"]) {
         let _ = paths.add(path)
     }
+    if (!readerOnly) { let _ = paths.add("symbol-alias.js") }
     for (pkg in projection.packages) {
-        let path = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
+        let path = if (readerOnly) {
+            projection.packageFile(pkg.source.moduleId, pkg.source.name)
+        } else {
+            historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
+        }
         if (!paths.add(path)) {
             throw IllegalArgumentException("HTML route collision for package '${pkg.source.name}'")
         }
     }
-    for (symbol in projection.visibleSymbols) {
-        let path = symbolPagePath(symbol)
-        if (!paths.add(path)) {
-            throw IllegalArgumentException("HTML route collision for SymbolId '${symbol.id}'")
-        }
-        if (!paths.add(symbolReadablePagePath(symbol))) {
-            throw IllegalArgumentException("HTML alias collision for SymbolId '${symbol.id}'")
+    if (!readerOnly) {
+        for (symbol in projection.visibleSymbols) {
+            let path = symbolPagePath(symbol)
+            if (!paths.add(path)) {
+                throw IllegalArgumentException("HTML route collision for SymbolId '${symbol.id}'")
+            }
+            if (!paths.add(symbolReadablePagePath(symbol))) {
+                throw IllegalArgumentException("HTML alias collision for SymbolId '${symbol.id}'")
+            }
         }
     }
     for (asset in assets) {

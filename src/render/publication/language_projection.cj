@@ -297,7 +297,7 @@ private func selectedComment(value: DocComment, symbol: SymbolDoc, locale: Strin
         localizedTexts: value.localizedTexts.toArray(), localizationScope: value.localizationScope)
 }
 
-private func selectedSymbol(value: SymbolDoc, locale: String): SymbolDoc {
+protected func selectedSymbol(value: SymbolDoc, locale: String): SymbolDoc {
     if (value.documentation.isNone() || value.documentation.getOrThrow().localizedTexts.isEmpty()) {
         return value
     }

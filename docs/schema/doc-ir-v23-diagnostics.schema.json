@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-diagnostics.schema.json",
+  "title": "cjdoc Doc IR v23 Diagnostics Shard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "localFiles", "orphanDocComments", "macroInvocations",
+    "unsupportedDeclarations", "unboundSemanticDeclarations", "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-diagnostics/23" },
+    "localFiles": {
+      "type": "array", "maxItems": 65536, "uniqueItems": true,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+    },
+    "orphanDocComments": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["rawText", "source"],
+        "properties": {
+          "rawText": { "type": "string" },
+          "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" }
+        }
+      }
+    },
+    "macroInvocations": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "source"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" }
+        }
+      }
+    },
+    "unsupportedDeclarations": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "name", "reason", "source"],
+        "properties": {
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "reason": { "type": "string", "minLength": 1 },
+          "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" }
+        }
+      }
+    },
+    "unboundSemanticDeclarations": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["provider", "display", "reason"],
+        "properties": {
+          "provider": { "type": "string", "minLength": 1 },
+          "display": { "type": "string" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["ordinal", "severity", "code", "message", "source", "symbolId"],
+        "properties": {
+          "ordinal": { "type": "integer", "minimum": 0 },
+          "severity": { "enum": ["warning", "error"] },
+          "code": { "type": "string", "pattern": "^CJDOC[0-9]{4}$" },
+          "message": { "type": "string", "minLength": 1 },
+          "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableCompactRange" },
+          "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableSymbolId" }
+        }
+      }
+    }
+  }
+}

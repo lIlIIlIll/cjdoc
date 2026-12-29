@@ -83,7 +83,11 @@ class MacroDocumentationIntegrationTest(unittest.TestCase):
                     raise AssertionError(result.stderr)
 
     def document(self, fixture: str) -> dict:
-        return json.loads((self.root / fixture / "first/docs.json").read_text(encoding="utf-8"))
+        result = subprocess.run(
+            [str(self.binary), "export", "--input", str(self.root / fixture / "first/doc-ir"),
+             "--format", "json", "--stdout"],
+            text=True, capture_output=True, check=True, timeout=120)
+        return json.loads(result.stdout)
 
     def test_macro_docs_and_all_projections_are_deterministic(self) -> None:
         for fixture in ("macro_sources", "macro_wrapped"):

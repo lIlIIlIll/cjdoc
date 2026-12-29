@@ -77,6 +77,10 @@ protected class ModuleSemanticResult {
 }
 
 protected class SemanticResult {
+    // Only the built-in syntax provider can use the already captured declarations.
+    protected let fromSource: Bool
+
+    protected init(fromSource!: Bool = false) { this.fromSource = fromSource }
     protected let modules = ArrayList<ModuleSemanticResult>()
     protected let diagnostics = ArrayList<Diagnostic>()
 }

@@ -44,7 +44,7 @@ cjdoc generate --project consumer --doc-source ../cjdoc-documents.json \
   --doc-inventory-pin "../library-v1-site/html/symbol-index.json=$PIN_V1" \
   --doc-inventory-pin "../library-v2-site/html/symbol-index.json=$PIN_V2" \
   --output "$PWD/consumer-site" --format html --format markdown --format json
-cjdoc render --input consumer-site/docs.json --output replay --format html --format markdown
+cjdoc render --input consumer-site/doc-ir --output replay --format html --format markdown
 ```
 
 公开 API 接收同一组独立 pin：
@@ -110,7 +110,7 @@ cjdoc generate --project <project> --cfg feature=enabled \
 - cjdoc 会重新读取字节与记录逐项比较；`observed` 只表示观察到字节，`verified` 表示显式选择记录与观察及 project/configuration 绑定一致，**不表示独立证明构建执行过或成功过**。
 - 项目变化、lock 与选中源码版本不一致或记录摘要过期产生 `conflict` 和 `CJDOC2301`；格式/模块绑定错误为 `CJDOC2300`；无法观察/超界为 `CJDOC2302`。格式或 project/configuration 绑定无效的 receipt 整体拒绝。
 
-生成后检查 `docs.json` 的 `dependencies`：每项含 owner `moduleId`、稳定 `instanceId`、`identity`、`kind`、`state`、`evidence`、`target`、`cfg` 与 `componentModuleId`。实例 ID 纳入该组件的传递源码/构建上下文，不能把相同自身源码、不同传递依赖混为一例。
+生成后导出逻辑视图（`cjdoc export --input <dir>/doc-ir --format json --stdout`）并检查 `dependencies`：每项含 owner `moduleId`、稳定 `instanceId`、`identity`、`kind`、`state`、`evidence`、`target`、`cfg` 与 `componentModuleId`。实例 ID 纳入该组件的传递源码/构建上下文，不能把相同自身源码、不同传递依赖混为一例。
 
 ## 官方快照准备（DL05）
 
@@ -226,7 +226,7 @@ Linux 维护者可以进一步验证安装独立的离线重渲染（需要 `str
 
 ```bash
 python3 scripts/accept_dependency_offline_runtime.py --binary target/release/bin/main \
-  --input "$TMPDIR/links-acceptance/consumer-v1-offline/docs.json" \
+  --input "$TMPDIR/links-acceptance/consumer-v1-offline/doc-ir" \
   --sdk "<read-only-sdk>" --stdx "<read-only-stdx>" \
   --output "$TMPDIR/offline-runtime"
 ```

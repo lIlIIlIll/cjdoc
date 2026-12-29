@@ -1,6 +1,6 @@
 protected package cjdoc.render.publication
 
-import cjdoc.render.codec.{materializePublicationTree, encodeDocIrParts, DOC_IR_CODEC_MAX_NESTING_DEPTH}
+import cjdoc.render.codec.{ShardMaterializer, appendSymbol, encodeDocIrParts, DOC_IR_CODEC_MAX_NESTING_DEPTH}
 import std.io.InputStream
 import cjdoc.render.foundation.renderabilityIndex
 import cjdoc.model.*
@@ -44,6 +44,8 @@ private class PublicationContext {
     let kept: HashSet<String>
     let hidden: HashSet<String>
     let documentSetAudiences: HashMap<String, String>
+    let sources = PublicationSources()
+    let assets = HashSet<String>()
 
     init(audience: String, kept: HashSet<String>, hidden: HashSet<String>,
         documentSetAudiences: HashMap<String, String>) {
@@ -78,12 +80,16 @@ private class PublicationTreeCodec <: JsonCodec<JsonNode> {
     public func write(value: JsonNode, writer: JsonWriter): Unit { GeneratedSupportV1.writeValue(value, writer) }
 }
 
-private func publicationParse(parts: Array<String>): JsonNode {
-    let options = JsonReadOptions(duplicateKeyPolicy: JsonDuplicateKeyPolicy.Reject,
-        maxDepth: DOC_IR_CODEC_MAX_NESTING_DEPTH,
+private func publicationReadOptions(depth: Int64): JsonReadOptions {
+    JsonReadOptions(duplicateKeyPolicy: JsonDuplicateKeyPolicy.Reject,
+        maxDepth: depth,
         maxStringBytes: DOC_IR_MAX_JSON_STRING_BYTES,
         maxBufferedValueBytes: DOC_IR_MAX_JSON_DOCUMENT_BYTES,
         maxInputBytes: DOC_IR_MAX_JSON_DOCUMENT_BYTES)
+}
+
+private func publicationParse(parts: Array<String>): JsonNode {
+    let options = publicationReadOptions(DOC_IR_CODEC_MAX_NESTING_DEPTH)
     if (parts.size == 1) { return JsonNode.parse(parts[0], config: options) }
     YJson.fromJson<JsonNode>(PublicationInput(parts), codec: PublicationTreeCodec(), options: options)
 }
@@ -380,13 +386,18 @@ private func publicationSanitizeReferences(node: JsonNode, hidden: HashSet<Strin
     }
 }
 
-private func publicationProjectDeclarations(root: JsonNode, hidden: HashSet<String>,
-    redact: Bool): Unit {
-    let retained = ArrayList<JsonNode>()
-    for (declaration in publicationElements(root, "declarations")) {
-        if (hidden.contains(publicationText(declaration, "id"))) { continue }
-        if (redact) { publicationRedactFieldIds(declaration, hidden) }
+private func publicationProjectDeclarations(kept: Array<SymbolDoc>, context: PublicationContext,
+    redact: Bool, bundle!: Bool = false): ShardMaterializer {
+    let decoder = ShardMaterializer(bundle: bundle)
+    let hidden = context.hidden
+    // The document object and declarations array account for two outer levels.
+    let options = publicationReadOptions(DOC_IR_CODEC_MAX_NESTING_DEPTH - 2)
+    for (symbol in kept) {
+        let out = StringBuilder()
+        appendSymbol(out, symbol)
+        let declaration = JsonNode.parse(out.toString(), config: options)
         if (!hidden.isEmpty()) {
+            if (redact) { publicationRedactFieldIds(declaration, hidden) }
             // A reverse display is generated from the hidden declaration itself.
             // Clearing its ID alone would still publish the name on replay.
             let relations = declaration.asObject().get("symbolRelationships").getOrThrow().asArray()
@@ -403,9 +414,12 @@ private func publicationProjectDeclarations(root: JsonNode, hidden: HashSet<Stri
                 }
             }
         }
-        retained.add(declaration)
+        context.sources.remember(declaration)
+        publicationSanitizeReferences(declaration, hidden, context.assets)
+        publicationSanitizeNavigationTree(declaration, context)
+        decoder.addDeclaration(declaration)
     }
-    publicationReplaceArray(root, "declarations", retained)
+    decoder
 }
 
 private func publicationProjectExternalDocumentation(root: JsonNode, kept: HashSet<String>): Unit {
@@ -488,18 +502,6 @@ private func publicationPageRootModule(root: JsonNode): String {
     ""
 }
 
-// Published declarations are already indexable by id; resolving a page target
-// through that index avoids treating a SymbolId as a module identifier.
-private func publicationModuleIndex(root: JsonNode, kept: HashSet<String>): HashMap<String, String> {
-    let result = HashMap<String, String>()
-    for (declaration in publicationElements(root, "declarations")) {
-        let id = publicationText(declaration, "id")
-        if (id.isEmpty() || !kept.contains(id)) { continue }
-        result[id] = publicationText(declaration, "moduleId")
-    }
-    result
-}
-
 private func publicationPageModule(root: JsonNode, page: JsonNode,
     modules: HashMap<String, String>): String {
     var moduleId = ""
@@ -520,14 +522,15 @@ private func publicationPageModule(root: JsonNode, page: JsonNode,
     moduleId
 }
 
-private func publicationProjectPages(root: JsonNode, kept: HashSet<String>): Unit {
+private func publicationProjectPages(root: JsonNode, context: PublicationContext): Unit {
     let object = match (publicationObject(root)) {
         case Some(value) => value
         case None => return
     }
     // Pages are an optional additive property; an absent list stays absent.
     if (!object.contains("pages")) { return }
-    let modules = publicationModuleIndex(root, kept)
+    let modules = context.sources.moduleBySymbol
+    let kept = context.kept
     for (page in publicationElements(root, "pages")) {
         let capturedTargets = publicationElements(page, "targetSymbolIds").size
         publicationReplaceArray(page, "targetSymbolIds",
@@ -634,14 +637,12 @@ private func publicationProjectTree(root: JsonNode, context: PublicationContext,
             publicationReplaceArray(root, key, ArrayList<JsonNode>())
         }
     }
-    publicationProjectDeclarations(root, hidden, redact)
     publicationProjectExternalDocumentation(root, context.kept)
     publicationProjectPackages(root, context.kept)
-    publicationProjectPages(root, context.kept)
-    publicationProjectFileProvenance(root, redact, diagnostics)
-    let assets = HashSet<String>()
-    publicationSanitizeReferences(root, hidden, assets)
-    publicationProjectAssets(root, assets)
+    publicationProjectPages(root, context)
+    publicationProjectFileProvenance(root, redact, diagnostics, context.sources)
+    publicationSanitizeReferences(root, hidden, context.assets)
+    publicationProjectAssets(root, context.assets)
     publicationSanitizeNavigationTree(root, context)
     publicationProjectMetadata(root, metadata, context.kept)
 }
@@ -667,8 +668,9 @@ private func publicationProjectTree(root: JsonNode, context: PublicationContext,
  * @return Strict, detached Doc IR valid for the existing codec and renderer.
  */
 private func projectPublicationTree(documentation: DocumentationSet,
-    configured: String, selected: String): DocumentationSet {
-    let root = publicationParse(encodeDocIrParts(documentation, publicationBody: true))
+    configured: String, selected: String, bundle!: Bool = false): DocumentationSet {
+    let root = publicationParse(encodeDocIrParts(documentation, publicationBody: true,
+        bundleValidation: bundle))
     let documentSetAudiences = publicationDocumentSetAudiences(root)
     let redact = publicationAudienceRank(selected).getOrThrow() < 2
     // Select against the requested audience before changing the detached JSON.
@@ -690,15 +692,16 @@ private func projectPublicationTree(documentation: DocumentationSet,
     for (declaration in documentation.declarations where kept.contains(declaration.id)) {
         keptDeclarations.add(declaration)
     }
-    let metadata = documentationMetadataForDeclarations(documentation.metadata,
-        keptDeclarations.toArray())
+    let visible = keptDeclarations.toArray()
+    let metadata = documentationMetadataForDeclarations(documentation.metadata, visible)
     let diagnostics = publicationProjectDiagnostics(documentation, kept, redact)
+    let decoder = publicationProjectDeclarations(visible, context, redact, bundle: bundle)
     publicationProjectTree(root, context, redact, metadata, diagnostics)
-    materializePublicationTree(root, diagnostics)
+    decoder.finish(root, diagnostics)
 }
 
-public func projectPublicationDocumentation(documentation: DocumentationSet,
-    audience!: ?String = None): DocumentationSet {
+private func selectPublicationAudience(documentation: DocumentationSet,
+    audience: ?String): (String, String) {
     let configured = publicationAudienceOrFail(documentation.configuration.audience,
         "documentation audience")
     let selected = match (audience) {
@@ -715,7 +718,20 @@ public func projectPublicationDocumentation(documentation: DocumentationSet,
             requested
         case None => configured
     }
+    (configured, selected)
+}
+
+public func projectPublicationDocumentation(documentation: DocumentationSet,
+    audience!: ?String = None): DocumentationSet {
+    let (configured, selected) = selectPublicationAudience(documentation, audience)
     // Projection owns this detached DOM. Validate that exact tree rather than
     // allocating a second contiguous document just to parse it back.
     projectPublicationTree(documentation, configured, selected)
+}
+
+/** Audience-safe publication projection validated under sharded bundle budgets. */
+protected func projectBundlePublicationDocumentation(documentation: DocumentationSet,
+    audience!: ?String = None): DocumentationSet {
+    let (configured, selected) = selectPublicationAudience(documentation, audience)
+    projectPublicationTree(documentation, configured, selected, bundle: true)
 }

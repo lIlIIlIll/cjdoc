@@ -6,7 +6,7 @@ import cjdoc.render.search.{
 import cjdoc.render.codec.appendOptionalSearchString
 import cjdoc.render.publication.DeclarationClassification
 import cjdoc.render.codec.{contextFreeNavigationFailure, appendSearchJsonString}
-import cjdoc.render.foundation.RenderTextBuffer
+import cjdoc.render.foundation.{READER_ARTIFACT_LIMIT, RenderTextBuffer}
 import cjdoc.model.*
 import std.collection.*
 import std.sort.*
@@ -142,8 +142,13 @@ private func appendSearchClassification(out: RenderTextBuffer,
  * The exact public search contract is embedded so the browser consumes the same
  * field mapping, rank rows and limits as the native executor.
  */
-protected func renderSearchIndex(built: DocumentationSearchProjection): Array<String> {
-    let out = RenderTextBuffer()
+protected func renderSearchIndex(built: DocumentationSearchProjection,
+    readerOnly!: Bool = false): Array<String> {
+    let out = if (readerOnly) {
+        RenderTextBuffer(limit: READER_ARTIFACT_LIMIT)
+    } else {
+        RenderTextBuffer()
+    }
     out.append("{\n  \"schemaVersion\": \"cjdoc.search-index/12\",\n  \"profile\": ")
     appendSearchJsonString(out, built.profile)
     out.append(",\n  \"contract\": ")
@@ -359,11 +364,15 @@ private func searchSignatureForExposure(symbol: SymbolDoc, exposedName: String):
 }
 
 protected func renderSearchSignatureIndex(documentation: DocumentationSet,
-    projection: RenderProjection): Array<String> {
+    projection: RenderProjection, readerOnly!: Bool = false): Array<String> {
     let signatureDisplayLimit = searchContractLimits().signatureDisplayLimit
     let visible = ArrayList<SymbolDoc>(projection.visibleSymbols.toArray())
     sort(visible, lessThan: { left, right => left.id < right.id }, stable: true)
-    let out = RenderTextBuffer()
+    let out = if (readerOnly) {
+        RenderTextBuffer(limit: READER_ARTIFACT_LIMIT)
+    } else {
+        RenderTextBuffer()
+    }
     out.append("{")
     var first = true
     for (symbol in visible) {

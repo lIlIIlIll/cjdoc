@@ -85,9 +85,9 @@ class ReleaseToolsTestSupport:
         directory = root / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}"
         directory.mkdir(parents=True)
         for name in GOLDEN_NAMES:
-            shutil.copyfile(
-                PROJECT_ROOT / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}.docs.json",
-                directory / f"{name}.docs.json",
+            shutil.copytree(
+                PROJECT_ROOT / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}",
+                directory / name,
             )
         (root / "tests/perf/baseline.json").write_text(json.dumps({
             "schemaVersion": "cjdoc.perf-baseline/1",

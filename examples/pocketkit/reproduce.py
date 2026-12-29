@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -96,21 +95,19 @@ def generate(binary: Path, project: Path, output: Path, *, locale: str,
     return output
 
 
-def assemble(output: Path, locale: str | None = None, *, binary: Path | None = None) -> Path:
+def assemble(output: Path, locale: str | None = None) -> Path:
     """Copy native machine payloads alongside their own HTML, without changing IDs."""
     root = output / "html" if locale is None else output / "html" / locale
     machine = root / "machine"
     machine.mkdir()
-    projection_path = Path(__file__).resolve().parents[2] / "scripts/publication_ir.py"
-    specification = importlib.util.spec_from_file_location("publication_ir", projection_path)
-    projection = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(projection)
-    author_ir = json.loads((output / "docs.json").read_text(encoding="utf-8"))
-    (machine / "docs.json").write_text(json.dumps(projection.project(author_ir), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if binary is not None:
-        run([str(binary), "render", "--input", str(machine / "docs.json"), "--format", "json", "--stdout"], output,
-            output=machine / "validated-docs.json")
-        (machine / "validated-docs.json").replace(machine / "docs.json")
+    # Reuse the renderer's audience-filtered document, never the author bundle.
+    companion = root / "agent/docs.json"
+    manifest = json.loads((root / "agent/manifest.json").read_bytes())
+    record = manifest["docIr"]
+    payload = companion.read_bytes()
+    if record["path"] != "agent/docs.json" or hashlib.sha256(payload).hexdigest() != record["sha256"]:
+        raise ValueError("published Doc IR does not match its machine manifest")
+    (machine / "docs.json").write_bytes(payload)
     for source, name in ((output / "api-surface/api-surface.json", "api-surface.json"),
                          (output / "coverage/coverage.json", "coverage.json"),
                          (output / "coverage/quality.json", "quality.json")):
@@ -190,7 +187,7 @@ def build(binary: Path, source: Path, output: Path, *, locales: tuple[str, ...] 
                 generated[version] = generate(binary, source / version, output / "native" / version,
                                               locale="all", version=version, **options)
                 for locale in locales:
-                    assemble(generated[version], locale, binary=binary)
+                    assemble(generated[version], locale)
         diff = output / "api-diff.json"
         with stage_timing.phase("pocketkit.diff"):
             run([str(binary), "diff", "--baseline", str(generated["demo-v1"] / "api-surface/api-surface.json"),
@@ -222,7 +219,7 @@ def build(binary: Path, source: Path, output: Path, *, locales: tuple[str, ...] 
             with stage_timing.phase(f"pocketkit.diagnostics:{locale}"):
                 diagnostics = generate(binary, source / "diagnostics", output / locale / "diagnostics",
                                        locale=locale, version="diagnostics", **options)
-                assemble(diagnostics, binary=binary)
+                assemble(diagnostics)
             result["locales"][locale] = dict(generated=generated, composed=composed,
                                               roots=roots, diff=diff, diagnostics=diagnostics)
         after = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in managed}
@@ -238,7 +235,7 @@ def build(binary: Path, source: Path, output: Path, *, locales: tuple[str, ...] 
             with stage_timing.phase(f"pocketkit.generate:{locale}:{version}"):
                 generated[version] = generate(binary, source / version, directory / version,
                                               locale=locale, version=version, **options)
-                assemble(generated[version], binary=binary)
+                assemble(generated[version])
         diff = directory / "api-diff.json"
         with stage_timing.phase(f"pocketkit.diff:{locale}"):
             run([str(binary), "diff", "--baseline",
@@ -270,7 +267,7 @@ def build(binary: Path, source: Path, output: Path, *, locales: tuple[str, ...] 
         with stage_timing.phase(f"pocketkit.diagnostics:{locale}"):
             diagnostics = generate(binary, source / "diagnostics", directory / "diagnostics",
                                    locale=locale, version="diagnostics", **options)
-            assemble(diagnostics, binary=binary)
+            assemble(diagnostics)
         result["locales"][locale] = dict(generated=generated, composed=composed,
                                          roots=roots, diff=diff, diagnostics=diagnostics)
     after = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in managed}

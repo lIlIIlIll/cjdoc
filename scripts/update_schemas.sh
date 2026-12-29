@@ -60,7 +60,7 @@ else
     "${python_cmd}" scripts/safe_output_root.py \
         --repo "${repo_root}" --directory "${update_dir}" --create >/dev/null
 fi
-test -d "${schema_dir}"
+mkdir -p "${schema_parent}"
 stage_dir="$(mktemp -d "${schema_parent}/.schema.XXXXXX")"
 
 # Each entry is `<published file stem>=<CLI schema name>`. The published v1
@@ -68,7 +68,17 @@ stage_dir="$(mktemp -d "${schema_parent}/.schema.XXXXXX")"
 # exported to the v2 file and the explicit v1 name republishes the frozen file
 # unchanged. Every other name matches its file.
 for entry in \
-    doc-ir=doc-ir doc-ir-v22=doc-ir-v22 diagnostics=diagnostics cfg-matrix=cfg-matrix \
+    doc-ir=doc-ir doc-ir-v23=doc-ir-v23 \
+    doc-ir-v23-common=doc-ir-v23-common doc-ir-v23-manifest=doc-ir-v23-manifest \
+    doc-ir-v23-files=doc-ir-v23-files doc-ir-v23-sig-vocab=doc-ir-v23-sig-vocab \
+    doc-ir-v23-modules=doc-ir-v23-modules doc-ir-v23-decl-shard=doc-ir-v23-decl-shard \
+    doc-ir-v23-comment-shard=doc-ir-v23-comment-shard \
+    doc-ir-v23-relations=doc-ir-v23-relations \
+    doc-ir-v23-relations-reverse=doc-ir-v23-relations-reverse \
+    doc-ir-v23-diagnostics=doc-ir-v23-diagnostics doc-ir-v23-pages=doc-ir-v23-pages \
+    doc-ir-v23-assets=doc-ir-v23-assets doc-ir-v23-symbol-index=doc-ir-v23-symbol-index \
+    doc-ir-v23-package-index=doc-ir-v23-package-index \
+    diagnostics=diagnostics cfg-matrix=cfg-matrix \
     search-index=search-index search-index-v12=search-index-v12 symbol-index=symbol-index \
     navigation-index=navigation-index-v1 navigation-index-v2=navigation-index \
     api-surface=api-surface api-surface-v3=api-surface-v3 \
@@ -101,23 +111,32 @@ if actual != expected:
         " unexpected=" + ",".join(sorted(actual - expected))
     )
 frozen_definitions = strict_load(
-    root / "doc-ir-v22.schema.json", description="generated current Doc IR v22 schema"
+    root / "doc-ir-v23.schema.json", description="generated current Doc IR v23 schema"
+)["$defs"]
+common_definitions = strict_load(
+    root / "doc-ir-v23-common.schema.json", description="generated current Doc IR v23 common schema"
 )["$defs"]
 for name in SCHEMA_NAMES:
     value = strict_load(root / f"{name}.schema.json", description=f"generated {name} schema")
-    validate_schema_document(name, value, frozen_definitions)
+    validate_schema_document(name, value, frozen_definitions, common_definitions)
 PY
 
-backup_dir="${schema_parent}/.schema.backup.$$"
-test ! -e "${backup_dir}"
-mv "${schema_dir}" "${backup_dir}"
+if [[ -e "${schema_dir}" ]]; then
+    backup_dir="${schema_parent}/.schema.backup.$$"
+    test ! -e "${backup_dir}"
+    mv "${schema_dir}" "${backup_dir}"
+fi
 if mv "${stage_dir}" "${schema_dir}"; then
     stage_dir=""
-    rm -rf "${backup_dir}"
-    backup_dir=""
+    if [[ -n "${backup_dir}" ]]; then
+        rm -rf "${backup_dir}"
+        backup_dir=""
+    fi
 else
-    mv "${backup_dir}" "${schema_dir}"
-    backup_dir=""
+    if [[ -n "${backup_dir}" && -e "${backup_dir}" ]]; then
+        mv "${backup_dir}" "${schema_dir}"
+        backup_dir=""
+    fi
     exit 1
 fi
 

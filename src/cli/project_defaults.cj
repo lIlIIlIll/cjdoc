@@ -39,8 +39,8 @@ private func applyProjectOutputConfig(options: NewCliOptions, output: ProjectOut
         // formats are JSON-only they would only fail validation, so they are
         // not inherited; the configured values were already validated above.
         let htmlSite = options.command == "serve" || options.formats.contains("html")
-        if (htmlSite) {
-            if (!options.agentFullExplicit) {
+        if (htmlSite || options.formats.contains("reader")) {
+            if (htmlSite && !options.agentFullExplicit) {
                 match (output.agentFull) {
                     case Some(value) => options.agentFull = value
                     case None => ()

@@ -12,8 +12,8 @@ import yjson.*
 /**
  * Operation dispatch over one frozen, already loaded documentation catalog.
  *
- * Every snapshot, inventory, dependency graph and report was captured before this
- * class exists, so dispatch never scans source, chooses an SDK, downloads a
+ * On-demand reads verify each accessed shard against a pinned manifest.
+ * Dispatch never scans source, chooses an SDK, downloads a
  * dependency, compiles a consumer or reaches the network. The same parsed request
  * and the same frozen inputs therefore always produce the same object.
  *
@@ -25,6 +25,8 @@ import yjson.*
  */
 protected class QueryExecution {
     private let baseInputs: ArrayList<QuerySnapshotInput>
+    private let touchedSources: ArrayList<QueryTouchedSource>
+    private let verificationScope: String
     private let baseCatalogId: String
     private let contentIdentity: String
     private let lock = ReentrantMutex()
@@ -34,13 +36,35 @@ protected class QueryExecution {
     /** Dispatch over the frozen inputs this catalog was loaded from. */
     protected init(inputs: ArrayList<QuerySnapshotInput>) {
         baseInputs = inputs
+        touchedSources = ArrayList<QueryTouchedSource>()
+        verificationScope = "whole_bundle"
         baseCatalogId = documentationQueryCatalogId(inputs)
         contentIdentity = queryContentIdentity(baseCatalogId, inputs)
+    }
+
+    private init(inputs: ArrayList<QuerySnapshotInput>, touched: ArrayList<QueryTouchedSource>) {
+        baseInputs = inputs
+        touchedSources = touched
+        verificationScope = "touched_shards"
+        baseCatalogId = documentationQueryCatalogId(inputs)
+        contentIdentity = queryContentIdentity(baseCatalogId, inputs)
+    }
+
+    /** Dispatch on-demand symbol lookups over pinned Doc IR v23 bundles. */
+    protected static func forTouchedSources(sources: ArrayList<QueryTouchedSource>): QueryExecution {
+        let inputs = ArrayList<QuerySnapshotInput>()
+        for (source in sources) { inputs.add(source.summaryInput) }
+        QueryExecution(inputs, sources)
+    }
+
+    protected prop isTouchedShards: Bool {
+        get() { verificationScope == "touched_shards" }
     }
 
     /** Multiple manifests may refer to the same immutable reading projection. */
     protected func readingSnapshots(): ArrayList<agent_render.DocumentationReadSnapshot> {
         let result = ArrayList<agent_render.DocumentationReadSnapshot>()
+        if (isTouchedShards) { return result }
         let seen = HashSet<String>()
         for (input in baseInputs where seen.add(input.snapshot.snapshotId)) {
             result.add(input.snapshot)
@@ -50,6 +74,7 @@ protected class QueryExecution {
 
     /** Dispatch one already validated `cjdoc.query-request/4` object. */
     protected func dispatch(request: JsonObject): JsonObject {
+        if (isTouchedShards) { return dispatchTouched(request) }
         let operation = queryString(request, "operation")
         // A named snapshot is resolved against the frozen catalog first, so the
         // language/audience projection cannot change which identity was asked for.
@@ -113,14 +138,68 @@ protected class QueryExecution {
         }
     }
 
-    /**
-     * Report one rejected request in the published failure envelope over this
-     * frozen catalog. The caller decides which rejection warrants it; the scope
-     * metadata stays this catalog's captured evidence.
-     */
+
+    private func dispatchTouched(request: JsonObject): JsonObject {
+        let operation = queryString(request, "operation")
+        let symbolId = queryString(request, "symbolId")
+        if (operation != "get_symbol" || symbolId.isEmpty()) {
+            throw DocumentationQueryException("invalid_request", "touched_shards_requires_symbol_id",
+                "The touched_shards verification scope supports only get_symbol with an explicit symbolId.")
+        }
+        let snapshotId = queryString(request, "snapshotId")
+        let selectedSources = ArrayList<QueryTouchedSource>()
+        let seenSnapshots = HashSet<String>()
+        for (source in touchedSources) {
+            let sid = source.summaryInput.snapshot.snapshotId
+            if (!snapshotId.isEmpty() && snapshotId != sid &&
+                snapshotId != source.summaryInput.sourceSnapshotId) { continue }
+            if (!seenSnapshots.add(sid)) { continue }
+            selectedSources.add(source)
+        }
+        if (selectedSources.isEmpty()) {
+            throw DocumentationQueryException("scope_mismatch", "snapshot_unavailable",
+                "The requested documentation scope is not loaded in this query catalog.")
+        }
+        let lookedUp = ArrayList<QuerySnapshotInput>()
+        let budget = QuerySourceLoadBudget()
+        for (source in selectedSources) {
+            let doc = source.lookup(symbolId)
+            let rawSnapshot = agent_render.DocumentationReadSnapshot.forLookup(doc, source.bundle.digest)
+            budget.reserveModel(rawSnapshot.encodedDocumentation.size)
+            lookedUp.add(QuerySnapshotInput(rawSnapshot, "doc-ir", source.summaryInput.sourceIdentity,
+                sourceSnapshotId: source.summaryInput.snapshot.snapshotId))
+        }
+        let projected = projectDocumentationQuerySources(lookedUp, request, touched: true)
+        var primaryVisible = false
+        for (input in projected) {
+            if (querySnapshotMatches(input, request)) { primaryVisible = true; break }
+        }
+        if (!primaryVisible) {
+            throw DocumentationQueryException("scope_mismatch", "projection_unavailable",
+                "The requested language, audience or cfg profile is outside the loaded documentation.")
+        }
+        let narrowed = QueryProjection(projected, QueryCatalog(projected))
+        let outcome = queryGetSymbol(narrowed, request, contentIdentity)
+        if (outcome.status == "not_found") {
+            outcome.text = "No matching symbol is visible in the pinned index and requested scope."
+        }
+        if (outcome.scope == "relations") {
+            // A direct lookup verifies outgoing edges, not the transposed graph.
+            let walk = queryRelationRequest(request)
+            if (walk.direction != "outgoing" || walk.depth > 1 || request.contains("relatedSnapshotIds")) {
+                outcome.complete = false
+                outcome.contentComplete = false
+                outcome.reason = "touched_shards_outgoing_only"
+            }
+        }
+        outcome.toResponse(request, narrowed.inputs, baseCatalogId,
+            verificationScope: Some(verificationScope))
+    }
+
     protected func failure(request: JsonObject, status: String, code: String,
         message: String): String {
-        queryFailureResult(request, baseInputs, baseCatalogId, status, code, message)
+        queryFailureResult(request, baseInputs, baseCatalogId, status, code, message,
+            verificationScope: if (isTouchedShards) { Some(verificationScope) } else { None })
     }
 
     /**
@@ -426,12 +505,13 @@ private func querySelectContextSnapshots(inputs: ArrayList<QuerySnapshotInput>,
 }
 
 internal func queryFailureResult(request: JsonObject, inputs: ArrayList<QuerySnapshotInput>,
-    catalogId: String, status: String, code: String, message: String): String {
+    catalogId: String, status: String, code: String, message: String,
+    verificationScope!: ?String = None): String {
     let error = queryErrorNode(code, message, Option<Int64>.None, Option<Int64>.None)
     let text = "Documentation query failed: ${status}. ${message}"
     try {
         queryEncodeResponse(newDocumentationQueryResponse(request, status, inputs, catalogId,
-            text: text, error: error))
+            text: text, error: error, verificationScope: verificationScope))
     } catch (_: DocumentationQueryException) {
         // Even failure metadata can exceed the wire limit. Keep the request and
         // explicit resource error, rather than emit a partial/oversized context.
@@ -440,7 +520,8 @@ internal func queryFailureResult(request: JsonObject, inputs: ArrayList<QuerySna
             Option<Int64>.None, Some(QUERY_RESULT_BYTES))
         queryEncodeResponse(newDocumentationQueryResponse(request, "resource_limit",
             ArrayList<QuerySnapshotInput>(), catalogId,
-            text: "Query result exceeds the serialized wire resource limit.", error: bounded))
+            text: "Query result exceeds the serialized wire resource limit.", error: bounded,
+            verificationScope: verificationScope))
     }
 }
 

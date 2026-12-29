@@ -187,7 +187,7 @@ class SourceProvenanceCaptureTest {
         let symbol = sourceProvenanceFixtureSymbol(documentation)
         @Expect(symbol.source.path, "src/api.cj")
         @Expect(symbol.source.start.line, 4)
-        @Expect(documentation.schemaVersion, "cjdoc.doc-ir/22")
+        @Expect(documentation.schemaVersion, "cjdoc.doc-ir/23")
     }
 
     @TestCase

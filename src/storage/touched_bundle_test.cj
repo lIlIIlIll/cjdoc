@@ -1,0 +1,260 @@
+protected package cjdoc.storage
+
+import cjdoc.digest.Sha256Digest
+import cjdoc.storage.wire.canonical
+import std.collection.*
+import cjdoc.filesystem.testRepositoryRoot
+import std.env.getTempDirectory
+import std.fs.*
+import std.unittest.*
+import std.unittest.testmacro.*
+import yjson.*
+
+private func expectTouchedError(label: String, action: () -> Unit): Unit {
+    var threw = false
+    try {
+        action()
+    } catch (_: IllegalArgumentException) {
+        threw = true
+    } catch (_: Exception) {
+        threw = true
+    }
+    if (!threw) {
+        @Fail(label)
+    }
+}
+
+private func copyTree(src: Path, dst: Path): Unit {
+    if (!exists(dst)) {
+        Directory.create(dst, recursive: true)
+    }
+    for (item in Directory.readFrom(src)) {
+        let from = src.join(item.name)
+        let to = dst.join(item.name)
+        if (FileInfo(from).isDirectory()) {
+            copyTree(from, to)
+        } else {
+            copy(from, to: to, overwrite: true)
+        }
+    }
+}
+
+
+
+private func goldenBasicRoot(): Path {
+    testRepositoryRoot().join("tests/fixtures/golden-v23/basic")
+}
+
+private func updateManifestShard(root: Path, shardPath: String, content: Array<Byte>): String {
+    let mPath = root.join("manifest.json")
+    let manifest = JsonNode.parse(String.fromUtf8(File.readFrom(mPath))).asObject()
+    let shards = manifest.get("shards").getOrThrow().asArray()
+    var total: Int64 = 0
+    for (i in 0..shards.size()) {
+        let row = shards.get(i).getOrThrow().asObject()
+        if (row.get("path").getOrThrow().asString() == shardPath) {
+            row.put("bytes", JsonNode.int64(content.size))
+            row.put("sha256", JsonNode.string("sha256:" + Sha256Digest.digestBytes(content)))
+        }
+        total += row.get("bytes").getOrThrow().asInt64()
+    }
+    manifest.get("summary").getOrThrow().asObject().put("totalShardBytes", JsonNode.int64(total))
+    let encoded = canonical(manifest, newline: true)
+    File.writeTo(mPath, encoded.toArray())
+    encoded
+}
+
+@Test
+class TouchedBundleTest {
+    @TestCase
+    func lookupMemberPreservesOwnerAndOmitsUnrelated() {
+        let root = goldenBasicRoot()
+        let bundle = TouchedBundle(root)
+        @Assert(bundle.digest.startsWith("sha256:"))
+
+        let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::Parser::function:read#g0()"
+        let ownerId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::class:Parser#g1()"
+        let doc = bundle.lookup(targetId)
+
+        let ids = HashSet<String>()
+        for (decl in doc.declarations) {
+            let _ = ids.add(decl.id)
+        }
+        @Assert(ids.contains(targetId))
+        @Assert(ids.contains(ownerId))
+        @Assert(!ids.contains("cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::function:parse#g0(String)"))
+        @Assert(doc.assets.isEmpty())
+        @Assert(doc.pages.isEmpty())
+        @Assert(doc.modules.size, 1)
+        @Assert(doc.packages.size, 1)
+    }
+
+    @TestCase
+    func lookupMissingSymbolReturnsEmptyValidInventory() {
+        let bundle = TouchedBundle(goldenBasicRoot())
+        let summaryDoc = bundle.summary()
+        @Assert(summaryDoc.declarations.isEmpty())
+        @Assert(summaryDoc.diagnostics.isEmpty())
+        @Assert(bundle.declarationCount, 25)
+        @Assert(bundle.diagnosticCount, 58)
+
+        let doc = bundle.lookup("cjdoc:v2:missing::pkg::function:nope#g0()")
+        @Assert(doc.declarations.isEmpty())
+        @Assert(doc.diagnostics.isEmpty())
+        @Assert(doc.modules.isEmpty())
+        @Assert(doc.packages.isEmpty())
+        @Assert(doc.files.isEmpty())
+        @Assert(doc.assets.isEmpty())
+    }
+
+    @TestCase
+    func lookupPathDependenciesAndWorkspacePreserveConsistentInventory() {
+        let pathDeps = TouchedBundle(testRepositoryRoot().join("tests/fixtures/golden-v23/path-dependencies"))
+        let rootApi = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::path_dependencies_fixture::function:rootApi#g0()"
+        let doc = pathDeps.lookup(rootApi)
+        var found = false
+        for (d in doc.declarations) {
+            if (d.id == rootApi) { found = true }
+        }
+        @Assert(found)
+        let missing = pathDeps.lookup("cjdoc:v2:missing::path_dependencies_fixture::function:none#g0()")
+        @Assert(missing.declarations.isEmpty())
+        @Assert(missing.modules.isEmpty())
+        @Assert(pathDeps.declarationCount, 3)
+
+        let wsBundle = TouchedBundle(testRepositoryRoot().join("tests/fixtures/golden-v23/workspace"))
+        let wsSummary = wsBundle.summary()
+        @Assert(wsSummary.declarations.isEmpty())
+        let wsMissing = wsBundle.lookup("cjdoc:v2:missing::ws::function:none#g0()")
+        @Assert(wsMissing.declarations.isEmpty())
+    }
+
+    @TestCase
+    func untouchedCorruptShardDoesNotAffectLookup() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            copyTree(goldenBasicRoot(), dir)
+            // Corrupt files that single-symbol lookup must not read.
+            File.writeTo(dir.join("assets/index.json"), "corrupt!".toArray())
+            File.writeTo(dir.join("diagnostics/diagnostics.json"), "corrupt!".toArray())
+            let revDir = dir.join("relations/reverse")
+            if (exists(revDir)) {
+                for (item in Directory.readFrom(revDir)) {
+                    File.writeTo(revDir.join(item.name), "corrupt!".toArray())
+                }
+            }
+            let bundle = TouchedBundle(dir)
+            let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::function:parse#g0(String)"
+            let doc = bundle.lookup(targetId)
+            var found = false
+            for (d in doc.declarations) {
+                if (d.id == targetId) { found = true }
+            }
+            @Assert(found)
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func corruptTouchedShardFailsClosed() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            copyTree(goldenBasicRoot(), dir)
+            let bundle = TouchedBundle(dir)
+            File.writeTo(dir.join("declarations/9279bdfc7ded06b6.json"), "tampered".toArray())
+            expectTouchedError("tampered declaration shard must fail") {
+                let _ = bundle.lookup("cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::function:parse#g0(String)")
+            }
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func conflictingSymbolIndexKindFailsClosed() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            copyTree(goldenBasicRoot(), dir)
+            let symPath = dir.join("indexes/symbols.json")
+            let symObj = JsonNode.parse(String.fromUtf8(File.readFrom(symPath))).asObject()
+            let entries = symObj.get("entries").getOrThrow().asArray()
+            let targetId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::function:parse#g0(String)"
+            for (i in 0..entries.size()) {
+                let row = entries.get(i).getOrThrow().asObject()
+                if (row.get("symbolId").getOrThrow().asString() == targetId) {
+                    row.put("kind", JsonNode.string("class"))
+                }
+            }
+            let updated = canonical(symObj, newline: true).toArray()
+            File.writeTo(symPath, updated)
+            let _ = updateManifestShard(dir, "indexes/symbols.json", updated)
+
+            let bundle = TouchedBundle(dir)
+            expectTouchedError("conflicting index kind must fail") {
+                let _ = bundle.lookup(targetId)
+            }
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func unknownRequiredExtensionAndBadExpectedManifestFailClosed() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            copyTree(goldenBasicRoot(), dir)
+            expectTouchedError("mismatched expectedManifest must fail") {
+                let _ = TouchedBundle(dir, expectedManifest: Some("{}"))
+            }
+            let mPath = dir.join("manifest.json")
+            let manifest = JsonNode.parse(String.fromUtf8(File.readFrom(mPath))).asObject()
+            let ext = JsonObject()
+            ext.put("id", JsonNode.string("example.required"))
+            ext.put("version", JsonNode.string("1.0"))
+            ext.put("required", JsonNode.boolean(true))
+            let exts = JsonArray()
+            exts.add(ext)
+            manifest.put("extensions", exts)
+            File.writeTo(mPath, canonical(manifest, newline: true).toArray())
+            expectTouchedError("required unknown extension must fail") {
+                let _ = TouchedBundle(dir)
+            }
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func tightExpansionBudgetFailsClosed() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            copyTree(goldenBasicRoot(), dir)
+            let mPath = dir.join("manifest.json")
+            let manifest = JsonNode.parse(String.fromUtf8(File.readFrom(mPath))).asObject()
+            manifest.get("budgets").getOrThrow().asObject()
+                .put("maxExpansionStepsPerShard", JsonNode.int64(1))
+            File.writeTo(mPath, canonical(manifest, newline: true).toArray())
+
+            expectTouchedError("below-minimum manifest expansion budget must fail") {
+                let _ = TouchedBundle(dir)
+            }
+
+            // Shared expansionSteps across two StoredTypes instances enforces one combined ceiling.
+            let types = LocalTypes()
+            let leaf = makeTypeRef("primitive", "Int64", [])
+            let pair = types.intern(makeTypeRef("generic", "Array<Int64>", [leaf, leaf]))
+            let shard = JsonObject()
+            shard.put("localTypes", types.nodes)
+            let shared: Array<Int64> = [0]
+            let first = StoredTypes(shard, stepLimit: 10, querySteps: shared, queryStepLimit: 5)
+            let second = StoredTypes(shard, stepLimit: 10, querySteps: shared, queryStepLimit: 5)
+            let _ = first.expand(pair) // consumes 3 steps
+            expectTouchedError("shared per-query step budget across shards must fail") {
+                let _ = second.expand(pair) // would reach 6 > 5
+            }
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+}

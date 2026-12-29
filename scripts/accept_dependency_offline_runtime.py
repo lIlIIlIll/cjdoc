@@ -258,7 +258,7 @@ def audit_trace(text, layout, loader, installed_roots):
                          else re.sub(r'/proc/\d+/', '/proc/<pid>/', str(path)))
                 system.add(label)
     require(calls > 0 and saw_exit and executables, 'incomplete syscall trace')
-    require('frozen.json' in opened, 'trace does not prove frozen DocIR was read')
+    require('frozen-doc-ir/manifest.json' in opened, 'trace does not prove frozen DocIR was read')
     loaded = sorted(name.removeprefix('lib/') for name in opened if name.startswith('lib/'))
     require(loaded, 'trace does not prove bundled runtime DSOs were loaded')
     return {'syscallCount': calls, 'filePaths': sorted(files),
@@ -281,7 +281,7 @@ def frozen_urls(value):
     return urls
 
 
-def compare_renders(first, second, document):
+def compare_renders(binary, first, second, document):
     snapshots = []
     for root in (first, second):
         snapshots.append({path.relative_to(root).as_posix(): hash_file(path)
@@ -291,7 +291,9 @@ def compare_renders(first, second, document):
     require((first / 'html/index.html').is_file() and (first / 'markdown/index.md').is_file(),
             'HTML/Markdown output missing')
     # Frozen structured navigation survives JSON replay without catalog reads.
-    replay = json.loads((first / 'docs.json').read_text(encoding='utf-8'))
+    replay = json.loads(subprocess.run(
+        [str(binary), 'export', '--input', str(first / 'doc-ir'), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, encoding='utf-8', check=True).stdout)
     require(replay == document, 'frozen DocIR changed during replay')
     return {'fileCount': len(snapshots[0]), 'files': snapshots[0],
             'frozenNavigationUrlCount': len(frozen_urls(document))}
@@ -301,7 +303,9 @@ def accept(args):
     require(sys.platform.startswith('linux'), 'syscall portability acceptance requires Linux')
     repo = Path(__file__).resolve().parent.parent
     binary = safe_regular_file(args.binary, description='cjdoc executable')
-    frozen = safe_regular_file(args.input, description='frozen DocIR')
+    frozen = verify_directory_chain(lexical_absolute(args.input))
+    safe_regular_file(frozen / 'manifest.json', description='frozen DocIR manifest')
+    subprocess.run([binary, 'verify', '--input', frozen], check=True, timeout=args.timeout)
     sdk = verify_directory_chain(lexical_absolute(args.sdk))
     stdx = verify_directory_chain(lexical_absolute(args.stdx)) if args.stdx else None
     output = lexical_absolute(args.output)
@@ -328,9 +332,14 @@ def accept(args):
     executable = layout / 'bin/cjdoc'
     shutil.copyfile(asset, executable)
     executable.chmod(0o555)
-    shutil.copyfile(frozen, layout / 'frozen.json')
-    (layout / 'frozen.json').chmod(0o444)
-    document = json.loads((layout / 'frozen.json').read_text(encoding='utf-8'))
+    frozen_bundle = layout / 'frozen-doc-ir'
+    shutil.copytree(frozen, frozen_bundle)
+    for item in frozen_bundle.rglob('*'):
+        if item.is_file():
+            item.chmod(0o444)
+    document = json.loads(subprocess.run(
+        [str(binary), 'export', '--input', str(frozen_bundle), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, encoding='utf-8', check=True).stdout)
     loader = interpreter(readelf, executable, layout, environment)
     libraries, system_libraries = bundle_libraries(readelf, executable, sdk, stdx, layout, environment)
     # Ask the OS loader to ignore its resolution cache. Some host loaders still
@@ -346,7 +355,7 @@ def accept(args):
         trace = evidence / ('render-' + str(number) + '.strace')
         command = [strace, '-f', '-q', '-yy', '-s', '65535', '-o', trace,
                    '-e', 'trace=%file,%network,%process', *prefix,
-                   'render', '--input', layout / 'frozen.json', '--output', destination,
+                   'render', '--input', layout / 'frozen-doc-ir', '--output', destination,
                    '--format', 'html', '--format', 'markdown', '--format', 'json']
         result = subprocess.run([str(part) for part in command], cwd=layout, env=environment,
                                 capture_output=True, text=True, timeout=args.timeout)
@@ -360,10 +369,10 @@ def accept(args):
                 'not every bundled DSO was loaded from the private layout')
         audit['executables'] = [redact(item, locations) for item in audit['executables']]
         traces.append(audit)
-    proof = compare_renders(layout / 'render-1', layout / 'render-2', document)
+    proof = compare_renders(binary, layout / 'render-1', layout / 'render-2', document)
     summary = {'schemaVersion': 'cjdoc.offline-runtime-acceptance/1', 'state': 'passed',
                'layoutKind': 'private-acceptance-sidecar-not-current-release-asset',
-               'binarySha256': hash_file(executable), 'inputSha256': hash_file(layout / 'frozen.json'),
+               'binarySha256': hash_file(executable), 'inputSha256': hash_file(frozen_bundle / 'manifest.json'),
                'packaging': 'package_standalone.package', 'bundledRuntimeLibraries': libraries,
                'hostOsLibraryDependencies': system_libraries,
                'hostOsInterpreter': str(loader), 'requiresInstalledSdkDuringRender': False,

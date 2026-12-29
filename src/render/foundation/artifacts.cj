@@ -13,6 +13,8 @@ public class RenderResourceLimitException <: Exception {
 protected let RENDER_ARTIFACT_LIMIT: Int64 = DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES
 protected let RENDER_ARTIFACT_TOTAL_LIMIT: Int64 = 512 * 1024 * 1024
 protected let RENDER_ARTIFACT_ENTRY_LIMIT: Int64 = 65536
+protected let READER_ARTIFACT_LIMIT: Int64 = 96 * 1024 * 1024
+protected let READER_ARTIFACT_TOTAL_LIMIT: Int64 = 1536 * 1024 * 1024
 
 protected func validateRenderArtifactPath(path: String): Unit {
     if (path.isEmpty() || path.startsWith("/") || path.contains("\\") || path.contains("..")) {
@@ -39,7 +41,7 @@ protected class RenderTextBuffer {
     private var storageBytes: Int64 = 0
 
     protected init(limit!: Int64 = RENDER_ARTIFACT_LIMIT) {
-        if (limit < 0 || limit > RENDER_ARTIFACT_LIMIT) {
+        if (limit < 0 || limit > READER_ARTIFACT_LIMIT) {
             throw IllegalArgumentException("invalid renderer text limit")
         }
         this.limit = limit
@@ -221,8 +223,8 @@ protected class RenderArtifactBudget {
     protected init(artifactLimit!: Int64 = RENDER_ARTIFACT_LIMIT,
         totalLimit!: Int64 = RENDER_ARTIFACT_TOTAL_LIMIT,
         entryLimit!: Int64 = RENDER_ARTIFACT_ENTRY_LIMIT) {
-        if (artifactLimit < 0 || artifactLimit > RENDER_ARTIFACT_LIMIT ||
-            totalLimit < 0 || totalLimit > RENDER_ARTIFACT_TOTAL_LIMIT ||
+        if (artifactLimit < 0 || artifactLimit > READER_ARTIFACT_LIMIT ||
+            totalLimit < 0 || totalLimit > READER_ARTIFACT_TOTAL_LIMIT ||
             entryLimit < 0 || entryLimit > RENDER_ARTIFACT_ENTRY_LIMIT) {
             throw IllegalArgumentException("invalid render artifact collector limits")
         }
