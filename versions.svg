@@ -4,29 +4,29 @@
 <text x="28" y="33" font-family="sans-serif" font-size="18" fill="#e8edf4">Top stable releases · current archive downloads</text>
 <text x="28" y="67" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.8</title>v0.7.8</text>
 <rect x="240" y="52" width="525.00" height="20" rx="3" fill="#7aa2f7"/>
-<text x="848" y="67" text-anchor="end" font-size="13" fill="#e8edf4">141</text>
+<text x="848" y="67" text-anchor="end" font-size="13" fill="#e8edf4">143</text>
 <text x="28" y="99" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.7</title>v0.7.7</text>
-<rect x="240" y="84" width="163.83" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="84" width="161.54" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="99" text-anchor="end" font-size="13" fill="#e8edf4">44</text>
 <text x="28" y="131" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.9</title>v0.7.9</text>
-<rect x="240" y="116" width="67.02" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="116" width="66.08" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="131" text-anchor="end" font-size="13" fill="#e8edf4">18</text>
 <text x="28" y="163" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.4</title>v0.7.4</text>
-<rect x="240" y="148" width="29.79" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="148" width="29.37" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="163" text-anchor="end" font-size="13" fill="#e8edf4">8</text>
 <text x="28" y="195" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.3</title>v0.7.3</text>
-<rect x="240" y="180" width="29.79" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="180" width="29.37" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="195" text-anchor="end" font-size="13" fill="#e8edf4">8</text>
 <text x="28" y="227" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.1</title>v0.7.1</text>
-<rect x="240" y="212" width="26.06" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="212" width="25.70" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="227" text-anchor="end" font-size="13" fill="#e8edf4">7</text>
 <text x="28" y="259" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.6</title>v0.7.6</text>
-<rect x="240" y="244" width="22.34" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="244" width="22.03" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="259" text-anchor="end" font-size="13" fill="#e8edf4">6</text>
 <text x="28" y="291" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.10</title>v0.7.10</text>
-<rect x="240" y="276" width="14.89" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="276" width="14.69" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="291" text-anchor="end" font-size="13" fill="#e8edf4">4</text>
 <text x="28" y="323" font-family="sans-serif" font-size="13" fill="#c8d2dd"><title>v0.7.0</title>v0.7.0</text>
-<rect x="240" y="308" width="11.17" height="20" rx="3" fill="#7aa2f7"/>
+<rect x="240" y="308" width="11.01" height="20" rx="3" fill="#7aa2f7"/>
 <text x="848" y="323" text-anchor="end" font-size="13" fill="#e8edf4">3</text>
 </svg>
