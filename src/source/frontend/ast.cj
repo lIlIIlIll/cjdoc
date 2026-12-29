@@ -49,6 +49,25 @@ internal class AstDeclarationCollector <: Visitor {
         for (modifier in decl.modifiers) {
             let modifierStartLine = Int64(modifier.beginPos.line)
             let modifierStartColumn = Int64(modifier.beginPos.column)
+            // std.ast copies a foreign block's modifier and annotations onto each function.
+            // Only the member's own annotations and signature belong to its source range.
+            if (decl is FuncDecl && modifier.keyword.value == "foreign" &&
+                positionLess(modifierStartLine, modifierStartColumn,
+                    Int64(decl.beginPos.line), Int64(decl.beginPos.column))) {
+                startLine = Int64(decl.beginPos.line)
+                startColumn = Int64(decl.beginPos.column)
+                for (token in tokens where token.kind == TokenKind.AT) {
+                    let line = Int64(token.pos.line)
+                    let column = Int64(token.pos.column)
+                    if (positionLess(modifierStartLine, modifierStartColumn, line, column) &&
+                        positionLess(line, column, startLine, startColumn)) {
+                        startLine = line
+                        startColumn = column
+                        break
+                    }
+                }
+                break
+            }
             if (modifierStartLine > 0 && modifierStartColumn > 0 &&
                 (startLine <= 0 || startColumn <= 0 ||
                     positionLess(modifierStartLine, modifierStartColumn, startLine, startColumn))) {

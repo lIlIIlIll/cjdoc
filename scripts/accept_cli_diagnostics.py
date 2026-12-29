@@ -16,6 +16,7 @@ Checks independently observable behaviors with the installed executable and guid
   example needs compilation. Both input-selection and troubleshooting guides
   explain the diagnostic and remedy.
 * #246: each rejected external link identifies its record when safe to do so.
+* #311: foreign blocks preserve surrounding public API and respect audience selection.
 
 No repository checkout is modified; every fixture lives under --workdir.
 """
@@ -957,6 +958,47 @@ def declarations(payload: dict) -> set[str]:
     return {entry["name"] for entry in payload.get("declarations", [])}
 
 
+def foreign_block_visibility(runner: Runner) -> None:
+    project = runner.project("foreign-block", """package cli_diagnostics
+/** Marks the start of a range. */
+public struct Offset {}
+@FastNative
+foreign {
+    func memmove(destination: CPointer<Byte>, source: CPointer<Byte>, count: UIntNative): CPointer<Byte>
+    /** Compares two byte ranges. */
+    @Deprecated
+    func memcmp(left: CPointer<Byte>, right: CPointer<Byte>, count: UIntNative): Int32
+}
+/** 只读字节范围。 */
+public struct ByteView {}
+foreign func strlen(text: CString): UIntNative
+""")
+    runner.check(project, "--audience", "external", "--lint-profile", "strict")
+    # The raw Doc IR includes internal declarations even for the external audience.
+    output = runner.root / "foreign-output"
+    runner.run("generate", "--project", str(project), "--semantic", "source", "--no-cache",
+               "--audience", "external", "--format", "html", "--output", str(output))
+    external = json.loads((output / "html/agent/docs.json").read_text(encoding="utf-8"))
+    assert declarations(external) == {"Offset", "ByteView"}, declarations(external)
+    view, = [item for item in external["declarations"] if item["name"] == "ByteView"]
+    assert view["qualifiedName"] == "cli_diagnostics.ByteView"
+    assert view["kind"] == "struct" and view["documentation"]["summary"] == "只读字节范围。"
+    complete = runner.generate(project, "--audience", "all")
+    for document in (external, complete):
+        assert document["status"] == "complete", document["diagnostics"]
+        assert document["apiCollectionState"] == "resolved", document["diagnostics"]
+
+    assert declarations(complete) == {"Offset", "ByteView", "memmove", "memcmp", "strlen"}, declarations(complete)
+    functions = [item for item in complete["declarations"] if item["kind"] == "function"]
+    assert sorted(item["name"] for item in functions) == ["memcmp", "memmove", "strlen"]
+    assert all(item["visibility"] == "internal" for item in functions)
+    compare, = [item for item in functions if item["name"] == "memcmp"]
+    assert compare["headerSpelling"].startswith("@Deprecated\n    func memcmp(")
+    assert {a["spelling"] for a in compare["annotations"]} == {"@FastNative", "@Deprecated"}
+    assert "Compares two byte ranges." in compare["documentation"]["rawText"]
+    assert [param["name"] for param in compare["parameters"]] == ["left", "right", "count"]
+
+
 def cfg_diagnostics(payload: dict) -> list[str]:
     return [entry["message"] for entry in payload.get("diagnostics", [])
             if entry["code"] == "CJDOC1019"]
@@ -1592,6 +1634,7 @@ def main() -> None:
     ordinal_translation_coverage(runner)
     ordinal_translation_conflicts(runner)
     numeric_messages(runner)
+    foreign_block_visibility(runner)
     cfg_selection(runner)
     cfg_mixed_unresolved_causes(runner)
     cfg_platform_literal_types(runner)
