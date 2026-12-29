@@ -19,11 +19,15 @@ private func readMember(root: Path, path: String, size: Int64): Array<Byte> {
 
 @When[os == "Windows"]
 private func readMember(root: Path, path: String, size: Int64): Array<Byte> {
-    let file = root.join(path)
+    var file = root
+    for (part in path.split("/")) {
+        file = file.join(part)
+    }
     ensureNoSymbolicLinkAncestors(file, "Doc IR member")
     ensureRegularNonSymlink(file, "Doc IR member")
     let bytes = readFileBounded(file, size)
-    shardRequire(bytes.size == size && canonicalize(file).toString() == file.toString(), "invalid member ${path}")
+    shardRequire(bytes.size == size && canonicalize(file).normalize().toString() == file.normalize().toString(),
+        "invalid member ${path}")
     bytes
 }
 
@@ -192,6 +196,8 @@ internal class BundleReader {
     }
 
     func blob(path: String): Array<Byte> { verifiedBytes(path, "asset_blob") }
+
+    func blobChecked(path: String): Array<Byte> { verifiedBytes(path, "asset_blob", trackOnce: false) }
 
     private func inventory(prefix: String): Int64 {
         var count: Int64 = 0

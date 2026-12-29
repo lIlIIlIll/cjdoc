@@ -1,6 +1,8 @@
 protected package cjdoc.storage
 
 import cjdoc.digest.Sha256Digest
+import cjdoc.model.*
+import cjdoc.render.foundation.RenderArtifactCollector
 import cjdoc.storage.wire.canonical
 import std.collection.*
 import cjdoc.filesystem.testRepositoryRoot
@@ -252,6 +254,64 @@ class TouchedBundleTest {
             let _ = first.expand(pair) // consumes 3 steps
             expectTouchedError("shared per-query step budget across shards must fail") {
                 let _ = second.expand(pair) // would reach 6 > 5
+            }
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func lookupRetainsReferencedAssetsAndIgnoresUntouchedAssets() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            let modId = "cjdoc:module:v1:asset-probe"
+            let symId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aasset-probe::demo::function:draw#g0()"
+            let pngId = "sha256-431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+            let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            let png = AssetDoc(pngId, "image/png", "images/pixel.png", pngBase64)
+            let src = SourceRange("src/draw.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19))
+            let imgMd = MarkdownNode("document", children: [
+                MarkdownNode("paragraph", children: [
+                    MarkdownNode("image", literal: pngId, children: [MarkdownNode("text", literal: "pixel")])
+                ])
+            ])
+            let comment = DocComment("/** ![pixel](images/pixel.png) */",
+                "pixel", "pixel", imgMd)
+            let sym = SymbolDoc(symId, "function", "draw", "demo.draw", "demo", modId, "public",
+                src, "public func draw(): Unit", SemanticInfo("partial", "ast"),
+                documentation: Some(comment))
+            let doc = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("asset-probe"), ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("ast", "1.0", modId, "partial",
+                    SemanticCapabilities(false, false, false, false, false))],
+                modules: [ModuleDoc(modId, "asset-probe", "root", "", packageNames: ["demo"])],
+                packages: [PackageDoc("demo", modId, sourceFiles: ["src/draw.cj"], symbolIds: [symId])],
+                files: [FileDoc("src/draw.cj", modId, "demo")],
+                declarations: [sym],
+                assets: [png])
+            let collector = RenderArtifactCollector()
+            appendDocIrBundle(collector, doc)
+            for (artifact in collector.toArray()) {
+                let rel = artifact.path.removePrefix("doc-ir/")
+                let target = dir.join(rel)
+                if (!exists(target.parent)) { Directory.create(target.parent, recursive: true) }
+                if (artifact.isBinary) {
+                    File.writeTo(target, artifact.bytes)
+                } else {
+                    File.writeTo(target, artifact.content.toArray())
+                }
+            }
+            let bundle = TouchedBundle(dir)
+            let lookedUp = bundle.lookup(symId)
+            @Expect(lookedUp.declarations.size, 1)
+            @Expect(lookedUp.assets.size, 1)
+            @Expect(lookedUp.assets[0].id, pngId)
+
+            // Corrupting the referenced blob must fail closed on lookup.
+            let blobPath = dir.join("assets/blobs/431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460")
+            File.writeTo(blobPath, "corrupt".toArray())
+            expectTouchedError("corrupt referenced asset blob must fail closed") {
+                let _ = bundle.lookup(symId)
             }
         } finally {
             remove(dir, recursive: true)

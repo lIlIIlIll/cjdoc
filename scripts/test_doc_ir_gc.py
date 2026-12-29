@@ -50,7 +50,7 @@ class DocIrGcProcessTest(unittest.TestCase):
         for _ in range(2):
             result = self.run_process(["query", "--snapshot", str(self.snapshot),
                                        "--request", "-"], json.dumps(request))
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
             document = json.loads(result.stdout)
             self.assertEqual(document["status"], "ok")
             self.assertEqual(len(document["result"]["items"]), 1)
@@ -68,7 +68,7 @@ class DocIrGcProcessTest(unittest.TestCase):
         text = "".join(json.dumps(message) + "\n" for message in messages)
         for _ in range(2):
             result = self.run_process(["mcp", "--snapshot", str(self.snapshot)], text)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
             replies = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual([reply["id"] for reply in replies], [1, 2])
             tool = replies[1]["result"]

@@ -1,8 +1,9 @@
 protected package cjdoc.storage
 
+import cjdoc.digest.Sha256Digest
 import cjdoc.storage.wire.{shardRequire, canonical, shardKey, packageKey, bucketOf, bucketSuffix}
 import cjdoc.model.*
-import cjdoc.render.codec.decodeShardDiagnostic
+import cjdoc.render.codec.{decodeShardDiagnostic, encodeAssetBase64}
 import std.collection.*
 import std.fs.Path
 import std.sort.*
@@ -126,6 +127,29 @@ private func collectNavigationTargets(node: JsonNode, out: ArrayList<String>): U
             let arr = node.asArray()
             for (i in 0..arr.size()) {
                 collectNavigationTargets(arr.get(i).getOrThrow(), out)
+            }
+        case _ => ()
+    }
+}
+
+private func collectImageAssetReferences(node: JsonNode, out: HashSet<String>): Unit {
+    match (node.kind()) {
+        case JsonKind.Object =>
+            let obj = node.asObject()
+            if (optString(obj, "kind") == Some("image")) {
+                if (let Some(lit) <- optString(obj, "literal")) {
+                    if (!lit.isEmpty()) {
+                        let _ = out.add(lit)
+                    }
+                }
+            }
+            for (i in 0..obj.size()) {
+                collectImageAssetReferences(obj.valueAt(i), out)
+            }
+        case JsonKind.Array =>
+            let arr = node.asArray()
+            for (i in 0..arr.size()) {
+                collectImageAssetReferences(arr.get(i).getOrThrow(), out)
             }
         case _ => ()
     }
@@ -1165,6 +1189,45 @@ protected class TouchedBundle {
         metadataOut.put("tags", tagsOut)
         metadataOut.put("fields", fieldsOut)
         header.put("metadata", metadataOut)
+
+        // Retain and verify only assets referenced by loaded comments.
+        let referencedImages = HashSet<String>()
+        for ((_, maybeComment) in decodedComments) {
+            if (let Some(cObj) <- maybeComment) {
+                collectImageAssetReferences(cObj, referencedImages)
+            }
+        }
+        if (!referencedImages.isEmpty() && reqInt64(reader.records[ASSETS_INDEX_PATH], "entryCount") > 0) {
+            chargeShardBytes(ASSETS_INDEX_PATH, loadedBytes)
+            let assetsIndex = reader.loadChecked(ASSETS_INDEX_PATH, "assets_index")
+            let assetsMeta = reqArray(assetsIndex, "assets")
+            reader.requireCount(ASSETS_INDEX_PATH, assetsMeta.size())
+            let assetsOut = JsonArray()
+            let loadedAssetIds = HashSet<String>()
+            for (i in 0..assetsMeta.size()) {
+                let am = assetsMeta.get(i).getOrThrow().asObject()
+                let aid = reqString(am, "id")
+                let srcPath = reqString(am, "sourcePath")
+                if (!referencedImages.contains(aid) && !referencedImages.contains(srcPath)) {
+                    continue
+                }
+                let blobPath = reqString(am, "blobPath")
+                shardRequire(reader.records.contains(blobPath), "missing asset_blob record for '${blobPath}'")
+                shardRequire(loadedAssetIds.add(aid), "duplicate asset id '${aid}'")
+                chargeShardBytes(blobPath, loadedBytes)
+                let blob = reader.blobChecked(blobPath)
+                let actualHex = Sha256Digest.digestBytes(blob)
+                shardRequire(aid == "sha256-${actualHex}", "asset id mismatch for '${blobPath}'")
+                shardRequire(blobPath == "assets/blobs/${actualHex}", "asset blobPath mismatch for '${blobPath}'")
+                let out = JsonObject()
+                out.put("id", reqValue(am, "id"))
+                out.put("mediaType", reqValue(am, "mediaType"))
+                out.put("sourcePath", reqValue(am, "sourcePath"))
+                out.put("base64", JsonNode.string(encodeAssetBase64(blob)))
+                assetsOut.add(out)
+            }
+            header.put("assets", assetsOut)
+        }
 
         replay.materializer.finish(header, diagnosticsOut)
     }

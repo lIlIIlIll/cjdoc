@@ -269,11 +269,16 @@ private func boundedOpenRelative(root: Path, relativePath: String): Int32 {
 @When[os != "Windows"]
 private func boundedReadDescriptor(fd: Int32, request: Int64): (Array<Byte>, Int64) {
     let buffer = Array<Byte>(request, repeat: 0)
-    let count = unsafe {
-        let handle = acquireArrayRawData(buffer)
-        try { Int64(read(fd, handle.pointer, UIntNative(request))) } finally {
-            releaseArrayRawData(handle)
+    var count: Int64 = -1
+    var retries: Int64 = 0
+    while (count < 0 && retries < 4) {
+        count = unsafe {
+            let handle = acquireArrayRawData(buffer)
+            try { Int64(read(fd, handle.pointer, UIntNative(request))) } finally {
+                releaseArrayRawData(handle)
+            }
         }
+        retries++
     }
     (buffer, count)
 }

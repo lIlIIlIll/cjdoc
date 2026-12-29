@@ -719,7 +719,19 @@ test.describe('generated HTML reference', () => {
     const stateUrl = new URL(stateHref, packageUrl).href;
     await gotoFile(page, stateUrl);
     await expect(page.locator('.cj-external')).toHaveCount(0);
-    const docIR = JSON.parse(await readFile(path.resolve(fixtureRoot, '..', 'docs.json'), 'utf8'));
+    const bundleRoot = path.resolve(fixtureRoot, '..', 'doc-ir');
+    const bundleManifest = JSON.parse(await readFile(path.resolve(bundleRoot, 'manifest.json'), 'utf8'));
+    const diagnostics = [];
+    const declarations = [];
+    for (const shard of bundleManifest.shards) {
+      if (shard.role === 'diagnostics') {
+        diagnostics.push(...(JSON.parse(await readFile(path.resolve(bundleRoot, shard.path), 'utf8')).diagnostics ?? []));
+      } else if (shard.role === 'declarations') {
+        declarations.push(...(JSON.parse(await readFile(path.resolve(bundleRoot, shard.path), 'utf8')).declarations ?? []));
+      }
+    }
+    const externalDocumentation = JSON.parse(await readFile(path.resolve(bundleRoot, 'modules/modules.json'), 'utf8')).externalDocumentation ?? [];
+    const docIR = { diagnostics, declarations, externalDocumentation };
     const invalidHref = docIR.diagnostics.filter(item => item.code === 'CJDOC2313');
     expect(invalidHref).toHaveLength(1);
     expect(invalidHref[0]).toMatchObject({

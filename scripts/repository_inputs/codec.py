@@ -59,7 +59,7 @@ def verify_current_goldens(repo: Path, binary_value: Path) -> list[str]:
     binary = resolve_binary(binary_value)
     verified: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cjdoc-current-golden-") as temporary:
-        work = Path(temporary)
+        work = Path(temporary).resolve()
         for name in GOLDEN_NAMES:
             relative = f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}"
             source = repo / relative

@@ -1081,5 +1081,16 @@ class DocumentationQueryPublicTest {
         @Expect(searchRejected.get("status").getOrThrow().asString(), "invalid_request")
         @Expect(searchRejected.get("scope").getOrThrow().asObject().get("verificationScope").getOrThrow().asString(),
             "touched_shards")
+        let outgoingDefault = queryResult(session,
+            "{\"operation\":\"get_symbol\",\"symbolId\":\"${parserId}\",\"sections\":[\"relations\"],\"relations\":{\"direction\":\"outgoing\",\"depth\":1}}")
+        @Expect(outgoingDefault.get("status").getOrThrow().asString(), "ok")
+        let qDefault = outgoingDefault.get("completeness").getOrThrow().asObject().get("query").getOrThrow().asObject()
+        @Expect(qDefault.get("complete").getOrThrow().asBool(), false)
+        @Expect(qDefault.get("reason").getOrThrow().asString(), "touched_shards_omits_member_edges")
+        let outgoingInherits = queryResult(session,
+            "{\"operation\":\"get_symbol\",\"symbolId\":\"${parserId}\",\"sections\":[\"relations\"],\"relations\":{\"direction\":\"outgoing\",\"depth\":1,\"kinds\":[\"inherits\"]}}")
+        @Expect(outgoingInherits.get("status").getOrThrow().asString(), "ok")
+        let qInherits = outgoingInherits.get("completeness").getOrThrow().asObject().get("query").getOrThrow().asObject()
+        @Expect(qInherits.get("complete").getOrThrow().asBool(), true)
     }
 }

@@ -184,12 +184,21 @@ protected class QueryExecution {
             outcome.text = "No matching symbol is visible in the pinned index and requested scope."
         }
         if (outcome.scope == "relations") {
-            // A direct lookup verifies outgoing edges, not the transposed graph.
+            // A direct lookup verifies outgoing declaration/type/owner edges only,
+            // not the transposed graph or child declarations whose ownerId names
+            // this symbol (which produce outgoing `member` edges).
             let walk = queryRelationRequest(request)
-            if (walk.direction != "outgoing" || walk.depth > 1 || request.contains("relatedSnapshotIds")) {
+            let includesMembers = walk.kinds.isEmpty() || walk.kinds.contains("member")
+            if (walk.direction != "outgoing" || walk.depth > 1 ||
+                request.contains("relatedSnapshotIds") || includesMembers) {
                 outcome.complete = false
                 outcome.contentComplete = false
-                outcome.reason = "touched_shards_outgoing_only"
+                outcome.reason = if (includesMembers && walk.direction == "outgoing" &&
+                    walk.depth <= 1 && !request.contains("relatedSnapshotIds")) {
+                    "touched_shards_omits_member_edges"
+                } else {
+                    "touched_shards_outgoing_only"
+                }
             }
         }
         outcome.toResponse(request, narrowed.inputs, baseCatalogId,
