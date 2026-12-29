@@ -730,6 +730,13 @@ protected class TouchedBundle {
             if (let Some(oid) <- ownerId) {
                 enqueue(oid, false)
             }
+            if (let Some(originNode) <- d.get("origin")) {
+                if (originNode.kind() == JsonKind.Object) {
+                    if (let Some(macroId) <- optString(originNode.asObject(), "macroSymbolId")) {
+                        enqueue(macroId, false)
+                    }
+                }
+            }
 
             // Collect local navigation targets from parameter/return types (without expanding twice)
             // and comments so materialized closure passes NavigationEvidence.validate.

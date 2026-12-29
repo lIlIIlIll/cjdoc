@@ -317,4 +317,62 @@ class TouchedBundleTest {
             remove(dir, recursive: true)
         }
     }
+
+    @TestCase
+    func lookupRetainsMacroOriginTarget() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            let modId = "cjdoc:module:v1:macro-origin-probe"
+            let macroId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amacro-origin-probe::macros::macro:Gen#g0()"
+            let symId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amacro-origin-probe::demo::function:generated#g0()"
+            let otherId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Amacro-origin-probe::other::function:unrelated#g0()"
+            let macroSym = SymbolDoc(macroId, "macro", "Gen", "macros.Gen", "macros", modId, "public",
+                SourceRange("src/macros.cj", SourcePosition(1, 1, 0), SourcePosition(1, 15, 14)),
+                "public macro Gen(input: Tokens): Tokens", SemanticInfo("partial", "ast"))
+            let generatedSym = SymbolDoc(symId, "function", "generated", "demo.generated", "demo", modId, "public",
+                SourceRange("src/demo.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19)),
+                "public func generated(): Unit", SemanticInfo("partial", "ast"),
+                origin: DeclarationOrigin(kind: "macro_expanded", macroSymbolId: Some(macroId)))
+            let otherSym = SymbolDoc(otherId, "function", "unrelated", "other.unrelated", "other", modId, "public",
+                SourceRange("src/other.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19)),
+                "public func unrelated(): Unit", SemanticInfo("partial", "ast"))
+            let doc = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("macro-origin-probe"), ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("ast", "1.0", modId, "partial",
+                    SemanticCapabilities(false, false, false, false, false))],
+                modules: [ModuleDoc(modId, "macro-origin-probe", "root", "", packageNames: ["demo", "macros", "other"])],
+                packages: [
+                    PackageDoc("demo", modId, sourceFiles: ["src/demo.cj"], symbolIds: [symId]),
+                    PackageDoc("macros", modId, sourceFiles: ["src/macros.cj"], symbolIds: [macroId]),
+                    PackageDoc("other", modId, sourceFiles: ["src/other.cj"], symbolIds: [otherId])
+                ],
+                files: [
+                    FileDoc("src/demo.cj", modId, "demo"),
+                    FileDoc("src/macros.cj", modId, "macros"),
+                    FileDoc("src/other.cj", modId, "other")
+                ],
+                declarations: [generatedSym, macroSym, otherSym])
+            let collector = RenderArtifactCollector()
+            appendDocIrBundle(collector, doc)
+            for (artifact in collector.toArray()) {
+                let rel = artifact.path.removePrefix("doc-ir/")
+                let target = dir.join(rel)
+                if (!exists(target.parent)) { Directory.create(target.parent, recursive: true) }
+                if (artifact.isBinary) {
+                    File.writeTo(target, artifact.bytes)
+                } else {
+                    File.writeTo(target, artifact.content.toArray())
+                }
+            }
+            let bundle = TouchedBundle(dir)
+            let lookedUp = bundle.lookup(symId)
+            let ids = HashSet<String>()
+            for (d in lookedUp.declarations) { let _ = ids.add(d.id) }
+            @Assert(ids.contains(symId))
+            @Assert(ids.contains(macroId))
+            @Assert(!ids.contains(otherId))
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
 }
