@@ -698,6 +698,7 @@ class EvidenceIntegrityTests(unittest.TestCase):
                 else:
                     os.environ["cjHeapSize"] = old_heap
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable probe fixture")
     def test_run_legacy_v17_binary_skips_export_and_renders_docs_json(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -754,6 +755,7 @@ else:
             self.assertEqual(report["nativeResult"]["docIrSha256"],
                              file_digest(root / "out/native-json/docs.json"))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable probe fixture")
     def test_run_generated_50k_uses_2gb_bundle_mode_and_format_reader(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
