@@ -109,38 +109,45 @@ private class CachedFwdRelations {
     }
 }
 
-private func collectNavigationTargets(node: JsonNode, out: ArrayList<String>): Unit {
+private func collectNavigationRefs(node: JsonNode, localOut: ArrayList<String>,
+    docSets: HashSet<String>, deps: HashSet<String>): Unit {
     match (node.kind()) {
         case JsonKind.Object =>
             let obj = node.asObject()
             if (let Some(tid) <- optString(obj, "targetSymbolId")) {
-                out.add(tid)
+                localOut.add(tid)
             }
-            match (obj.get("navigation")) {
-                case Some(nav) =>
-                    if (nav.kind() == JsonKind.Object) {
-                        let navObj = nav.asObject()
-                        let isLocal = optString(navObj, "state") == Some("resolved") &&
-                            optString(navObj, "documentSetId").getOrDefault({ => "" }).isEmpty()
-                        if (isLocal) {
-                            if (let Some(key) <- optString(navObj, "symbolKey")) {
-                                if (!key.isEmpty()) {
-                                    out.add(key)
+            for (navField in ["navigation", "semanticNavigation"]) {
+                match (obj.get(navField)) {
+                    case Some(nav) =>
+                        if (nav.kind() == JsonKind.Object) {
+                            let navObj = nav.asObject()
+                            let docSetId = optString(navObj, "documentSetId").getOrDefault({ => "" })
+                            if (!docSetId.isEmpty()) { let _ = docSets.add(docSetId) }
+                            if (let Some(depId) <- optString(navObj, "dependencyInstanceId")) {
+                                if (!depId.isEmpty()) { let _ = deps.add(depId) }
+                            }
+                            if (optString(navObj, "state") == Some("resolved") && docSetId.isEmpty()) {
+                                if (let Some(key) <- optString(navObj, "symbolKey")) {
+                                    if (!key.isEmpty()) {
+                                        localOut.add(key)
+                                    }
                                 }
                             }
                         }
-                    }
-                case None => ()
+                    case None => ()
+                }
             }
             for (i in 0..obj.size()) {
-                if (obj.nameAt(i) != "navigation") {
-                    collectNavigationTargets(obj.valueAt(i), out)
+                let fieldName = obj.nameAt(i)
+                if (fieldName != "navigation" && fieldName != "semanticNavigation") {
+                    collectNavigationRefs(obj.valueAt(i), localOut, docSets, deps)
                 }
             }
         case JsonKind.Array =>
             let arr = node.asArray()
             for (i in 0..arr.size()) {
-                collectNavigationTargets(arr.get(i).getOrThrow(), out)
+                collectNavigationRefs(arr.get(i).getOrThrow(), localOut, docSets, deps)
             }
         case _ => ()
     }
@@ -164,37 +171,6 @@ private func collectImageAssetReferences(node: JsonNode, out: HashSet<String>): 
             let arr = node.asArray()
             for (i in 0..arr.size()) {
                 collectImageAssetReferences(arr.get(i).getOrThrow(), out)
-            }
-        case _ => ()
-    }
-}
-
-private func collectExternalNavigationRefs(node: JsonNode, docSets: HashSet<String>, deps: HashSet<String>): Unit {
-    match (node.kind()) {
-        case JsonKind.Object =>
-            let obj = node.asObject()
-            match (obj.get("navigation")) {
-                case Some(nav) =>
-                    if (nav.kind() == JsonKind.Object) {
-                        let navObj = nav.asObject()
-                        if (let Some(dsId) <- optString(navObj, "documentSetId")) {
-                            if (!dsId.isEmpty()) { let _ = docSets.add(dsId) }
-                        }
-                        if (let Some(depId) <- optString(navObj, "dependencyInstanceId")) {
-                            if (!depId.isEmpty()) { let _ = deps.add(depId) }
-                        }
-                    }
-                case None => ()
-            }
-            for (i in 0..obj.size()) {
-                if (obj.nameAt(i) != "navigation") {
-                    collectExternalNavigationRefs(obj.valueAt(i), docSets, deps)
-                }
-            }
-        case JsonKind.Array =>
-            let arr = node.asArray()
-            for (i in 0..arr.size()) {
-                collectExternalNavigationRefs(arr.get(i).getOrThrow(), docSets, deps)
             }
         case _ => ()
     }
@@ -803,8 +779,7 @@ protected class TouchedBundle {
             let symComment = decodeSymbolComment(sid, idxEntry, cached.bucket, commentCache, loadedBytes)
             decodedComments.add(sid, symComment)
             if (let Some(cObj) <- symComment) {
-                collectNavigationTargets(cObj, navTargets)
-                collectExternalNavigationRefs(cObj, referencedDocSets, referencedDeps)
+                collectNavigationRefs(cObj, navTargets, referencedDocSets, referencedDeps)
             }
             for (tid in navTargets) {
                 enqueue(tid, false)
@@ -861,8 +836,7 @@ protected class TouchedBundle {
                         let fromId = reqString(te, "fromSymbolId")
                         if (fromId == sid) {
                             let target = cachedRel.types.expand(reqValue(te, "targetTypeId"))
-                            collectNavigationTargets(target, relNavTargets)
-                            collectExternalNavigationRefs(target, referencedDocSets, referencedDeps)
+                            collectNavigationRefs(target, relNavTargets, referencedDocSets, referencedDeps)
                             let outEdge = JsonObject()
                             outEdge.put("kind", reqValue(te, "kind"))
                             outEdge.put("target", target)

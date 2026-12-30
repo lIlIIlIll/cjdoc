@@ -413,6 +413,7 @@ class TouchedBundleTest {
             let depInstanceId = "dep-ext-1"
             let docSetId = "docset-ext-1"
             let symId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aext-nav-root::demo::function:useExt#g0()"
+            let docSymId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aext-nav-root::demo::function:linkExt#g0()"
             let nav = TypeNavigation(
                 "resolved", "exact", "matched external document set",
                 dependencyInstanceId: depInstanceId,
@@ -427,6 +428,19 @@ class TouchedBundleTest {
                 SourceRange("src/demo.cj", SourcePosition(1, 1, 0), SourcePosition(1, 28, 27)),
                 "public func useExt(): Widget", SemanticInfo("partial", "ast"),
                 returnType: Some(retType))
+            let linkNode = MarkdownNode("semantic_link",
+                MarkdownNodeMetadata.forSemanticLink("ext::Widget", "resolved",
+                    externalUrl: Some("https://example.test/ext/Widget.html"),
+                    semanticNavigation: Some(nav)),
+                literal: "Widget")
+            let commentMd = MarkdownNode("document", children: [
+                MarkdownNode("paragraph", children: [linkNode])
+            ])
+            let comment = DocComment("See `Widget`.", "See Widget.", "See Widget.", commentMd)
+            let docSym = SymbolDoc(docSymId, "function", "linkExt", "demo.linkExt", "demo", rootModId, "public",
+                SourceRange("src/demo.cj", SourcePosition(2, 1, 28), SourcePosition(2, 27, 54)),
+                "public func linkExt(): Unit", SemanticInfo("partial", "ast"),
+                documentation: Some(comment))
             let dep = DependencyInstance(
                 rootModId, "ext", depInstanceId, "source",
                 "sha256:0000000000000000000000000000000000000000000000000000000000000002",
@@ -447,9 +461,9 @@ class TouchedBundleTest {
                 providers: [ProviderInfo("ast", "1.0", rootModId, "partial",
                     SemanticCapabilities(false, false, false, false, false))],
                 modules: [ModuleDoc(rootModId, "ext-nav-probe", "root", "", packageNames: ["demo"])],
-                packages: [PackageDoc("demo", rootModId, sourceFiles: ["src/demo.cj"], symbolIds: [symId])],
+                packages: [PackageDoc("demo", rootModId, sourceFiles: ["src/demo.cj"], symbolIds: [docSymId, symId])],
                 files: [FileDoc("src/demo.cj", rootModId, "demo")],
-                declarations: [sym],
+                declarations: [docSym, sym],
                 dependencies: [dep],
                 documentSets: [docSet])
             let collector = RenderArtifactCollector()
@@ -471,6 +485,13 @@ class TouchedBundleTest {
             @Assert(lookedUp.dependencies[0].instanceId, depInstanceId)
             @Assert(lookedUp.documentSets.size, 1)
             @Assert(lookedUp.documentSets[0].id, docSetId)
+
+            let lookedUpDoc = bundle.lookup(docSymId)
+            @Assert(lookedUpDoc.declarations.size, 1)
+            @Assert(lookedUpDoc.dependencies.size, 1)
+            @Assert(lookedUpDoc.dependencies[0].instanceId, depInstanceId)
+            @Assert(lookedUpDoc.documentSets.size, 1)
+            @Assert(lookedUpDoc.documentSets[0].id, docSetId)
         } finally {
             remove(dir, recursive: true)
         }
