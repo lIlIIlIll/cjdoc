@@ -1155,4 +1155,23 @@ class DocumentationQueryPublicTest {
             let _ = removeIfExists(dir, recursive: true)
         }
     }
+
+    @TestCase
+    func touchedShardsQueryPreservesOverloadRoutes(): Unit {
+        let bundle = testRepositoryRoot().join("tests/fixtures/golden-v23/functions").toString()
+        let whole = DocumentationQuerySession([bundle])
+        let touched = DocumentationQuerySession([bundle], verificationScope: "touched_shards")
+        let parseStringId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::functions_fixture::function:parse#g0(String)"
+        let req = "{\"operation\":\"get_symbol\",\"symbolId\":\"${parseStringId}\",\"preset\":\"summary\"}"
+
+        let wholeReply = queryResult(whole, req)
+        let touchedReply = queryResult(touched, req)
+        @Expect(wholeReply.get("status").getOrThrow().asString(), "ok")
+        @Expect(touchedReply.get("status").getOrThrow().asString(), "ok")
+
+        let wholeReps = querySearchItems(wholeReply)[0].asObject().get("representations").getOrThrow().toJson()
+        let touchedReps = querySearchItems(touchedReply)[0].asObject().get("representations").getOrThrow().toJson()
+        @Expect(touchedReps, wholeReps)
+        @Expect(!touchedReps.contains("\"functions_fixture/parse/index.html\""))
+    }
 }

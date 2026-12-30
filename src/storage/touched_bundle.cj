@@ -95,6 +95,17 @@ private class QueuedSymbol {
     }
 }
 
+private func isOverloadableKind(kind: String): Bool {
+    kind == "function" || kind == "constructor" || kind == "macro"
+}
+
+private func overloadFamilyPrefix(symbolId: String): String {
+    match (symbolId.indexOf("#")) {
+        case Some(idx) => symbolId[0..idx]
+        case None => symbolId
+    }
+}
+
 private class CachedFwdRelations {
     let path: String
     let types: StoredTypes
@@ -304,6 +315,7 @@ protected class TouchedBundle {
     private let metadataObj: JsonObject
 
     private let symbolIndex = HashMap<String, SymbolIndexEntry>()
+    private let overloadSiblings = HashMap<String, ArrayList<String>>()
     private let pkgIndexByKey = HashMap<String, PackageIndexEntry>()
     private let relFwdByMod = HashMap<String, String>()
 
@@ -551,6 +563,13 @@ protected class TouchedBundle {
             }
             shardRequire(!symbolIndex.contains(sid), "duplicate symbolId '${sid}' in symbol index")
             symbolIndex.add(sid, SymbolIndexEntry(modId, pkgName, kind, declShard, refs.toArray()))
+            if (isOverloadableKind(kind)) {
+                let prefix = overloadFamilyPrefix(sid)
+                match (overloadSiblings.get(prefix)) {
+                    case Some(list) => list.add(sid)
+                    case None => overloadSiblings.add(prefix, ArrayList<String>([sid]))
+                }
+            }
         }
         shardRequire(this.declarationCount == symbolIndex.size, "summary.declarationCount mismatch")
     }
@@ -782,6 +801,15 @@ protected class TouchedBundle {
             ownerOf.add(sid, ownerId)
             if (let Some(oid) <- ownerId) {
                 enqueue(oid, false)
+            }
+            if (isOverloadableKind(idxEntry.kind)) {
+                if (let Some(siblings) <- overloadSiblings.get(overloadFamilyPrefix(sid))) {
+                    if (siblings.size > 1) {
+                        for (siblingId in siblings) {
+                            enqueue(siblingId, false)
+                        }
+                    }
+                }
             }
             if (let Some(originNode) <- d.get("origin")) {
                 if (originNode.kind() == JsonKind.Object) {
