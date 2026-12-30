@@ -422,7 +422,7 @@ class TouchedBundleTest {
                 url: "https://example.test/ext/Widget.html",
                 apiIdentity: "sha256:0000000000000000000000000000000000000000000000000000000000000002",
                 language: "en")
-            let retType = TypeRef("named", "Widget", SemanticType("unavailable", provider: Some("ast")), navigation: Some(nav))
+            let retType = TypeRef("named", "Widget", SemanticType("unavailable"), navigation: Some(nav))
             let sym = SymbolDoc(symId, "function", "useExt", "demo.useExt", "demo", rootModId, "public",
                 SourceRange("src/demo.cj", SourcePosition(1, 1, 0), SourcePosition(1, 28, 27)),
                 "public func useExt(): Widget", SemanticInfo("partial", "ast"),
