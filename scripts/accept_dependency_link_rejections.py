@@ -50,7 +50,9 @@ def main():
         completed = subprocess.run(command, cwd=root, capture_output=True, text=True)
         (evidence / (name + '.log')).write_text(completed.stdout + completed.stderr)
         assert completed.returncode == 0, name + ' generation failed'
-        document = decode_document_navigation(json.loads((destination / 'docs.json').read_text()))
+        document = decode_document_navigation(json.loads(subprocess.run(
+            [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+            capture_output=True, text=True, check=True).stdout))
         assert document['apiCollectionState'] == 'resolved', 'navigation/display failure polluted source API collection facts'
         decisions = navigation(document)
         external = [item for item in decisions if item['state'] == 'resolved' and item['documentSetId']]
@@ -198,7 +200,9 @@ def main():
     (root / 'upstream-query-index.json').write_text(json.dumps(upstream_query))
     _, admitted_query = generate('official-plain-query-route', [entry('upstream-query-index.json', base='./deps')], require_external=True)
     assert all(item['url'].endswith('?plain=1#L3') for item in admitted_query), 'safe entry query was rejected or changed between binding and rendering'
-    frozen = decode_document_navigation(json.loads((root / 'consumer-v1-offline/docs.json').read_text()))
+    frozen = decode_document_navigation(json.loads(subprocess.run(
+        [str(binary), 'export', '--input', str(root / 'consumer-v1-offline/doc-ir'), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, check=True).stdout))
     for name, url, valid in [
         ('render-absolute-bad-percent', 'https://docs.example.test/type.html#%ZZ', False),
         ('render-absolute-invalid-port', 'https://docs.example.test:99999/type.html', False),
@@ -228,8 +232,9 @@ def main():
         binding['targetSymbolId'] = None
         binding['navigation'].update(state='resolved', matchLevel='manual', url=url,
                                      reason='Explicit public IR reference; hosting not authenticated')
-        path = root / (name + '.json')
-        path.write_text(json.dumps(encode_document_navigation(supplied)))
+        from doc_ir_v23_fixture import encode_v23_bundle
+        path = root / (name + '-doc-ir')
+        encode_v23_bundle(encode_document_navigation(supplied), path)
         destination = root / name
         rendered = subprocess.run([str(binary), 'render', '--input', str(path), '--output', str(destination),
             '--format', 'html', '--format', 'markdown', '--format', 'symbol-index'],

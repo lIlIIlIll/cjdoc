@@ -22,6 +22,7 @@ where they are still outstanding.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -629,7 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--site", action="append", default=[], metavar="NAME=RELATIVE_PATH",
                         help="captured site the baseline server may publish (repeatable)")
     parser.add_argument("--snapshot", action="append", default=[], type=Path,
-                        help="docs.json or machine manifest for `cjdoc mcp --snapshot` (repeatable)")
+                        help="doc-ir directory or machine manifest for `cjdoc mcp --snapshot` (repeatable)")
     parser.add_argument("--output", required=True, type=Path,
                         help="private run directory receiving raw traces and the report")
     parser.add_argument("--protocol", default=DEFAULT_PROTOCOL, type=Path)
@@ -662,6 +663,18 @@ def _run_placeholders(options: RunOptions) -> Placeholders:
     ])
 
 
+def snapshot_identity(binary: Path, path: Path, index: int) -> dict:
+    manifest = path / "manifest.json" if path.is_dir() else path
+    receipt = {"label": f"<snapshot:{index}>", "sha256": digest_of(manifest)}
+    if path.is_dir():
+        exported = subprocess.run([binary, "export", "--input", path, "--format", "json", "--stdout"],
+                                  capture_output=True, check=True, timeout=180)
+        if digest_of(manifest) != receipt["sha256"]:
+            raise ValueError("snapshot changed while exporting evidence")
+        receipt["exportSha256"] = hashlib.sha256(exported.stdout).hexdigest()
+    return receipt
+
+
 def run_manifest(options: RunOptions, args: argparse.Namespace, runs: list[dict]) -> dict:
     """Record the invocation inputs and entry-point identities before sessions start."""
     protocol = options.protocol
@@ -679,7 +692,7 @@ def run_manifest(options: RunOptions, args: argparse.Namespace, runs: list[dict]
         "harness": {"runnerSha256": digest_of(Path(__file__).resolve()),
                     "baselineServerSha256": digest_of(BASELINE_SERVER),
                     "protocolLoaderSha256": digest_of(PROTOCOL_LOADER_PATH)},
-        "snapshots": [{"label": f"<snapshot:{index}>", "sha256": digest_of(path)}
+        "snapshots": [snapshot_identity(options.binary, path, index)
                       for index, path in enumerate(options.snapshots, start=1)],
         "client": protocol["client"],
         "mcpProtocol": protocol.get("protocol"),

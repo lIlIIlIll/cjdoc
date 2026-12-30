@@ -5,6 +5,9 @@ import markdown.{MarkdownEngine, MarkdownProfile, NodeKind, NodeRef, SourceSpan}
 import std.collection.*
 import std.sort.*
 
+// Only the compiled GFM dialect is shared. parse() creates a fresh session and budget.
+protected let DOCUMENTATION_MARKDOWN = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).build()
+
 protected func cleanDocLines(raw: String): ArrayList<String> {
     var content = raw.trimAscii()
     if (content.startsWith("/**")) { content = content.removePrefix("/**") }
@@ -186,8 +189,7 @@ protected class MarkdownBlockStructure {
 // state machine with subtly different CommonMark rules.
 protected func markdownBlockStructure(source: String): MarkdownBlockStructure {
     try {
-        let parsed = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).
-            build().parse(source)
+        let parsed = DOCUMENTATION_MARKDOWN.parse(source)
         let children = parsed.document.root().children()
         let paragraphs = ArrayList<SourceSpan>()
         let protectedInline = ArrayList<SourceSpan>()
@@ -517,6 +519,13 @@ protected func parseDocComment(raw: String): DocComment {
 
 protected func parseDocCommentAt(raw: String, source: ?SourceLocation,
     spec!: ?CommentSpec = None): DocComment {
+    // Without a tag introducer every line is body, even under a project policy.
+    if (!raw.contains("@")) {
+        let (summary, description) = splitMarkdownBody(cleanDocLines(raw))
+        let comment = DocComment(raw, summary, description)
+        comment.commentSource = source
+        return comment
+    }
     let prepared: ?CommentSpecLines = match (spec) {
         case Some(value) => if (value.isEmpty()) { None } else { Some(CommentSpecLines(raw, source, value)) }
         case None => None

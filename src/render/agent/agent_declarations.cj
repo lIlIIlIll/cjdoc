@@ -57,10 +57,10 @@ internal func renderAgentDeclarationJson(context: DocumentationReadSnapshot, sym
         symbol.moduleId, symbol.source)))
     out.append(",\"diagnostics\":[")
     var first = true
-    for (diagnostic in context.documentation.diagnostics where diagnostic.symbolId == Some(symbol.id)) {
+    for (index in context.diagnosticIndices(symbol.id)) {
         if (!first) { out.append(",") }
         first = false
-        appendDiagnostic(out, diagnostic)
+        appendDiagnostic(out, context.documentation.diagnostics[index])
     }
     out.append("],\"documentationState\":" + if (symbol.documentation.isSome()) { "\"available\"" } else { "\"missing\"" })
     out.append(",\"exampleEvidence\":{\"state\":\"not_attached\",\"reports\":[]," +
@@ -197,6 +197,9 @@ internal class AgentManifestStore <: RenderArtifactStore {
 internal func appendAgentDeclarationArtifacts(artifacts: RenderArtifactStore,
     context: DocumentationReadSnapshot, includeFull!: Bool = false,
     reports!: Array<DocumentationReportAttachment> = []): Unit {
+    if (context.readerOnly) {
+        throw IllegalStateException("reader-only snapshot does not support machine declaration artifacts")
+    }
     let docIrDigest = digestTextParts(context.encodedParts)
     let inventory = context.symbolInventoryBuffer().parts()
     let inventoryDigest = digestTextParts(inventory)

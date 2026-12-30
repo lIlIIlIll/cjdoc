@@ -2,7 +2,7 @@ protected package cjdoc.cli
 
 protected func newUsage(): String {
     "usage:\n" +
-    "  cjdoc generate [--project <dir>] [--format json|markdown|html|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--doc-version <version>] [--stdlib-doc-version <version>] [--stdlib-doc-base-url <https-url>]\n" +
+    "  cjdoc generate [--project <dir>] [--format json|markdown|html|reader|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--doc-version <version>] [--stdlib-doc-version <version>] [--stdlib-doc-base-url <https-url>]\n" +
     "                 [--semantic source|chir] [--cjc <executable>] [--chir-import-path <dir>]...\n" +
     "                 [--chir-worker <executable>]\n" +
     "                 [--highlight-adapter <absolute path> --highlight-node <absolute path>]\n" +
@@ -29,19 +29,21 @@ protected func newUsage(): String {
     "              [--link-language <lang>] [--link-language-fallback] [--link-compatible]\n" +
     "  cjdoc diff OLD NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
     "  cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]\n" +
-    "  cjdoc render --input <docs.json> [--format json|markdown|html|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--force-owned] [--doc-version <version>]\n" +
+    "  cjdoc render --input <doc-ir/> [--format json|markdown|html|reader|api-surface|coverage|symbol-index]... [--output <dir>|--stdout] [--force-owned] [--doc-version <version>]\n" +
     "               [--locale <lang>|--all-languages] [--max-doc-ir-mib 1..64]\n" +
     "               [--site-base-url <url>]\n" +
     "               [--agent-full] [--validation-report <report.json>] [--api-diff-report <report.json>]\n" +
     "               [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "               [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
+    "  cjdoc verify --input <dir>\n" +
+    "  cjdoc export --input <dir> --format json --stdout\n" +
     "  cjdoc serve [--project <dir>] [--port <port>] [--open] [--live-reload] [--agent-full] [--max-doc-ir-mib 1..64]\n" +
     "              [--html-font-sans <families>] [--html-font-mono <families>]\n" +
     "              [--api-order stdlib|default | --api-order-config <file.toml>]\n" +
     "  cjdoc versions compose --version ID=PATH... [--label ID=TEXT] [--channel ID=TEXT] [--status ID=TEXT]\n" +
     "                        [--base-path ID=PATH] [--release ID=TEXT] [--diff ID=PATH] [--latest ID] --output <dir> [--force-owned]\n" +
-    "  cjdoc query --snapshot <docs.json|agent/manifest.json|versions.json>... --request <request.json|->\n" +
-    "  cjdoc mcp --snapshot <docs.json|agent/manifest.json|versions.json>...\n" +
+    "  cjdoc query --snapshot <doc-ir/|agent/manifest.json|versions.json>... --request <request.json|-> [--verification-scope whole_bundle|touched_shards]\n" +
+    "  cjdoc mcp --snapshot <doc-ir/|agent/manifest.json|versions.json>... [--verification-scope whole_bundle|touched_shards]\n" +
     "  cjdoc schema <name> (use 'cjdoc schema list' for available schemas)\n" +
     "  cjdoc <command> --help (options for one command)\n"
 }
@@ -61,9 +63,19 @@ func commandUsage(command: String): ?String {
                 documentOptionHelp(command) +
                 "\ncheck applies [lint], [coverage] and [highlight]; [output] does not apply.\n")
         case "render" =>
-            Some("usage: cjdoc render --input <docs.json> [options]\n" +
-                "Re-renders a captured Doc IR file without reading project configuration.\n\n" +
+            Some("usage: cjdoc render --input <doc-ir/> [options]\n" +
+                "Re-renders a captured Doc IR bundle directory without reading project configuration.\n\n" +
                 documentOptionHelp(command))
+        case "verify" =>
+            Some("usage: cjdoc verify --input <dir>\n\n" +
+                "Validates a Doc IR v23 bundle directory without reading project configuration.\n\n" +
+                "  --input <dir>                         Doc IR bundle directory, required\n")
+        case "export" =>
+            Some("usage: cjdoc export --input <dir> --format json --stdout\n\n" +
+                "Exports a Doc IR v23 bundle directory as logical JSON to standard output.\n\n" +
+                "  --input <dir>                         Doc IR bundle directory, required\n" +
+                "  --format json                         Output format, required\n" +
+                "  --stdout                              Write logical Doc IR JSON to standard output, required\n")
         case "diff" =>
             Some("usage: cjdoc diff OLD NEW [options]\n" +
                 "       cjdoc diff --baseline OLD --current NEW [options]\n\n" +
@@ -86,13 +98,15 @@ func commandUsage(command: String): ?String {
                 "  --diff <ID=PATH>                      existing API diff to attach\n" +
                 "  --force-owned                         replace files in an output directory cjdoc owns\n")
         case "query" =>
-            Some("usage: cjdoc query --snapshot <docs.json|agent/manifest.json|versions.json>... --request <request.json|->\n\n" +
+            Some("usage: cjdoc query --snapshot <doc-ir/|agent/manifest.json|versions.json>... --request <request.json|-> [--verification-scope whole_bundle|touched_shards]\n\n" +
                 "  --snapshot <path>                     frozen documentation input, 1..64 entries\n" +
-                "  --request <path|->                    one JSON request object; - reads standard input\n")
+                "  --request <path|->                    one JSON request object; - reads standard input\n" +
+                "  --verification-scope <scope>          whole_bundle (default) or touched_shards\n")
         case "mcp" =>
-            Some("usage: cjdoc mcp --snapshot <docs.json|agent/manifest.json|versions.json>...\n\n" +
+            Some("usage: cjdoc mcp --snapshot <doc-ir/|agent/manifest.json|versions.json>... [--verification-scope whole_bundle|touched_shards]\n\n" +
                 "Serves read-only Markdown resources, query tools and diff_api over stdio JSON-RPC.\n\n" +
-                "  --snapshot <path>                     frozen documentation input, 1..64 entries\n")
+                "  --snapshot <path>                     frozen documentation input, 1..64 entries\n" +
+                "  --verification-scope <scope>          whole_bundle (default) or touched_shards\n")
         case "schema" =>
             Some("usage: cjdoc schema <name>\n       cjdoc schema list\n\n" +
                 "Prints one published schema, or the list of available schema names.\n")

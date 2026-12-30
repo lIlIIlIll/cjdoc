@@ -744,15 +744,17 @@ private func appendSymbolPageBody(w: HtmlWriter, documentation: DocumentationSet
 protected func renderSymbolPage(documentation: DocumentationSet, projection: RenderProjection,
     index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
-    locale!: String = "en", docVersion!: ?String = None, mounted!: Bool = false): String {
+    locale!: String = "en", docVersion!: ?String = None, mounted!: Bool = false,
+    readerOnly!: Bool = false): String {
     writeSymbolPage(documentation, projection, index, symbol, assetLookup, typeLinkIndex,
-        locale: locale, docVersion: docVersion, mounted: mounted).toString()
+        locale: locale, docVersion: docVersion, mounted: mounted, readerOnly: readerOnly).toString()
 }
 
 internal func writeSymbolPage(documentation: DocumentationSet, projection: RenderProjection,
     index: HashMap<String, SymbolDoc>, symbol: SymbolDoc,
     assetLookup: HashMap<String, String>, typeLinkIndex: HtmlTypeLinkIndex,
-    locale!: String, docVersion!: ?String, mounted!: Bool = false): HtmlWriter {
+    locale!: String, docVersion!: ?String, mounted!: Bool = false,
+    readerOnly!: Bool = false): HtmlWriter {
     let routes = projection.apiRoutes.getOrThrow()
     let pageFile = routes.filePath(symbol.id).getOrThrow()
     let rootPrefix = projection.apiPageResourcePrefix(pageFile, mounted)
@@ -766,7 +768,8 @@ internal func writeSymbolPage(documentation: DocumentationSet, projection: Rende
         currentPackagePath: Some(projection.packageFileHref(symbol.moduleId, symbol.packageName)),
         currentRoute: "api", docVersion: docVersion, currentSymbol: Some(symbol),
         currentPagePath: Some(apiHtmlFileHref(pageFile)),
-        agentReadable: true, alternateMarkdown: Some(agentDeclarationMarkdownPath(symbol)),
+        agentReadable: !readerOnly,
+        alternateMarkdown: if (readerOnly) { None } else { Some(agentDeclarationMarkdownPath(symbol)) },
         canonical: Some(projection.publicApiPrefix(rootPrefix) + routes.webPath(symbol.id)))
     appendSymbolBreadcrumbs(w, projection, symbol, owners, rootPrefix, locale)
     w.open("header", attrs: [htmlClass(if (symbol.kind == "extend") {

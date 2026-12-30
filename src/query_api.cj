@@ -3,7 +3,8 @@ package cjdoc
 import cjdoc.model as query_model
 import cjdoc.query.{
     DocumentationQueryException, QueryExecution, loadDocumentationQueryModels,
-    loadDocumentationQuerySources, parseDocumentationQueryRequest, queryEncodeResponse, queryExitCode}
+    loadDocumentationQuerySources, loadDocumentationTouchedQuerySources,
+    parseDocumentationQueryRequest, queryEncodeResponse, queryExitCode}
 import cjdoc.render as query_render
 import cjdoc.schema_data as query_schema
 import yjson.*
@@ -18,8 +19,8 @@ import yjson.*
  * frozen inputs and dispatching a validated request over them are the captured
  * query core in `cjdoc.query`.
  *
- * Every snapshot, inventory, dependency graph and report is captured before this
- * class exists, so execution never scans source, chooses an SDK, downloads a
+ * A touched_shards session verifies requested members against the opening manifest.
+ * Execution never scans source, chooses an SDK, downloads a
  * dependency, compiles a consumer or reaches the network. The same request and
  * the same frozen inputs therefore always produce the same bytes.
  */
@@ -31,8 +32,14 @@ public class DocumentationQuerySession {
     }
 
     /** Load explicit frozen snapshots through the bounded caller-supplied loader. */
-    public init(snapshotPaths: Array<String>) {
-        execution = QueryExecution(loadDocumentationQuerySources(snapshotPaths))
+    public init(snapshotPaths: Array<String>, verificationScope!: String = "whole_bundle") {
+        execution = if (verificationScope == "whole_bundle") {
+            QueryExecution(loadDocumentationQuerySources(snapshotPaths))
+        } else if (verificationScope == "touched_shards") {
+            QueryExecution.forTouchedSources(loadDocumentationTouchedQuerySources(snapshotPaths))
+        } else {
+            throw IllegalArgumentException("unsupported verification scope '${verificationScope}'")
+        }
     }
 
     /** Query one captured documentation model without touching the file system. */

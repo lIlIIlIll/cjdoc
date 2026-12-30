@@ -59,7 +59,7 @@ cjdoc generate --project "$TASK_ROOT" \
 export MANIFEST="$TASK_ROOT/site/html/agent/manifest.json"
 ```
 
-**预期结果**：`$MANIFEST` 存在，里面的 `snapshotId` 标识这份快照的内容。`--snapshot` 接受这份清单、输出根下的 `docs.json`，或组合站点的 `versions.json`。
+**预期结果**：`$MANIFEST` 存在，里面的 `snapshotId` 标识这份快照的内容。`--snapshot` 接受这份清单、输出根下的 `doc-ir/` bundle 目录，或组合站点的 `versions.json`（不接受独立的逻辑 JSON 文件）。
 
 保存或发布时保留完整 `site/html/`：只复制 `agent/` 会丢失清单引用的文档文件。服务读取快照后内容固定，重新生成站点后要重新启动读取它的服务。
 

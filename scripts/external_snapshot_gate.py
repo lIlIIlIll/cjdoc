@@ -61,12 +61,14 @@ def main():
         (work / f"{name}.stdout").write_bytes(result.stdout)
         (work / f"{name}.stderr").write_bytes(result.stderr)
         assert result.returncode == 0, (name, result.returncode, result.stderr.decode(errors="replace"))
+        return result
 
     direct = work / "direct"
     run("direct", ["generate", "--project", str(project), "--no-cache", "--lint-profile", "off",
                    "--format", "html", "--format", "json", "--format", "markdown",
                    "--locale", "en", "--output", str(direct)])
-    document = load(direct / "docs.json")
+    document = json.loads(run("direct-export", ["export", "--input", str(direct / "doc-ir"),
+                                                "--format", "json", "--stdout"]).stdout)
     symbol = next(value for value in document["declarations"] if value["qualifiedName"] == "fixture.Box")
     direct_entry = external_entry(direct, symbol["id"])
     html_page = direct / "html" / direct_entry["href"]
@@ -96,7 +98,7 @@ def main():
     shutil.rmtree(project)
     assert not project.exists()
     imported = work / "source-free"
-    run("source-free", ["render", "--input", str(direct / "docs.json"),
+    run("source-free", ["render", "--input", str(direct / "doc-ir"),
                         "--format", "html", "--format", "json", "--locale", "en",
                         "--output", str(imported)])
     imported_entry = external_entry(imported, symbol["id"])
@@ -104,7 +106,9 @@ def main():
     imported_html = (imported / "html" / imported_entry["href"]).read_text(encoding="utf-8")
     assert imported_html.count(f'href="{URL}"') == 1
     assert imported_html.count('class="cj-external"') == 1
-    assert load(imported / "docs.json")["externalDocumentation"] == references
+    imported_doc = json.loads(run("imported-export", ["export", "--input", str(imported / "doc-ir"),
+                                                      "--format", "json", "--stdout"]).stdout)
+    assert imported_doc["externalDocumentation"] == references
     summary.update(sourceDeleted=True, sourceFreeHtmlLinkCount=1, metadataPreserved=True, status="passed")
     (work / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("PASS: unlocalized source-free external snapshot; direct HTML/search and legacy Markdown remain singular")

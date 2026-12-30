@@ -30,11 +30,12 @@ private class SpoolArtifactEntry {
 internal class OutputArtifactSpool <: RenderArtifactStore {
     let lock: OutputLockHandle
     let path: Path
+    let readerOnly: Bool
     private let artifactLimit: Int64
     private let totalLimit: Int64
     private let entryLimit: Int64
     private var budget: RenderArtifactBudget
-    private var paths = OutputArtifactPathBudget()
+    private var paths: OutputArtifactPathBudget
     private let entries = ArrayList<SpoolArtifactEntry>()
     private let storedNames = TreeMap<String, SpoolArtifactEntry>()
     private var serial: Int64 = 0
@@ -43,15 +44,22 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
 
     init(lock: OutputLockHandle, artifactLimit!: Int64 = OUTPUT_ARTIFACT_LIMIT,
         totalLimit!: Int64 = OUTPUT_ARTIFACT_TOTAL_LIMIT,
-        entryLimit!: Int64 = OUTPUT_ENTRY_LIMIT) {
+        entryLimit!: Int64 = OUTPUT_ENTRY_LIMIT,
+        readerOnly!: Bool = false) {
         this.lock = lock
         this.path = lock.path.join("spool")
+        this.readerOnly = readerOnly
         this.artifactLimit = artifactLimit
         this.totalLimit = totalLimit
         this.entryLimit = entryLimit
         this.budget = RenderArtifactBudget(artifactLimit: artifactLimit,
             totalLimit: totalLimit, entryLimit: entryLimit)
+        this.paths = OutputArtifactPathBudget(readerOnly: readerOnly)
         createSpool()
+    }
+
+    private func hashBudget(): OutputHashBudget {
+        OutputHashBudget(artifactLimit: artifactLimit, totalLimit: totalLimit)
     }
 
     private func createSpool(): Unit {
@@ -196,7 +204,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         let previous = textEntry(entry)
         budget.checkReplace(previous.path, previous.size, content.size)
         ensureCurrent()
-        verifyEntry(previous, OutputHashBudget())
+        verifyEntry(previous, hashBudget())
         let name = nextStorageName(entry)
         let digest = writeTextPayload(name, [content], content.size)
         // The new private file is complete before the registered entry changes.
@@ -224,7 +232,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         if (artifacts.size > OUTPUT_ENTRY_LIMIT) {
             throw IllegalArgumentException("render artifacts exceed ${OUTPUT_ENTRY_LIMIT} entries")
         }
-        let outputBudget = OutputHashBudget()
+        let outputBudget = hashBudget()
         for (artifact in artifacts) {
             outputBudget.reserve(artifact.byteSize, "render artifact '${artifact.path}'")
             if (artifact.hasBinaryPayload) {
@@ -258,11 +266,11 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         if (observed.size != entries.size) {
             throw IllegalStateException("output spool inventory is incomplete")
         }
-        let hashBudget = OutputHashBudget()
+        let verifyBudget = hashBudget()
         let workerCount = if (jobs < 1) { 1 } else { jobs }
         if (workerCount == 1 || toVerify.size <= 1) {
             for (entry in toVerify) {
-                verifyEntry(entry, hashBudget)
+                verifyEntry(entry, verifyBudget)
                 ensureOutputLockCurrent(lock)
             }
         } else {
@@ -286,7 +294,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
                             let entry = items[index]
                             let target = path.join(entry.storageName)
                             let (size, actual) = digestRegularFileChecked(target,
-                                "output spool payload", scratch: Some(scratch))
+                                "output spool payload", scratch: Some(scratch), limit: artifactLimit)
                             batch.add((entry, size, actual))
                             index++
                         }
@@ -296,7 +304,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
                 }
                 for (future in futures) {
                     for ((entry, size, actual) in future.get()) {
-                        hashBudget.reserve(size, "output spool payload")
+                        verifyBudget.reserve(size, "output spool payload")
                         if (size != entry.size || actual != entry.digest) {
                             throw IllegalStateException("output spool payload does not match its registered bytes")
                         }
@@ -329,7 +337,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         }
         // Prove the entire inventory before moving even its first payload.
         verifyInventory(jobs: jobs)
-        let stageBudget = OutputHashBudget()
+        let stageBudget = hashBudget()
         for (entry in entries) {
             let ignored = ArrayList<Path>()
             ensureParentDirectories(stage, entry.path, ignored, lock)
@@ -365,7 +373,7 @@ internal class OutputArtifactSpool <: RenderArtifactStore {
         discard()
         budget = RenderArtifactBudget(artifactLimit: artifactLimit,
             totalLimit: totalLimit, entryLimit: entryLimit)
-        paths = OutputArtifactPathBudget()
+        paths = OutputArtifactPathBudget(readerOnly: readerOnly)
         sealedFiles = None
         serial = 0
         disposed = false

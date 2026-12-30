@@ -26,14 +26,16 @@
 | `generate` | 项目 | 读取项目并生成选定格式 | `cjdoc generate --project . --format html` |
 | `check` | 项目 | 读取项目、检查诊断与门槛，不写出站点 | `cjdoc check --project .` |
 | `serve` | 项目 | 生成预览站点并监听输入变化 | `cjdoc serve --project . --port 8080` |
-| `render` | Doc IR 文件 | 只读 `cjdoc.doc-ir/22`，离线重新渲染 | `cjdoc render --input docs.json --format html --output replay` |
+| `render` | `doc-ir/` bundle 目录 | 只读 Doc IR v23 bundle 目录，离线重新渲染（拒绝独立逻辑 JSON 与输入/输出重叠） | `cjdoc render --input doc-ir --format html --output replay` |
+| `verify` | `doc-ir/` bundle 目录 | 校验 Doc IR v23 bundle 的 manifest、分片、哈希与 schema | `cjdoc verify --input doc-ir` |
+| `export` | `doc-ir/` bundle 目录 | 将 Doc IR v23 bundle 导出为逻辑 JSON（仅支持 `--format json --stdout`） | `cjdoc export --input doc-ir --format json --stdout` |
 | `diff` | 两个 API 快照 | 比较两个 `cjdoc.api-surface/3` 快照 | `cjdoc diff old.json new.json --format json` |
 | `versions compose` | 已生成的版本站点 | 组合版本站点并注入选择器 | `cjdoc versions compose --version v1=old/html --version v2=new/html --latest v2 --output versions` |
-| `query` | 冻结快照 | 执行一个 JSON 查询请求 | `cjdoc query --snapshot docs.json --request request.json` |
+| `query` | 冻结快照 | 执行一个 JSON 查询请求 | `cjdoc query --snapshot target/doc/doc-ir --request request.json` |
 | `mcp` | 冻结快照 | 提供 stdio MCP 服务 | `cjdoc mcp --snapshot site/agent/manifest.json` |
 | `schema` | schema 名 | 输出 schema 文本，或列出名字 | `cjdoc schema list` |
 
-输入参数里的 `docs.json`、`request.json`、版本目录都要先由前面的命令生成。产物路径与 wire 版本见[产物参考](artifacts.md)。
+输入参数里的 `doc-ir/`、`request.json`、版本目录都要先由前面的命令生成。产物路径与 wire 版本见[产物参考](artifacts.md)。
 
 `check` 只写诊断到 stderr：拒绝 `--format`、`--output`、`--stdout`、`--locale`、`--force-owned`。`render` 只接受 `--input`、渲染选项与 `--max-doc-ir-mib`，拒绝项目、缓存、依赖与门槛类选项。
 
@@ -46,14 +48,14 @@
 | 选项 | 取值 | 默认 | 适用命令 |
 |---|---|---|---|
 | `--project DIR` | 目录 | `.`；未写时视为项目根 | generate、check、serve |
-| `--format NAME` | `json`、`markdown`、`html`、`api-surface`、`coverage`、`symbol-index` | `json`；可重复、去重 | generate、render、serve；`diff` 只接受 `text`、`json` |
+| `--format NAME` | `json`、`markdown`、`html`、`reader`（仅 generate、render）、`api-surface`、`coverage`、`symbol-index` | `json`；可重复、去重 | generate、render、serve；`diff` 只接受 `text`、`json` |
 | `--output DIR` | 目录 | generate/serve 为 `<project>/target/doc`，render 为 `target/doc` | generate、render、serve；compose 必填 |
 | `--stdout` | 标志 | 关闭 | generate、render |
-| `--input FILE` | Doc IR JSON | 无 | render（必填） |
+| `--input DIR` | Doc IR v23 bundle 目录 | 无 | render、verify、export（必填） |
 | `--force-owned` | 标志 | 关闭 | generate、render、serve、compose |
 | `--max-doc-ir-mib N` | 整数 `1..64` | `64`，可被 `[limits]` 覆盖 | generate、check、serve、render |
-| `--doc-version TEXT` | 文本 | 无 | generate、render（要求 `--format html`） |
-| `--site-base-url URL` | `html/` 的公开 HTTP(S) 根地址 | 不生成站点地图 | generate、render（要求 HTML 目录输出） |
+| `--doc-version TEXT` | 文本 | 无 | generate、render（要求 `--format html` 或 `--format reader`） |
+| `--site-base-url URL` | `html/` 的公开 HTTP(S) 根地址 | 不生成站点地图 | generate、render（要求 `html` 或 `reader` 目录输出） |
 | `--agent-full`、`--no-agent-full` | 标志 | 关闭 | generate、render、serve |
 | `--html-font-sans LIST` | 字体族列表 | 无 | generate、render、serve |
 | `--html-font-mono LIST` | 字体族列表 | 无 | generate、render、serve |
@@ -127,7 +129,8 @@
 | `--baseline FILE` / `--current FILE` | API 快照 | 无 | diff |
 | `--port N` | `0..65535`；`0` 由系统分配空闲端口 | `8080` | serve |
 | `--open` | 标志 | 关闭 | serve |
-| `--snapshot PATH`… | `docs.json`、`agent/manifest.json`、`versions.json` | 无 | query、mcp（1–64 个） |
+| `--snapshot PATH`… | `doc-ir/`、`agent/manifest.json`、`versions.json` | 无 | query、mcp（1–64 个） |
+| `--verification-scope SCOPE` | `whole_bundle`、`touched_shards` | `whole_bundle` | query、mcp；按需模式仅接受 v23 目录与按 `symbolId` 的 `get_symbol` |
 | `--request FILE\|-` | 请求 JSON，`-` 为 stdin | 无 | query（恰好一个） |
 | `--version ID=PATH`… | 版本 ID 与站点目录 | 无 | versions compose（必填） |
 | `--label ID=TEXT`、`--channel ID=TEXT`、`--status ID=TEXT`、`--base-path ID=PATH`、`--release ID=TEXT`、`--diff ID=PATH` | 版本元数据 | 见 `versions compose` 一节 | versions compose |
@@ -139,7 +142,9 @@
 
 ## 生成和离线渲染的输出选项
 
-`--format` 可重复，重复值去重；没有 CLI 值也没有 `[output].formats` 时只输出 `json`。命令行给出一份格式列表时，它替换配置中的列表，不会与配置合并。`--output` 指定发布根，而不是 HTML 内层目录。多种格式共享一次源码捕获；只给 `--output` 而不给 `html` 时不会生成网页。
+`--format` 可重复，重复值去重；没有 CLI 值也没有 `[output].formats` 时只输出 `json`。命令行给出一份格式列表时，它替换配置中的列表，不会与配置合并。`--output` 指定发布根，而不是 HTML 内层目录。多种格式共享一次源码捕获；生成网页请选择 `html` 或 `reader`。
+
+大站点可用 `cjdoc render --input target/doc/doc-ir --format reader --locale en --output site`。`site/html/` 保留规范声明页、包页、重载选择页、指南、导航和搜索；首页按包导航并汇总诊断，不生成历史别名页、`symbol-index.json` 或 `agent/`。只能与 `--format json` 合用，不支持 `--stdout`、`--all-languages`、`--agent-full` 和报告附件。机器查询请保留独立的 `doc-ir/` 目录。站点地图仍有 50,000 个 URL 的上限。
 
 | 场景 | 规则 |
 |---|---|
@@ -158,11 +163,11 @@
 - 每个字体族由字母、数字、空格、`_`、`-` 组成，可整体加双引号，如 `'"Source Han Sans SC", system-ui, sans-serif'`。
 - 只允许以空格分隔列表项；制表符、换行、`;`、`{}`、`url(`、空项、长度超过 256 字节都报 `invalid --html-font-sans value`（mono 同理），不写出站点。
 - 站点只引用字体名，不下载或打包字体文件；阅读者设备缺失时按列表顺序回退。站点「显示设置」里的字体选择优先于这两个选项。
-- 非 serve 命令要求同时请求 `html` 格式。
+- 非 serve 命令要求同时请求 `html` 或 `reader` 格式。
 
 `--validation-report`、`--api-diff-report` 附加已存在的报告文件，不执行验证或重新比较；两者都要求 generate/render 的 HTML 目录输出，`--stdout` 下不可用。
 
-`--doc-version` 要求 `--format html`，并额外写出 `html/version.json`。
+`--doc-version` 要求 `--format html` 或 `--format reader`，并额外写出 `html/version.json`。
 
 ## 可选语义和高亮后端
 
@@ -222,7 +227,7 @@ cjdoc diff OLD NEW [--format text|json|markdown] [--deny-breaking-api|--deny-pot
 cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-breaking-api|--deny-potentially-breaking-api]
 ```
 
-两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 接受 `text`（默认）、`json` 与 `markdown`（输出适合发布说明或 PR 评论的分组 Markdown 表格）。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/22'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
+两个输入都必需，两种写法只能选一种；多余的位置参数报 `unknown option '...'`。`--format` 接受 `text`（默认）、`json` 与 `markdown`（输出适合发布说明或 PR 评论的分组 Markdown 表格）。`--deny-breaking-api` 使 `breaking` 条目失败，`--deny-potentially-breaking-api` 使 `potentially-breaking` 条目失败；两类都要拒绝时同时给出。输入必须是 `cjdoc.api-surface/3` 快照，传入 Doc IR 报 `unsupported API surface schema 'cjdoc.doc-ir/23'`。严格基线是另一个接口：`check --api-surface-baseline` 连新增也拒绝。流程见[比较与多版本](../how-to/compare-and-version.md)。
 
 ## versions compose
 
@@ -243,9 +248,9 @@ cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-br
 
 ## query、mcp 与 schema
 
-`query` 和 `mcp` 接受 1–64 个 `--snapshot`，值可以是当前 `docs.json`、`agent/manifest.json` 或版本目录的 `versions.json`；它们不发现项目、不写输出、不联网。`query` 另需恰好一个 `--request`，`-` 表示从 stdin 读一个 UTF-8 JSON 对象；`mcp` 不接受 `--request`。请求、分页与域状态见[查询协议](query-protocol.md)。
+`query` 和 `mcp` 接受 1–64 个 `--snapshot`，值可以是 Doc IR v23 bundle 目录（`doc-ir/`）、`agent/manifest.json` 或版本目录的 `versions.json`；不接受独立的逻辑 JSON 文件。它们不发现项目、不写输出、不联网。`query` 另需恰好一个 `--request`，`-` 表示从 stdin 读一个 UTF-8 JSON 对象；`mcp` 不接受 `--request`。请求、分页与域状态见[查询协议](query-protocol.md)。
 
-`cjdoc schema list` 列出全部 28 个可导出名字，`cjdoc schema <name>` 输出该名字对应的内容；`cjdoc schema` 不带名字报 `schema requires exactly one schema name`，未知名字报 `unknown schema '...'`，都以 `2` 退出。各名字对应的 wire 版本见[产物参考](artifacts.md#schema-与-wire-版本)。
+`cjdoc schema list` 列出全部 42 个可导出名字，`cjdoc schema <name>` 输出该名字对应的内容；`cjdoc schema` 不带名字报 `schema requires exactly one schema name`，未知名字报 `unknown schema '...'`，都以 `2` 退出。各名字对应的 wire 版本见[产物参考](artifacts.md#schema-与-wire-版本)。
 
 ## 环境变量
 
@@ -279,7 +284,8 @@ cjdoc diff --baseline OLD --current NEW [--format text|json|markdown] [--deny-br
 | generate、check、diff、versions compose、schema | 0 | 完成且所选策略未失败 |
 | 同上 | 1 | 文档 error、`--deny-warnings` 遇到的 warning、覆盖率或 API 门槛失败、示例检查失败 |
 | 同上 | 2 | 用法、配置或输入错误（含选项互斥、取值范围、配置文件语法） |
-| render | 同上三条 | 输入不是 `cjdoc.doc-ir/22`、无法读取或超出 `--max-doc-ir-mib` 时为 `2` |
+| render | 同上三条 | 输入不是有效的 Doc IR v23 bundle 目录（含传入独立逻辑 JSON 或 `/22`）、输入/输出目录重叠、无法读取或超出 `--max-doc-ir-mib` 时为 `2` |
+| verify / export | 0 / 2 | bundle 有效为 `0`；参数不合法、非目录或 bundle 校验失败为 `2` |
 | query | 0 | `ok`、`ambiguous`、`not_found`、`source_incomplete` |
 | query | 2 | `invalid_request`、`scope_mismatch`、`stale_cursor` |
 | query | 3 | `budget_exceeded`、`resource_limit`、`unavailable` |

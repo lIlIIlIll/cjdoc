@@ -1,10 +1,11 @@
 package cjdoc.render
 
 import cjdoc.model.*
+import cjdoc.storage.appendDocIrBundle
 import cjdoc.render.agent.{DocumentationReadSnapshot, DocumentationReportAttachment, appendAgentReadableArtifacts,
     appendSymbolIndexArtifacts, buildDocumentationSearchProjection, reportAttachmentViews}
 import cjdoc.render.foundation.{ReportAttachmentView, RenderTextBuffer, escapeHtml}
-import cjdoc.render.codec.{docIrFitsEncodedBudget, validateTypedDocumentationSet}
+import cjdoc.render.codec.{docIrFitsEncodedBudget, validateBundleModel, validateTypedDocumentationSet}
 import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderPageCache, RenderResourceLimitException}
 import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageArtifacts, appendHtmlArtifacts,
     renderValidationHtml}
@@ -150,17 +151,38 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
     jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None): Unit {
+    if (formats.contains("reader")) {
+        if (allLanguages || !reports.isEmpty() || artifacts is RenderArtifactCollector) {
+            throw IllegalArgumentException("--format reader requires single-language directory output without reports")
+        }
+        if (agentFull) {
+            throw IllegalArgumentException("--format reader does not support --agent-full")
+        }
+        for (format in formats where format != "reader" && format != "json") {
+            throw IllegalArgumentException("--format reader cannot be combined with --format ${format}")
+        }
+    }
     let sitemap = siteBaseUrl.map({ base =>
-        if (!formats.contains("html")) { throw IllegalArgumentException("--site-base-url requires HTML directory output") }
+        if (!formats.contains("html") && !formats.contains("reader")) {
+            throw IllegalArgumentException("--site-base-url requires HTML directory output")
+        }
         validateSiteBaseUrl(base)
         ArrayList<String>()
     })
+    var selected = formats
+    if (formats.contains("json") && !(artifacts is RenderArtifactCollector)) {
+        appendDocIrBundle(artifacts, documentation)
+        let remaining = ArrayList<String>()
+        for (format in formats where format != "json") { remaining.add(format) }
+        selected = remaining.toArray()
+        if (selected.isEmpty() && !allLanguages) { return }
+    }
     if (allLanguages) {
-        renderAllDocumentationLanguagesInto(artifacts, documentation, formats, docVersion,
+        renderAllDocumentationLanguagesInto(artifacts, documentation, selected, docVersion,
             agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder,
             jobs: jobs, pageCache: pageCache, sitemap: sitemap)
     } else {
-        renderDocumentationLocaleInto(artifacts, documentation, formats, documentationLanguage(locale), docVersion,
+        renderDocumentationLocaleInto(artifacts, documentation, selected, documentationLanguage(locale), docVersion,
             agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache, sitemap: sitemap)
     }
     if (let Some(paths) <- sitemap) { appendSitemap(artifacts, siteBaseUrl.getOrThrow(), paths) }
@@ -174,12 +196,17 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None,
     sitemap!: ?ArrayList<String> = None, sitePrefix!: String = ""): Unit {
     let localized = projectDocumentationLanguage(documentation, locale)
-    if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
+    let readerOnly = formats.contains("reader")
+    let hasHtmlSite = formats.contains("html") || readerOnly
+    if (readerOnly) {
+        validateBundleModel(localized)
+    } else if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
         throw RenderResourceLimitException(
             "selected documentation exceeds the existing Doc IR budget")
     }
-    let htmlSnapshot: ?DocumentationReadSnapshot = if (formats.contains("html")) {
-        Some(DocumentationReadSnapshot(localized, locale: Some(locale), version: docVersion))
+    let htmlSnapshot: ?DocumentationReadSnapshot = if (hasHtmlSite) {
+        Some(DocumentationReadSnapshot(localized, locale: Some(locale), version: docVersion,
+            readerOnly: readerOnly))
     } else { None }
     // Search and Agent companions share one captured reader snapshot. HTML keeps
     // the source view: publication pruning removes asset and hidden-target context.
@@ -193,14 +220,14 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
             case "json" => appendJsonArtifacts(artifacts, documentation)
             case "markdown" => appendMarkdownSiteArtifacts(artifacts, localized, locale,
                 apiOrder: apiOrder, jobs: jobs)
-            case "html" => match (htmlSnapshot) {
+            case "html" | "reader" => match (htmlSnapshot) {
                 case Some(context) =>
                     let mountPage = mountedApi.map({ store => { file: String, content: String => store.addMountedApiPage(file, content) } })
                     appendHtmlArtifacts(artifacts, localized,
                         { => buildDocumentationSearchProjection(context, searchStaticProfileName()) },
                         htmlProjection.getOrThrow(),
                         locale: locale, docVersion: docVersion, htmlFonts: htmlFonts, mountPage: mountPage,
-                        jobs: jobs, pageCache: pageCache)
+                        jobs: jobs, pageCache: pageCache, readerOnly: readerOnly)
                 case None => throw IllegalArgumentException(
                     "HTML rendering requires its captured reader snapshot")
             }
@@ -214,30 +241,39 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     }
     let capturedFormats = ArrayList<String>()
     for (format in formats) {
-        if (format == "html" || format == "markdown") {
-            capturedFormats.add(format)
+        if (format == "html" || format == "reader") {
+            capturedFormats.add("html")
+        } else if (format == "markdown") {
+            capturedFormats.add("markdown")
         }
     }
     if (!capturedFormats.isEmpty()) {
         appendCapturedPageArtifacts(artifacts, localized, capturedFormats.toArray(), locale, docVersion,
-            htmlProjection)
+            htmlProjection, readerOnly: readerOnly)
     }
-    if (formats.contains("html")) {
+    if (hasHtmlSite) {
         // The evidence page and the machine manifest read one attachment model,
         // so a report the manifest lists is the report the page links.
-        let attachmentViews = match (htmlSnapshot) {
-            case Some(context) => reportAttachmentViews(context.snapshotId, reports)
-            case None => Array<ReportAttachmentView>()
+        let attachmentViews = if (readerOnly) {
+            Array<ReportAttachmentView>()
+        } else {
+            match (htmlSnapshot) {
+                case Some(context) => reportAttachmentViews(context.snapshotId, reports)
+                case None => Array<ReportAttachmentView>()
+            }
         }
         let _ = artifacts.addText("html/validation.html", "text/html; charset=utf-8",
             renderValidationHtml(localized, htmlProjection.getOrThrow(), docVersion, locale,
-                reports: attachmentViews))
+                reports: attachmentViews, readerOnly: readerOnly))
         // Machine companions are emitted at their original position, after the
         // validation page, through the same store instead of a second collector.
         match (htmlSnapshot) {
             case Some(context) =>
-                appendAgentReadableArtifacts(artifacts, context, includeFull: agentFull,
-                    version: docVersion, includeValidation: true, reports: reports)
+                appendAgentReadableArtifacts(artifacts, context,
+                    includeFull: agentFull,
+                    version: docVersion, includeValidation: true,
+                    reports: reports,
+                    readerOnly: readerOnly)
                 if (let Some(paths) <- sitemap) {
                     collectSitemapRoutes(paths, sitePrefix, context, htmlProjection.getOrThrow())
                 }

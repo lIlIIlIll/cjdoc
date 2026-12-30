@@ -18,6 +18,8 @@ from . import stage_timing
 from .packaging import copy_sources, source_archive, tool_version
 from .parallel import BranchRunner
 from publication_ir import project as publication_projection
+from doc_ir_v23_fixture import encode_v23_bundle
+from strict_json import strict_loads
 
 FORMATS = ("html", "json", "markdown", "api-surface", "coverage", "symbol-index")
 # The cjdoc showcase is its consumer reference, not an implementation inventory.
@@ -102,6 +104,12 @@ def cjdoc_reference_subjects(document: dict) -> set[str]:
     return selected
 
 
+def exported_document(binary: Path, output: Path, runner=subprocess) -> dict:
+    result = runner.run([str(binary), "export", "--input", str(output / "doc-ir"),
+                         "--format", "json", "--stdout"], capture_output=True, check=True)
+    return strict_loads(result.stdout, description="showcase Doc IR")
+
+
 def generate_api(binary: Path, project: Path, output: Path, provenance: dict, repo: Path,
                  runner=subprocess) -> None:
     command = [str(binary), "generate", "--project", str(project)]
@@ -114,10 +122,10 @@ def generate_api(binary: Path, project: Path, output: Path, provenance: dict, re
         ]
         print("+ " + " ".join(capture_command), flush=True)
         runner.run(capture_command, cwd=repo, check=True)
-        author = load_json(capture / "docs.json")
+        author = exported_document(binary, capture, runner)
         publication = publication_projection(author, subjects=cjdoc_reference_subjects(author))
-        reference = capture / "reference.json"
-        reference.write_bytes(canonical_json(publication))
+        reference = capture / "reference-doc-ir"
+        encode_v23_bundle(publication, reference)
         command = [str(binary), "render", "--input", str(reference)]
     else:
         command += ["--no-cache"]
@@ -182,16 +190,18 @@ def copy_composed_publication(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination, ignore=ignore)
 
 
-def publish_compatibility(repo: Path, site: Path, current: Path, result: dict) -> None:
+def publish_compatibility(repo: Path, site: Path, current: Path, result: dict, *,
+                          author: dict, demo_author: dict) -> None:
     shutil.copytree(current / "html", site / "api")
     shutil.copytree(current / "markdown", site / "markdown")
-    demo = result["locales"]["en"]["generated"]["demo-v2"]
-    inputs = {"docs.json": current / "docs.json",
-              "api-surface.json": current / "api-surface/api-surface.json",
+    artifacts = site / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    for name, document in (("docs.json", author), ("demo-docs.json", demo_author)):
+        (artifacts / name).write_bytes(canonical_json(publication_projection(document)))
+    inputs = {"api-surface.json": current / "api-surface/api-surface.json",
               "coverage.json": current / "coverage/coverage.json",
               "quality.json": current / "coverage/quality.json",
               "api-diff.json": result["locales"]["en"]["diff"],
-              "demo-docs.json": demo / "docs.json",
               "native-check.json": result["checks"] / "native-check.json"}
     # v2 enumerates through real continuation files, and the aggregate full
     # reference does the same, so every deployed part is copied, not just part 0.
@@ -203,12 +213,7 @@ def publish_compatibility(repo: Path, site: Path, current: Path, result: dict) -
                  "agent-full-index.json"):
         inputs[name] = current / "html" / name
     for name, path in inputs.items():
-        if name in ("docs.json", "demo-docs.json"):
-            target = site / "artifacts" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(canonical_json(publication_projection(load_json(path))))
-        else:
-            copy_file(path, site / "artifacts" / name)
+        copy_file(path, artifacts / name)
     copy_tree(repo, repo / "docs/schema", site / "schemas")
     links = ''.join('<li><a href="' + html.escape(path.name) + '">' + html.escape(path.name) + '</a></li>'
                     for path in sorted((site / "schemas").glob("*.json")))
@@ -290,7 +295,9 @@ def build(repo: Path, binary: Path, project: Path, site: Path, work: Path,
         not_found.write_text(not_found.read_text(encoding="utf-8").replace("__PAGES_BASE__", base), encoding="utf-8")
     with stage_timing.phase("showcase.reports"):
         publish_examples(result, site, provenance)
-        publish_compatibility(repo, site, current, result)
+        demo = result["locales"]["en"]["generated"]["demo-v2"]
+        publish_compatibility(repo, site, current, result, author=exported_document(binary, current),
+                              demo_author=exported_document(binary, demo))
         pin_documentation_links(site, provenance, own_api_index=project == repo)
     # `legacy` is a separately listed surface in the issue's phase inventory, so it
     # is timed on its own instead of being folded into the report phase.

@@ -160,6 +160,17 @@ jobs:
             -s scripts -p test_reader_benchmark.py -v
           python scripts/with_stdx.py --variant static -- python scripts/reader_contract_review.py \
             --revision "${READER_REVISION}" --output "${RUNNER_TEMP}/reader-evidence/contracts"
+          if [[ "${READER_CORPUS}" == 50000 ]]; then
+            # Generated 50k uses the dedicated 2GB + --format reader bundle profile.
+            # Keep the immutable v17 baseline on the 512MB recipe for 1k/10k/external only.
+            cjHeapSize=2GB python scripts/with_stdx.py --variant static -- python scripts/reader_capture.py \
+              --binary target/release/bin/main --revision "${READER_REVISION}" --label after \
+              --corpus "${READER_CORPUS}" --output "${RUNNER_TEMP}/reader-evidence/after"
+            python -c 'import json, os, pathlib; pathlib.Path(os.environ["RUNNER_TEMP"], "reader-evidence", "comparison.json").write_text(json.dumps({"schemaVersion": "cjdoc.reader-comparison/1", "status": "not-comparable", "pass": False, "reasons": ["generated 50000 corpus uses 2GB and --format reader without v17 512MB baseline pairing"], "semantics": "50k observation completed with the dedicated 2GB reader profile; baseline comparison was not run"}, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")'
+            printf 'Reader-scale 50k observation captured under the 2GB --format reader profile; not paired against the 512MB v17 baseline.\n' >> "${GITHUB_STEP_SUMMARY}"
+            echo "::notice::Reader-scale 50k observation captured with 2GB --format reader; baseline comparison not-comparable"
+            exit 0
+          fi
           python scripts/with_stdx.py --variant static -- python scripts/reader_capture.py \
             --binary "${RUNNER_TEMP}/reader-baseline-source/target/release/bin/main" \
             --revision 67faf0b244544a750543f049370c59479769eff4 --label baseline \
@@ -200,7 +211,7 @@ jobs:
           )
           if [[ "${READER_CORPUS}" == 1000 ]]; then
             registration_command+=(
-              --doc-ir-transition v17-v22-compact-comments
+              --doc-ir-transition v17-v23-compact-comments
               --aria-transition docs/maintainer/reader-scale-docs-173-177.json
               --presentation docs/maintainer/reader-scale-presentation-readable-api.json
               --api-routes-transition docs/maintainer/reader-scale-readable-api.json

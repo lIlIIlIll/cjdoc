@@ -259,7 +259,9 @@ public func own(value: String): String { value }
                        '--format', 'html', '--format', 'json', '--format', 'markdown', '--format', 'symbol-index',
                        '--doc-source', catalog, '--lint-profile', 'off', *operator_pins]
             costs.append(run(command, output, version + '-' + mode + '-cold', evidence))
-            primed = json.loads((destination / 'docs.json').read_text())
+            primed = json.loads(subprocess.run(
+                [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+                capture_output=True, text=True, check=True).stdout)
             own = next(item for item in primed['declarations'] if item['name'] == 'own'
                        and item['parameters'][0]['type']['spelling'] == 'Int64')
             marker = '<!-- cjdoc-bind target="id:' + own['id'] + '" selector="example" -->\n'
@@ -267,11 +269,13 @@ public func own(value: String): String { value }
             if marker not in guide_source.read_text():
                 guide_source.write_text(guide_source.read_text() + '\n' + marker)
                 costs.append(run(command, output, version + '-' + mode + '-exact-guide-id-cold', evidence))
-            cold = digest(destination / 'docs.json')
+            cold = digest(destination / 'doc-ir/manifest.json')
             costs.append(run(command, output, version + '-' + mode + '-hot', evidence))
-            assert digest(destination / 'docs.json') == cold, 'hot/cold Doc IR differ'
-            document = decode_document_navigation(json.loads((destination / 'docs.json').read_text()))
-            assert document['schemaVersion'] == 'cjdoc.doc-ir/22'
+            assert digest(destination / 'doc-ir/manifest.json') == cold, 'hot/cold Doc IR differ'
+            document = decode_document_navigation(json.loads(subprocess.run(
+                [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+                capture_output=True, text=True, check=True).stdout))
+            assert document['schemaVersion'] == 'cjdoc.doc-ir/23'
             selected = [dep for dep in document['dependencies'] if dep['name'] == 'library']
             assert selected and all(dep['state'] in ['observed', 'verified'] for dep in selected)
             target_identity = selected[0]['identity']
@@ -355,7 +359,9 @@ public class ImportedChild <: library.Widget { public init() { super() } }
                        '--chir-import-path', output / version / 'target/release/library',
                        '--doc-source', output / 'sources-https.json', '--lint-profile', 'off', *operator_pins]
             costs.append(run(command, output, version + '-import-generate', evidence))
-            document = decode_document_navigation(json.loads((destination / 'docs.json').read_text()))
+            document = decode_document_navigation(json.loads(subprocess.run(
+                [str(binary), 'export', '--input', str(destination / 'doc-ir'), '--format', 'json', '--stdout'],
+                capture_output=True, text=True, check=True).stdout))
             typed = [(owner, atom) for owner, _, reference in refs(document) for atom in atoms(reference)
                      if owner['name'] in ['imported', 'nestedImported'] and atom['spelling'] not in ['Unit']]
             assert len(typed) >= 8, 'canonical imported/nested positions missing'
@@ -393,8 +399,8 @@ public class ImportedChild <: library.Widget { public init() { super() } }
                 'provider': 'real CHIR worker with selected compiled dependency input'}, indent=2, sort_keys=True))
 
     # Rendering is detached from source trees, document catalogs and SDK identity.
-    frozen = output / 'frozen.json'
-    shutil.copyfile(output / 'consumer-v1-offline/docs.json', frozen)
+    frozen = output / 'frozen-doc-ir'
+    shutil.copytree(output / 'consumer-v1-offline/doc-ir', frozen)
     for catalog in catalogs:
         catalog.rename(catalog.with_suffix('.hidden'))
     for version in ['v1', 'v2']:

@@ -14,11 +14,13 @@ internal func validateRecoveryCollections(transaction: Path, plan: OutputTransac
     addExpectedParentDirectories(OUTPUT_MANIFEST_NAME, stageDirectories)
     let nextByPath = ownedFileIndex(plan.next.files)
     for (file in plan.next.files) { addExpectedParentDirectories(file.path, stageDirectories) }
-    let _ = scanStagedTree(stage, "", stageDirectories, stageFiles, 0)
-    let stageBudget = OutputHashBudget()
+    let _ = scanStagedTree(stage, "", stageDirectories, stageFiles, 0,
+        entryLimit: outputTreeEntryLimit(plan.next.readerOnly))
+    let nextManifestParts = outputManifest(plan.next.files, readerOnly: plan.next.readerOnly)
+    let stageBudget = outputHashBudget(plan.next.readerOnly)
     for (path in stageFiles) {
         if (path == OUTPUT_MANIFEST_NAME) {
-            if (!manifestTextMatches(stage.join(path), outputManifest(plan.next.files))) {
+            if (!manifestTextMatches(stage.join(path), nextManifestParts)) {
                 throw IllegalStateException("transaction stage manifest does not match plan")
             }
         } else {
@@ -36,8 +38,9 @@ internal func validateRecoveryCollections(transaction: Path, plan: OutputTransac
     addExpectedParentDirectories(OUTPUT_MANIFEST_NAME, backupDirectories)
     let previousByPath = previousFileIndex(plan.previous)
     for (file in plan.previous) { addExpectedParentDirectories(file.path, backupDirectories) }
-    let _ = scanStagedTree(backup, "", backupDirectories, backupFiles, 0)
-    let backupBudget = OutputHashBudget()
+    let _ = scanStagedTree(backup, "", backupDirectories, backupFiles, 0,
+        entryLimit: outputTreeEntryLimit(plan.previousReaderOnly))
+    let backupBudget = outputHashBudget(plan.previousReaderOnly)
     for (path in backupFiles) {
         if (path == OUTPUT_MANIFEST_NAME) {
             if (!plan.rootExisted ||
@@ -60,26 +63,33 @@ internal func validateRollbackState(root: Path, transaction: Path,
     let backup = transaction.join("backup")
     let previousByPath = previousFileIndex(plan.previous)
     let nextByPath = ownedFileIndex(plan.next.files)
-    let rootBudget = OutputHashBudget()
-    let backupBudget = OutputHashBudget()
+    let nextBudget = outputHashBudget(plan.next.readerOnly)
+    let previousBudget = outputHashBudget(plan.previousReaderOnly)
+    let backupBudget = outputHashBudget(plan.previousReaderOnly)
+    let rootReadLimit = if (plan.previousReaderOnly || plan.next.readerOnly) {
+        OUTPUT_READER_ARTIFACT_LIMIT
+    } else { OUTPUT_ARTIFACT_LIMIT }
     let rootDigests = HashMap<String, String>()
     if (exists(root)) { ensureOutputRoot(root) }
     for (next in plan.next.files) {
         let target = root.join(next.path)
         if (!exists(target)) { continue }
-        let actual = digestRegularFile(target, "output artifact", rootBudget)
+        let (size, actual) = digestRegularFileChecked(target, "output artifact", limit: rootReadLimit)
         rootDigests.add(next.path, actual)
-        match (previousByPath.get(next.path)) {
-            case Some(previous) =>
-                if (actual != previous.rollbackDigest && actual != next.digest) {
+        if (actual == next.digest) {
+            nextBudget.reserve(size, "output artifact")
+        } else {
+            match (previousByPath.get(next.path)) {
+                case Some(previous) =>
+                    if (actual != previous.rollbackDigest) {
+                        throw IllegalStateException(
+                            "output artifact '${next.path}' has an ambiguous recovery state")
+                    }
+                    previousBudget.reserve(size, "output artifact")
+                case None =>
                     throw IllegalStateException(
                         "output artifact '${next.path}' has an ambiguous recovery state")
-                }
-            case None =>
-                if (actual != next.digest) {
-                    throw IllegalStateException(
-                        "output artifact '${next.path}' has an ambiguous recovery state")
-                }
+            }
         }
     }
     for (previous in plan.previous) {
@@ -87,7 +97,7 @@ internal func validateRollbackState(root: Path, transaction: Path,
         if (exists(target)) {
             let actual = match (rootDigests.get(previous.path)) {
                 case Some(value) => value
-                case None => digestRegularFile(target, "output artifact", rootBudget)
+                case None => digestRegularFile(target, "output artifact", previousBudget)
             }
             if (actual != previous.rollbackDigest) {
                 match (nextByPath.get(previous.path)) {
@@ -108,7 +118,7 @@ internal func validateRollbackState(root: Path, transaction: Path,
         }
     }
     let rootManifest = root.join(OUTPUT_MANIFEST_NAME)
-    let nextManifestText = outputManifest(plan.next.files)
+    let nextManifestText = outputManifest(plan.next.files, readerOnly: plan.next.readerOnly)
     if (exists(rootManifest) &&
         !manifestTextMatches(rootManifest, plan.previousManifestText) &&
         !manifestTextMatches(rootManifest, nextManifestText)) {
@@ -130,6 +140,7 @@ internal func rollbackPendingTransaction(root: Path, transaction: Path,
     let backup = transaction.join("backup")
     let stage = transaction.join("stage")
     let rootManifest = root.join(OUTPUT_MANIFEST_NAME)
+    let nextManifestParts = outputManifest(plan.next.files, readerOnly: plan.next.readerOnly)
     if (exists(rootManifest) && !manifestTextMatches(rootManifest, plan.previousManifestText)) {
         let stagedManifest = stage.join(OUTPUT_MANIFEST_NAME)
         if (exists(stagedManifest)) {
@@ -137,17 +148,24 @@ internal func rollbackPendingTransaction(root: Path, transaction: Path,
                 "output manifest lacks transaction installation provenance; refusing deletion")
         }
         lockedRename(rootManifest, stagedManifest, lock)
-        if (!manifestTextMatches(stagedManifest, outputManifest(plan.next.files))) {
+        if (!manifestTextMatches(stagedManifest, nextManifestParts)) {
             try { lockedRename(stagedManifest, rootManifest, lock) } catch (_: Exception) {}
             throw IllegalStateException("installed output manifest changed during rollback move")
         }
     }
     let previousByPath = previousFileIndex(plan.previous)
-    let budget = OutputHashBudget()
+    let nextBudget = outputHashBudget(plan.next.readerOnly)
+    let stagedVerifyBudget = outputHashBudget(plan.next.readerOnly)
+    let rootReadLimit = if (plan.previousReaderOnly || plan.next.readerOnly) {
+        OUTPUT_READER_ARTIFACT_LIMIT
+    } else { OUTPUT_ARTIFACT_LIMIT }
     for (next in plan.next.files) {
         let target = root.join(next.path)
         if (!exists(target)) { continue }
-        let actual = digestRegularFile(target, "output artifact", budget)
+        let (size, actual) = digestRegularFileChecked(target, "output artifact", limit: rootReadLimit)
+        if (actual == next.digest) {
+            nextBudget.reserve(size, "output artifact")
+        }
         match (previousByPath.get(next.path)) {
             case Some(previous) =>
                 if (actual == next.digest && actual != previous.rollbackDigest) {
@@ -160,7 +178,7 @@ internal func rollbackPendingTransaction(root: Path, transaction: Path,
                     ensureParentDirectories(stage, next.path, ignored, lock)
                     lockedRename(target, staged, lock)
                     try { verifiedDigest(staged, next.digest,
-                        "rolled-back staged output artifact", OutputHashBudget()) }
+                        "rolled-back staged output artifact", stagedVerifyBudget) }
                     catch (error: Exception) {
                         try { lockedRename(staged, target, lock) } catch (_: Exception) {}
                         throw error
@@ -176,7 +194,7 @@ internal func rollbackPendingTransaction(root: Path, transaction: Path,
                 ensureParentDirectories(stage, next.path, ignored, lock)
                 lockedRename(target, staged, lock)
                 try { verifiedDigest(staged, next.digest,
-                    "rolled-back staged output artifact", OutputHashBudget()) }
+                    "rolled-back staged output artifact", stagedVerifyBudget) }
                 catch (error: Exception) {
                     try { lockedRename(staged, target, lock) } catch (_: Exception) {}
                     throw error

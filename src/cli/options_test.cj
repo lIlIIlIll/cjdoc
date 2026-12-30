@@ -56,7 +56,30 @@ class CliOptionsTest {
         let options = parseNewCli(["check", "--check-examples"])
         @Expect(options.checkExamples, true)
         @ExpectThrows[IllegalArgumentException](parseNewCli([
-            "render", "--input", "docs.json", "--check-examples"]))
+            "render", "--input", "doc-ir", "--check-examples"]))
+    }
+
+    @TestCase
+    func verifyAndExportAcceptOnlyTheirStrictContracts(): Unit {
+        let verify = parseNewCli(["verify", "--input", "doc-ir"])
+        @Expect(verify.command, "verify")
+        @Expect(verify.input, Some("doc-ir"))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["verify"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["verify", "--input", ""]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["verify", "--input", "doc-ir", "--stdout"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["verify", "--input", "doc-ir", "--max-doc-ir-mib", "8"]))
+
+        let exported = parseNewCli(["export", "--input", "doc-ir", "--format", "json", "--stdout"])
+        @Expect(exported.command, "export")
+        @Expect(exported.input, Some("doc-ir"))
+        @Expect(exported.formats.toArray(), ["json"])
+        @Expect(exported.stdout, true)
+        let reordered = parseNewCli(["export", "--stdout", "--format", "json", "--input", "doc-ir"])
+        @Expect(reordered.command, "export")
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["export", "--input", "doc-ir", "--format", "json"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["export", "--input", "doc-ir", "--format", "html", "--stdout"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["export", "--input", "doc-ir", "--stdout"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["export", "--input", "doc-ir", "--format", "json", "--stdout", "--output", "out"]))
     }
 
     @TestCase
@@ -108,5 +131,21 @@ class CliNumericOptionTest {
         @Expect(numericError(["check", "--min-symbol-coverage", "101"]),
             "coverage thresholds must be in 0..100")
         @Expect(numericError(["serve", "--port", "abc"]), "--port must be an integer in 0..65535")
+    }
+
+    @TestCase
+    func readerFormatOptionEnforcesScopeAndExclusivity(): Unit {
+        let genReader = parseNewCli(["generate", "--format", "reader", "--output", "out"])
+        @Expect(orderedFormats(genReader), ["reader"])
+        let genReaderJson = parseNewCli(["generate", "--format", "json", "--format", "reader", "--output", "out"])
+        @Expect(orderedFormats(genReaderJson), ["reader", "json"])
+        let renderReader = parseNewCli(["render", "--input", "doc-ir", "--format", "reader", "--output", "out"])
+        @Expect(orderedFormats(renderReader), ["reader"])
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--format", "reader", "--stdout"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--format", "reader", "--all-languages"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--format", "reader", "--agent-full"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["generate", "--format", "reader", "--format", "html"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["render", "--input", "doc-ir", "--format", "reader", "--format", "markdown"]))
+        @ExpectThrows[IllegalArgumentException](parseNewCli(["serve", "--format", "reader"]))
     }
 }

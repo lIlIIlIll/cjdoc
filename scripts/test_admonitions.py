@@ -79,11 +79,11 @@ def admonition_tags(comment: dict) -> list[dict]:
             if tag.get("name") in {"note", "warning", "danger"}]
 
 
-def validate_products(output: Path, locale: str) -> tuple[Path, dict, dict, Path]:
+def validate_products(binary: Path, output: Path, locale: str) -> tuple[Path, str, Path]:
     site = output / locale
-    snapshot = site / "docs.json"
-    document = read_json(snapshot)
-    assert document.get("schemaVersion") == "cjdoc.doc-ir/22"
+    snapshot = site / "doc-ir"
+    document = json.loads(run(binary, "export", "--input", snapshot, "--format", "json", "--stdout"))
+    assert document.get("schemaVersion") == "cjdoc.doc-ir/23"
     declaration = next(symbol for symbol in document["declarations"]
                        if symbol.get("name") == "commit")
     comment = declaration["documentation"]
@@ -164,7 +164,7 @@ def validate_products(output: Path, locale: str) -> tuple[Path, dict, dict, Path
     page_path, page = pages[0]
     assert "[!NOTE]" in page["markdown"] and "[!CAUTION]" in page["markdown"]
 
-    return snapshot, index, member, page_path.relative_to(site)
+    return snapshot, declaration["id"], page_path.relative_to(site)
 
 
 def main() -> None:
@@ -183,22 +183,20 @@ def main() -> None:
         run(binary, "generate", "--project", FIXTURE, "--format", "json", "--format", "html",
             "--format", "markdown", "--agent-full", "--locale", locale, "--output", site,
             "--no-cache")
-        products[locale] = validate_products(output, locale)
+        products[locale] = validate_products(binary, output, locale)
 
         replay = output / f"replay-{locale}"
         run(binary, "render", "--input", products[locale][0], "--format", "json", "--format", "html",
             "--format", "markdown", "--agent-full", "--locale", locale, "--output", replay)
         for relative in (
-            Path("docs.json"), Path("html/search-index.json"),
-            Path("html/concepts/guides/admonitions.html"), products[locale][3],
+            Path("doc-ir/manifest.json"), Path("html/search-index.json"),
+            Path("html/concepts/guides/admonitions.html"), products[locale][2],
         ):
             original = (site / relative).read_bytes()
             regenerated = (replay / relative).read_bytes()
             assert original == regenerated, f"generate/replay mismatch: {locale}/{relative}"
 
-    snapshot, _, _, _ = products["en"]
-    symbol_id = next(symbol["id"] for symbol in read_json(snapshot)["declarations"]
-                     if symbol.get("name") == "commit")
+    snapshot, symbol_id, _ = products["en"]
     request = {
         "operation": "get_symbol", "symbolId": symbol_id, "sections": ["description"],
         "language": "en", "maxBytes": 65536,

@@ -155,8 +155,9 @@ class UpdateToolsTest(unittest.TestCase):
             " name={'navigation-index-v1':'navigation-index','navigation-index':'navigation-index-v2'}.get(args[1],args[1])\n"
             " print((repo/'fake-schemas'/f'{name}.schema.json').read_text(encoding='utf-8'),end='')\n"
             "elif args and args[0] == 'generate':\n"
-            " out=Path(args[args.index('--output')+1]); out.mkdir(parents=True,exist_ok=True)\n"
-            " (out/'docs.json').write_text(json.dumps({'schemaVersion':'cjdoc.doc-ir/22'})+'\\n',encoding='utf-8')\n"
+            " out=Path(args[args.index('--output')+1])/'doc-ir'; out.mkdir(parents=True,exist_ok=True)\n"
+            " (out/'files.json').write_text('{}\\n',encoding='utf-8')\n"
+            " (out/'manifest.json').write_text(json.dumps({'schemaVersion':'cjdoc.doc-ir-manifest/23','shards':[{'path':'files.json'}]})+'\\n',encoding='utf-8')\n"
             "else:\n"
             " raise SystemExit(2)\n",
             encoding="utf-8",
@@ -216,7 +217,7 @@ class UpdateToolsTest(unittest.TestCase):
                 {path.name for path in (repo / "docs/schema").iterdir()},
                 {f"{name}.schema.json" for name in SCHEMA_NAMES},
             )
-            current = json.loads((repo / "docs/schema/doc-ir-v22.schema.json").read_text())
+            current = json.loads((repo / "docs/schema/doc-ir-v23.schema.json").read_text())
             self.assertEqual(current["generation"], "new")
             self.assertEqual(list((repo / "docs").glob(".schema.*")), [])
 
@@ -227,7 +228,7 @@ class UpdateToolsTest(unittest.TestCase):
             before = {
                 path.name: path.read_bytes() for path in (repo / "docs/schema").iterdir()
             }
-            (repo / "fake-schemas/doc-ir-v22.schema.json").write_text(
+            (repo / "fake-schemas/doc-ir-v23.schema.json").write_text(
                 '{"properties":{"schemaVersion":{"const":"cjdoc.doc-ir/17"}},'
                 '"drift":true}\n', encoding="utf-8"
             )
@@ -248,8 +249,8 @@ class UpdateToolsTest(unittest.TestCase):
             result = self.run_script(repo, "update_goldens.sh")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("dirty repository fixture inputs", result.stderr)
-            self.assertFalse((repo / "tests/fixtures/golden-v22").exists())
-            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v22.*")), [])
+            self.assertFalse((repo / "tests/fixtures/golden-v23").exists())
+            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v23.*")), [])
 
     def test_snapshot_accepts_matching_bytes_despite_stale_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -273,27 +274,27 @@ class UpdateToolsTest(unittest.TestCase):
             )
             self.assertIn("verifiedAfter", verified)
 
-    def test_golden_update_publishes_only_a_complete_v22_set(self) -> None:
+    def test_golden_update_publishes_only_a_complete_v23_set(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
             self.make_repo(repo)
             result = self.run_script(repo, "update_goldens.sh")
             self.assertEqual(result.returncode, 0, msg=result.stderr)
-            golden = repo / "tests/fixtures/golden-v22"
-            self.assertEqual(
-                {path.name for path in golden.iterdir()},
-                {f"{name}.docs.json" for name in GOLDEN_NAMES},
-            )
+            golden = repo / "tests/fixtures/golden-v23"
+            self.assertEqual({path.name for path in golden.iterdir()}, set(GOLDEN_NAMES))
             for path in golden.iterdir():
-                self.assertEqual(json.loads(path.read_text())["schemaVersion"], "cjdoc.doc-ir/22")
-            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v22.*")), [])
+                self.assertEqual(
+                    json.loads((path / "manifest.json").read_text())["schemaVersion"],
+                    "cjdoc.doc-ir-manifest/23",
+                )
+            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v23.*")), [])
 
     def test_golden_update_uses_explicit_binary_without_replacing_default(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             repo = root / "repo"
             self.make_repo(repo)
-            obsolete = repo / "tests/fixtures/golden-v21"
+            obsolete = repo / "tests/fixtures/golden-v22"
             obsolete.mkdir()
             (obsolete / "basic.docs.json").write_text("obsolete bytes\n", encoding="utf-8")
             default = repo / "target/release/bin/main"
@@ -301,17 +302,16 @@ class UpdateToolsTest(unittest.TestCase):
             binary = root / "producer path with spaces; literal" / "main"
             binary.parent.mkdir()
             text = default.read_text().replace(
-                "{'schemaVersion':'cjdoc.doc-ir/22'}",
-                "{'schemaVersion':'cjdoc.doc-ir/22','producer':'explicit'}")
+                "{'schemaVersion':'cjdoc.doc-ir-manifest/23','shards':[{'path':'files.json'}]}",
+                "{'schemaVersion':'cjdoc.doc-ir-manifest/23','shards':[{'path':'files.json'}],'producer':'explicit'}")
             binary.write_text(text, encoding="utf-8")
             binary.chmod(0o755)
             result = self.run_script(repo, "update_goldens.sh", {"CJDOC_BINARY": binary.as_posix()})
             self.assertEqual(result.returncode, 0, result.stderr)
-            golden = repo / "tests/fixtures/golden-v22"
-            self.assertEqual({path.name for path in golden.iterdir()},
-                             {f"{name}.docs.json" for name in GOLDEN_NAMES})
+            golden = repo / "tests/fixtures/golden-v23"
+            self.assertEqual({path.name for path in golden.iterdir()}, set(GOLDEN_NAMES))
             for path in golden.iterdir():
-                self.assertEqual(json.loads(path.read_text()).get("producer"), "explicit")
+                self.assertEqual(json.loads((path / "manifest.json").read_text()).get("producer"), "explicit")
             self.assertFalse(obsolete.exists())
             self.assertEqual(default.read_bytes(), original)
 
@@ -323,31 +323,33 @@ class UpdateToolsTest(unittest.TestCase):
                 "CJDOC_BINARY": (repo / "missing producer").as_posix()})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("cjdoc binary is missing", result.stderr)
-            self.assertFalse((repo / "tests/fixtures/golden-v22").exists())
+            self.assertFalse((repo / "tests/fixtures/golden-v23").exists())
 
     def test_golden_update_rejects_noncurrent_output_without_partial_publish(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
             self.make_repo(repo)
-            obsolete = repo / "tests/fixtures/golden-v21"
+            obsolete = repo / "tests/fixtures/golden-v22"
             obsolete.mkdir()
             (obsolete / "basic.docs.json").write_text("obsolete bytes\n", encoding="utf-8")
-            golden = repo / "tests/fixtures/golden-v22"
+            golden = repo / "tests/fixtures/golden-v23"
             golden.mkdir()
             for name in GOLDEN_NAMES:
-                (golden / f"{name}.docs.json").write_text("previous bytes\n", encoding="utf-8")
-            before = {path.name: path.read_bytes() for path in golden.iterdir()}
+                bundle = golden / name
+                bundle.mkdir()
+                (bundle / "manifest.json").write_text("previous bytes\n", encoding="utf-8")
+            before = {path.name: (path / "manifest.json").read_bytes() for path in golden.iterdir()}
             binary = repo / "target/release/bin/main"
             binary.write_text(
-                binary.read_text().replace("cjdoc.doc-ir/22", "cjdoc.doc-ir/19"),
+                binary.read_text().replace("cjdoc.doc-ir-manifest/23", "cjdoc.doc-ir/19"),
                 encoding="utf-8",
             )
             result = self.run_script(repo, "update_goldens.sh")
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual({path.name: path.read_bytes() for path in golden.iterdir()}, before)
+            self.assertEqual({path.name: (path / "manifest.json").read_bytes() for path in golden.iterdir()}, before)
             self.assertEqual((obsolete / "basic.docs.json").read_text(encoding="utf-8"),
                              "obsolete bytes\n")
-            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v22.*")), [])
+            self.assertEqual(list((repo / "tests/fixtures").glob(".golden-v23.*")), [])
 
     def test_update_tools_reject_a_symlinked_target_root(self) -> None:
         for script in ("update_goldens.sh", "update_schemas.sh"):
@@ -399,7 +401,7 @@ class UpdateToolsTest(unittest.TestCase):
             })
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("requires expected commit and subtree tree ids", result.stderr)
-            self.assertFalse((repo / "tests/fixtures/golden-v22").exists())
+            self.assertFalse((repo / "tests/fixtures/golden-v23").exists())
 
     def test_golden_update_accepts_clean_commit_bound_override(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

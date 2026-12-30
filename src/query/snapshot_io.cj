@@ -5,14 +5,36 @@ import cjdoc.filesystem.{
 import cjdoc.output.isSafeOutputPath
 import cjdoc.model as query_model
 import cjdoc.render as query_render
+import cjdoc.storage.{TouchedBundle, readDocIrBundle}
 import std.collection.*
 import std.fs.*
+import std.sync.ReentrantMutex
 import yjson.*
+
+protected class QueryTouchedSource {
+    let bundle: TouchedBundle
+    let summaryInput: QuerySnapshotInput
+    private let lock = ReentrantMutex()
+
+    init(bundle: TouchedBundle, summaryInput: QuerySnapshotInput) {
+        this.bundle = bundle
+        this.summaryInput = summaryInput
+    }
+
+    func lookup(symbolId: String): query_model.DocumentationSet {
+        try {
+            synchronized(lock) { bundle.lookup(symbolId) }
+        } catch (_: Exception) {
+            throw DocumentationQueryException("unavailable", "shard_verification_failed",
+                "A required Doc IR shard is unavailable or does not match the pinned bundle.")
+        }
+    }
+}
 
 private let QUERY_SOURCE_COUNT: Int64 = 64
 private let QUERY_SOURCE_TOTAL_BYTES: Int64 = 512 * 1024 * 1024
 
-private class QuerySourceLoadBudget {
+internal class QuerySourceLoadBudget {
     private var fileBytes: Int64 = 0
     private var modelBytes: Int64 = 0
 
@@ -182,11 +204,8 @@ private func loadQueryMachineManifest(path: Path, text: String, budget: QuerySou
         attachments: Some(attachments))
 }
 
-private func queryInputPath(value: String): Path {
-    let path = Path(value)
-    ensureNoSymbolicLinkAncestors(path, "query snapshot")
-    let resolved = canonicalize(path)
-    if (!FileInfo(resolved).isDirectory()) { return resolved }
+private func queryInputPath(resolved: Path, isDir: Bool): Path {
+    if (!isDir) { return resolved }
     for (relative in ["agent/manifest.json", "manifest.json", "versions.json"]) {
         let candidate = resolved.join(relative)
         if (exists(candidate)) {
@@ -240,7 +259,11 @@ protected func loadDocumentationQuerySources(paths: Array<String>): ArrayList<Qu
     let result = ArrayList<QuerySnapshotInput>()
     let budget = QuerySourceLoadBudget()
     for (value in paths) {
-        let path = queryInputPath(value)
+        let rawPath = Path(value)
+        ensureNoSymbolicLinkAncestors(rawPath, "query snapshot")
+        let resolved = canonicalize(rawPath)
+        let isDir = FileInfo(resolved).isDirectory()
+        let path = queryInputPath(resolved, isDir)
         let text = readTextBounded(path, QUERY_MAX_BYTES)
         budget.reserveFile(text.size)
         let root = querySnapshotJson(text)
@@ -248,16 +271,45 @@ protected func loadDocumentationQuerySources(paths: Array<String>): ArrayList<Qu
         if (version == "cjdoc.machine-manifest/1" || version == "cjdoc.machine-manifest/2" ||
             version == "cjdoc.machine-manifest/3" || version == "cjdoc.machine-manifest/4") {
             result.add(loadQueryMachineManifest(path, text, budget))
-        }
-        else if (version == "cjdoc.versions/2") { appendQueryVersionSources(result, path, root, budget) }
-        else {
-            let snapshot = query_render.DocumentationReadSnapshot(query_render.decodeDocIr(text))
+        } else if (version == "cjdoc.versions/2") {
+            appendQueryVersionSources(result, path, root, budget)
+        } else if (isDir && version == "cjdoc.doc-ir-manifest/23") {
+            budget.reserveFile(root.get("summary").getOrThrow().asObject().get("totalShardBytes").getOrThrow().asInt64())
+            let documentation = readDocIrBundle(resolved, maxDocumentBytes: QUERY_MAX_BYTES, expectedManifest: Some(text))
+            let snapshot = query_render.DocumentationReadSnapshot(documentation)
             budget.reserveModel(snapshot.encodedDocumentation.size)
             result.add(QuerySnapshotInput(snapshot, "doc-ir", query_model.contractFingerprint(text)))
+        } else {
+            throw DocumentationQueryException("invalid_request", "unsupported_snapshot_input",
+                "Snapshot input must be a Doc IR v23 bundle directory, machine manifest, or version catalog.")
         }
     }
     if (result.size > QUERY_SOURCE_COUNT) { throw IllegalArgumentException("query source count limit exceeded") }
     bindDocumentationQueryReports(result)
+    result
+}
+
+protected func loadDocumentationTouchedQuerySources(paths: Array<String>): ArrayList<QueryTouchedSource> {
+    if (paths.isEmpty() || paths.size > QUERY_SOURCE_COUNT) {
+        throw IllegalArgumentException("query requires 1..64 explicit snapshots")
+    }
+    let result = ArrayList<QueryTouchedSource>()
+    let budget = QuerySourceLoadBudget()
+    for (value in paths) {
+        let rawPath = Path(value)
+        ensureNoSymbolicLinkAncestors(rawPath, "query snapshot")
+        let resolved = canonicalize(rawPath)
+        if (!FileInfo(resolved).isDirectory()) {
+            throw DocumentationQueryException("invalid_request", "verification_scope_unsupported_input",
+                "--verification-scope touched_shards requires Doc IR v23 bundle directories.")
+        }
+        let bundle = TouchedBundle(resolved)
+        budget.reserveFile(bundle.startupBytes)
+        let summarySnapshot = query_render.DocumentationReadSnapshot.forLookup(bundle.summary(), bundle.digest)
+        let summaryInput = QuerySnapshotInput(summarySnapshot, "doc-ir", bundle.digest,
+            availableLanguages: Some(bundle.availableLanguages))
+        result.add(QueryTouchedSource(bundle, summaryInput))
+    }
     result
 }
 
@@ -289,7 +341,8 @@ private func hasReadingLanguage(documentation: query_model.DocumentationSet, lan
     false
 }
 
-internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotInput>, request: JsonObject): ArrayList<QuerySnapshotInput> {
+internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotInput>, request: JsonObject,
+    touched!: Bool = false): ArrayList<QuerySnapshotInput> {
     let result = ArrayList<QuerySnapshotInput>()
     let ids = HashSet<String>()
     let language = queryString(request, "language")
@@ -304,7 +357,11 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
         let sameAudience = audience.isEmpty() || audience == currentAudience
         var locale = input.snapshot.locale
         if (!language.isEmpty() && language != locale) {
-            if (hasReadingLanguage(input.documentation, language)) { locale = language }
+            let bundleHasLanguage = match (input.availableLanguages) {
+                case Some(langs) => langs.contains(language)
+                case None => false
+            }
+            if (hasReadingLanguage(input.documentation, language) || bundleHasLanguage) { locale = language }
             else if (!queryBool(request, "languageFallback")) { continue }
         }
         // Reuse published identities only at the same audience; fallback must
@@ -313,13 +370,20 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
             if (ids.add(input.snapshot.snapshotId)) { result.add(input) }
             continue
         }
-        let snapshot = query_render.DocumentationReadSnapshot(input.documentation, locale: Some(locale),
-            audience: if (audience.isEmpty()) { None } else { Some(audience) },
-            version: if (input.snapshot.publicationRevision.isEmpty()) { None } else { Some(input.snapshot.publicationRevision) })
+        let narrowedAudience: ?String = if (audience.isEmpty()) { None } else { Some(audience) }
+        let snapshot = if (touched) {
+            query_render.DocumentationReadSnapshot.forLookup(input.documentation, input.sourceIdentity,
+                locale: Some(locale), audience: narrowedAudience)
+        } else {
+            query_render.DocumentationReadSnapshot(input.documentation, locale: Some(locale),
+                audience: narrowedAudience, version: if (input.snapshot.publicationRevision.isEmpty()) {
+                    None
+                } else { Some(input.snapshot.publicationRevision) })
+        }
         if (!ids.add(snapshot.snapshotId)) { continue }
         result.add(QuerySnapshotInput(snapshot, input.sourceKind, input.sourceIdentity,
             sourceSnapshotId: input.sourceSnapshotId, isLatest: input.isLatest,
-            attachments: Some(input.attachments)))
+            attachments: Some(input.attachments), availableLanguages: input.availableLanguages))
     }
     result
 }

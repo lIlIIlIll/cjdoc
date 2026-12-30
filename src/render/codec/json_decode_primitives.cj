@@ -20,6 +20,9 @@ protected let DOC_IR_CODEC_MAX_NESTING_DEPTH: Int64 = 512
 protected let DOC_IR_SCHEMA_MAX_WORK: Int64 =
     DOC_IR_MAX_SCHEMA_OBJECTS * 64 + DOC_IR_MAX_SCHEMA_ARRAY_ITEMS * 4
 protected let DOC_IR_SCHEMA_MAX_REGEX_STEPS: Int64 = DOC_IR_SCHEMA_MAX_WORK * 4
+// The 10k document needs 57,329,759 regex steps, mostly repeated diagnostic
+// paths and symbol IDs. This ceiling applies only to the complete Doc IR.
+private let DOCUMENT_REGEX_STEPS: Int64 = 55 * 1024 * 1024
 
 protected func fail(path: String, message: String): Nothing {
     throw IllegalArgumentException("invalid Doc IR at ${path}: ${message}")
@@ -91,37 +94,41 @@ internal func validatePortablePathFields(node: JsonNode, path: String): Unit {
     }
 }
 
-internal func validateRawSchemaShape(root: JsonNode): Unit {
-    let pending = ArrayList<JsonNode>()
-    pending.add(root)
+internal class RawSchemaBudget {
     var objects: Int64 = 0
     var arrayItems: Int64 = 0
     var markdownNodes: Int64 = 0
-    while (!pending.isEmpty()) {
-        let node = pending.remove(at: pending.size - 1)
-        match (node.kind()) {
-            case JsonKind.Object =>
-                objects++
-                if (objects > DOC_IR_MAX_SCHEMA_OBJECTS) {
-                    fail("$", "JSON object occurrence budget exceeded")
-                }
-                // Raw, expanded inputs must fit even if re-encoding would compact them.
-                let object = node.asObject()
-                if (object.contains("plainSummary")) { markdownNodes += 3 }
-                if (object.contains("children") && object.contains("literal")) { markdownNodes++ }
-                if (markdownNodes > DOC_IR_MAX_MARKDOWN_OCCURRENCES) {
-                    fail("$", "Markdown occurrence budget exceeded")
-                }
-                for (index in 0..object.size()) { pending.add(object.valueAt(index)) }
-            case JsonKind.Array =>
-                let values = jsonArrayValues(node.asArray())
-                if (values.size > DOC_IR_MAX_SCHEMA_ARRAY_ITEMS - arrayItems) {
-                    fail("$", "JSON array item occurrence budget exceeded")
-                }
-                arrayItems += values.size
-                for (child in values) { pending.add(child) }
-            case _ => ()
+
+    func chargeItems(count: Int64): Unit {
+        if (count > DOC_IR_MAX_SCHEMA_ARRAY_ITEMS - arrayItems) {
+            fail("$", "JSON array item occurrence budget exceeded")
         }
+        arrayItems += count
+    }
+}
+
+internal func validateRawSchemaShape(root: JsonNode, budget: RawSchemaBudget): Unit {
+    // Input nesting is capped by the parser and by the shard expansion limits.
+    // Keep the parent alive while visiting children, without a mutable pop stack.
+    match (root.kind()) {
+        case JsonKind.Object =>
+            budget.objects++
+            if (budget.objects > DOC_IR_MAX_SCHEMA_OBJECTS) {
+                fail("$", "JSON object occurrence budget exceeded")
+            }
+            // Raw, expanded inputs must fit even if re-encoding would compact them.
+            let object = root.asObject()
+            if (object.contains("plainSummary")) { budget.markdownNodes += 3 }
+            if (object.contains("children") && object.contains("literal")) { budget.markdownNodes++ }
+            if (budget.markdownNodes > DOC_IR_MAX_MARKDOWN_OCCURRENCES) {
+                fail("$", "Markdown occurrence budget exceeded")
+            }
+            for (index in 0..object.size()) { validateRawSchemaShape(object.valueAt(index), budget) }
+        case JsonKind.Array =>
+            let values = root.asArray()
+            budget.chargeItems(values.size())
+            for (index in 0..values.size()) { validateRawSchemaShape(values.get(index).getOrThrow(), budget) }
+        case _ => ()
     }
 }
 
@@ -136,7 +143,7 @@ internal func validateDeclarativeSchema(root: JsonNode): Unit {
     }
     let schema = JsonSchema.parse(compatibleSchemaText(DOC_IR_SCHEMA), config: JsonSchemaConfig(
         limits: JsonSchemaLimits(maxEvaluations: DOC_IR_SCHEMA_MAX_WORK,
-            maxRefResolutions: DOC_IR_SCHEMA_MAX_WORK, maxRegexSteps: DOC_IR_SCHEMA_MAX_REGEX_STEPS,
+            maxRefResolutions: DOC_IR_SCHEMA_MAX_WORK, maxRegexSteps: DOCUMENT_REGEX_STEPS,
             maxErrors: 20, maxDepth: DOC_IR_CODEC_MAX_NESTING_DEPTH)))
     let errors = schema.validate(root)
     if (!errors.isEmpty()) {

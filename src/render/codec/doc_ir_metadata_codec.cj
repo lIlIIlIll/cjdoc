@@ -77,7 +77,7 @@ private func appendDocumentationMetadataTitles(out: StringBuilder,
     out.append("]")
 }
 
-internal func decodeDocumentationMetadata(node: JsonNode, path: String): DocumentationMetadata {
+protected func decodeDocumentationMetadata(node: JsonNode, path: String): DocumentationMetadata {
     let value = strictObject(node, path, ["groups", "tags", "fields"])
     let groupNodes = try { arrayAt(value, "groups", path) } catch (_: Exception) {
         fail("${path}.groups", "expected array")

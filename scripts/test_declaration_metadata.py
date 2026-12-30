@@ -283,7 +283,7 @@ title = "Internal owner"
     def inspect_site(self, site: Path, language: str, label: str, environment=None) -> dict:
         manifest = load_json(site / "agent/manifest.json")
         document = load_json(site / manifest["docIr"]["path"])
-        require(document["schemaVersion"] == "cjdoc.doc-ir/22", "replay did not preserve current Doc IR")
+        require(document["schemaVersion"] == "cjdoc.doc-ir/23", "replay did not preserve current Doc IR")
         require(len(document["metadata"]["groups"]) == 6, "unused group definition leaked or used group disappeared")
         require({item["id"] for item in document["metadata"]["tags"]} == {"stable", "stream"},
                 "hidden-only tag definition leaked or a visible tag definition disappeared")
@@ -368,13 +368,15 @@ title = "Internal owner"
         site = self.root / "extension-capture"
         self.run("extension-capture", [self.binary, "generate", "--project", project, "--semantic", "source",
                  "--format", "json", "--format", "html", "--audience", "external", "--output", site])
-        document = load_json(site / "docs.json")
+        document = json.loads(subprocess.run(
+            [str(self.binary), "export", "--input", str(site / "doc-ir"), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout)
         member = next(symbol for symbol in document["declarations"] if symbol["name"] == "length")
         require([(field["id"], field["uses"]) for field in document["metadata"]["fields"]] ==
                 [("owner", [{"symbolId": member["id"], "values": ["public-extension"]}])],
                 "external capture dropped a rendered extension use or disclosed a private sibling's value")
         replay = self.root / "extension-replay"
-        self.run("extension-replay", [self.binary, "render", "--input", site / "docs.json",
+        self.run("extension-replay", [self.binary, "render", "--input", site / "doc-ir",
                  "--format", "html", "--format", "markdown", "--output", replay])
         for directory, pattern in (("html", "*.html"), ("markdown", "*.md")):
             require(any("public-extension" in page.read_text(encoding="utf-8")
@@ -382,8 +384,11 @@ title = "Internal owner"
                     f"{directory} replay dropped a public extension member's frozen field")
 
     def check_audience_narrowing(self, environment):
-        snapshot = self.root / "capture-all/docs.json"
-        fields = {row["id"]: row["uses"] for row in load_json(snapshot)["metadata"]["fields"]}
+        snapshot = self.root / "capture-all/doc-ir"
+        exported = json.loads(subprocess.run(
+            [str(self.binary), "export", "--input", str(snapshot), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        fields = {row["id"]: row["uses"] for row in exported["metadata"]["fields"]}
         require("internal-owner" in fields and any(row["values"] == ["secret-maintainer"]
                 for row in fields["owner"]), "all-audience capture lacks the private uses")
         request = {"operation": "search", "audience": "external", "mode": "discovery",
@@ -439,7 +444,9 @@ title = "Internal owner"
         # Syntax capture proves the base type, not inherited-member visibility.
         # Exercise the public SPI/Doc IR relationship input separately; never
         # relabel this model fixture as compiler-produced semantic evidence.
-        document = load_json(self.root / "syntax-model/docs.json")
+        document = json.loads(subprocess.run(
+            [str(self.binary), "export", "--input", str(self.root / "syntax-model/doc-ir"), "--format", "json", "--stdout"],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout)
         symbols = {item["qualifiedName"]: item for item in document["declarations"]}
         parent = symbols["declaration_tags.scopes.MetadataParent"]
         child = symbols["declaration_tags.scopes.MetadataChild"]
@@ -458,8 +465,9 @@ title = "Internal owner"
                     group["order"] = orders[0]
                 elif group["ownerId"] == child["id"]:
                     group["order"] = orders[1]
-            model = self.root / ("scoped-model-" + label + ".json")
-            model.write_text(json.dumps(document, ensure_ascii=False) + "\n", encoding="utf-8")
+            from doc_ir_v23_fixture import encode_v23_bundle
+            model = self.root / ("scoped-model-" + label + "-doc-ir")
+            encode_v23_bundle(document, model)
             destination = self.root / ("scoped-model-" + label)
             self.run("scoped-model-" + label, [self.binary, "render", "--input", model,
                      "--format", "html", "--format", "markdown", "--all-languages",
@@ -563,7 +571,7 @@ title = "Internal owner"
         require(not self.project.exists(), "source fixture is still available at its captured location")
         environment = self.frozen_environment()
         self.check_audience_narrowing(environment)
-        self.run("source-free-render", [self.binary, "render", "--input", self.root / "capture/docs.json",
+        self.run("source-free-render", [self.binary, "render", "--input", self.root / "capture/doc-ir",
                  "--format", "json", "--format", "html", "--format", "markdown", "--all-languages",
                  "--agent-full", "--output", self.root / "replay"], environment=environment)
         for language in ("zh-CN", "en"):

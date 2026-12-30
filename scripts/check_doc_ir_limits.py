@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
+
+from doc_ir_v23_fixture import canonical_bytes, encode_v23_bundle
 
 MIB = 1024 * 1024
 
@@ -33,38 +37,94 @@ def check(binary: Path, workdir: Path) -> None:
     generate = ("generate", "--project", str(project), "--format", "json", "--stdout",
                 "--no-cache", "--lint-profile", "off")
     sample = run(*generate).stdout.encode("utf-8")
-    current = workdir / "current.json"
-    current.write_bytes(sample)
+    document = json.loads(sample)
+    assert document["schemaVersion"] == "cjdoc.doc-ir/23"
+    bundle_out = workdir / "bundle-out"
+    run("generate", "--project", str(project), "--format", "json",
+        "--no-cache", "--lint-profile", "off", "--output", str(bundle_out))
+    current = bundle_out / "doc-ir"
+    assert (current / "manifest.json").is_file()
+    assert not (bundle_out / "docs.json").exists()
+    run("verify", "--input", str(current))
+    exported = run("export", "--input", str(current), "--format", "json", "--stdout")
+    assert json.loads(exported.stdout) == document
     current_site = workdir / "current-site"
     run("render", "--input", str(current), "--format", "html", "--output", str(current_site))
     assert (current_site / "html/index.html").is_file()
-    previous = workdir / "previous.json"
-    document = json.loads(sample)
-    assert document["schemaVersion"] == "cjdoc.doc-ir/22"
-    document["schemaVersion"] = "cjdoc.doc-ir/21"
-    previous.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    logical_file = workdir / "logical.json"
+    logical_file.write_bytes(sample)
+    file_site = workdir / "file-site"
+    run("render", "--input", str(logical_file), "--format", "html", "--output", str(file_site),
+        expected=2)
+    assert not file_site.exists()
+    previous = workdir / "previous-doc-ir"
+    shutil.copytree(current, previous)
+    manifest_path = previous / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schemaVersion"] = "cjdoc.doc-ir-manifest/22"
+    manifest_path.write_bytes(canonical_bytes(manifest))
     previous_site = workdir / "previous-site"
     refused = run("render", "--input", str(previous), "--format", "html", "--output", str(previous_site),
                   expected=2)
-    assert "invalid Doc IR at $.schemaVersion: expected 'cjdoc.doc-ir/22'" in refused.stderr
+    assert "invalid manifest at /schemaVersion" in refused.stderr, refused.stderr
     assert not previous_site.exists()
 
-    padded = workdir / "padded.json"
-    with padded.open("wb") as stream:
-        stream.write(sample)
-        remaining = 64 * MIB - len(sample)
-        while remaining:
-            count = min(remaining, MIB)
-            stream.write(b" " * count)
-            remaining -= count
-    render = ("render", "--input", str(padded), "--format", "json", "--stdout")
+    # Re-sign each inconsistent shard so these cases reach the cross-file checks.
+    for role, field in (("symbol_index", "declShard"), ("package_index", "declShards")):
+        broken = workdir / ("wrong-" + role)
+        shutil.copytree(current, broken)
+        manifest_path = broken / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        record = next(r for r in manifest["shards"] if r["role"] == role)
+        member = broken / record["path"]
+        shard = json.loads(member.read_bytes())
+        wrong = "declarations/0000000000000000.json"
+        shard["entries"][0][field] = wrong if role == "symbol_index" else [wrong]
+        payload = canonical_bytes(shard)
+        member.write_bytes(payload)
+        manifest["summary"]["totalShardBytes"] += len(payload) - record["bytes"]
+        record.update(bytes=len(payload), sha256="sha256:" + hashlib.sha256(payload).hexdigest())
+        manifest_path.write_bytes(canonical_bytes(manifest))
+        assert field in run("verify", "--input", str(broken), expected=2).stderr
+
+    broken = workdir / "inventory"
+    shutil.copytree(current, broken)
+    stray = broken / "unregistered.json"
+    stray.write_bytes(b"{}\n")
+    assert "stray file" in run("verify", "--input", str(broken), expected=2).stderr
+    stray.unlink()
+    table = broken / "tables/files.json"
+    table.write_bytes(table.read_bytes().replace(b"api.cj", b"bad.cj", 1))
+    assert "digest mismatch" in run("verify", "--input", str(broken), expected=2).stderr
+    table.unlink()
+    run("verify", "--input", str(broken), expected=2)
+
+    render = ("render", "--input", str(current), "--format", "json", "--stdout")
     assert json.loads(run(*render).stdout)["project"]["name"] == "limits_fixture"
     assert json.loads(run(*render, "--max-doc-ir-mib", "64").stdout)["project"]["name"] == "limits_fixture"
-    assert "33554432" in run(*render, "--max-doc-ir-mib", "32", expected=2).stderr
-    with padded.open("ab") as stream:
-        stream.write(b" ")
-    assert "67108864" in run(*render, expected=2).stderr
-    padded.unlink()
+
+    # Canonical shards cannot be padded with whitespace. Vary one valid
+    # diagnostic by a byte and recompute the manifest for each boundary.
+    diagnostic = dict(code="CJDOC3027", severity="warning", source=None, symbolId=None, message="x")
+    document["diagnostics"] = [diagnostic]
+    control = workdir / "size-control"
+    encode_v23_bundle(document, control)
+    relative = "diagnostics/diagnostics.json"
+    overhead = (control / relative).stat().st_size - 1
+    for size in (MIB, MIB + 1, 8 * MIB, 8 * MIB + 1):
+        diagnostic["message"] = "x" * (size - overhead)
+        bundle = workdir / f"size-{size}"
+        encode_v23_bundle(document, bundle)
+        assert (bundle / relative).stat().st_size == size
+        command = ("render", "--input", str(bundle), "--format", "json", "--stdout")
+        if size <= 8 * MIB:
+            assert json.loads(run(*command).stdout)["diagnostics"][0] == diagnostic
+        else:
+            assert "excess bytes for " + relative in run(*command, expected=2).stderr
+        if size == MIB:
+            assert json.loads(run(*command, "--max-doc-ir-mib", "1").stdout)["diagnostics"][0] == diagnostic
+        elif size == MIB + 1:
+            assert "excess bytes for " + relative in run(*command, "--max-doc-ir-mib", "1", expected=2).stderr
 
     source.write_text('package limits_fixture\n/** ' + "x" * (600 * 1024) +
                       ' */\npublic func api(): Int64 { 1 }\n', encoding="utf-8")

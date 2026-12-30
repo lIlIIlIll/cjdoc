@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-modules.schema.json",
+  "title": "cjdoc Doc IR v23 Modules, Packages, Metadata and Dependencies",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "localFiles", "metadata", "dependencies", "documentSets", "externalDocumentation", "modules", "packages"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-modules/23" },
+    "localFiles": {
+      "type": "array", "maxItems": 65536, "uniqueItems": true,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+    },
+    "metadata": {
+      "type": "object", "additionalProperties": false,
+      "required": ["groups", "tags", "fields"],
+      "properties": {
+        "groups": {
+          "type": "array", "maxItems": 2048,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["moduleId", "packageName", "ownerId", "id", "title", "titles", "order"],
+            "properties": {
+              "moduleId": { "type": "string", "minLength": 1 },
+              "packageName": { "type": "string", "minLength": 1 },
+              "ownerId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableSymbolId" },
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+              "title": { "$ref": "doc-ir-v23-common.schema.json#/$defs/metadataTitleText" },
+              "titles": { "type": "array", "maxItems": 16, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationTitle" } },
+              "order": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 999999 }, { "type": "null" }] }
+            }
+          }
+        },
+        "tags": {
+          "type": "array", "maxItems": 2048,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["moduleId", "id", "title", "titles"],
+            "properties": {
+              "moduleId": { "type": "string", "minLength": 1 },
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+              "title": { "$ref": "doc-ir-v23-common.schema.json#/$defs/metadataTitleText" },
+              "titles": { "type": "array", "maxItems": 16, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationTitle" } }
+            }
+          }
+        },
+        "fields": {
+          "type": "array", "maxItems": 2048,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["moduleId", "id", "title", "titles", "repeatable", "uses"],
+            "properties": {
+              "moduleId": { "type": "string", "minLength": 1 },
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+              "title": { "$ref": "doc-ir-v23-common.schema.json#/$defs/metadataTitleText" },
+              "titles": { "type": "array", "maxItems": 16, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationTitle" } },
+              "repeatable": { "type": "boolean" },
+              "uses": {
+                "type": "array", "minItems": 1, "maxItems": 131072,
+                "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["symbolId", "values"],
+                  "properties": {
+                    "symbolId": { "type": "string", "minLength": 1 },
+                    "values": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1, "maxLength": 16384 } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["moduleId", "componentModuleId", "name", "instanceId", "kind", "identity", "state", "evidence", "version", "revision", "target", "cfg"],
+        "properties": {
+          "moduleId": { "type": "string", "minLength": 1 },
+          "componentModuleId": { "type": "string" },
+          "name": { "type": "string", "minLength": 1 },
+          "instanceId": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["source", "binary", "std", "stdx", "toolchain"] },
+          "identity": { "type": "string" },
+          "state": { "enum": ["unknown", "declared", "observed", "verified", "conflict"] },
+          "evidence": { "type": "string" },
+          "version": { "type": "string" },
+          "revision": { "type": "string" },
+          "target": { "type": "string" },
+          "cfg": { "type": "string" }
+        }
+      }
+    },
+    "documentSets": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "moduleId", "library", "identity", "state", "source", "target", "cfg", "audience", "language", "revision", "apiVersion", "documentationRevision", "indexIdentity", "baseUrl"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "moduleId": { "type": "string" },
+          "library": { "type": "string", "minLength": 1 },
+          "identity": { "type": "string" },
+          "state": { "enum": ["observed", "verified", "declared", "unknown"] },
+          "source": { "type": "string" },
+          "target": { "type": "string" },
+          "cfg": { "type": "string" },
+          "audience": { "type": "string" },
+          "language": { "type": "string" },
+          "revision": { "type": "string" },
+          "apiVersion": { "type": "string" },
+          "documentationRevision": { "type": "string" },
+          "indexIdentity": { "type": "string" },
+          "baseUrl": { "type": "string" }
+        }
+      }
+    },
+    "externalDocumentation": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["symbolId", "name", "state", "url", "reason", "version", "index", "format", "fingerprint"],
+        "properties": {
+          "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+          "name": { "type": "string", "minLength": 1 },
+          "state": { "enum": ["available", "unavailable", "ambiguous"] },
+          "url": { "type": "string" },
+          "reason": { "type": "string" },
+          "version": { "type": "string" },
+          "index": { "type": "string" },
+          "format": { "type": "string" },
+          "fingerprint": { "type": "string" }
+        },
+        "allOf": [
+          { "if": { "properties": { "state": { "const": "available" } } }, "then": { "properties": { "url": { "minLength": 1 } } } },
+          { "if": { "properties": { "state": { "enum": ["unavailable", "ambiguous"] } } }, "then": { "properties": { "url": { "const": "" } } } }
+        ]
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "role", "sourcePrefix", "organization", "packageNames", "dependencyIds"],
+        "properties": {
+          "id": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "name": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["root", "workspace", "pathDependency", "externalDependency"] },
+          "sourcePrefix": { "anyOf": [{ "const": "" }, { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }] },
+          "organization": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableString" },
+          "packageNames": { "$ref": "doc-ir-v23-common.schema.json#/$defs/stringArray" },
+          "dependencyIds": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" } }
+        }
+      }
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "moduleId", "sourceFiles", "symbolIds", "reExports"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "sourceFiles": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" } },
+          "symbolIds": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" } },
+          "reExports": {
+            "type": "array", "maxItems": 100000,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["id", "kind", "organization", "targetPackageName", "targetModuleId", "alias", "state", "source", "bindings"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^cjdoc:reexport:v1:[0-9a-f]{64}$" },
+                "kind": { "enum": ["single", "alias", "all", "multi", "packageAlias"] },
+                "organization": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableString" },
+                "targetPackageName": { "type": "string", "minLength": 1 },
+                "targetModuleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableModuleId" },
+                "alias": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableString" },
+                "state": { "$ref": "doc-ir-v23-common.schema.json#/$defs/semanticState" },
+                "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" },
+                "bindings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["exposedName", "importedName", "targetSymbolIds"],
+                    "properties": {
+                      "exposedName": { "type": "string", "minLength": 1 },
+                      "importedName": { "type": "string", "minLength": 1 },
+                      "targetSymbolIds": { "type": "array", "minItems": 1, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

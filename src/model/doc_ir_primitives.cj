@@ -2,7 +2,7 @@ package cjdoc.model
 
 import std.collection.*
 
-public let DOC_IR_SCHEMA_VERSION = "cjdoc.doc-ir/22"
+public let DOC_IR_SCHEMA_VERSION = "cjdoc.doc-ir/23"
 public let DOC_IR_MAX_TYPE_DEPTH: Int64 = 64
 public let DOC_IR_MAX_MARKDOWN_DEPTH: Int64 = 64
 public let DOC_IR_MAX_FENCE_LENGTH: Int64 = 1024
@@ -12,8 +12,10 @@ protected let DOC_IR_MAX_JSON_STRING_BYTES: Int64 = 24 * 1024 * 1024
 protected let DOC_IR_MAX_JSON_DOCUMENT_BYTES: Int64 = 64 * 1024 * 1024
 protected let DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES: Int64 = 64 * 1024 * 1024
 // Aggregate physical JSON occurrences, counted equally by encoder and strict decoder.
-protected let DOC_IR_MAX_SCHEMA_OBJECTS: Int64 = 131072
-protected let DOC_IR_MAX_SCHEMA_ARRAY_ITEMS: Int64 = 147456
+// The full 10k projection including translation diagnostics needs 166520 objects
+// and 163952 array items. Round each dimension up to the next 4096 occurrences.
+protected let DOC_IR_MAX_SCHEMA_OBJECTS: Int64 = 167936
+protected let DOC_IR_MAX_SCHEMA_ARRAY_ITEMS: Int64 = 167936
 protected let DOC_IR_MAX_TYPE_OCCURRENCES: Int64 = 32768
 protected let DOC_IR_MAX_TYPE_EDGES: Int64 = 32768
 protected let DOC_IR_MAX_MARKDOWN_OCCURRENCES: Int64 = 32768

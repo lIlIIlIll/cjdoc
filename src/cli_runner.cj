@@ -6,8 +6,10 @@ import cjdoc.cli.{NewCliOptions, capturedCliReports, cliErrorText, currentCjdocE
     runSchema, runServeCommand, runVersionsCompose, selectedApiOrder, selectedCliChirWorker, selectedCliRenderLocale, selectedOutputDirectory,
     selectedSourceCacheDirectory}
 import cjdoc.manifest.docIrLimitBytes
-import cjdoc.filesystem.readTextBounded
-import cjdoc.output.{DiskRenderPageCache, OutputPublication, prepareOutputAndCacheDirectories, withOutputPublication}
+import cjdoc.filesystem.{canonicalForWrite, ensureNoSymbolicLinkAncestors}
+import cjdoc.output.{DiskRenderPageCache, OutputPublication, pathsOverlapIncludingPortableAliases,
+    prepareOutputAndCacheDirectories, withOutputPublication}
+import cjdoc.storage.readDocIrBundle
 import cjdoc.versions.appendDocumentVersionArtifactInto
 import cjdoc.model as public_model
 import cjdoc.render as public_render
@@ -227,20 +229,24 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 case None => defaultSemanticProvider()
             }
             request.reportOmittedDiagnostic = Some({ diagnostic: public_model.Diagnostic => diagnostics.report(diagnostic) })
-            generateDocumentationWithSource(request, semanticProvider).publicDocumentation
+            request.directoryBundle = !options.stdout && options.command != "check" &&
+                (options.formats.contains("json") || options.formats.contains("reader")) &&
+                request.maxDocIrBytes == public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES
+            finishGeneratedDocumentation(generateDocumentation(request, semanticProvider: semanticProvider), request)
         case None =>
+            let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
             let limit = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
-            public_render.decodeDocIr(readTextBounded(Path(options.input.getOrThrow()), limit),
-                maxDocumentBytes: limit)
+            readDocIrBundle(inputDir, maxDocumentBytes: limit)
     }
     if (options.command != "check" && !options.stdout) {
         let output = publication.getOrThrow()
-        let store = output.begin()
+        let selectedFormats = orderedFormats(options)
+        let store = output.begin(readerOnly: selectedFormats.contains("reader"))
         let inputDocumentation = documentation
         let pageCache: ?RenderPageCache = selectedCache.map({ dir => DiskRenderPageCache(dir) })
         documentation = measureStage("render.artifacts", { =>
             let rendered = renderArtifactsIntoWithCommandFallback(store, { => output.restart() },
-                inputDocumentation, orderedFormats(options), generationRequest, locale: renderLocale,
+                inputDocumentation, selectedFormats, generationRequest, locale: renderLocale,
                 docVersion: options.docVersion, allLanguages: options.allLanguages,
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
@@ -282,6 +288,41 @@ internal func runServeRebuild(options: NewCliOptions, output: String, cache: ?St
     }, writeOnFailure: writeOnFailure, aroundCommit: aroundCommit, jobs: options.jobs)
 }
 
+private func validateDocIrBundleInputDirectory(rawPath: String, description: String): Path {
+    let path = Path(rawPath)
+    ensureNoSymbolicLinkAncestors(path, description)
+    if (!exists(path)) {
+        throw IllegalArgumentException("missing ${description} '${rawPath}'")
+    }
+    let resolved = canonicalize(path)
+    if (!FileInfo(resolved).isDirectory()) {
+        throw IllegalArgumentException("${description} must be a Doc IR bundle directory: '${rawPath}'")
+    }
+    resolved
+}
+
+private func validateRenderInputOutputIsolation(inputDir: Path, outputDir: String): Unit {
+    let output = canonicalForWrite(Path(outputDir), "output path")
+    if (pathsOverlapIncludingPortableAliases(inputDir, output)) {
+        throw IllegalArgumentException(
+            "render output directory '${output}' overlaps Doc IR input directory '${inputDir}'")
+    }
+}
+
+private func runVerifyCommand(options: NewCliOptions): Int64 {
+    let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
+    let _ = readDocIrBundle(inputDir, maxDocumentBytes: docIrLimitBytes(64))
+    0
+}
+
+private func runExportCommand(options: NewCliOptions): Int64 {
+    let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
+    let documentation = readDocIrBundle(inputDir, maxDocumentBytes: docIrLimitBytes(64))
+    let artifacts = renderArtifacts(documentation, ["json"])
+    getStdOut().write(artifacts[0].content.toArray())
+    0
+}
+
 private func runApiDiff(options: NewCliOptions): Int64 {
     let baseline = readApiContractSnapshot(options.baselineInput.getOrThrow())
     let current = readApiContractSnapshot(options.currentInput.getOrThrow())
@@ -314,6 +355,8 @@ func runCli(args: Array<String>): Int64 {
     }
     try {
         if (options.command == "schema") { return runSchema(options.schemaName) }
+        if (options.command == "verify") { return runVerifyCommand(options) }
+        if (options.command == "export") { return runExportCommand(options) }
         if (options.command == "diff") { return runApiDiff(options) }
         if (options.command == "versions") { return runVersionsCompose(options) }
         if (options.command == "serve") {
@@ -334,6 +377,10 @@ func runCli(args: Array<String>): Int64 {
         let requestedCache: ?String = if (options.command == "render") { None }
             else { selectedSourceCacheDirectory(options) }
         let (output, selectedCache) = prepareOutputAndCacheDirectories(requestedOutput, requestedCache)
+        if (options.command == "render") {
+            let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
+            validateRenderInputOutputIsolation(inputDir, output)
+        }
         withStageProfiler({ =>
             withOutputPublication(output, options.forceOwned, { publication =>
                 executeDocumentCommand(options, selectedCache, Some(publication))

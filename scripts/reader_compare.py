@@ -15,6 +15,7 @@ try:
     from .reader_api_routes_transition import (check_route_observer, qualify_api_routes,
                                                validate_api_route_registration)
     from .reader_aria_transition import check_aria_pair
+    from .reader_benchmark import verify_doc_ir_bundle
     from .reader_ir_transition import TRANSITION_NAME, compare_ir_transition
     from .reader_register import REPO, REFERENCE_TEMPLATE, validate_browser_contract, validate_transition_budget
     from .reader_search_identity import compare_search_identities, verify_reader_doc_ir_schema, verify_search_identity
@@ -24,6 +25,7 @@ except ImportError:
     from reader_api_routes_transition import (check_route_observer, qualify_api_routes,
                                               validate_api_route_registration)
     from reader_aria_transition import check_aria_pair
+    from reader_benchmark import verify_doc_ir_bundle
     from reader_ir_transition import TRANSITION_NAME, compare_ir_transition
     from reader_register import REPO, REFERENCE_TEMPLATE, validate_browser_contract, validate_transition_budget
     from reader_search_identity import compare_search_identities, verify_reader_doc_ir_schema, verify_search_identity
@@ -223,14 +225,65 @@ def check_routed_search_transition(before: dict, after: dict, registration: dict
     return qualification
 
 
+def is_bundle_only_receipt(receipt: dict) -> bool:
+    return receipt.get("nativeResult", {}).get("irMode") == "bundle"
+
+
+def _verify_bundle_receipt(root: Path, receipt: dict) -> dict:
+    bundle_dir = root / "native-json/doc-ir"
+    try:
+        return verify_doc_ir_bundle(
+            bundle_dir,
+            root=root,
+            expected_manifest_sha256=receipt["nativeResult"]["docIrSha256"],
+            expected_total_bytes=receipt["nativeResult"]["docIrBytes"],
+        )
+    except ValueError as error:
+        raise EvidenceError(str(error)) from error
+
+
+def load_native_doc_ir(root: Path, receipt: dict) -> dict:
+    """Load the verified logical Doc IR from either a v23 bundle or legacy v17 docs.json."""
+    manifest_path = root / "native-json/doc-ir/manifest.json"
+    legacy_path = root / "native-json/docs.json"
+    has_bundle = manifest_path.exists()
+    has_legacy = legacy_path.exists()
+    require(not (has_bundle and has_legacy),
+            "ambiguous native Doc IR output: both doc-ir/manifest.json and docs.json exist")
+    if has_bundle:
+        _verify_bundle_receipt(root, receipt)
+        export_stages = [stage for stage in receipt.get("stages", [])
+                         if stage.get("name") == "doc-ir-export"]
+        require(len(export_stages) == 1, "native Doc IR export stage receipt missing")
+        export_stage = export_stages[0]
+        require(export_stage.get("exitCode") == 0 and not export_stage.get("timedOut"),
+                "native Doc IR export stage failed")
+        require(export_stage["stdout"] == "export.stdout.log", "unexpected Doc IR export path")
+        logical = (root / "export.stdout.log").read_bytes()
+        require(hashlib.sha256(logical).hexdigest() == receipt["nativeResult"]["exportSha256"],
+                "native Doc IR logical export digest mismatch")
+        return strict_loads(logical, description="native Doc IR export")
+    require(has_legacy and not legacy_path.is_symlink(), "native Doc IR docs.json missing or symbolic link")
+    encoded = legacy_path.read_bytes()
+    require(hashlib.sha256(encoded).hexdigest() == receipt["nativeResult"]["docIrSha256"],
+            "native Doc IR receipt hash mismatch")
+    return strict_loads(encoded, description="native Doc IR observation")
+
+
 def check_native_ir(baseline: Path, after: Path, old: dict, new: dict, profile: dict | None,
                     transition: dict | None = None) -> None:
-    documents = []
-    for root, receipt in ((baseline, old), (after, new)):
-        encoded = (root / "native-json/docs.json").read_bytes()
-        require(hashlib.sha256(encoded).hexdigest() == receipt["nativeResult"]["docIrSha256"],
-                "native Doc IR receipt hash mismatch")
-        documents.append(strict_loads(encoded, description="native Doc IR observation"))
+    if is_bundle_only_receipt(old) or is_bundle_only_receipt(new):
+        require(transition is None,
+                "registered Doc IR transition requires logical export for both observations")
+        require(is_bundle_only_receipt(old) and is_bundle_only_receipt(new),
+                "bundle-only receipt cannot pair with a logical-export receipt")
+        left = _verify_bundle_receipt(baseline, old)
+        right = _verify_bundle_receipt(after, new)
+        require(left["manifestSha256"] == right["manifestSha256"]
+                and left["totalBytes"] == right["totalBytes"],
+                "native Doc IR bundle changed without logical export comparison")
+        return
+    documents = [load_native_doc_ir(root, receipt) for root, receipt in ((baseline, old), (after, new))]
     if transition is not None:
         compare_ir_transition(*documents, transition["native"], old["nativeResult"]["docIrSha256"])
         return
@@ -402,8 +455,8 @@ def compare(baseline: Path, after: Path, manifest_file: Path, budget_file: Path)
         measurements += compare_browser(strict_load(old_browser), strict_load(new_browser),
                                         manifest, budgets, failures, sites)
     if transition is not None:
-        for root in (baseline, after):
-            verify_reader_doc_ir_schema(strict_load(root / "native-json/docs.json"))
+        for root, receipt in ((baseline, old), (after, new)):
+            verify_reader_doc_ir_schema(load_native_doc_ir(root, receipt))
     return {"schemaVersion": "cjdoc.reader-comparison/1", "status": "failed" if failures else "pass",
             "pass": not failures, "failures": failures, "measurements": measurements,
             "baselineGenerationSha256": digest(old_file), "afterGenerationSha256": digest(new_file),

@@ -72,7 +72,7 @@ cjdoc generate --project . --format html
 用浏览器直接打开 `target/doc/html/index.html`（无需本地服务器），在页眉按 `Ctrl+K`（macOS 为 `⌘K`）搜索 `greet`，即可看到签名、参数与返回值说明、示例代码及预期输出。
 
 > [!NOTE]
-> 未在 `cjdoc.toml` 中配置 `[output].formats` 时，省略 `--format html` 默认只生成 `target/doc/docs.json`。
+> 未在 `cjdoc.toml` 中配置 `[output].formats` 时，省略 `--format html` 默认只生成 `target/doc/doc-ir/`（`manifest.json` 及分片目录）。
 
 ### 3. 边改边看（本地预览）
 

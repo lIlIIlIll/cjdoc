@@ -15,6 +15,7 @@ import cjdoc.render.foundation.{
     RenderArtifactCollector, validateRenderArtifactBudgetForTest, escapeHtmlWithRenderLimitForTest}
 import cjdoc.model.*
 import cjdoc.filesystem.testRepositoryRoot
+import cjdoc.storage.readDocIrBundle
 import std.collection.*
 import std.fs.*
 import markdown.{MarkdownEngine, MarkdownProfile}
@@ -1052,12 +1053,11 @@ class RendererSafetyTest {
 
     @TestCase
     func frozenSourceOnlyOldParseRendersItsAnnotationReason(): Unit {
-        // The published v22 fixture is a real source-only declaration: its
+        // The published v23 fixture is a real source-only declaration: its
         // source annotation carries the message and the comment has no
         // @deprecated prose.
         let root = testRepositoryRoot()
-        let document = decodeDocIr(String.fromUtf8(
-            File.readFrom(root.join("tests/fixtures/golden-v22/basic.docs.json"))))
+        let document = readDocIrBundle(root.join("tests/fixtures/golden-v23/basic"))
         var checked = false
         for (symbol in document.declarations where symbol.name == "oldParse") {
             checked = true

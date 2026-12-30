@@ -66,8 +66,10 @@ class ProjectConfigurationCliTest(unittest.TestCase):
         return result
 
     def read_document(self, path):
-        document = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(document["schemaVersion"], "cjdoc.doc-ir/22")
+        exported = self.invoke("export", "--input", path, "--format", "json", "--stdout")
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        document = json.loads(exported.stdout)
+        self.assertEqual(document["schemaVersion"], "cjdoc.doc-ir/23")
         self.assertIn("answer", {item["name"] for item in document["declarations"]})
         return document
 
@@ -77,7 +79,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
                        '[analysis]\naudience = "all"\njobs = 2\n')
         self.generate()
         output = self.project / "published"
-        document = self.read_document(output / "docs.json")
+        document = self.read_document(output / "doc-ir")
         self.assertEqual(document["configuration"]["audience"], "all")
         self.assertTrue((output / "html/index.html").is_file())
         self.assertFalse((self.cwd / "published").exists())
@@ -88,7 +90,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
                        '[analysis]\naudience = "package"\n')
         selected = self.root / "cli-output"
         self.generate("--format", "json", "--output", selected, "--audience", "all")
-        document = self.read_document(selected / "docs.json")
+        document = self.read_document(selected / "doc-ir")
         self.assertEqual(document["configuration"]["audience"], "all")
         self.assertFalse((selected / "html").exists())
         self.assertFalse((selected / "markdown").exists())
@@ -187,7 +189,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
                                    "--no-cache", "--lint-profile", "off", "--format", "json",
                                    "--format", "html", "--doc-version", revision, "--output", output)
             self.assertEqual(produced.returncode, 0, produced.stderr)
-            paths.append(output / "docs.json")
+            paths.append(output / "doc-ir")
 
         def query(snapshots, args, exit_code=0):
             command = [self.binary, "query", *[value for path in snapshots for value in ("--snapshot", path)],
@@ -248,7 +250,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
         self.configure()
         output = self.root / "metadata-stable-output"
         self.generate("--format", "json", "--output", output)
-        accepted = (output / "docs.json").read_bytes()
+        accepted = (output / "doc-ir/manifest.json").read_bytes()
         for settings in (
                 '[["metadata"]]\n',
                 '["metadata" . "groups"]\n',
@@ -265,13 +267,13 @@ class ProjectConfigurationCliTest(unittest.TestCase):
                                      "--format", "json", "--output", output,
                                      "--lint-profile", "off", "--no-cache")
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual((output / "docs.json").read_bytes(), accepted)
+                self.assertEqual((output / "doc-ir/manifest.json").read_bytes(), accepted)
 
     def test_invalid_overridden_configuration_cannot_replace_previous_output(self):
         self.configure()
         output = self.root / "stable-output"
         self.generate("--format", "json", "--output", output)
-        accepted = (output / "docs.json").read_bytes()
+        accepted = (output / "doc-ir/manifest.json").read_bytes()
         (self.project / "docs").mkdir()
         (self.project / "docs/index.md").write_text("# Project\n", encoding="utf-8")
         invalid = [
@@ -312,7 +314,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
                                      "--lint-profile", "off", "--no-cache", "--format", "json",
                                      "--output", output)
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual((output / "docs.json").read_bytes(), accepted)
+                self.assertEqual((output / "doc-ir/manifest.json").read_bytes(), accepted)
 
     def test_semantic_source_configuration_needs_no_cli_switch(self):
         self.configure('[output]\nformats = ["json"]\n')
@@ -444,7 +446,7 @@ class ProjectConfigurationCliTest(unittest.TestCase):
             self.fail("serve did not publish the expected rebuild state")
 
         initial = wait_status(lambda status: status["successfulBuilds"] >= 1)
-        document_path = self.project / "published/docs.json"
+        document_path = self.project / "published/doc-ir"
         first = self.read_document(document_path)
         self.assertEqual(first["configuration"]["audience"], "all")
         self.assertFalse(any(provider["name"] == "chir" for provider in first["providers"]))
@@ -482,16 +484,16 @@ class ProjectConfigurationCliTest(unittest.TestCase):
             self.assertEqual(rejected.status, 400)
             self.assertIsNone(rejected.getheader("Location"))
             rejected.read()
-        accepted = document_path.read_bytes()
+        accepted = (document_path / "manifest.json").read_bytes()
         self.configure('[output]\nformats = ["not-a-format"]\n', source_mode=False)
         invalid = wait_status(lambda status: status["builds"] > changed["builds"])
         self.assertEqual(invalid["status"], "error")
-        self.assertEqual(document_path.read_bytes(), accepted)
+        self.assertEqual((document_path / "manifest.json").read_bytes(), accepted)
         self.configure(output_settings.replace('"published"', '"another-output"'))
         moved = wait_status(lambda status: status["builds"] > invalid["builds"])
         self.assertEqual(moved["status"], "error")
-        self.assertEqual(document_path.read_bytes(), accepted)
-        self.assertFalse((self.project / "another-output/docs.json").exists())
+        self.assertEqual((document_path / "manifest.json").read_bytes(), accepted)
+        self.assertFalse((self.project / "another-output/doc-ir").exists())
         self.configure(output_settings + '[analysis]\naudience = "package"\n')
         recovered = wait_status(lambda status: status["successfulBuilds"] > changed["successfulBuilds"])
         self.assertEqual(recovered["status"], "ok")
@@ -523,8 +525,8 @@ class ProjectConfigurationCliTest(unittest.TestCase):
     def test_help_and_source_free_replay_ignore_invalid_project_configuration(self):
         self.configure()
         captured = self.generate("--format", "json", "--stdout")
-        snapshot = self.root / "frozen.json"
-        snapshot.write_text(captured.stdout, encoding="utf-8")
+        self.generate("--format", "json", "--output", self.root / "frozen")
+        snapshot = self.root / "frozen/doc-ir"
         self.configure('[outputs]\ndirectory = "bad"\n', source_mode=False)
         for command in (("generate",), ("check",), ("serve",), ("render",), ("diff",),
                         ("query",), ("mcp",), ("schema",), ("versions", "compose")):
@@ -539,8 +541,9 @@ class ProjectConfigurationCliTest(unittest.TestCase):
         result = self.invoke("render", "--input", snapshot, "--format", "json", "--format", "html",
                              "--agent-full", "--output", replay, cwd=self.project)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads((replay / "docs.json").read_text(encoding="utf-8")),
-                         json.loads(captured.stdout))
+        replay_exported = self.invoke("export", "--input", replay / "doc-ir", "--format", "json", "--stdout")
+        self.assertEqual(replay_exported.returncode, 0, replay_exported.stderr)
+        self.assertEqual(json.loads(replay_exported.stdout), json.loads(captured.stdout))
         full_reference = (replay / "html/llms-full.txt").read_text(encoding="utf-8")
         self.assertIn("public func answer(): Int64", full_reference)
 

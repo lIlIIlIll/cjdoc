@@ -105,16 +105,17 @@ internal func appendBreadcrumbs(w: HtmlWriter, ariaLabel: String,
 }
 
 protected func renderHtmlIndex(documentation: DocumentationSet, projection: RenderProjection,
-    locale!: String = "en", docVersion!: ?String = None): Array<String> {
+    locale!: String = "en", docVersion!: ?String = None, readerOnly!: Bool = false): Array<String> {
     let w = HtmlWriter(apiRoutes: projection.apiRoutes, unprefixedApiLocale: projection.unprefixedApiLocale)
     let pageTitle = documentation.project.name + " " + label(locale, "API documentation", "API 文档")
     appendPageStart(w, pageTitle, "", documentation, projection, locale: locale,
-        docVersion: docVersion, agentReadable: true, alternateMarkdown: Some("agent/pages/index.md"),
+        docVersion: docVersion, agentReadable: !readerOnly,
+        alternateMarkdown: if (readerOnly) { None } else { Some("agent/pages/index.md") },
         currentPagePath: Some("index.html"))
     appendPageTitleHeader(w, "home") { title => title.text(documentation.project.name) }
     appendHomeIntroduction(w, documentation, projection, locale)
-    appendHomePackageIndex(w, projection, locale)
-    appendHomeGenerationDetails(w, documentation, projection, locale)
+    appendHomePackageIndex(w, projection, locale, readerOnly: readerOnly)
+    appendHomeGenerationDetails(w, documentation, projection, locale, readerOnly: readerOnly)
     appendPageEnd(w, documentation, locale: locale)
     w.completedBuffer().parts()
 }
@@ -170,7 +171,8 @@ internal func appendSourceDisclosure(w: HtmlWriter, source: String, summary: Str
 }
 
 protected func renderPackagePage(documentation: DocumentationSet, projection: RenderProjection,
-    pkg: ProjectedPackage, pageFile: String, locale!: String = "en", docVersion!: ?String = None): String {
+    pkg: ProjectedPackage, pageFile: String, locale!: String = "en", docVersion!: ?String = None,
+    readerOnly!: Bool = false): String {
     let packageDoc = pkg.source
     let canonical = projection.packageFile(packageDoc.moduleId, packageDoc.name)
     let compatibility = pageFile != canonical
@@ -180,12 +182,15 @@ protected func renderPackagePage(documentation: DocumentationSet, projection: Re
     appendPageStart(w, "${label(locale, "Package", "包")} ${packageDoc.name}", prefix,
         documentation, projection, locale: locale, docVersion: docVersion,
         currentPackagePath: Some(apiHtmlFileHref(canonical)),
-        currentRoute: if (compatibility) { "package-alias" } else { "api" }, agentReadable: true,
+        currentRoute: if (compatibility) { "package-alias" } else { "api" },
+        agentReadable: !readerOnly,
         currentPagePath: Some(apiHtmlFileHref(pageFile)),
         canonical: Some(prefix + apiHtmlWebPath(canonical)),
         generatedPageId: if (compatibility) { None } else { Some(identity) },
         packageAliasFor: if (compatibility) { Some(identity) } else { None },
-        alternateMarkdown: Some(agentPackageMarkdownPath(packageDoc.moduleId, packageDoc.name)))
+        alternateMarkdown: if (readerOnly) { None } else {
+            Some(agentPackageMarkdownPath(packageDoc.moduleId, packageDoc.name))
+        })
     appendBreadcrumbs(w, label(locale, "Breadcrumb", "面包屑导航"),
         [(label(locale, "Home", "首页"), documentationRouteHref(prefix + "index.html"))]) { item =>
         item.text(label(locale, "Package", "包") + " ")

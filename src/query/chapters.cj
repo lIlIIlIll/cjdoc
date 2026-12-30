@@ -198,10 +198,9 @@ private func queryCapturedDescription(raw: JsonObject, symbol: query_model.Symbo
 
 private func queryCapturedDiagnostics(input: QuerySnapshotInput, symbolId: String): (String, JsonNode) {
     let values = JsonNode.array()
-    let diagnostics = input.raw.get("diagnostics").getOrDefault({ => JsonNode.array() }).asArray()
-    for (index in 0..diagnostics.size()) {
+    let diagnostics = input.raw.get("diagnostics").getOrThrow().asArray()
+    for (index in input.snapshot.diagnosticIndices(symbolId)) {
         let diagnostic = diagnostics[index].asObject()
-        if (queryString(diagnostic, "symbolId") != symbolId) { continue }
         if (diagnostic.contains("path")) {
             let out = StringBuilder()
             appendDiagnostic(out, input.documentation.diagnostics[index])

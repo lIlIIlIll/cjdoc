@@ -311,3 +311,123 @@ class OutputSpoolSymlinkTamperTest {
         } finally { let _ = removeIfExists(parent, recursive: true) }
     }
 }
+
+@Test
+class OutputReaderProfileBudgetTest {
+    @TestCase
+    func readerProfileBudgetsKeepOrdinaryDefaultsUnchanged(): Unit {
+        let ordinaryBudget = outputHashBudget(false)
+        ordinaryBudget.reserve(OUTPUT_ARTIFACT_LIMIT, "ordinary")
+        @ExpectThrows(ordinaryBudget.reserve(OUTPUT_ARTIFACT_LIMIT + 1, "ordinary-over"))
+        let ordinaryTotal = outputHashBudget(false)
+        for (_ in 0..8) {
+            ordinaryTotal.reserve(OUTPUT_ARTIFACT_LIMIT, "chunk")
+        }
+        @ExpectThrows(ordinaryTotal.reserve(1, "ordinary-total-over"))
+
+        let readerBudget = outputHashBudget(true)
+        readerBudget.reserve(OUTPUT_READER_ARTIFACT_LIMIT, "reader")
+        @ExpectThrows(readerBudget.reserve(OUTPUT_READER_ARTIFACT_LIMIT + 1, "reader-over"))
+        let readerTotal = outputHashBudget(true)
+        for (_ in 0..16) {
+            readerTotal.reserve(OUTPUT_READER_ARTIFACT_LIMIT, "chunk")
+        }
+        @ExpectThrows(readerTotal.reserve(1, "reader-total-over"))
+    }
+
+    @TestCase
+    func readerManifestFitsFiftyThousandCanonicalHtmlPathsAndRejectsBadProfiles(): Unit {
+        let budget = OutputArtifactPathBudget(readerOnly: true)
+        let digest = Sha256Digest.digest("")
+        let files = ArrayList<OwnedOutputFile>()
+        for (index in 0..50000) {
+            let bulk = index / 1000
+            let path = "html/reader_scale/bulk${bulk}/lookup${index}/index.html"
+            budget.commit(path, budget.check(path))
+            files.add(OwnedOutputFile(path, digest))
+        }
+        // Ordinary profile still enforces the 65,536 staged tree entry cap on deep directory layouts.
+        let ordinaryBudget = OutputArtifactPathBudget(readerOnly: false)
+        @ExpectThrows({ =>
+            for (index in 0..50000) {
+                let bulk = index / 1000
+                let path = "html/reader_scale/bulk${bulk}/lookup${index}/index.html"
+                ordinaryBudget.commit(path, ordinaryBudget.check(path))
+            }
+        }())
+        let parts = outputManifest(files.toArray(), readerOnly: true)
+        let text = String.join(parts, delimiter: "")
+        @Expect(text.size < OUTPUT_MANIFEST_LIMIT)
+        let parsed = parseOwnedManifest(text)
+        @Expect(parsed.readerOnly)
+        @Expect(parsed.files.size, 50000)
+
+        let ordinaryText = String.join(outputManifest([OwnedOutputFile("index.html", digest)]), delimiter: "")
+        @Expect(!parseOwnedManifest(ordinaryText).readerOnly)
+        @Expect(!ordinaryText.contains("\"profile\""))
+
+        let badProfile = "{\"schemaVersion\":\"${OUTPUT_MANIFEST_SCHEMA}\",\"digestAlgorithm\":\"sha256\",\"profile\":\"unknown\",\"files\":{}}\n"
+        @ExpectThrows(parseOwnedManifest(badProfile))
+        let nonStringProfile = "{\"schemaVersion\":\"${OUTPUT_MANIFEST_SCHEMA}\",\"digestAlgorithm\":\"sha256\",\"profile\":1,\"files\":{}}\n"
+        @ExpectThrows(parseOwnedManifest(nonStringProfile))
+        let extraField = "{\"schemaVersion\":\"${OUTPUT_MANIFEST_SCHEMA}\",\"digestAlgorithm\":\"sha256\",\"profile\":\"reader\",\"extra\":true,\"files\":{}}\n"
+        @ExpectThrows(parseOwnedManifest(extraField))
+    }
+
+    @TestCase
+    func readerPublicationSupportsLargeArtifactReplacementAndOrdinaryDowngrade(): Unit {
+        let parent = createOutputTestTempDirectory()
+        let output = parent.join("site")
+        let overOrdinary = OUTPUT_ARTIFACT_LIMIT + 1
+        try {
+            let largePayload = Array<Byte>(overOrdinary, repeat: b'a')
+            // Ordinary publication must still reject > 64 MiB.
+            @ExpectThrows(withOutputPublication(output.toString(), false, { pub =>
+                let store = pub.begin()
+                let _ = store.addOwnedBytes("search-index.json", "application/json", largePayload)
+                0
+            }))
+            @Expect(!exists(output))
+
+            // Reader publication accepts > 64 MiB (<= 96 MiB) and records profile.
+            let _ = withOutputPublication(output.toString(), false, { pub =>
+                let store = pub.begin(readerOnly: true)
+                let _ = store.addOwnedBytes("search-index.json", "application/json", largePayload)
+                0
+            })
+            let manifest1 = parseOwnedManifest(String.fromUtf8(File.readFrom(output.join(".cjdoc-output.json"))))
+            @Expect(manifest1.readerOnly)
+            @Expect(FileInfo(output.join("search-index.json")).size, overOrdinary)
+
+            // Re-publishing Reader over Reader works with > 64 MiB previous & next.
+            let _ = withOutputPublication(output.toString(), false, { pub =>
+                let store = pub.begin(readerOnly: true)
+                let _ = store.addOwnedBytes("search-index.json", "application/json", largePayload)
+                let _ = store.addText("index.html", "text/html", "<html>ok</html>")
+                0
+            })
+            let manifest2 = parseOwnedManifest(String.fromUtf8(File.readFrom(output.join(".cjdoc-output.json"))))
+            @Expect(manifest2.readerOnly)
+            @Expect(manifest2.files.size, 2)
+
+            // Ordinary publication replacing a Reader publication rejects > 64 MiB next...
+            @ExpectThrows(withOutputPublication(output.toString(), false, { pub =>
+                let store = pub.begin(readerOnly: false)
+                let _ = store.addOwnedBytes("search-index.json", "application/json", largePayload)
+                0
+            }))
+            @Expect(parseOwnedManifest(String.fromUtf8(File.readFrom(output.join(".cjdoc-output.json")))).readerOnly)
+
+            // ...but succeeds when next fits ordinary limits, clearing the Reader profile.
+            let _ = withOutputPublication(output.toString(), false, { pub =>
+                let store = pub.begin(readerOnly: false)
+                let _ = store.addText("index.html", "text/html", "<html>small</html>")
+                0
+            })
+            let manifest3 = parseOwnedManifest(String.fromUtf8(File.readFrom(output.join(".cjdoc-output.json"))))
+            @Expect(!manifest3.readerOnly)
+            @Expect(manifest3.files.size, 1)
+            @Expect(!exists(output.join("search-index.json")))
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+}

@@ -277,9 +277,18 @@ class AssessmentEvidenceTests(unittest.TestCase):
         closure = runtime.source_closure(REPO, [project])
         identities = [{"path": item["relative"].as_posix(), "name": item["name"],
                        "version": item["version"], "identity": item["identity"]} for item in closure]
-        snapshot = REPO / "tests/fixtures/golden-v22/unsupported.docs.json"
+        bundle = REPO / "tests/fixtures/golden-v23/unsupported"
+        manifest = json.loads((bundle / "manifest.json").read_bytes())
+        modules = json.loads((bundle / "modules/modules.json").read_bytes())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        snapshot = write_json(Path(directory.name) / "export.json", {
+            "schemaVersion": "cjdoc.doc-ir/23", "apiCollectionState": manifest["apiCollectionState"],
+            "modules": modules["modules"], "dependencies": modules["dependencies"], "declarations": [],
+        })
         capture = SimpleNamespace(protocol={"tasks": [self.task]},
-                                  manifest={"snapshots": [{"sha256": provenance.digest_of(snapshot)}]})
+                                  manifest={"snapshots": [{"sha256": provenance.digest_of(bundle / "manifest.json"),
+                                                           "exportSha256": provenance.digest_of(snapshot)}]})
         verification = {"receipt": {"scopes": {self.task["scope"]: {"sourceIdentities": identities}}}}
         self.evidence = Evidence(REPO, {"unsupported-fixture": snapshot}, capture, verification)
         manifest = project / "cjpm.toml"

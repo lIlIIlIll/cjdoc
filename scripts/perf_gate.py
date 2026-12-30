@@ -171,8 +171,17 @@ def read_measurement(stdout: str) -> dict[str, int | None]:
     return {"elapsedMs": elapsed, "peakRssKiB": rss}
 
 
-def validate_document(path: Path, minimum: int) -> str:
-    document = strict_load(path, description="performance Doc IR")
+def validate_document(binary: Path, bundle: Path, minimum: int, repo: Path,
+                      cpu: int | None) -> str:
+    manifest = bundle / "manifest.json"
+    if not manifest.is_file():
+        raise ValueError(f"performance run did not emit Doc IR manifest: {manifest}")
+    if (bundle.parent / "docs.json").exists():
+        raise ValueError("performance run unexpectedly emitted legacy docs.json")
+    exported = run_checked([
+        str(binary), "export", "--input", str(bundle), "--format", "json", "--stdout",
+    ], repo, cpu)
+    document = strict_loads(exported.stdout, description="performance Doc IR")
     declarations = document.get("declarations")
     diagnostics = document.get("diagnostics")
     if document.get("schemaVersion") != f"cjdoc.doc-ir/{CURRENT_GOLDEN_VERSION}":
@@ -183,7 +192,7 @@ def validate_document(path: Path, minimum: int) -> str:
         isinstance(item, dict) and item.get("severity") == "error" for item in diagnostics
     ):
         raise ValueError("performance run emitted error diagnostics")
-    return sha256(path)
+    return sha256(manifest)
 
 
 def measure_profiles(binary: Path, profiles: list[dict[str, Any]], cycles: int,
@@ -203,7 +212,7 @@ def measure_profiles(binary: Path, profiles: list[dict[str, Any]], cycles: int,
             str(binary), "generate", "--project", str(project), "--format", "json",
             "--output", str(prewarm), "--cache-dir", str(cache), "--jobs", "1",
         ], repo, cpu)
-        reference_checksum = validate_document(prewarm / "docs.json", minimum)
+        reference_checksum = validate_document(binary, prewarm / "doc-ir", minimum, repo, cpu)
         variants: dict[str, list[dict[str, int | None]]] = {"cold": [], "warm": []}
         order = ["cold", "warm", "warm", "cold"] * cycles
         for run_index, variant in enumerate(order):
@@ -218,7 +227,7 @@ def measure_profiles(binary: Path, profiles: list[dict[str, Any]], cycles: int,
             else:
                 command.extend(["--cache-dir", str(cache)])
             measured = read_measurement(run_checked(command, repo, cpu).stdout)
-            checksum = validate_document(output / "docs.json", minimum)
+            checksum = validate_document(binary, output / "doc-ir", minimum, repo, cpu)
             if checksum != reference_checksum:
                 raise ValueError(f"{name}/{variant} output checksum changed across ABBA runs")
             variants[variant].append(measured)
@@ -359,7 +368,7 @@ def measure_identities(binary: Path, profiles: list[dict[str, Any]], repo: Path,
             "name": name,
             "project": profile["project"],
             "minDeclarations": profile["minDeclarations"],
-            "docsSha256": validate_document(output / "docs.json", profile["minDeclarations"]),
+            "docsSha256": validate_document(binary, output / "doc-ir", profile["minDeclarations"], repo, cpu),
             "variants": {},
         })
     return results

@@ -19,8 +19,11 @@ private func localizedParameterExists(symbol: SymbolDoc, name: String): Bool {
     false
 }
 
-private func localizedSingleField(kind: String): Bool {
-    ["summary", "description", "param", "return", "deprecated"].contains(kind)
+internal func localizedSingleField(kind: String): Bool {
+    match (kind) {
+        case "summary" | "description" | "param" | "return" | "deprecated" => true
+        case _ => false
+    }
 }
 
 internal func validateLocalizedItems(documentation: DocumentationSet, symbol: SymbolDoc,
@@ -109,10 +112,13 @@ protected func prepareDocumentationLanguages(documentation: DocumentationSet, pr
             validateDeclarationTags(documentation, symbol, comment)
             let noOptions: ?public_model.DocumentationLanguageOptions = None
             let options = profiles.get(symbol.moduleId).getOrDefault({ => noOptions })
-            let (hasAdmonitions, hasOtherLocalizedFields) = localizedCommentFeatures(comment)
-            if (options.isNone() && !hasAdmonitions && !hasOtherLocalizedFields) { continue }
-            let language: ?String = match (options) { case Some(value) => Some(value.defaultLanguage); case None => None }
-            let admonitionsOnly = options.isNone() && hasAdmonitions && !hasOtherLocalizedFields
+            var admonitionsOnly = false
+            if (options.isNone()) {
+                let (hasAdmonitions, hasOtherLocalizedFields) = localizedCommentFeatures(comment)
+                if (!hasAdmonitions && !hasOtherLocalizedFields) { continue }
+                admonitionsOnly = hasAdmonitions && !hasOtherLocalizedFields
+            }
+            let language = options.map({ profile => profile.defaultLanguage })
             let localized = if (admonitionsOnly) {
                 parseAdmonitionsOnlyComment(comment, documentation.diagnostics, symbol.id)
             } else {
@@ -161,6 +167,7 @@ private func localizedDefaultView(value: DocComment): DocComment {
             if (item.tag.name == "description") { description = item.tag.description }
         }
     }
+    if (summary == value.summaryMarkdown && description == value.descriptionMarkdown) { return value }
     let result = DocComment(value.raw, summary, description)
     result.defaultLanguage = value.defaultLanguage; result.commentSource = value.commentSource
     result.localizationScope = value.localizationScope

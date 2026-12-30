@@ -217,6 +217,7 @@ internal func publicSymbol(value: SymbolDoc, sourceMapper: PublicSourceMapper,
         case Some(state) => state
         case None => "unavailable"
     }
+    let signatureTokens = value.sourceApiSignatureTokens.toArray()
     let declarationSource = sourceMapper.range(value.moduleId, value.source)
     let parameters = ArrayList<public_model.ParameterDoc>()
     let annotations = ArrayList<public_model.AnnotationDoc>()
@@ -262,11 +263,11 @@ internal func publicSymbol(value: SymbolDoc, sourceMapper: PublicSourceMapper,
         origin: public_model.DeclarationOrigin(kind: value.origin.kind,
             macroSymbolId: value.origin.macroSymbolId),
         signatureHighlight: markdownContext.highlight(value.sourceSignature, "cangjie",
-            witness: value.sourceApiSignatureTokens.toArray()),
+            witness: signatureTokens),
         sourceApiSignature: if (value.sourceApiSignatureTokens.isEmpty()) {
             public_model.SourceApiSignature("unavailable")
         } else {
-            public_model.SourceApiSignature("available", tokens: value.sourceApiSignatureTokens.toArray())
+            public_model.SourceApiSignature("available", tokens: signatureTokens)
         })
 }
 
@@ -280,8 +281,9 @@ internal class PublicDeclarationProjection {
     init(documentation: DocumentationSet, sourceMapper: PublicSourceMapper,
         providerStatesByModule: HashMap<String, String>, audience: String, highlightMode!: String = "auto",
         highlightLanguages!: ?HighlightConfig = None,
-        highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES, externalOptions!: ?HighlightExternalOptions = None) {
-        let declarations = ArrayList<public_model.SymbolDoc>()
+        highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES, externalOptions!: ?HighlightExternalOptions = None,
+        packageShards!: Bool = false) {
+        let declarations = ArrayList<public_model.SymbolDoc>(documentation.symbols.size)
         let assetCollector = LocalAssetCollector(documentation.sourceFileOrigins)
         let markdownContext = MarkdownGenerationContext(highlightMode: highlightMode,
             allowLanguage: highlightLanguages.map({ config => { language: String => config.allowsLanguage(language) } }),
@@ -290,7 +292,15 @@ internal class PublicDeclarationProjection {
             externalOptions: externalOptions)
         let renderableIds = renderableSymbolIds(documentation, audience)
         let hiddenContext = MarkdownGenerationContext(highlightMode: "off")
+        var previousModule = ""
+        var previousPackage = ""
         for (symbol in documentation.symbols) {
+            if (packageShards && (symbol.moduleId != previousModule || symbol.packageName != previousPackage)) {
+                markdownContext.beginPackage()
+                hiddenContext.beginPackage()
+                previousModule = symbol.moduleId
+                previousPackage = symbol.packageName
+            }
             declarations.add(publicSymbol(symbol, sourceMapper, providerStatesByModule,
                 assetCollector, if (renderableIds.contains(symbol.id)) { markdownContext } else { hiddenContext }, renderableIds))
         }
@@ -470,7 +480,7 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
         providerProjection.statesByModule, request.audience, highlightBytes: highlightBytes,
         highlightMode: if (highlightConfig.mode == "off") { "off" } else { "auto" },
         highlightLanguages: highlightConfig,
-        externalOptions: externalOptions)
+        externalOptions: externalOptions, packageShards: request.directoryBundle)
     let renderableDeclarations = ArrayList<public_model.SymbolDoc>()
     for (declaration in declarationProjection.declarations) {
         if (declarationProjection.renderableIds.contains(declaration.id)) {
@@ -527,7 +537,7 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // Preserve all declarations/text without optional highlighting before the
     // existing fallback, if the stricter whole-document codec boundary is hit.
     if (canDropHighlights &&
-        !render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes)) {
+        !render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes, bundle: request.directoryBundle)) {
         return projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
             externalOptions, inventorySnapshot,
             retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics())
@@ -549,7 +559,7 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     let bound = bindDependencyNavigation(result, linkInputs, documentation.sourceFileOrigins.toArray(),
         inventorySnapshot, pendingLinks)
     if (!canDropHighlights) { return boundGeneratedDocumentation(bound, request) }
-    if (render_codec.docIrFitsEncodedBudget(bound, request.maxDocIrBytes)) {
+    if (render_codec.docIrFitsEncodedBudget(bound, request.maxDocIrBytes, bundle: request.directoryBundle)) {
         return bound
     }
     // Drop optional display metadata once before the bounded hard fallback;

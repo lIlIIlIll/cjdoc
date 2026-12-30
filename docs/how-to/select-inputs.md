@@ -115,7 +115,9 @@ cjdoc generate --project "$TASK_ROOT/workspace" \
 读出实际收集到的模块和声明：
 
 ```bash
-python3 - "$TASK_ROOT/site-default/docs.json" \
+cjdoc export --input "$TASK_ROOT/site-default/doc-ir" --format json --stdout \
+  > "$TASK_ROOT/site-default.logical.json"
+python3 - "$TASK_ROOT/site-default.logical.json" \
   "$TASK_ROOT/site-default/html/search-index.json" <<'PY'
 import json
 import sys
@@ -126,7 +128,7 @@ print("status:", doc["status"])
 print("modules:", [(m["role"], m["name"]) for m in doc["modules"]])
 print("on pages:", sorted({e["name"] for e in search["entries"]
                           if e["kind"] != "concept"}))
-print("in docs.json:", sorted({d["name"] for d in doc["declarations"]}))
+print("in Doc IR:", sorted({d["name"] for d in doc["declarations"]}))
 print("unsupported:", [(u["name"], u["reason"]) for u in doc["unsupportedDeclarations"]])
 PY
 ```
@@ -137,16 +139,16 @@ PY
 status: partial
 modules: [('workspace', 'app'), ('workspace', 'peer')]
 on pages: ['peerApi']
-in docs.json: ['hiddenApi', 'peerApi']
+in Doc IR: ['hiddenApi', 'peerApi']
 unsupported: [('featureApi', "it references undefined condition 'feature'; pass --cfg feature=<value>")]
 ```
 
 这四个默认行为都能看到：
 
 - 两个 workspace 成员都收集，`shared` 不收集——路径依赖需要显式开启。
-- `hiddenApi` 在 `docs.json` 里但不在页面和搜索里——默认受众 `external` 只展示 `public` 与 `protected`。
+- `hiddenApi` 在 Doc IR 里但不在页面和搜索里——默认受众 `external` 只展示 `public` 与 `protected`。
 - `featureApi` 缺席，因为它依赖没有给出的 `feature` 值，并被记进 `unsupportedDeclarations` 与 `CJDOC1019`。`status` 因此是 `partial`，生成本身没有失败。
-- `docs.json` 是完整快照，不是按受众过滤后的清单；不要把整个目录当作已脱敏的导出发布。
+- `doc-ir/` bundle 与导出的逻辑 JSON 都是完整快照，不是按受众过滤后的清单；不要把整个目录当作已脱敏的导出发布。
 
 ## 2. 加入路径依赖并给出条件编译值
 
@@ -159,8 +161,10 @@ cjdoc generate --project "$TASK_ROOT/workspace" \
 ```
 
 ```bash
+cjdoc export --input "$TASK_ROOT/site-extra/doc-ir" --format json --stdout \
+  > "$TASK_ROOT/site-extra.logical.json"
 python3 - "$TASK_ROOT/site-extra/html/search-index.json" \
-  "$TASK_ROOT/site-extra/docs.json" <<'PY'
+  "$TASK_ROOT/site-extra.logical.json" <<'PY'
 import json
 import sys
 
@@ -189,7 +193,7 @@ cjdoc generate --project "$TASK_ROOT/workspace" \
   --include-path-dependencies --cfg feature=basic
 ```
 
-**预期结果**：`$TASK_ROOT/site-basic/docs.json` 里没有 `featureApi`，`status` 回到 `complete`。比较不同选择时始终换一个新的 `--output`，不要复用上一次的目录。
+**预期结果**：导出 `$TASK_ROOT/site-basic/doc-ir` 后的逻辑 JSON 里没有 `featureApi`，`status` 回到 `complete`。比较不同选择时始终换一个新的 `--output`，不要复用上一次的目录。
 
 ### 内建条件 `os`、`arch`、`debug` 不会自动补值
 
@@ -233,7 +237,7 @@ print("search:", sorted({e["name"] for e in entries}))
 PY
 ```
 
-**预期结果**：搜索索引此时包含 `hiddenApi`。改成 `--audience package` 时它仍不出现，因为它是 `private`。受众不是访问控制：三种取值下 `docs.json` 都保留全部已捕获声明，发布前自己确认输出目录里放了什么。
+**预期结果**：搜索索引此时包含 `hiddenApi`。改成 `--audience package` 时它仍不出现，因为它是 `private`。受众不是访问控制：三种取值下 `doc-ir/` bundle 都保留全部已捕获声明，发布前自己确认输出目录里放了什么。
 
 ## 4. 显式指定依赖源码
 
@@ -244,7 +248,9 @@ cjdoc generate --project "$TASK_ROOT/workspace" \
   --format html --format json --output "$TASK_ROOT/site-external-source" \
   --dependency-source shared="$TASK_ROOT/workspace/shared"
 
-python3 - "$TASK_ROOT/site-external-source/docs.json" <<'PY'
+cjdoc export --input "$TASK_ROOT/site-external-source/doc-ir" --format json --stdout \
+  > "$TASK_ROOT/site-external-source.logical.json"
+python3 - "$TASK_ROOT/site-external-source.logical.json" <<'PY'
 import json
 import sys
 
@@ -323,7 +329,9 @@ cjdoc generate --project "$CACHE_PROJECT" \
 `--include-cached-dependencies` 打开缓存依赖读取，`--cjpm-cache` 指定 cjpm 实际使用的缓存根；只写后者会以 `2` 退出并提示 `--cjpm-cache requires --include-cached-dependencies`。
 
 ```bash
-python3 - "$CACHE_TASK_ROOT/cached-dependency-output/docs.json" <<'PY'
+cjdoc export --input "$CACHE_TASK_ROOT/cached-dependency-output/doc-ir" --format json --stdout \
+  > "$CACHE_TASK_ROOT/cached-dependency-output.logical.json"
+python3 - "$CACHE_TASK_ROOT/cached-dependency-output.logical.json" <<'PY'
 import json
 import sys
 
@@ -360,7 +368,9 @@ cjdoc generate --project "$TASK_ROOT/workspace" \
   --format json --output "$TASK_ROOT/site-verified" \
   --cfg feature=extra --build-context "$TASK_ROOT/build-context.json"
 
-python3 - "$TASK_ROOT/site-verified/docs.json" <<'PY'
+cjdoc export --input "$TASK_ROOT/site-verified/doc-ir" --format json --stdout \
+  > "$TASK_ROOT/site-verified.logical.json"
+python3 - "$TASK_ROOT/site-verified.logical.json" <<'PY'
 import json
 import sys
 
@@ -380,7 +390,7 @@ PY
 | 生成成功，但页面比预期少声明 | 依赖类型没有对应的开关 | 路径依赖加 `--include-path-dependencies`，缓存依赖加 `--include-cached-dependencies`，指定目录用 `--dependency-source` |
 | 带 `@When` 的声明消失，出现 `CJDOC1019` | 内建条件缺值、注解引用了未配置的自定义条件，或注解写法不受支持 | 按消息补值或修正注解。内建条件缺值会列出可用值，自定义条件缺值会点名该条件。`--cfg` 缺 `=` 会以 `2` 退出并提示 `--cfg requires NAME=VALUE` |
 | 生成成功，带 `@When` 的声明消失，没有 `CJDOC1019` | 已提供的值使条件不成立 | 如需生成该分支的文档，传入满足注解条件的 `--cfg NAME=VALUE` |
-| `docs.json` 里出现私有声明 | 完整快照的既有行为 | 受众只筛选展示产物；发布前确认放进输出的文件 |
+| `doc-ir/` bundle 里出现私有声明 | 完整快照的既有行为 | 受众只筛选展示产物；发布前确认放进输出的文件 |
 | warning `CJDOC1018: configured dependency source '...' is not accessible; skipped` | `--dependency-source` 的路径不存在或不可读 | 改为绝对路径后重试；相对路径以当前工作目录为基准 |
 | warning `CJDOC1018: configured dependency source '...' must contain cjpm.toml; skipped` | 指定目录不是 Cangjie 包 | 指向含 `cjpm.toml` 的包根 |
 | `error: dependency name must use non-empty ASCII alphanumeric, '_' or '-' dot-separated segments`，退出码 `2` | `NAME=PATH` 左侧含空格、`/` 等字符 | 用 ASCII 字母、数字、`_`、`-`，必要时用点分段 |

@@ -465,8 +465,8 @@ private class McpServer {
             writeResult(id, JsonNode.object())
             return
         }
-        if (!["tools/list", "tools/call", "resources/list", "resources/read",
-            "resources/templates/list"].contains(method)) {
+        if ((catalog.touchedShards && method.startsWith("resources/")) ||
+            !["tools/list", "tools/call", "resources/list", "resources/read", "resources/templates/list"].contains(method)) {
             writeError(Some(id), MCP_JSONRPC_METHOD_NOT_FOUND, "method not found: ${method}")
             return
         }
@@ -523,7 +523,7 @@ private class McpServer {
         let resources = JsonNode.object()
         resources.put("listChanged", JsonNode.boolean(false))
         resources.put("subscribe", JsonNode.boolean(false))
-        capabilities.put("resources", resources)
+        if (!catalog.touchedShards) { capabilities.put("resources", resources) }
         let serverInfo = JsonNode.object()
         serverInfo.put("name", JsonNode.string(MCP_SERVER_NAME))
         serverInfo.put("version", JsonNode.string(MCP_SERVER_VERSION))
@@ -531,7 +531,9 @@ private class McpServer {
         result.put("protocolVersion", JsonNode.string(MCP_PROTOCOL_VERSION))
         result.put("capabilities", capabilities)
         result.put("serverInfo", serverInfo)
-        result.put("instructions", JsonNode.string(MCP_SERVER_INSTRUCTIONS))
+        result.put("instructions", JsonNode.string(if (catalog.touchedShards) {
+            "Use get_symbol with symbolId. Only touched shards and direct outgoing relations are verified."
+        } else { MCP_SERVER_INSTRUCTIONS }))
         negotiated = true
         writeResult(id, result)
     }
@@ -550,7 +552,7 @@ private class McpServer {
             return
         }
         let tools = JsonNode.array()
-        for (operation in MCP_TOOL_OPERATIONS) {
+        for (operation in MCP_TOOL_OPERATIONS where !catalog.touchedShards || operation == "get_symbol") {
             let inputSchema = mcpOptionalSchema(documentationQueryOperationSchema(operation), operation)
             if (inputSchema.isNone()) {
                 writeError(Some(id), MCP_JSONRPC_INTERNAL_ERROR,
@@ -560,8 +562,10 @@ private class McpServer {
             tools.add(mcpToolDefinition(operation, inputSchema.getOrThrow(),
                 outputSchema.getOrThrow()))
         }
-        tools.add(mcpToolDefinition("diff_api", mcpSchemaNode(MCP_DIFF_INPUT, "diff_api"),
-            mcpSchemaNode(schemaTextForCli("api-diff"), "api-diff")))
+        if (!catalog.touchedShards) {
+            tools.add(mcpToolDefinition("diff_api", mcpSchemaNode(MCP_DIFF_INPUT, "diff_api"),
+                mcpSchemaNode(schemaTextForCli("api-diff"), "api-diff")))
+        }
         let result = JsonNode.object()
         result.put("tools", tools)
         writeResult(id, result)
@@ -574,7 +578,8 @@ private class McpServer {
                 "tools/call requires a tool name")
             return
         }
-        if (nameValue != "diff_api" && !MCP_TOOL_OPERATIONS.contains(nameValue)) {
+        if ((catalog.touchedShards && nameValue != "get_symbol") ||
+            (nameValue != "diff_api" && !MCP_TOOL_OPERATIONS.contains(nameValue))) {
             writeError(Some(id), MCP_JSONRPC_INVALID_PARAMS, "unknown tool: ${nameValue}")
             return
         }

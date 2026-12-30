@@ -117,8 +117,9 @@ class ReportPublicationTest(unittest.TestCase):
             before, after = root / "before", root / "after"
             write_project(before, "removedValue")
             write_project(after, "newValue")
-            snapshot = root / "after.json"
-            snapshot.write_bytes(self.cli(*self.generation(after), "--format", "json", "--stdout"))
+            capture = root / "after-capture"
+            self.cli(*self.generation(after), "--format", "json", "--output", capture)
+            snapshot = capture / "doc-ir"
             replay = ("render", "--input", snapshot)
             for file, command in (("before", self.generation(before)), ("after", replay)):
                 (root / f"{file}-surface.json").write_bytes(self.cli(*command, "--format", "api-surface", "--stdout"))
@@ -174,7 +175,7 @@ class ReportPublicationTest(unittest.TestCase):
                     output = root / name
                     site = self.site(self.generation(project), output, flags,
                                      ("--format", "json", "--site-base-url", base))
-                    replay = ("render", "--input", output / "docs.json")
+                    replay = ("render", "--input", output / "doc-ir")
                     offline = self.site(replay, root / (name + "-offline"), flags,
                                         ("--site-base-url", base + "/"))
                     xml = (site / "sitemap.xml").read_bytes()

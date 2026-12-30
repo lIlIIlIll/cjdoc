@@ -4,13 +4,13 @@ package cjdoc.schema_data
 private let DOC_IR_ROOT = """
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v22.schema.json",
-  "title": "cjdoc Doc IR v22",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23.schema.json",
+  "title": "cjdoc Doc IR v23",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "generator", "status", "apiCollectionState", "documentationRevision", "project", "configuration", "metadata", "providers", "modules", "packages", "files", "declarations", "assets", "orphanDocComments", "macroInvocations", "unsupportedDeclarations", "unboundSemanticDeclarations", "diagnostics", "dependencies", "documentSets"],
   "properties": {
-    "schemaVersion": {"const": "cjdoc.doc-ir/22"},
+    "schemaVersion": {"const": "cjdoc.doc-ir/23"},
     "generator": {"$ref": "#/$defs/generator"},
     "status": {"enum": ["complete", "partial"]},
     "apiCollectionState": {"enum": ["resolved", "partial", "unavailable"]},
@@ -393,5 +393,5 @@ private func buildDocIrSchema(): String {
     out.toString()
 }
 
-public let DOC_IR_V22_SCHEMA = buildDocIrSchema()
-public let DOC_IR_SCHEMA = DOC_IR_V22_SCHEMA.replace("doc-ir-v22.schema.json", "doc-ir.schema.json")
+public let DOC_IR_V23_SCHEMA = buildDocIrSchema()
+public let DOC_IR_SCHEMA = DOC_IR_V23_SCHEMA.replace("doc-ir-v23.schema.json", "doc-ir.schema.json")

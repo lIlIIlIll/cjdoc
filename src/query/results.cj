@@ -240,7 +240,7 @@ internal func querySnapshotNode(input: QuerySnapshotInput): JsonObject {
 }
 
 internal func queryScopeNode(request: JsonObject, inputs: ArrayList<QuerySnapshotInput>,
-    catalogId: String): JsonObject {
+    catalogId: String, verificationScope!: ?String = None): JsonObject {
     let scope = JsonNode.object()
     let requested = JsonNode.object()
     for (index in 0..request.size()) { requested.put(request.nameAt(index), request.valueAt(index)) }
@@ -253,6 +253,9 @@ internal func queryScopeNode(request: JsonObject, inputs: ArrayList<QuerySnapsho
     let snapshots = JsonNode.array()
     for (input in inputs) { snapshots.add(querySnapshotNode(input)) }
     scope.put("snapshots", snapshots)
+    if (let Some(vs) <- verificationScope) {
+        scope.put("verificationScope", JsonNode.string(vs))
+    }
     scope
 }
 
@@ -304,13 +307,15 @@ internal func newDocumentationQueryResponse(request: JsonObject, status: String,
     inputs: ArrayList<QuerySnapshotInput>, catalogId: String,
     selection!: ?JsonObject = None, result!: ?JsonObject = None,
     completeness!: ?JsonObject = None, text!: String = "",
-    sources!: ?JsonArray = None, error!: ?JsonObject = None): JsonObject {
+    sources!: ?JsonArray = None, error!: ?JsonObject = None,
+    verificationScope!: ?String = None): JsonObject {
     let envelope = JsonNode.object()
     envelope.put("schemaVersion", JsonNode.string(QUERY_RESULT_SCHEMA_VERSION))
     envelope.put("status", JsonNode.string(status))
     envelope.put("operation", JsonNode.string(if (request.kind() == JsonKind.Object) {
         queryString(request, "operation") } else { "" }))
-    envelope.put("scope", queryScopeNode(request, inputs, catalogId))
+    envelope.put("scope", queryScopeNode(request, inputs, catalogId,
+        verificationScope: verificationScope))
     match (selection) {
         case Some(value) => envelope.put("selection", value)
         case None => envelope.put("selection", JsonNode.nullValue)
@@ -466,13 +471,14 @@ protected class QueryOutcome {
     }
 
     func toResponse(request: JsonObject, inputs: ArrayList<QuerySnapshotInput>,
-        catalogId: String): JsonObject {
+        catalogId: String, verificationScope!: ?String = None): JsonObject {
         returned = if (scope == "relations") { relations.size } else { items.size }
         newDocumentationQueryResponse(request, status, inputs, catalogId,
             selection: selection,
             result: queryResultNode(items, relations, reports, facets),
             completeness: queryCompletenessNode(inputs, this),
-            text: text, sources: querySourcesNode(sources), error: error)
+            text: text, sources: querySourcesNode(sources), error: error,
+            verificationScope: verificationScope)
     }
 }
 

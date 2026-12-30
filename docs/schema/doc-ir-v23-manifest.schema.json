@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-manifest.schema.json",
+  "title": "cjdoc Doc IR v23 Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "generator", "status", "apiCollectionState", "documentationRevision",
+    "project", "configuration", "providers", "shardingPolicy", "budgets", "summary",
+    "languages", "shards", "extensions"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-manifest/23" },
+    "generator": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "version", "toolchain"],
+      "properties": {
+        "name": { "const": "cjdoc" },
+        "version": { "type": "string", "minLength": 1 },
+        "toolchain": { "type": "string" }
+      }
+    },
+    "status": { "enum": ["complete", "partial"] },
+    "apiCollectionState": { "enum": ["resolved", "partial", "unavailable"] },
+    "documentationRevision": { "type": "string" },
+    "project": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "kind", "repository"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "repository": { "anyOf": [{ "$ref": "doc-ir-v23-common.schema.json#/$defs/repository" }, { "type": "null" }] }
+      }
+    },
+    "configuration": {
+      "type": "object", "additionalProperties": false,
+      "required": ["audience", "lintProfile", "cfgProfile"],
+      "properties": {
+        "audience": { "enum": ["external", "package", "all"] },
+        "lintProfile": { "enum": ["off", "standard", "strict"] },
+        "cfgProfile": { "type": "string", "minLength": 1 }
+      }
+    },
+    "providers": {
+      "type": "array", "maxItems": 256,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "version", "moduleId", "state", "capabilities"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "\\S" },
+          "version": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "\\S" },
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "state": { "$ref": "doc-ir-v23-common.schema.json#/$defs/semanticState" },
+          "capabilities": { "$ref": "doc-ir-v23-common.schema.json#/$defs/capabilities" }
+        }
+      }
+    },
+    "shardingPolicy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["keyScheme", "targetShardBytes", "maxShardBytes", "bucketAlgorithm"],
+      "properties": {
+        "keyScheme": { "const": "sha256-module-package-16hex" },
+        "targetShardBytes": { "type": "integer", "minimum": 4096, "maximum": 8388608 },
+        "maxShardBytes": { "type": "integer", "minimum": 65536, "maximum": 33554432 },
+        "bucketAlgorithm": { "const": "sha256-symbol-id-u16be-mod" }
+      }
+    },
+    "budgets": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "maxTotalBytes", "maxShardCount", "maxShardObjects", "maxShardArrayItems",
+        "maxAssetBytes", "maxTotalAssetBytes",
+        "maxExpansionStepsPerShard", "maxExpansionStepsPerQuery",
+        "maxTypeDepth", "maxMarkdownDepth"
+      ],
+      "properties": {
+        "maxTotalBytes": { "type": "integer", "minimum": 1, "maximum": 2147483648 },
+        "maxShardCount": { "type": "integer", "minimum": 1, "maximum": 65536 },
+        "maxShardObjects": { "type": "integer", "minimum": 1, "maximum": 262144 },
+        "maxShardArrayItems": { "type": "integer", "minimum": 1, "maximum": 524288 },
+        "maxAssetBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "maxTotalAssetBytes": { "type": "integer", "minimum": 1, "maximum": 67108864 },
+        "maxExpansionStepsPerShard": { "type": "integer", "minimum": 1024, "maximum": 1048576 },
+        "maxExpansionStepsPerQuery": { "type": "integer", "minimum": 1024, "maximum": 4194304 },
+        "maxTypeDepth": { "const": 64 },
+        "maxMarkdownDepth": { "const": 64 }
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "moduleCount", "packageCount", "fileCount", "declarationCount",
+        "diagnosticCount", "assetCount", "totalShardBytes"
+      ],
+      "properties": {
+        "moduleCount": { "type": "integer", "minimum": 0 },
+        "packageCount": { "type": "integer", "minimum": 0 },
+        "fileCount": { "type": "integer", "minimum": 0 },
+        "declarationCount": { "type": "integer", "minimum": 0 },
+        "diagnosticCount": { "type": "integer", "minimum": 0 },
+        "assetCount": { "type": "integer", "minimum": 0 },
+        "totalShardBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "languages": {
+      "type": "object", "additionalProperties": false,
+      "required": ["languageOptions", "readingLanguage"],
+      "properties": {
+        "languageOptions": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["defaultLanguage", "languages", "fallback", "missingTranslation"],
+              "properties": {
+                "defaultLanguage": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationLanguage" },
+                "languages": {
+                  "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+                  "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationLanguage" }
+                },
+                "fallback": {
+                  "type": "array", "maxItems": 16, "uniqueItems": true,
+                  "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationLanguage" }
+                },
+                "missingTranslation": { "enum": ["warn", "deny"] }
+              }
+            }
+          ]
+        },
+        "readingLanguage": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableDocumentationLanguage" }
+      }
+    },
+    "shards": {
+      "type": "array", "minItems": 1, "maxItems": 65536,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": [
+          "role", "path", "schemaVersion", "sha256", "bytes", "entryCount",
+          "language", "moduleId", "packageName", "bucket", "extensionId"
+        ],
+        "properties": {
+          "role": {
+            "enum": [
+              "files_table", "signature_vocab", "modules", "declarations", "comments",
+              "relations_forward", "relations_reverse", "diagnostics", "pages",
+              "assets_index", "asset_blob", "symbol_index", "package_index", "extension"
+            ]
+          },
+          "path": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" },
+          "schemaVersion": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+          "sha256": { "$ref": "doc-ir-v23-common.schema.json#/$defs/sha256Digest" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "entryCount": { "type": "integer", "minimum": 0 },
+          "language": { "anyOf": [{ "$ref": "doc-ir-v23-common.schema.json#/$defs/shardLanguageBucket" }, { "type": "null" }] },
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableModuleId" },
+          "packageName": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+          "bucket": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 31 }, { "type": "null" }] },
+          "extensionId": { "anyOf": [{ "type": "string", "pattern": "^[a-z][a-z0-9._-]{1,63}$" }, { "type": "null" }] }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "role": { "const": "asset_blob" } } },
+            "then": { "properties": { "schemaVersion": { "type": "null" }, "entryCount": { "const": 1 } } },
+            "else": { "properties": { "schemaVersion": { "type": "string", "minLength": 1 } } }
+          },
+          {
+            "if": { "properties": { "role": { "const": "extension" } } },
+            "then": { "properties": { "extensionId": { "type": "string", "minLength": 1 } } },
+            "else": { "properties": { "extensionId": { "type": "null" } } }
+          }
+        ]
+      }
+    },
+    "extensions": {
+      "type": "array", "maxItems": 32,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "version", "required"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{1,63}$" },
+          "version": { "type": "integer", "minimum": 1 },
+          "required": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

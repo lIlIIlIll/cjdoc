@@ -103,6 +103,54 @@ private func parseSchemaCommand(args: Array<String>): NewCliOptions {
     options
 }
 
+private func parseVerifyCommand(args: Array<String>): NewCliOptions {
+    if (args.size != 3 || args[1] != "--input" || args[2].trimAscii().isEmpty()) {
+        throw IllegalArgumentException("verify accepts only --input <dir>")
+    }
+    let options = NewCliOptions()
+    options.command = "verify"
+    options.input = Some(args[2])
+    options
+}
+
+private func parseExportCommand(args: Array<String>): NewCliOptions {
+    let options = NewCliOptions()
+    options.command = "export"
+    var index: Int64 = 1
+    while (index < args.size) {
+        match (args[index]) {
+            case "--input" =>
+                if (options.input.isSome()) {
+                    throw IllegalArgumentException("export accepts only one --input <dir>")
+                }
+                options.input = Some(requireNonEmptyCliValue(args, index, "--input"))
+                index += 2
+            case "--format" =>
+                if (!options.formats.isEmpty()) {
+                    throw IllegalArgumentException("export accepts only one --format json")
+                }
+                let value = requireNonEmptyCliValue(args, index, "--format")
+                if (value != "json") {
+                    throw IllegalArgumentException("export supports only --format json")
+                }
+                options.formats.add(value)
+                index += 2
+            case "--stdout" =>
+                if (options.stdout) {
+                    throw IllegalArgumentException("export accepts --stdout only once")
+                }
+                options.stdout = true
+                index += 1
+            case token =>
+                throw IllegalArgumentException("${token} is not valid for export")
+        }
+    }
+    if (options.input.isNone() || options.formats.size != 1 || options.formats[0] != "json" || !options.stdout) {
+        throw IllegalArgumentException("export requires --input <dir> --format json --stdout")
+    }
+    options
+}
+
 private func parseDocumentOptions(args: Array<String>): NewCliOptions {
     let options = NewCliOptions()
     options.command = args[0]
@@ -141,6 +189,8 @@ internal func reparseServeCommand(original: Array<String>): NewCliOptions {
 protected func parseNewCli(args: Array<String>): NewCliOptions {
     if (args.isEmpty()) { throw IllegalArgumentException("missing command") }
     if (args[0] == "schema") { return parseSchemaCommand(args) }
+    if (args[0] == "verify") { return parseVerifyCommand(args) }
+    if (args[0] == "export") { return parseExportCommand(args) }
     if (args[0] == "versions") { return parseVersionsCommand(args) }
     if (args[0] != "generate" && args[0] != "check" && args[0] != "render" &&
         args[0] != "diff" && args[0] != "serve") {

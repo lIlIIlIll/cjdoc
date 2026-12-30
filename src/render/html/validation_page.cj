@@ -10,10 +10,13 @@ import std.collection.*
 // of a successful check or of API compatibility.
 protected func renderValidationHtml(documentation: DocumentationSet, projection: RenderProjection,
     docVersion: ?String, locale: String,
-    reports!: Array<ReportAttachmentView> = []): String {
+    reports!: Array<ReportAttachmentView> = [],
+    readerOnly!: Bool = false): String {
     let version = docVersion.getOrDefault({ => label(locale, "not provided", "未提供") })
     let attached = HashMap<String, String>()
-    for (report in reports) { attached[report.kind] = report.path }
+    if (!readerOnly) {
+        for (report in reports) { attached[report.kind] = report.path }
+    }
     let body = TrustedHtml.capture({ w =>
         w.open("div", attrs: [htmlClass("cj-validation")])
         w.open("p", attrs: [htmlClass("cj-validation__context")])
@@ -33,5 +36,5 @@ protected func renderValidationHtml(documentation: DocumentationSet, projection:
         w.close("div")
     })
     renderUtilityHtmlPage(documentation, projection, label(locale, "Validation results", "验证结果"),
-        body, "", locale: locale, docVersion: docVersion, agentReadable: true)
+        body, "", locale: locale, docVersion: docVersion, agentReadable: !readerOnly)
 }

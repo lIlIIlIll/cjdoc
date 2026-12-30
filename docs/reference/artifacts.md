@@ -1,25 +1,26 @@
 # 产物与格式参考
 
-`generate` 与 `render` 的六种 `--format`、每种格式写出的文件、这些文件的 schema 名字与 wire 版本。写文件的操作步骤见[生成与发布](../how-to/generate-and-publish.md)，版本站点见[比较与多版本](../how-to/compare-and-version.md)。
+这里列出 `generate` 与 `render` 支持的输出格式、对应文件、schema 名称与 wire 版本。写文件的操作步骤见[生成与发布](../how-to/generate-and-publish.md)，版本站点见[比较与多版本](../how-to/compare-and-version.md)。
 
 ## 快速索引
 
 | 你要查 | 去看 |
 |---|---|
-| `--format` 六种格式与 `--stdout` 规则 | [六种输出格式](#六种输出格式) |
+| `--format` 格式与 `--stdout` 规则 | [输出格式](#输出格式) |
 | `.cjdoc-output.json` 所有权清单 | [输出根与所有权清单](#输出根与所有权清单) |
 | 各格式实际目录与文件树 | [各格式的文件树](#各格式的文件树) |
 | `agent/`、索引、`llms.txt` 与 `sitemap.xml` | [HTML 机器读取产物](#html-机器读取产物) |
 | 多语言与多版本站点布局 | [多语言产物布局](#多语言产物布局) · [版本站点](#版本站点) |
 | 全部 schema 名、wire 版本与其他命令产物 | [Schema 与 wire 版本](#schema-与-wire-版本) · [其他命令写出的文件](#其他命令写出的文件) |
 
-## 六种输出格式
+## 输出格式
 
 | `--format` | 主要路径 | 内容 |
 |---|---|---|
-| `json` | `docs.json` | 当前 Doc IR 全量捕获，默认格式；可作为当前版本的 `render` 输入 |
+| `json` | `doc-ir/manifest.json` 及分片 | 当前 Doc IR v23 物理 bundle 目录，默认格式；可作为当前版本的 `render`、`verify`、`export`、`query`/`mcp` 输入；`--stdout` 输出逻辑 `cjdoc.doc-ir/23` 调试视图 |
 | `markdown` | `markdown/index.md` 及包、声明、概念页文件 | 可提交仓库或接入其他文档站的 Markdown |
 | `html` | `html/index.html` 及包页、声明页、概念页、脚本与样式 | 可直接从 `file://` 打开的静态站点，带本地搜索与机器读取产物 |
+| `reader` | `html/index.html`、规范页面、导航和搜索索引 | 单语言阅读站点；省略历史别名和 `agent/` 副本，机器查询使用独立的 `doc-ir/` |
 | `api-surface` | `api-surface/api-surface.json` | `cjdoc.api-surface/3` 快照，供 `diff` 与严格基线检查；不是 Doc IR |
 | `coverage` | `coverage/coverage.json`、`coverage/quality.json`；配置多语言时还有 `coverage/translations.json` | 指标报告、质量报告、翻译覆盖报告 |
 | `symbol-index` | `symbol-index/symbol-index.json` | `cjdoc.symbol-index/2` 符号库存 |
@@ -30,11 +31,11 @@ cjdoc generate --project . \
   --format api-surface --format coverage --format symbol-index
 ```
 
-六种格式共享一次源码捕获；未指定 `--format` 时只写 `json`。实际路径以输出根下的文件和 schema 为准，不要用标题或签名推算文件名。
+以上示例的六种格式共享一次源码捕获；`reader` 只能单独使用或与 `json` 一起使用；未指定 `--format` 时只写 `json`。实际路径以输出根下的文件和 schema 为准，不要用标题或签名推算文件名。
 
 `--stdout` 只接受恰好一种 JSON 类格式（`json`、`api-surface`、`coverage`、`symbol-index`）：内容写到 stdout，诊断写到 stderr。`--stdout --format coverage` 只输出 `coverage/coverage.json` 这一个文档，不含 `quality.json` 或 `translations.json`；需要整套报告时用目录输出。
 
-`--doc-version TEXT` 要求同时生成 HTML，并额外写出 `html/version.json`（`cjdoc.version/1`），把发布标签写进站点信息：
+`--doc-version TEXT` 可配合 `--format html` 或 `--format reader` 使用，并额外写出 `html/version.json`（`cjdoc.version/1`），把发布标签写进站点信息：
 
 ```json
 {
@@ -49,20 +50,17 @@ cjdoc generate --project . \
 
 ## 输出根与所有权清单
 
-默认输出根是 `<project>/target/doc`（`render` 为工作目录下的 `target/doc`）。无论选了几种格式，输出根下都有一份 `.cjdoc-output.json`（`cjdoc.output/3`），记录本次写入的文件与目录及其 SHA-256：
+默认输出根是 `<project>/target/doc`（`render` 为工作目录下的 `target/doc`）。无论选了几种格式，输出根下都有一份 `.cjdoc-output.json`（`cjdoc.output/4`），记录相对路径到文件 SHA-256 的映射。以下仅展示一项：
 
 ```json
 {
-  "schemaVersion": "cjdoc.output/3",
+  "schemaVersion": "cjdoc.output/4",
   "digestAlgorithm": "sha256",
-  "directories": [],
-  "files": [
-    {"path": "docs.json", "sha256": "4c649055a45ace15bd9ca1745dd4dcfb4d1b28dbeb35dc7c9ad9e643ba013880"}
-  ]
+  "files": {"doc-ir/manifest.json": "<manifest-sha256>"}
 }
 ```
 
-`directories` 只列确实创建的子目录；没有 `html/` 时它是空数组。这份清单决定后续写入可以替换哪些文件。目录已存在但不属于 cjdoc 管理时，写入被拒绝；`--force-owned` 只在所有权契约允许时替换，不是任意覆盖。处理方法见[管理输出](../how-to/manage-outputs.md)。
+目录从 `files` 路径推导。`reader` 额外记录 `"profile":"reader"`，以便替换和恢复时按对应的资源上限校验。这份清单决定后续写入可以替换哪些文件。目录已存在但不属于 cjdoc 管理时，写入被拒绝；`--force-owned` 只在所有权契约允许时替换，不是任意覆盖。处理方法见[管理输出](../how-to/manage-outputs.md)。
 
 ## 各格式的文件树
 
@@ -73,7 +71,9 @@ cjdoc generate --project . \
 ```text
 target/doc/
 ├── .cjdoc-output.json
-└── docs.json
+└── doc-ir/
+    ├── manifest.json
+    └── … # 各分片文件（不写出顶层 docs.json）
 ```
 
 `--format markdown`：
@@ -158,7 +158,7 @@ target/doc/
 | `search-index.json`、`search-index.js` | `cjdoc.search-index/12`，内嵌 `cjdoc.search-contract/3` | 静态站搜索用 `discovery` + `bounded-static`，只支持 `search` |
 | `symbol-index.json` | `cjdoc.symbol-index/2` | 符号库存，与 `--format symbol-index` 内容同类 |
 | `agent/manifest.json` | `cjdoc.machine-manifest/4` | 绑定快照、发布修订、作用域、资源哈希，以及每个 HTML/Markdown/JSON 表示的相对路径 |
-| `agent/docs.json` | `cjdoc.doc-ir/22` | 与 manifest 对应的自包含 Doc IR |
+| `agent/docs.json` | `cjdoc.doc-ir/23` | 与 `agent/manifest.json` 绑定的内嵌逻辑 Doc IR 伴随文件（不是独立 CLI 输入） |
 | `agent/symbols/*.json` | `cjdoc.declaration/3` | 单条声明的独立表示，含分类与源码投影 |
 | `agent/pages/*.json`、`agent/pages/*.md` | `cjdoc.page/2` | 概念页、包页或项目页的独立表示 |
 | `agent/packages/*` | `cjdoc.page/2`、`cjdoc.declaration/3` | 包页与包内声明的 Markdown/JSON 表示 |
@@ -173,9 +173,9 @@ target/doc/
 
 `cjdoc.page/2` 的包页在 `reExports[].bindings[]` 中保留 `exposedName` 和 `targetSymbolIds`。若要区分重命名前的导入名，请读取 `agent/docs.json` 中对应绑定的 `importedName`。
 
-Doc IR 只装在内存或只有 `docs.json` 时，结果的 `packagedRepresentations` 为 `false`：规范路由存在不代表资源真的随包复制。装载 `agent/manifest.json` 才会校验资源哈希与完整表示映射。
+Doc IR 只装在内存或仅装载 `doc-ir/` bundle 时，结果的 `packagedRepresentations` 为 `false`：规范路由存在不代表资源真的随包复制。装载 `agent/manifest.json` 才会校验资源哈希与完整表示映射。
 
-新发布使用 `cjdoc.machine-manifest/4` + `cjdoc.read/4`：重载签名地址使用类型身份区分源码拼写相同的参数。CLI 仍可按原始地址校验 `/1` + `/1`、`/2` + `/2` 和 `/3` + `/3` 的文档包。所有配对都要求 `agent/docs.json` 为当前 Doc IR v22；支持旧 manifest 不等于接受旧 Doc IR。
+新发布使用 `cjdoc.machine-manifest/4` + `cjdoc.read/4`：重载签名地址使用类型身份区分源码拼写相同的参数。CLI 仍可按原始地址校验 `/1` + `/1`、`/2` + `/2` 和 `/3` + `/3` 的文档包。所有配对都要求 `agent/docs.json` 为当前 Doc IR v23（拒绝 `/22` 及更早版本）；支持旧 manifest 不等于接受旧 Doc IR。
 
 ## 多语言产物布局
 
@@ -185,7 +185,7 @@ Doc IR 只装在内存或只有 `docs.json` 时，结果的 `packagedRepresentat
 target/doc/
 ├── .cjdoc-output.json
 ├── site-manifest.json
-├── docs.json
+├── doc-ir/
 ├── html/
 │   ├── sitemap.xml（仅 --site-base-url）
 │   ├── zh-CN/…（完整站点根）
@@ -196,7 +196,7 @@ target/doc/
     └── en/…
 ```
 
-每种语言各有独立的 `html/<language>/` 与 `markdown/<language>/` 文档根；`docs.json` 只写一份并保留全部作者语言变体。默认语言的 API 正文和重载选择页同时发布在共同的 `html/` 根下，仍使用默认语言目录下的资源。各语言的机器包保持独立；`site-manifest.json`（`cjdoc.site-manifest/1`）为每个逻辑身份登记一个公开 `href`：
+每种语言各有独立的 `html/<language>/` 与 `markdown/<language>/` 文档根；`doc-ir/` bundle 只写一份并保留全部作者语言变体。默认语言的 API 正文和重载选择页同时发布在共同的 `html/` 根下，仍使用默认语言目录下的资源。各语言的机器包保持独立；`site-manifest.json`（`cjdoc.site-manifest/1`）为每个逻辑身份登记一个公开 `href`：
 
 ```json
 {
@@ -249,11 +249,14 @@ versions/
 
 ## Schema 与 wire 版本
 
-`cjdoc schema list` 当前输出以下 28 个名字。除标为别名的名字外，括号里是对应 JSON 的 `schemaVersion`。
+`cjdoc schema list` 当前输出以下 42 个名字。除标为别名的名字外，括号里是对应 JSON 的 `schemaVersion`。
 
 | `cjdoc schema` 名字 | wire 版本 | 说明 |
 |---|---|---|
-| `doc-ir`、`doc-ir-v22` | `cjdoc.doc-ir/22` | 两个名字都输出当前 Doc IR；解码器只接受 v22 |
+| `doc-ir`、`doc-ir-v23` | `cjdoc.doc-ir/23` | 两个名字都是当前逻辑视图 schema 的别名；解码器只接受 v23 |
+| `doc-ir-v23-manifest` | `cjdoc.doc-ir-manifest/23` | 物理 bundle manifest schema |
+| `doc-ir-v23-common` | — | 物理分片共享定义 schema |
+| `doc-ir-v23-files`、`doc-ir-v23-sig-vocab`、`doc-ir-v23-modules`、`doc-ir-v23-decl-shard`、`doc-ir-v23-comment-shard`、`doc-ir-v23-relations`、`doc-ir-v23-relations-reverse`、`doc-ir-v23-diagnostics`、`doc-ir-v23-pages`、`doc-ir-v23-assets`、`doc-ir-v23-symbol-index`、`doc-ir-v23-package-index` | `cjdoc.doc-ir-*/23` | 物理 bundle 分片 schema（与逻辑 schema 并列发布） |
 | `diagnostics` | `cjdoc.diagnostics/2` | 诊断数组 envelope |
 | `cfg-matrix` | `cjdoc.cfg-matrix/2` | 多 cfg profile 的 Doc IR 集合 |
 | `search-index`、`search-index-v12` | `cjdoc.search-index/12` | 两个名字相同 |
@@ -280,7 +283,7 @@ versions/
 
 ### current-only 的适用范围
 
-`cjdoc.doc-ir/22` 是当前 Doc IR wire：`render`、query 加载器与解码器都不接受 `/21` 及更早版本，旧 JSON 必须从原始源码重新生成。这条规则只针对 Doc IR；其他协议各自有版本号，`navigation-index-v1` 就是明确保留的冻结 schema。
+`cjdoc.doc-ir/23` 是当前 Doc IR wire 的逻辑视图，磁盘入口是 `cjdoc.doc-ir-manifest/23` 及其分片。`render`、`verify`、`export`、query 加载器与解码器都不接受 `/22` 及更早版本，旧快照必须从原始源码重新生成。这条规则只针对 Doc IR；其他协议各自有版本号，`navigation-index-v1` 就是明确保留的冻结 schema。
 
 ## 其他命令写出的文件
 
@@ -293,5 +296,7 @@ versions/
 | `cjdoc query` | 单个 `cjdoc.query-result/5` envelope，写到 stdout |
 | `cjdoc mcp` | 每行一个 JSON-RPC 2.0 对象，写到 stdout |
 | `cjdoc check` | 只写诊断到 stderr，不写输出目录 |
+| `cjdoc verify --input <dir>` | 校验 Doc IR v23 bundle 目录，不写输出目录 |
+| `cjdoc export --input <dir> --format json --stdout` | 将 Doc IR v23 bundle 导出为逻辑 `cjdoc.doc-ir/23` JSON 到 stdout |
 
-Doc IR 里捕获的来源投影会随 `docs.json` 一并写出；它引用的 receipt 使用 `cjdoc.source-provenance/1`，是输入契约而不是站点产物。查询与 MCP 的协议见[查询协议](query-protocol.md)，状态词含义见[状态与限制](states-and-limits.md)。
+Doc IR 里捕获的来源投影会随 `doc-ir/` bundle 一并写出；它引用的 receipt 使用 `cjdoc.source-provenance/1`，是输入契约而不是站点产物。查询与 MCP 的协议见[查询协议](query-protocol.md)，状态词含义见[状态与限制](states-and-limits.md)。

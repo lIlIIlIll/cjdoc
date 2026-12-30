@@ -96,7 +96,8 @@ private func agentSymbolSummary(symbol: SymbolDoc): ?String {
 }
 
 internal func agentNavigationPages(context: DocumentationReadSnapshot,
-    conceptualPages: Array<DocumentationPage>, includeValidation: Bool): ArrayList<AgentNavigationPage> {
+    conceptualPages: Array<DocumentationPage>, includeValidation: Bool,
+    readerOnly!: Bool = false): ArrayList<AgentNavigationPage> {
     let documentation = context.documentation
     let projection = context.projection
     let pages = ArrayList<AgentNavigationPage>()
@@ -104,8 +105,10 @@ internal func agentNavigationPages(context: DocumentationReadSnapshot,
         "index.html", source: "project"))
     pages.add(AgentNavigationPage("cjdoc:page:navigation-index", "machine",
         "Navigation index", "navigation-index.json", source: "machine"))
-    pages.add(AgentNavigationPage("cjdoc:page:symbol-index", "machine",
-        "Symbol index", "symbol-index.json", source: "machine"))
+    if (!readerOnly) {
+        pages.add(AgentNavigationPage("cjdoc:page:symbol-index", "machine",
+            "Symbol index", "symbol-index.json", source: "machine"))
+    }
     pages.add(AgentNavigationPage("cjdoc:page:search-index", "machine",
         "Search index", "search-index.json", source: "machine"))
     if (includeValidation) {
@@ -165,7 +168,8 @@ private func agentLlmsGroupLabel(kind: String): String {
 }
 
 internal func renderAgentLlms(context: DocumentationReadSnapshot,
-    pages: ArrayList<AgentNavigationPage>, version: ?String, includeFull: Bool): String {
+    pages: ArrayList<AgentNavigationPage>, version: ?String, includeFull: Bool,
+    readerOnly!: Bool = false): String {
     let documentation = context.documentation
     let out = RenderTextBuffer(limit: AGENT_LLMS_LIMIT)
     if (!agentAppendFixed(out, "# ", AGENT_LLMS_LIMIT)) { return out.toString() }
@@ -186,12 +190,16 @@ internal func renderAgentLlms(context: DocumentationReadSnapshot,
     if (!agentAppendFixed(out, "\n## Start here\n\n", AGENT_LLMS_LIMIT)) { return out.toString() }
     if (!agentAppendFixed(out, "- [API reference](index.html)\n", AGENT_LLMS_LIMIT)) { return out.toString() }
     if (!agentAppendFixed(out, "- [Navigation index](navigation-index.json)\n", AGENT_LLMS_LIMIT)) { return out.toString() }
-    if (!agentAppendFixed(out, "- [Symbol index](symbol-index.json)\n", AGENT_LLMS_LIMIT)) { return out.toString() }
+    if (!readerOnly) {
+        if (!agentAppendFixed(out, "- [Symbol index](symbol-index.json)\n", AGENT_LLMS_LIMIT)) { return out.toString() }
+    }
     if (!agentAppendFixed(out, "- [Search index](search-index.json)\n", AGENT_LLMS_LIMIT)) { return out.toString() }
-    out.append("- [Machine manifest and independent declarations](agent/manifest.json)\n")
+    if (!readerOnly) {
+        out.append("- [Machine manifest and independent declarations](agent/manifest.json)\n")
+    }
     out.append("\nThis is a selected directory, not a complete enumeration. Follow navigation-index.json and its actual continuation files. Snapshot: " +
         context.snapshotId + ".\n")
-    if (includeFull) {
+    if (!readerOnly && includeFull) {
         out.append("- [Full reference and continuation](llms-full.txt)\n")
         out.append("- [Full reference part manifest](agent-full-index.json)\n")
     }
@@ -258,9 +266,12 @@ internal func renderAgentLlms(context: DocumentationReadSnapshot,
         packageCount++
     }
     if (packagesTruncated) { out.append(morePackages) }
-    if (!agentAppendFixed(out,
-        "\nUse symbol-index.json to resolve a stable symbol id to its canonical HTML page; use navigation-index.json to enumerate all pages without parsing HTML.\n",
-        AGENT_LLMS_LIMIT)) { return out.toString() }
+    let footer = if (readerOnly) {
+        "\nUse navigation-index.json to enumerate all pages without parsing HTML; use search-index.json for client-side search.\n"
+    } else {
+        "\nUse symbol-index.json to resolve a stable symbol id to its canonical HTML page; use navigation-index.json to enumerate all pages without parsing HTML.\n"
+    }
+    if (!agentAppendFixed(out, footer, AGENT_LLMS_LIMIT)) { return out.toString() }
     out.toString()
 }
 
@@ -283,13 +294,22 @@ public func renderAgentReadableArtifacts(documentation: DocumentationSet,
 protected func appendAgentReadableArtifacts(artifacts: RenderArtifactStore,
     context: DocumentationReadSnapshot, includeFull!: Bool = false,
     version!: ?String = None, includeValidation!: Bool = false,
-    reports!: Array<DocumentationReportAttachment> = []): Unit {
+    reports!: Array<DocumentationReportAttachment> = [],
+    readerOnly!: Bool = false): Unit {
+    if (context.readerOnly && !readerOnly) {
+        throw IllegalArgumentException("reader-only snapshot requires readerOnly: true for agent-readable artifacts")
+    }
+    if (readerOnly && includeFull) {
+        throw IllegalArgumentException("reader-only publication does not support agent-full output")
+    }
     let concepts = selectedDocumentationPages(context.documentation, context.locale)
-    let pages = agentNavigationPages(context, concepts, includeValidation)
+    let pages = agentNavigationPages(context, concepts, includeValidation, readerOnly: readerOnly)
     appendAgentNavigationArtifacts(artifacts, context, pages, version,
         includeValidation: includeValidation)
-    appendAgentDeclarationArtifacts(artifacts, context, includeFull: includeFull, reports: reports)
+    if (!readerOnly) {
+        appendAgentDeclarationArtifacts(artifacts, context, includeFull: includeFull, reports: reports)
+    }
     let _ = artifacts.addText("html/llms.txt", "text/plain; charset=utf-8",
-        renderAgentLlms(context, pages, version, includeFull))
-    if (includeFull) { appendAgentFullArtifacts(artifacts, context, concepts) }
+        renderAgentLlms(context, pages, version, includeFull, readerOnly: readerOnly))
+    if (!readerOnly && includeFull) { appendAgentFullArtifacts(artifacts, context, concepts) }
 }

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-relations-reverse.schema.json",
+  "title": "cjdoc Doc IR v23 Symbol Relations (Reverse)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "scope", "moduleId", "symbolEdges"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-relations-reverse/23" },
+    "scope": { "const": "declarations_and_docs_only" },
+    "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+    "symbolEdges": {
+      "type": "array", "maxItems": 262144,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["toSymbolId", "kind", "fromSymbolId", "bindingState", "sourceEvidence", "semanticState"],
+        "properties": {
+          "toSymbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+          "kind": { "type": "string", "minLength": 1 },
+          "fromSymbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+          "bindingState": { "$ref": "doc-ir-v23-common.schema.json#/$defs/semanticState" },
+          "sourceEvidence": { "enum": ["ast_syntax", "chir_semantic", "doc_comment", "reexport_binding", "external_inventory", "unknown"] },
+          "semanticState": { "$ref": "doc-ir-v23-common.schema.json#/$defs/semanticState" }
+        }
+      }
+    }
+  }
+}

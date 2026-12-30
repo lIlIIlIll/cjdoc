@@ -14,6 +14,8 @@ import subprocess
 import time
 from urllib.parse import unquote, urlsplit
 
+from doc_ir_v23_fixture import encode_v23_bundle
+
 
 class HtmlIds(HTMLParser):
     def __init__(self, text: str) -> None:
@@ -221,12 +223,13 @@ def check_page_route_identities(author: dict, manifest: dict, work: Path, run) -
                 if version == "v2" and name == "delimiter":
                     page.update(route="concepts/guides/identity-renamed.html", sections=[])
                 document["pages"].append(page)
-        source = work / f"identity-{version}.json"
-        source.write_text(json.dumps(document, ensure_ascii=False) + "\n")
+        source = work / f"identity-{version}-doc-ir"
+        encode_v23_bundle(document, source)
         output = work / f"identity-{version}"
         run(f"identity-render-{version}", ["render", "--input", str(source), "--all-languages",
             "--format", "html", "--format", "json", "--doc-version", version, "--output", str(output)])
-        rendered = json.loads((output / "docs.json").read_text())
+        rendered = json.loads(run(f"identity-export-{version}",
+            ["export", "--input", str(output / "doc-ir"), "--format", "json", "--stdout"]).stdout)
         assert {(page["id"], page["language"]) for page in rendered["pages"]} == {
             (page["id"], page["language"]) for page in document["pages"]}
         assert {item["id"] for item in rendered["declarations"]} == {item["id"] for item in author["declarations"]}
@@ -283,7 +286,7 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     work.mkdir(mode=0o700, parents=True)
     timings = {}
 
-    def run(name: str, args: list[str], expected: int = 0) -> None:
+    def run(name: str, args: list[str], expected: int = 0) -> subprocess.CompletedProcess:
         start = time.perf_counter()
         result = subprocess.run([str(binary), *args], capture_output=True, timeout=300)
         timings[name] = round(time.perf_counter() - start, 6)
@@ -291,6 +294,7 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
         (work / f"{name}.stderr").write_bytes(result.stderr)
         if result.returncode != expected:
             raise AssertionError(f"{name}: expected exit {expected}, got {result.returncode}; inspect its stderr")
+        return result
 
     project = work / "project"
     shutil.copytree(repo / "tests/fixtures/projects/i18n", project,
@@ -318,7 +322,7 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     run("multi-cold", [*common, "--all-languages", "--cache-dir", str(work / "multi-cache"), "--output", str(multi)])
     run("multi-warm", [*common, "--all-languages", "--cache-dir", str(work / "multi-cache"), "--output", str(warm)])
     assert artifacts(multi) == artifacts(warm), "cold/warm language publications differ"
-    assert (single / "docs.json").read_bytes() == (multi / "docs.json").read_bytes()
+    assert (single / "doc-ir/manifest.json").read_bytes() == (multi / "doc-ir/manifest.json").read_bytes()
     run("required-language", ["check", "--project", str(project), "--lint-profile", "off",
                               "--require-language", "en", "--no-cache"], expected=1)
     assert b"CJDOC3111" in (work / "required-language.stderr").read_bytes()
@@ -335,7 +339,9 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
         "--format", "html", "--format", "json", "--lint-profile", "off", "--no-cache", "--output", str(page_only)])
     assert "This guide demonstrates" in (page_only / "html/concepts/guides/start.html").read_text()
     assert "这份指南演示" not in (page_only / "html/concepts/guides/start.html").read_text()
-    assert "languageOptions" not in json.loads((page_only / "docs.json").read_text())
+    page_only_ir = json.loads(run("page-only-export",
+        ["export", "--input", str(page_only / "doc-ir"), "--format", "json", "--stdout"]).stdout)
+    assert "languageOptions" not in page_only_ir
     for name, options in (("locale-conflict", ["--all-languages", "--locale", "en"]),
                           ("stdout-conflict", ["--all-languages", "--stdout"]),
                           ("malformed-locale", ["--locale", "en_US"])):
@@ -366,7 +372,7 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     run("regional-generate", ["generate", "--project", str(regional), "--semantic", "source",
         "--no-cache", "--lint-profile", "off", *formats, "--all-languages", "--output", str(native)])
     shutil.rmtree(regional)
-    run("regional-replay", ["render", "--input", str(native / "docs.json"), *formats,
+    run("regional-replay", ["render", "--input", str(native / "doc-ir"), *formats,
         "--all-languages", "--output", str(replay)])
     assert artifacts(native) == artifacts(replay)
     assert json.loads((replay / "site-manifest.json").read_text())["defaultLanguage"] == "ja"
@@ -400,7 +406,8 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
                              "--format", "html", "--format", "json", "--check-examples",
                              "--lint-profile", "off", "--output", str(validation)])
     assert b"CJDOC3032" in (work / "multi-validation.stderr").read_bytes()
-    validation_ir = json.loads((validation / "docs.json").read_text())
+    validation_ir = json.loads(run("validation-export",
+        ["export", "--input", str(validation / "doc-ir"), "--format", "json", "--stdout"]).stdout)
     assert any(item["code"] == "CJDOC3032" for item in validation_ir["diagnostics"])
     assert not (validation / "doctest").exists()
     for language in ("en", "zh-CN"):
@@ -411,7 +418,8 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
         # The HTML surface carries no per-example execution claim at all.
         assert all("data-example-state" not in member.read_text() for member in members)
 
-    author = json.loads((multi / "docs.json").read_text())
+    author = json.loads(run("multi-export",
+        ["export", "--input", str(multi / "doc-ir"), "--format", "json", "--stdout"]).stdout)
     symbol_route = next((multi / "html/en/symbols").glob("symbol-*.html")).relative_to(multi / "html/en").as_posix()
     package_site_manifest = json.loads((multi / "site-manifest.json").read_text())
     english_packages = [row for row in package_site_manifest["routes"]
@@ -434,15 +442,15 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
                         ("scheme", "javascript:payload.html"), ("encoded", "%2e%2e/payload.html")):
         invalid = copy.deepcopy(author)
         invalid["pages"][english]["route"] = route
-        source = work / f"reserved-{name}.json"
-        source.write_text(json.dumps(invalid, ensure_ascii=False))
+        source = work / f"reserved-{name}-doc-ir"
+        encode_v23_bundle(invalid, source)
         run(f"reject-reserved-{name}", ["render", "--input", str(source), "--format", "json", "--stdout"], expected=2)
     # An authored page may occupy a readable candidate path; the generated
     # package moves without losing its identity, declaration rows or old alias.
     claimed = copy.deepcopy(author)
     claimed["pages"][english]["route"] = package_route
-    source = work / "author-claims-package.json"
-    source.write_text(json.dumps(claimed, ensure_ascii=False))
+    source = work / "author-claims-package-doc-ir"
+    encode_v23_bundle(claimed, source)
     claimed_output = work / "author-claims-package"
     run("author-claims-package", ["render", "--input", str(source), "--format", "html",
         "--all-languages", "--output", str(claimed_output)])
@@ -460,7 +468,8 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
             invalid["pages"].append(extra)
         else:
             invalid["pages"][english]["id"] = "independent"
-        source = work / f"collision-{name}.json"; source.write_text(json.dumps(invalid, ensure_ascii=False))
+        source = work / f"collision-{name}-doc-ir"
+        encode_v23_bundle(invalid, source)
         run(f"reject-page-collision-{name}", ["render", "--input", str(source), "--format", "json", "--stdout"], expected=2)
     tagged = copy.deepcopy(author)
     symbol = next(symbol for symbol in tagged["declarations"] if symbol.get("documentation"))
@@ -471,7 +480,8 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     fields[0].pop("fieldId")
     fields[1].pop("contentLanguage")
     symbol["documentation"]["tags"].extend(fields)
-    source = work / "tag-metadata.json"; source.write_text(json.dumps(tagged, ensure_ascii=False))
+    source = work / "tag-metadata-doc-ir"
+    encode_v23_bundle(tagged, source)
     run("tag-metadata-roundtrip", ["render", "--input", str(source), "--format", "json", "--stdout"])
     decoded = json.loads((work / "tag-metadata-roundtrip.stdout").read_text())
     output_tags = next(item for item in decoded["declarations"] if item["id"] == symbol["id"])["documentation"]["tags"][-len(fields):]
@@ -480,12 +490,14 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     comment = next(symbol["documentation"] for symbol in invalid["declarations"] if symbol.get("documentation"))
     duplicate = next(text for text in comment["localizedTexts"] if text["kind"] == "summary" and text["language"] == "en" and text["state"] == "valid")
     comment["localizedTexts"].append(copy.deepcopy(duplicate))
-    source = work / "duplicate-field.json"; source.write_text(json.dumps(invalid, ensure_ascii=False))
+    source = work / "duplicate-field-doc-ir"
+    encode_v23_bundle(invalid, source)
     run("reject-duplicate-valid-field", ["render", "--input", str(source), "--format", "json", "--stdout"], expected=2)
     for text in comment["localizedTexts"]:
         if text["fieldId"] == duplicate["fieldId"] and text["language"] == "en":
             text["state"] = "conflict"
-    source = work / "duplicate-conflict.json"; source.write_text(json.dumps(invalid, ensure_ascii=False))
+    source = work / "duplicate-conflict-doc-ir"
+    encode_v23_bundle(invalid, source)
     run("preserve-duplicate-conflict", ["render", "--input", str(source), "--format", "json", "--stdout"])
     for language, fragment, self_fragment in (("en", "details", "usage"), ("zh-CN", "详情", "开始使用")):
         html = (multi / "html" / language / "concepts/guides/start.html").read_text()
@@ -497,7 +509,7 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
 
     # The imported IR must own every author variant and guide used below.
     shutil.rmtree(project)
-    run("source-free", ["render", "--input", str(multi / "docs.json"), *formats,
+    run("source-free", ["render", "--input", str(multi / "doc-ir"), *formats,
                         "--all-languages", "--output", str(imported)])
     assert artifacts(multi) == artifacts(imported), "source-free render differs from native generate"
     search = {lang: json.loads((multi / "html" / lang / "search-index.json").read_text())
@@ -521,10 +533,10 @@ def run_gate(binary: Path, repo: Path, work: Path) -> dict:
     assert search["en"]["coverage"]["bodyComplete"] is True
     manifest = json.loads((multi / "site-manifest.json").read_text())
     from publication_ir import project as publication_projection
-    published = publication_projection(json.loads((multi / "docs.json").read_text()))
-    publication = work / "publication.docs.json"
-    publication.write_text(json.dumps(published, ensure_ascii=False) + "\n")
-    assert "HiddenArithmeticalKeyword" not in publication.read_text()
+    published = publication_projection(author)
+    publication = work / "publication-doc-ir"
+    encode_v23_bundle(published, publication)
+    assert "HiddenArithmeticalKeyword" not in json.dumps(published, ensure_ascii=False)
     run("publication-ir", ["render", "--input", str(publication), "--format", "json", "--stdout"])
     assert manifest["defaultLanguage"] == "zh-CN"
     for language in ("en", "zh-CN"):

@@ -72,20 +72,22 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
     documentation: DocumentationSet, buildSearch: () -> DocumentationSearchProjection, projection: RenderProjection,
     locale!: String = "en", docVersion!: ?String = None,
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(), mountPage!: Option<(String, String) -> Unit> = None,
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None,
+    readerOnly!: Bool = false): Unit {
         let index = projection.visibleIndex
         let typeLinkIndex = HtmlTypeLinkIndex(documentation, projection)
         let projectedAssets = projectAssets(documentation, projection,
             pages: selectedDocumentationPages(documentation, locale))
         let assetLookup = buildAssetLookup(projectedAssets)
-        validateHtmlRouting(projection, projectedAssets)
+        validateHtmlRouting(projection, projectedAssets, readerOnly: readerOnly)
         let search = buildSearch()
-        let searchIndex = renderSearchIndex(search)
-        let searchSignatures = renderSearchSignatureIndex(documentation, projection)
+        let searchIndex = renderSearchIndex(search, readerOnly: readerOnly)
+        let searchSignatures = renderSearchSignatureIndex(documentation, projection, readerOnly: readerOnly)
         let sidebarIndex = renderSidebarIndexScript(projection, locale)
         let styleCss = renderHtmlStylesheet(htmlFonts)
         let _ = artifacts.addTextParts("html/index.html", "text/html; charset=utf-8",
-            renderHtmlIndex(documentation, projection, locale: locale, docVersion: docVersion))
+            renderHtmlIndex(documentation, projection, locale: locale, docVersion: docVersion,
+                readerOnly: readerOnly))
         let _ = artifacts.addTextParts("html/search-index.json", "application/json", searchIndex)
         let _ = artifacts.addTextParts("html/search-index.js", "text/javascript; charset=utf-8",
             renderSearchIndexScript(searchIndex, searchSignatures))
@@ -94,8 +96,10 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
             HTML_THEME_BOOTSTRAP_SCRIPT)
         let _ = artifacts.addText("html/search.js", "text/javascript; charset=utf-8",
             htmlReaderBundle(!search.commentFieldDictionary.isEmpty()))
-        let _ = artifacts.addText("html/symbol-alias.js", "text/javascript; charset=utf-8",
-            HTML_SYMBOL_ALIAS_SCRIPT)
+        if (!readerOnly) {
+            let _ = artifacts.addText("html/symbol-alias.js", "text/javascript; charset=utf-8",
+                HTML_SYMBOL_ALIAS_SCRIPT)
+        }
         let _ = artifacts.addText("html/style.css", "text/css; charset=utf-8", styleCss)
         let routes = projection.apiRoutes.getOrThrow()
         let shouldMount = mountPage.isSome()
@@ -104,28 +108,32 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         }
         let cacheContext: ?HtmlRenderCacheContext = pageCache.map({ cache =>
             HtmlRenderCacheContext(cache, documentation, projection, assetLookup,
-                sidebarIndex.toString(), styleCss, locale, docVersion)
+                sidebarIndex.toString(), styleCss, locale, docVersion, readerOnly: readerOnly)
         })
         renderInBoundedWaves(projection.packages.toArray(), jobs, 4, { pkg =>
             let canonical = projection.packageFile(pkg.source.moduleId, pkg.source.name)
-            let legacy = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
             let renderPkgFile = { file: String =>
                 match (cacheContext) {
                     case Some(ctx) =>
                         let key = ctx.packagePageKey(pkg, file, projection, index)
                         ctx.getOrRender(key, { =>
                             renderPackagePage(documentation, projection, pkg, file,
-                                locale: locale, docVersion: docVersion)
+                                locale: locale, docVersion: docVersion, readerOnly: readerOnly)
                         })
                     case None =>
                         renderPackagePage(documentation, projection, pkg, file,
-                            locale: locale, docVersion: docVersion)
+                            locale: locale, docVersion: docVersion, readerOnly: readerOnly)
                 }
             }
-            RenderedPackageBatchItem([
-                (canonical, renderPkgFile(canonical)),
-                (legacy, renderPkgFile(legacy))
-            ])
+            if (readerOnly) {
+                RenderedPackageBatchItem([(canonical, renderPkgFile(canonical))])
+            } else {
+                let legacy = historicalPackagePagePath(pkg.source.moduleId, pkg.source.name)
+                RenderedPackageBatchItem([
+                    (canonical, renderPkgFile(canonical)),
+                    (legacy, renderPkgFile(legacy))
+                ])
+            }
         }, { rendered => rendered.byteSize }, { rendered =>
             for ((file, html) in rendered.entries) {
                 let _ = artifacts.addText("html/" + file, "text/html; charset=utf-8", html)
@@ -133,22 +141,27 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
         })
         renderInBoundedWaves(projection.visibleSymbols.toArray(), jobs, 16, { symbol =>
             let pageFile = routes.filePath(symbol.id).getOrThrow()
-            let aliasA = symbolPagePath(symbol)
-            let aliasB = symbolReadablePagePath(symbol)
-            let aliases = [
-                (aliasA, renderSymbolAlias(symbol, locale, aliasA, pageFile, projection.unprefixedApiLocale)),
-                (aliasB, renderSymbolAlias(symbol, locale, aliasB, pageFile, projection.unprefixedApiLocale))
-            ]
+            let aliases: Array<(String, String)> = if (readerOnly) {
+                []
+            } else {
+                let aliasA = symbolPagePath(symbol)
+                let aliasB = symbolReadablePagePath(symbol)
+                [
+                    (aliasA, renderSymbolAlias(symbol, locale, aliasA, pageFile, projection.unprefixedApiLocale)),
+                    (aliasB, renderSymbolAlias(symbol, locale, aliasB, pageFile, projection.unprefixedApiLocale))
+                ]
+            }
             let pageHtml = match (cacheContext) {
                 case Some(ctx) =>
                     let key = ctx.symbolPageKey(symbol, pageFile, false, projection, index, typeLinkIndex)
                     [ctx.getOrRender(key, { =>
                         renderSymbolPage(documentation, projection, index, symbol, assetLookup,
-                            typeLinkIndex, locale: locale, docVersion: docVersion)
+                            typeLinkIndex, locale: locale, docVersion: docVersion, readerOnly: readerOnly)
                     })]
                 case None =>
                     writeSymbolPage(documentation, projection, index, symbol, assetLookup,
-                        typeLinkIndex, locale: locale, docVersion: docVersion).completedBuffer().parts()
+                        typeLinkIndex, locale: locale, docVersion: docVersion,
+                        readerOnly: readerOnly).completedBuffer().parts()
             }
             let mountedHtml: ?String = if (shouldMount) {
                 Some(match (cacheContext) {
@@ -156,11 +169,13 @@ protected func appendHtmlArtifacts(artifacts: RenderArtifactStore,
                         let key = ctx.symbolPageKey(symbol, pageFile, true, projection, index, typeLinkIndex)
                         ctx.getOrRender(key, { =>
                             renderSymbolPage(documentation, projection, index, symbol,
-                                assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true)
+                                assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion,
+                                mounted: true, readerOnly: readerOnly)
                         })
                     case None =>
                         renderSymbolPage(documentation, projection, index, symbol,
-                            assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion, mounted: true)
+                            assetLookup, typeLinkIndex, locale: locale, docVersion: docVersion,
+                            mounted: true, readerOnly: readerOnly)
                 })
             } else { None }
             RenderedSymbolBatchItem(aliases, pageFile, pageHtml, mountedHtml)

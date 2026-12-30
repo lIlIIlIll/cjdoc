@@ -60,3 +60,39 @@ protected func decodeAssetBase64(value: String): Array<Byte> {
     }
     decoded.toArray()
 }
+
+private let BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+protected func encodeAssetBase64(bytes: Array<Byte>): String {
+    let out = StringBuilder()
+    var index: Int64 = 0
+    while (index + 3 <= bytes.size) {
+        let first = Int64(bytes[index])
+        let second = Int64(bytes[index + 1])
+        let third = Int64(bytes[index + 2])
+        for (value in [first >> 2, ((first & 3) << 4) | (second >> 4),
+            ((second & 15) << 2) | (third >> 6), third & 63]) {
+            out.append(BASE64_ALPHABET[value..value + 1])
+        }
+        index += 3
+    }
+    let remaining = bytes.size - index
+    if (remaining == 1) {
+        let first = Int64(bytes[index])
+        out.append(BASE64_ALPHABET[(first >> 2)..(first >> 2) + 1])
+        let second = (first & 3) << 4
+        out.append(BASE64_ALPHABET[second..second + 1])
+        out.append("==")
+    } else if (remaining == 2) {
+        let first = Int64(bytes[index])
+        let second = Int64(bytes[index + 1])
+        let firstIndex = first >> 2
+        let secondIndex = ((first & 3) << 4) | (second >> 4)
+        let thirdIndex = (second & 15) << 2
+        out.append(BASE64_ALPHABET[firstIndex..firstIndex + 1])
+        out.append(BASE64_ALPHABET[secondIndex..secondIndex + 1])
+        out.append(BASE64_ALPHABET[thirdIndex..thirdIndex + 1])
+        out.append("=")
+    }
+    out.toString()
+}

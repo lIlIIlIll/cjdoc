@@ -40,7 +40,7 @@
 
 | 键 | 取值 | 默认 | 说明 |
 |---|---|---|---|
-| `formats` | `json`、`markdown`、`html`、`api-surface`、`coverage`、`symbol-index` 的数组 | `["json"]` | 至少一项，不能重复；输出顺序固定，与书写顺序无关 |
+| `formats` | `json`、`markdown`、`html`、`reader`（仅 generate，可与 `json` 合用）、`api-surface`、`coverage`、`symbol-index` 的数组 | `["json"]` | 至少一项，不能重复；输出顺序固定，与书写顺序无关 |
 | `directory` | 目录 | generate/serve 为 `<项目>/target/doc` | 相对路径按项目根解析；不能与源码缓存目录重叠或嵌套 |
 | `agent-full` | `true`、`false` | `false` | 需要 HTML 输出 |
 | `html-font-sans` | 字体族列表字符串 | 无 | 与 `--html-font-sans` 同规则，需要 HTML 输出 |
@@ -54,7 +54,7 @@ agent-full = true
 ```
 
 - 命令行给出 `--format` 时，这份列表**替换**配置，而不是合并：`--format json` 只产出 `json`。
-- `agent-full` 与两个字体键只对 HTML 产物生效：解析后的格式不含 `html`（或命令是 check/`--stdout`）时它们不会被继承，也不会因此报错；配置写错仍在读取时立即报错。命令行显式给出这几项却只要 `json` 时依旧报错。
+- `agent-full` 仅由 `html` 继承，两个字体键由 `html` 和 `reader` 继承。没有对应格式（或命令是 check/`--stdout`）时这些设置不会被继承，也不会因此报错；配置写错仍在读取时立即报错。命令行显式给出这几项却只要 `json` 时依旧报错。
 - `--output` 覆盖 `directory`；`--stdout` 是一次性的单向输出，此时 `[output]` 整张表都不参与。
 - 关闭型开关可以用 `--no-agent-full` 在单次命令中反转配置。
 - `formats` 写成非数组字面量、空数组或重复项都报配置错误。

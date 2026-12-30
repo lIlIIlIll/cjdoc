@@ -2,7 +2,7 @@ protected package cjdoc.binding
 
 import cjdoc.semantic.{ModuleSemanticResult, SemanticBindingStats, SemanticCapabilities, SemanticDeclaration, SemanticParameter, SymbolRelationship, TypeRelationship}
 import cjdoc.source.{Diagnostic, SourceLocation, moduleId}
-import cjdoc.source.lexing.sourceApiSignatureTokens
+
 import cjdoc.source.model.{SourceDeclaration, SourceModule, SourcePackage, TypeRef}
 import std.collection.*
 
@@ -299,7 +299,7 @@ internal func copySemanticToDoc(source: SourceDeclaration, semantic: SemanticDec
         source.source, source.sourceSignature, isContainer: semantic.isContainer, semanticState: semantic.state,
         semanticProvider: semantic.provider, canonicalSignature: semantic.canonicalSignature,
         enumNonExhaustive: semantic.enumNonExhaustive, origin: source.origin,
-        sourceApiSignatureTokens: source.sourceApiSignatureTokens.toArray())
+        sourceApiSignatureTokens: source.sourceApiSignatureTokens)
     symbol.genericParameters.add(all: semantic.genericParameters)
     var parameterIndex: Int64 = 0
     for (parameter in semantic.parameters) {

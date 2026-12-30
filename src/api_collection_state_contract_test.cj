@@ -68,8 +68,8 @@ class ApiCollectionStateContractTest {
             @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(current.replace(field, "")))
             @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(current.replace(field,
                 "  \"apiCollectionState\": \"complete\",\n")))
-            for (version in 6..22) {
-                let unsupported = current.replace("cjdoc.doc-ir/22", "cjdoc.doc-ir/${version}")
+            for (version in 6..23) {
+                let unsupported = current.replace("cjdoc.doc-ir/23", "cjdoc.doc-ir/${version}")
                 @Expect(unsupported != current)
                 @ExpectThrows[IllegalArgumentException](api_render.decodeDocIr(unsupported))
             }

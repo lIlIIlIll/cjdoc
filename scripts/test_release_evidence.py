@@ -119,7 +119,7 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
         self.assertIn("playwright=${{ steps.playwright-cache.outputs.cache-hit", job)
         self.assertIn('--target "${RUNNER_TEMP}/cjdoc-stage-fast-wire"', job)
         self.assertIn(
-            f"tests/fixtures/golden-v{real_repository_smoke.CURRENT_GOLDEN_VERSION}/basic.docs.json",
+            f"tests/fixtures/golden-v{real_repository_smoke.CURRENT_GOLDEN_VERSION}/basic",
             job,
         )
         self.assertLess(job.index("Download the Linux candidate"),
@@ -220,16 +220,27 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
                     out = Path(command[command.index("--output") + 1])
                     (out / "html").mkdir(parents=True, exist_ok=True)
                     (out / "html/index.html").write_text("<html></html>\n", encoding="utf-8")
-                    (out / "docs.json").write_text(
+                    bundle = out / "doc-ir"
+                    bundle.mkdir(parents=True, exist_ok=True)
+                    (bundle / "manifest.json").write_text(
+                        json.dumps({
+                            "schemaVersion": f"cjdoc.doc-ir-manifest/{real_repository_smoke.CURRENT_GOLDEN_VERSION}",
+                            "status": "complete",
+                        }) + "\n",
+                        encoding="utf-8",
+                    )
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                if "export" in command:
+                    return subprocess.CompletedProcess(
+                        command, 0,
                         json.dumps({
                             "schemaVersion": f"cjdoc.doc-ir/{real_repository_smoke.CURRENT_GOLDEN_VERSION}",
                             "status": "complete",
                             "declarations": [{"id": "fixture.item"}],
                             "diagnostics": [],
                         }) + "\n",
-                        encoding="utf-8",
+                        "",
                     )
-                    return subprocess.CompletedProcess(command, 0, "", "")
                 if any("validate_html_site.py" in part for part in command):
                     calls.append("validate")
                     return subprocess.CompletedProcess(command, 0, "", "")
@@ -490,11 +501,19 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
             binary = root / "fake-cjdoc"
             binary.write_text(
                 "#!/usr/bin/env python3\n"
-                "import json,sys\n"
-                "p=sys.argv[sys.argv.index('--input')+1]\n"
-                "raw=open(p,'rb').read(); value=json.loads(raw)\n"
+                "import json,pathlib,shutil,sys\n"
+                "args=sys.argv[1:]\n"
+                "src=pathlib.Path(args[args.index('--input')+1])\n"
+                "value=json.loads((src/'manifest.json').read_bytes())\n"
                 "if 'generator' not in value: raise SystemExit(2)\n"
-                "sys.stdout.buffer.write(raw)\n",
+                "if args[0]=='verify':\n"
+                "    raise SystemExit(0)\n"
+                "if '--output' in args:\n"
+                "    out=pathlib.Path(args[args.index('--output')+1])/'doc-ir'\n"
+                "    shutil.copytree(src,out)\n"
+                "    raise SystemExit(0)\n"
+                "logical={'schemaVersion':f\"cjdoc.doc-ir/{value['schemaVersion'].rsplit('/',1)[1]}\",'generator':value['generator']}\n"
+                "sys.stdout.buffer.write((json.dumps(logical)+'\\n').encode('utf-8'))\n",
                 encoding="utf-8",
             )
             binary.chmod(0o755)

@@ -25,7 +25,7 @@ The `native` stage runs the complete suite with `--jobs 1 --parallel 1 --no-prog
 - `basic`: a small synthetic fixture that catches fixed startup and validation regressions;
 - `self`: the cjdoc repository itself, which catches realistic declaration-count and renderer costs.
 
-Each profile is prewarmed, then measured in mirrored `cold, warm, warm, cold` order on one selected CPU. Every sample uses a fresh output directory, and all `docs.json` files must have the same SHA-256. `measure_command.py` records monotonic wall time and best-effort child peak RSS.
+Each profile is prewarmed, then measured in mirrored `cold, warm, warm, cold` order on one selected CPU. Every sample uses a fresh output directory, and all `doc-ir/manifest.json` files (and bundle contents) must have the same SHA-256. `measure_command.py` records monotonic wall time and best-effort child peak RSS.
 
 The baseline has `purpose: hard-ceiling`. The gate rejects output-identity drift and values above absolute wall-time/RSS ceilings; it intentionally records `regressionEvidence: false`. It is not an A/B regression claim because it does not compare old and new binaries with alternating order on the same host. `referenceEnvironmentComparable` only reports exact environment-metadata equality and does not upgrade the evidence class. A record run writes `verdict: candidate`; a check writes `verdict: passed` only after all ceilings pass, and a failed check removes its destination rather than retaining a stale receipt.
 
@@ -121,7 +121,7 @@ The tag must equal `v` plus a release version whose stable core equals `package.
 
 Before and after build/package gates, every HEAD/index/worktree entry is compared by Git mode and blob identity; `assume-unchanged`, `skip-worktree`, index drift, missing/modified tracked files, and ignored or untracked input paths are rejected. Only narrowly enumerated generated outputs below `target/`, build caches, Python bytecode caches and probe outputs are excluded. Git dependencies must use audited 40-hex `commitId` values, the lock and third-party notices/licenses must match, and the vendored yjson manifest must bind its license, upstream notice, adapted `cjpm.toml`, and an exact inventory with no extra native/script/build inputs.
 
-The `doc-ir` alias and `doc-ir-v22` schema must declare `cjdoc.doc-ir/22`. The [current schema and golden inventory](doc-ir.md) must remain tracked, and the performance baseline must be frozen with `purpose: hard-ceiling`. Any failed gate leaves the release unpublished; packaging failures occur before a draft is created.
+The `doc-ir` alias and `doc-ir-v23` schema must declare `cjdoc.doc-ir/23`, alongside the 14 physical `doc-ir-v23-*` schemas (`doc-ir-v23-manifest` declares `cjdoc.doc-ir-manifest/23`). The [current schema and golden inventory](doc-ir.md) must remain tracked, and the performance baseline must be frozen with `purpose: hard-ceiling`. Any failed gate leaves the release unpublished; packaging failures occur before a draft is created.
 
 `release_check.sh` first verifies that every path component of the repository's canonical `target/` is a real directory, never a symlink or special file. It then deletes stale final evidence, writes all receipts beneath a same-filesystem staging directory, rechecks Git identity/cleanliness after every gate, verifies that runtime receipts name the same source commit and binary hash, and promotes the complete directory with one rename. Update and acceptance tooling uses the same output-root initializer. Failure removes staging evidence rather than leaving a partial or stale receipt.
 
@@ -131,7 +131,7 @@ Repository payloads are read from Git blobs at `sourceCommit`, not mutable workt
 
 Windows packages must be ZIP by both name and magic; Linux/macOS packages must be GZIP-compressed TAR. Verification rejects disguised formats, extension headers in release TARs, non-regular members, special permission bits, non-executable executables, executable data files, excessive raw/member/aggregate sizes and unsafe paths before extraction. Member sizes and SHA-256 values are checked in bounded streaming reads; only the separately capped release manifest is retained in memory. The verifier streams regular files into a private temporary directory, rechecks their hashes during extraction, and checks that `CANGJIE_HOME`, `cjc` and `cjpm` all resolve inside the declared SDK root.
 
-The extracted CLI runs `--version` and `schema list`; its CHIR worker runs `--version` and `--protocol-version`. The schema smoke requires `doc-ir`, `doc-ir-v22`, `source-provenance` and `search-index-v12`, and rejects obsolete `doc-ir-v17`, `doc-ir-v18` and `search-index-v11` entries. Both executables must report the versions declared in the package manifest before artifact upload.
+The extracted CLI runs `--version` and `schema list`; its CHIR worker runs `--version` and `--protocol-version`. The schema smoke requires `doc-ir`, `doc-ir-v23`, `doc-ir-v23-manifest`, `source-provenance` and `search-index-v12`, and rejects obsolete `doc-ir-v22`, `doc-ir-v18` and `search-index-v11` entries. Both executables must report the versions declared in the package manifest before artifact upload.
 
 ## Release checklist
 

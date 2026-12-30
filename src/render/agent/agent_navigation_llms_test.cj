@@ -218,4 +218,51 @@ class AgentNavigationLlmsTest {
             @Expect(navigation.contains(href))
         }
     }
+
+    @TestCase
+    func readerOnlySnapshotAndArtifactsSkipMachineCompanions(): Unit {
+        let documentation = llmsRouteFixture()
+        let first = DocumentationReadSnapshot(documentation, version: Some("1.0.0"), readerOnly: true)
+        let second = DocumentationReadSnapshot(documentation, version: Some("1.0.0"), readerOnly: true)
+        let otherRevision = DocumentationReadSnapshot(documentation, version: Some("1.0.1"), readerOnly: true)
+        @Expect(first.snapshotId.startsWith("cjdoc:snapshot:v1:"))
+        @Expect(first.snapshotId, second.snapshotId)
+        @Expect(first.snapshotId != otherRevision.snapshotId)
+        @Expect(first.encodedParts.isEmpty())
+        @ExpectThrows[IllegalStateException]({ => let _ = first.encodedDocumentation }())
+        @ExpectThrows[IllegalStateException](first.readDocumentation())
+        @ExpectThrows[IllegalArgumentException](appendAgentReadableArtifacts(
+            RenderArtifactCollector(), first, includeValidation: true, readerOnly: false))
+        @ExpectThrows[IllegalArgumentException](appendAgentReadableArtifacts(
+            RenderArtifactCollector(), first, includeFull: true, readerOnly: true))
+
+        let artifacts = RenderArtifactCollector()
+        appendAgentReadableArtifacts(artifacts, first, includeValidation: true, readerOnly: true)
+        let rendered = artifacts.toArray()
+        var hasNav = false
+        var hasLlms = false
+        var llms = ""
+        for (artifact in rendered) {
+            @Expect(!artifact.path.startsWith("html/agent/"))
+            @Expect(artifact.path != "html/symbol-index.json")
+            @Expect(artifact.path != "html/llms-full.txt")
+            @Expect(artifact.path != "html/agent-full-index.json")
+            if (artifact.path == "html/navigation-index.json") { hasNav = true }
+            if (artifact.path == "html/llms.txt") { hasLlms = true; llms = artifact.content }
+        }
+        @Expect(hasNav)
+        @Expect(hasLlms)
+        let navigation = navigationRoutes(rendered)
+        @Expect(navigation.contains("index.html"))
+        @Expect(navigation.contains("navigation-index.json"))
+        @Expect(navigation.contains("search-index.json"))
+        @Expect(!navigation.contains("symbol-index.json"))
+        @Expect(llms.contains(first.snapshotId))
+        @Expect(llms.contains("navigation-index.json"))
+        @Expect(llms.contains("search-index.json"))
+        @Expect(!llms.contains("symbol-index.json"))
+        @Expect(!llms.contains("agent/manifest.json"))
+        @Expect(!llms.contains("llms-full.txt"))
+        @Expect(!llms.contains("agent-full-index.json"))
+    }
 }

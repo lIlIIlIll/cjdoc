@@ -1811,14 +1811,14 @@ class DiagnosticsTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.repo = self.root / "repo"
-        (self.repo / "tests/fixtures/golden-v22").mkdir(parents=True)
-        (self.repo / "tests/fixtures/golden-v22/basic.docs.json").write_text("{}\n", encoding="utf-8")
+        (self.repo / "tests/fixtures/golden-v23/basic").mkdir(parents=True)
+        (self.repo / "tests/fixtures/golden-v23/basic/manifest.json").write_text("{}\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
 
     def test_a_bundle_is_never_marked_as_an_accepted_baseline(self) -> None:
         target = self.repo / "target/acceptance/basic"
-        (target / "first").mkdir(parents=True)
-        (target / "first/docs.json").write_text('{"a":1}\n', encoding="utf-8")
+        (target / "first/doc-ir").mkdir(parents=True)
+        (target / "first/doc-ir/manifest.json").write_text('{"a":1}\n', encoding="utf-8")
         out = self.root / "out"
         document = ci_diagnostics.collect(self.repo, [self.repo / "target/acceptance"], out)
         self.assertFalse(document["acceptedBaseline"])
@@ -1851,13 +1851,13 @@ class DiagnosticsTest(unittest.TestCase):
         """Same-named files from a stage-private root must not collide."""
         external = self.root / "stage-cli"
         for fixture in ("basic", "types"):
-            (external / fixture / "first").mkdir(parents=True)
-            (external / fixture / "first/docs.json").write_text(f'{{"{fixture}":1}}\n', encoding="utf-8")
+            (external / fixture / "first/doc-ir").mkdir(parents=True)
+            (external / fixture / "first/doc-ir/manifest.json").write_text(f'{{"{fixture}":1}}\n', encoding="utf-8")
         out = self.root / "external-out"
         document = ci_diagnostics.collect(self.repo, [external], out)
         paths = [entry["path"] for entry in document["files"]]
         self.assertEqual(len(paths), len(set(paths)), f"colliding diagnostic paths: {paths}")
-        external_paths = sorted(path for path in paths if path.endswith("first/docs.json"))
+        external_paths = sorted(path for path in paths if path.endswith("first/doc-ir/manifest.json"))
         self.assertEqual(len(external_paths), 2,
                          f"the two fixture results must not collapse: {external_paths}")
         self.assertNotEqual(external_paths[0], external_paths[1])
@@ -1867,8 +1867,8 @@ class DiagnosticsTest(unittest.TestCase):
 
     def test_byte_and_file_budgets_are_reported_not_hidden(self) -> None:
         target = self.repo / "target/acceptance/basic"
-        (target / "first").mkdir(parents=True)
-        (target / "first/docs.json").write_text('{"a":1}\n', encoding="utf-8")
+        (target / "first/doc-ir").mkdir(parents=True)
+        (target / "first/doc-ir/manifest.json").write_text('{"a":1}\n', encoding="utf-8")
         out = self.root / "limited-out"
         document = ci_diagnostics.collect(self.repo, [self.repo / "target/acceptance"], out,
                                           max_bytes=1, max_files=1)

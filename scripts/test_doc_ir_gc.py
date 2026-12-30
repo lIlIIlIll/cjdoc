@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,9 +23,12 @@ class DocIrGcProcessTest(unittest.TestCase):
         cls.binary = BINARY
         cls.snapshot = SNAPSHOT
         cls.binary_digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
-        cls.snapshot_digest = hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest()
+        cls.manifest = SNAPSHOT / "manifest.json"
+        cls.snapshot_digest = hashlib.sha256(cls.manifest.read_bytes()).hexdigest()
         print(f"binarySha256={cls.binary_digest} snapshotSha256={cls.snapshot_digest}", file=sys.stderr)
-        cls.model = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+        cls.model = json.loads(subprocess.run(
+            [BINARY, "export", "--input", SNAPSHOT, "--format", "json", "--stdout"],
+            capture_output=True, check=True, timeout=120).stdout)
         cls.symbol_id = next(s["id"] for s in cls.model["declarations"]
                              if s["visibility"] == "public" and s["ownerId"] is None)
         cls.environment = dict(os.environ, cjHeapSize="2GB", cjGCThreshold="1MB", cjGCInterval="1ms")
@@ -33,7 +37,8 @@ class DocIrGcProcessTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         if hashlib.sha256(cls.binary.read_bytes()).hexdigest() != cls.binary_digest:
             raise AssertionError("GC regression binary changed while the cases ran")
-        if hashlib.sha256(cls.snapshot.read_bytes()).hexdigest() != cls.snapshot_digest:
+        subprocess.run([cls.binary, "verify", "--input", cls.snapshot], check=True, timeout=120)
+        if hashlib.sha256(cls.manifest.read_bytes()).hexdigest() != cls.snapshot_digest:
             raise AssertionError("GC regression snapshot changed while the cases ran")
 
     def run_process(self, arguments: list[str], text: str) -> subprocess.CompletedProcess:
@@ -45,7 +50,7 @@ class DocIrGcProcessTest(unittest.TestCase):
         for _ in range(2):
             result = self.run_process(["query", "--snapshot", str(self.snapshot),
                                        "--request", "-"], json.dumps(request))
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
             document = json.loads(result.stdout)
             self.assertEqual(document["status"], "ok")
             self.assertEqual(len(document["result"]["items"]), 1)
@@ -63,7 +68,7 @@ class DocIrGcProcessTest(unittest.TestCase):
         text = "".join(json.dumps(message) + "\n" for message in messages)
         for _ in range(2):
             result = self.run_process(["mcp", "--snapshot", str(self.snapshot)], text)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
             replies = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual([reply["id"] for reply in replies], [1, 2])
             tool = replies[1]["result"]
@@ -74,14 +79,16 @@ class DocIrGcProcessTest(unittest.TestCase):
 
     def test_duplicate_fields_and_invalid_model_remain_rejected(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cjdoc-gc-invalid-") as directory:
-            path = Path(directory).resolve() / "invalid.json"
-            original = self.snapshot.read_text(encoding="utf-8")
-            duplicate = original.replace('"schemaVersion":', '"schemaVersion":"duplicate", "schemaVersion":', 1)
-            invalid = dict(self.model, status="invalid-model-state")
+            path = Path(directory).resolve() / "doc-ir"
+            shutil.copytree(self.snapshot, path)
+            original = self.manifest.read_text(encoding="utf-8")
+            duplicate = original.replace("{", '{"schemaVersion":"duplicate",', 1)
+            invalid = dict(json.loads(original), status="invalid-model-state")
             cases = ((duplicate, 3, "unavailable", "snapshot_io"),
-                     (json.dumps(invalid), 2, "invalid_request", "read_command_input"))
+                     (json.dumps(invalid, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+                      2, "invalid_request", "read_command_input"))
             for content, exit_code, status, error_code in cases:
-                path.write_text(content, encoding="utf-8")
+                (path / "manifest.json").write_bytes(content.encode("utf-8"))
                 result = self.run_process(["query", "--snapshot", str(path),
                                            "--request", "-"], json.dumps({"operation": "search", "symbolId": self.symbol_id}))
                 self.assertEqual(result.returncode, exit_code, result.stderr)

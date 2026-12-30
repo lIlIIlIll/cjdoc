@@ -1,6 +1,8 @@
 protected package cjdoc.render.codec
 
 import cjdoc.model.*
+import std.collection.ArrayList
+import std.sort.sort
 import yjson.*
 
 /** Decode strict Doc IR with an optional UTF-8 document budget, at most 64 MiB. */
@@ -13,26 +15,50 @@ public func decodeDocIr(text: String,
         maxStringBytes: DOC_IR_MAX_JSON_STRING_BYTES,
         maxBufferedValueBytes: maxDocumentBytes,
         maxInputBytes: maxDocumentBytes))
-    validateRawSchemaShape(parsed)
+    validateRawSchemaShape(parsed, RawSchemaBudget())
     validatePortablePathFields(parsed, "$")
     validateDeclarativeSchema(parsed)
     materializeDocIr(parsed, maxDocumentBytes, decodeDiagnostics(parsed.asObject()))
 }
 
-// Only for the private tree produced by encodeDocIrParts and the audience
-// projection. Validate the transformed model with the same typed schema and
-// domain checks as the producer; wire inputs always enter through decodeDocIr.
-protected func materializePublicationTree(parsed: JsonNode, diagnostics: Array<Diagnostic>): DocumentationSet {
-    validateRawSchemaShape(parsed)
-    validatePortablePathFields(parsed, "$")
-    if (stringAt(parsed.asObject(), "schemaVersion", "$") != DOC_IR_SCHEMA_VERSION) {
-        fail("$.schemaVersion", "expected '${DOC_IR_SCHEMA_VERSION}'")
+// Publication and shard replay detach each declaration before decoding the next.
+protected class ShardMaterializer {
+    private let budget = RawSchemaBudget()
+    private let bundle: Bool
+
+    protected init(bundle!: Bool = false) { this.bundle = bundle }
+    private let declarations = ArrayList<SymbolDoc>()
+
+    protected func addDeclaration(node: JsonNode): Unit {
+        let path = "$.declarations[${declarations.size}]"
+        if (!bundle) { budget.chargeItems(1) }
+        validateRawSchemaShape(node, if (bundle) { RawSchemaBudget() } else { budget })
+        validatePortablePathFields(node, path)
+        declarations.add(decodeSymbol(node, path))
     }
-    materializeDocIr(parsed, DOC_IR_MAX_JSON_DOCUMENT_BYTES, diagnostics)
+
+    protected func finish(parsed: JsonNode, diagnostics: Array<Diagnostic>): DocumentationSet {
+        validateRawSchemaShape(parsed, budget)
+        validatePortablePathFields(parsed, "$")
+        if (stringAt(parsed.asObject(), "schemaVersion", "$") != DOC_IR_SCHEMA_VERSION) {
+            fail("$.schemaVersion", "expected '${DOC_IR_SCHEMA_VERSION}'")
+        }
+        // Bucket order is unrelated to declaration order. Sort typed values, not
+        // recursively expanded JSON graphs, so each graph dies with addDeclaration.
+        if (bundle) {
+            sort(declarations, lessThan: { left, right =>
+                left.moduleId < right.moduleId || (left.moduleId == right.moduleId &&
+                    (left.packageName < right.packageName || (left.packageName == right.packageName && left.id < right.id)))
+            })
+        }
+        return materializeDocIr(parsed, DOC_IR_MAX_JSON_DOCUMENT_BYTES, diagnostics,
+            projectedDeclarations: Some(declarations.toArray()), bundle: bundle)
+    }
 }
 
 private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64,
-    diagnostics: Array<Diagnostic>): DocumentationSet {
+    diagnostics: Array<Diagnostic>, projectedDeclarations!: ?Array<SymbolDoc> = None,
+    bundle!: Bool = false): DocumentationSet {
     let root = strictObject(parsed, "$", ["schemaVersion", "generator", "status", "apiCollectionState",
         "documentationRevision", "project", "configuration", "metadata", "providers", "modules", "packages", "files",
         "declarations", "assets", "orphanDocComments", "macroInvocations", "unsupportedDeclarations",
@@ -59,7 +85,7 @@ private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64,
         modules: decodeModules(root),
         packages: decodePackages(root),
         files: decodeFiles(root),
-        declarations: decodeDeclarations(root),
+        declarations: projectedDeclarations.getOrDefault({ => decodeDeclarations(root) }),
         assets: decodeAssets(root),
         orphanDocComments: decodeOrphans(root),
         macroInvocations: decodeMacros(root),
@@ -75,6 +101,6 @@ private func materializeDocIr(parsed: JsonNode, maxDocumentBytes: Int64,
         metadata: decodeDocumentationMetadata(required(root, "metadata", "$"), "$.metadata"),
         apiCollectionState: Some(stringAt(root, "apiCollectionState", "$")),
         documentationRevision: stringAt(root, "documentationRevision", "$"))
-    validateDocumentationSet(documentation, maxDocumentBytes: maxDocumentBytes)
+    let _ = validatedDocumentationCapacity(documentation, maxDocumentBytes, bundle: bundle)
     documentation
 }

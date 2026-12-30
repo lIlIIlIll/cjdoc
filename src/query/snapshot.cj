@@ -54,12 +54,15 @@ protected class QuerySnapshotInput {
     let importContexts: JsonArray
     let pageModules: HashMap<String, ?String>
     let capturedNavigations = HashMap<String, ArrayList<JsonObject>>()
+    let availableLanguages: ?HashSet<String>
 
     init(snapshot: query_render.DocumentationReadSnapshot, sourceKind: String, sourceIdentity: String,
         sourceSnapshotId!: String = "", packagedRepresentations!: Bool = false,
         inventoryPinned!: Bool = false, inventoryText!: ?String = None,
-        isLatest!: Bool = false, attachments!: ?JsonArray = None) {
+        isLatest!: Bool = false, attachments!: ?JsonArray = None,
+        availableLanguages!: ?HashSet<String> = None) {
         this.snapshot = snapshot
+        this.availableLanguages = availableLanguages
         this.documentation = snapshot.documentation
         this.raw = querySnapshotJson(snapshot.encodedDocumentation)
         this.sourceKind = sourceKind

@@ -2,7 +2,7 @@ protected package cjdoc.documentation.comments
 
 import cjdoc.model.documentationFieldValueProblem
 import cjdoc.source.SourceLocation
-import markdown.{MarkdownEngine, MarkdownProfile, NodeKind}
+import markdown.NodeKind
 import std.collection.*
 
 /** One explicit author tag appearance, kept for rule evaluation only. */
@@ -125,8 +125,7 @@ private func authoredTagPayload(tag: DocTag): Bool {
 private func exampleHasContent(body: String): Bool {
     if (body.trimAscii().isEmpty()) { return false }
     try {
-        let document = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1())
-            .build().parse(body).document
+        let document = DOCUMENTATION_MARKDOWN.parse(body).document
         let children = document.root().children()
         for (index in 0..children.size) {
             let child = children[index]

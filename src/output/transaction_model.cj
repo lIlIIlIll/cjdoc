@@ -1,5 +1,6 @@
 protected package cjdoc.output
 
+import cjdoc.render.foundation.{READER_ARTIFACT_LIMIT, READER_ARTIFACT_TOTAL_LIMIT}
 import std.fs.*
 
 
@@ -15,9 +16,17 @@ internal let OUTPUT_RETIRED_NAME = ".cjdoc-output-transaction.retired"
 internal let OUTPUT_MANIFEST_SCHEMA = "cjdoc.output/4"
 internal let OUTPUT_DIGEST_ALGORITHM = "sha256"
 internal let OUTPUT_MANIFEST_LIMIT: Int64 = 8 * 1024 * 1024
+internal let OUTPUT_READER_PROFILE = "reader"
 internal let OUTPUT_ARTIFACT_LIMIT: Int64 = 64 * 1024 * 1024
 internal let OUTPUT_ARTIFACT_TOTAL_LIMIT: Int64 = 512 * 1024 * 1024
+internal let OUTPUT_READER_ARTIFACT_LIMIT: Int64 = READER_ARTIFACT_LIMIT
+internal let OUTPUT_READER_ARTIFACT_TOTAL_LIMIT: Int64 = READER_ARTIFACT_TOTAL_LIMIT
 internal let OUTPUT_ENTRY_LIMIT: Int64 = 65536
+internal let OUTPUT_READER_TREE_ENTRY_LIMIT: Int64 = 131072
+
+internal func outputTreeEntryLimit(readerOnly: Bool): Int64 {
+    if (readerOnly) { OUTPUT_READER_TREE_ENTRY_LIMIT } else { OUTPUT_ENTRY_LIMIT }
+}
 internal let OUTPUT_HASH_CHUNK_BYTES: Int64 = 64 * 1024
 internal let OUTPUT_LOCK_OWNER_LIMIT: Int64 = 64 * 1024
 internal let OUTPUT_PREPARATION_MARKER_NAME = "marker.json"
@@ -43,10 +52,13 @@ internal class OwnedOutputFile {
 internal class OwnedOutputManifest {
     let files: Array<OwnedOutputFile>
     let directories: Array<String>
+    let readerOnly: Bool
 
-    init(files: Array<OwnedOutputFile>, directories!: Array<String> = []) {
+    init(files: Array<OwnedOutputFile>, directories!: Array<String> = [],
+        readerOnly!: Bool = false) {
         this.files = files
         this.directories = directories
+        this.readerOnly = readerOnly
     }
 }
 
@@ -124,18 +136,20 @@ internal class OutputTransactionPlan {
     let transactionId: String
     let rootExisted: Bool
     let previousManifestText: String
+    let previousReaderOnly: Bool
     let previous: Array<PreviousOutputFile>
     let next: OwnedOutputManifest
     let sourceDigest: String
 
     init(rootName: String, parentDigest: String, transactionId: String, rootExisted: Bool,
         previousManifestText: String, previous: Array<PreviousOutputFile>, next: OwnedOutputManifest,
-        sourceDigest: String) {
+        sourceDigest: String, previousReaderOnly!: Bool = false) {
         this.rootName = rootName
         this.parentDigest = parentDigest
         this.transactionId = transactionId
         this.rootExisted = rootExisted
         this.previousManifestText = previousManifestText
+        this.previousReaderOnly = previousReaderOnly
         this.previous = previous
         this.next = next
         this.sourceDigest = sourceDigest
@@ -162,8 +176,18 @@ internal class OutputPreparationMarker {
 }
 
 internal class OutputHashBudget {
+    private let artifactLimit: Int64
+    private let totalLimit: Int64
     private var total: Int64 = 0
     private var scratch: ?Array<Byte> = None
+
+    init(artifactLimit!: Int64 = OUTPUT_ARTIFACT_LIMIT,
+        totalLimit!: Int64 = OUTPUT_ARTIFACT_TOTAL_LIMIT) {
+        this.artifactLimit = artifactLimit
+        this.totalLimit = totalLimit
+    }
+
+    prop perArtifactLimit: Int64 { get() { artifactLimit } }
 
     // A budget belongs to one validation phase, whose files are read serially.
     func readBuffer(): Array<Byte> {
@@ -177,15 +201,24 @@ internal class OutputHashBudget {
     }
 
     func reserve(size: Int64, description: String): Unit {
-        if (size < 0 || size > OUTPUT_ARTIFACT_LIMIT) {
+        if (size < 0 || size > artifactLimit) {
             throw IllegalArgumentException(
-                "${description} exceeds per-artifact limit ${OUTPUT_ARTIFACT_LIMIT} bytes")
+                "${description} exceeds per-artifact limit ${artifactLimit} bytes")
         }
-        if (total > OUTPUT_ARTIFACT_TOTAL_LIMIT - size) {
+        if (total > totalLimit - size) {
             throw IllegalArgumentException(
-                "output artifacts exceed total limit ${OUTPUT_ARTIFACT_TOTAL_LIMIT} bytes")
+                "output artifacts exceed total limit ${totalLimit} bytes")
         }
         total += size
+    }
+}
+
+internal func outputHashBudget(readerOnly: Bool): OutputHashBudget {
+    if (readerOnly) {
+        OutputHashBudget(artifactLimit: OUTPUT_READER_ARTIFACT_LIMIT,
+            totalLimit: OUTPUT_READER_ARTIFACT_TOTAL_LIMIT)
+    } else {
+        OutputHashBudget()
     }
 }
 

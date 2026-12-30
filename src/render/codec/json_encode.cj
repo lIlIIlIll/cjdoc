@@ -402,13 +402,7 @@ private class DocIrParts {
     }
 }
 
-protected func encodeDocIrParts(documentation: DocumentationSet,
-    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, publicationBody!: Bool = false): Array<String> {
-    // The private publication transform handles diagnostics as typed records.
-    // Both the original and the final document are budgeted with all diagnostics.
-    let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes)
-    let chunks = DocIrParts(maxDocumentBytes, !publicationBody)
-    var out = StringBuilder(if (capacity < DOC_IR_PART_BYTES) { capacity } else { DOC_IR_PART_BYTES })
+private func appendDocIrHeader(out: StringBuilder, documentation: DocumentationSet): Unit {
     out.append("{\"schemaVersion\":${escapeJsonString(documentation.schemaVersion)},")
     out.append("\"generator\":{\"name\":${escapeJsonString(documentation.generator.name)},")
     out.append("\"version\":${escapeJsonString(documentation.generator.version)},")
@@ -454,7 +448,113 @@ protected func encodeDocIrParts(documentation: DocumentationSet,
         if (!first) { out.append(",") }; first = false; appendModule(out, module)
     }
     out.append("],\"packages\":[")
+}
+
+private func flushDocIrStream(out: StringBuilder, emit: (String) -> Unit): StringBuilder {
+    if (out.size >= 64 * 1024) {
+        emit(out.toString())
+        return StringBuilder(64 * 1024)
+    }
+    out
+}
+
+/** Stream canonical Doc IR compact JSON in bounded chunks without retaining an aggregate document. */
+protected func streamDocIrCanonical(documentation: DocumentationSet, emit: (String) -> Unit): Unit {
+    var out = StringBuilder(64 * 1024)
+    appendDocIrHeader(out, documentation)
+    var first = true
+    for (pkg in documentation.packages) {
+        if (!first) { out.append(",") }; first = false; appendPackage(out, pkg)
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"files\":[")
     first = true
+    for (file in documentation.files) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"path\":${escapeJsonString(file.path)},\"moduleId\":${escapeJsonString(file.moduleId)},")
+        out.append("\"packageName\":${escapeJsonString(file.packageName)},\"provenance\":")
+        appendSourceProvenance(out, file.provenance)
+        out.append("}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"declarations\":[")
+    first = true
+    for (declaration in documentation.declarations) {
+        if (!first) { out.append(",") }; first = false; appendSymbol(out, declaration)
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"assets\":[")
+    first = true
+    for (asset in documentation.assets) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"id\":${escapeJsonString(asset.id)},\"mediaType\":${escapeJsonString(asset.mediaType)},")
+        out.append("\"sourcePath\":${escapeJsonString(asset.sourcePath)},\"base64\":")
+        emit(out.toString())
+        out = StringBuilder(64 * 1024)
+        emit(escapeJsonString(asset.base64))
+        out.append("}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"orphanDocComments\":[")
+    first = true
+    for (comment in documentation.orphanDocComments) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"rawText\":${escapeJsonString(comment.rawText)},\"source\":")
+        appendRange(out, comment.source); out.append("}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"macroInvocations\":[")
+    first = true
+    for (invocation in documentation.macroInvocations) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"name\":${escapeJsonString(invocation.name)},\"source\":")
+        appendRange(out, invocation.source); out.append("}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"unsupportedDeclarations\":[")
+    first = true
+    for (item in documentation.unsupportedDeclarations) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"kind\":${escapeJsonString(item.kind)},\"name\":${escapeJsonString(item.name)},")
+        out.append("\"reason\":${escapeJsonString(item.reason)},\"source\":")
+        appendRange(out, item.source); out.append("}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"unboundSemanticDeclarations\":[")
+    first = true
+    for (item in documentation.unboundSemanticDeclarations) {
+        if (!first) { out.append(",") }; first = false
+        out.append("{\"provider\":${escapeJsonString(item.provider)},\"display\":${escapeJsonString(item.display)},")
+        out.append("\"reason\":${escapeJsonString(item.reason)}}")
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("],\"diagnostics\":[")
+    first = true
+    for (diagnostic in documentation.diagnostics) {
+        if (!first) { out.append(",") }; first = false
+        if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
+            out.append("{\"severity\":${escapeJsonString(diagnostic.severity)},\"code\":${escapeJsonString(diagnostic.code)},")
+            out.append("\"message\":${escapeJsonString(diagnostic.message)},\"symbolId\":${nullableString(diagnostic.symbolId)},")
+            appendFlatRange(out, diagnostic.source.getOrThrow())
+            out.append("}")
+        } else { appendDiagnostic(out, diagnostic) }
+        out = flushDocIrStream(out, emit)
+    }
+    out.append("]}")
+    if (out.size > 0) { emit(out.toString()) }
+}
+
+protected func encodeDocIrParts(documentation: DocumentationSet,
+    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, publicationBody!: Bool = false,
+    bundleHeader!: Bool = false, bundleValidation!: Bool = false): Array<String> {
+    // Publication projects declarations individually and diagnostics as typed rows.
+    // Charge the complete input before separating either collection.
+    let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes,
+        bundle: bundleHeader || bundleValidation)
+    let chunks = DocIrParts(maxDocumentBytes, !publicationBody)
+    var out = StringBuilder(if (capacity < DOC_IR_PART_BYTES) { capacity } else { DOC_IR_PART_BYTES })
+    appendDocIrHeader(out, documentation)
+    var first = true
     for (pkg in documentation.packages) {
         if (!first) { out.append(",") }; first = false; appendPackage(out, pkg)
         out = chunks.flush(out)
@@ -469,14 +569,16 @@ protected func encodeDocIrParts(documentation: DocumentationSet,
         out.append("}")
     }
     out.append("],\"declarations\":[")
-    first = true
-    for (declaration in documentation.declarations) {
-        if (!first) { out.append(",") }; first = false; appendSymbol(out, declaration)
-        out = chunks.flush(out)
+    if (!publicationBody) {
+        first = true
+        for (declaration in documentation.declarations) {
+            if (!first) { out.append(",") }; first = false; appendSymbol(out, declaration)
+            out = chunks.flush(out)
+        }
     }
     out.append("],\"assets\":[")
     first = true
-    for (asset in documentation.assets) {
+    for (asset in documentation.assets where !bundleHeader) {
         if (!first) { out.append(",") }; first = false
         out.append("{\"id\":${escapeJsonString(asset.id)},\"mediaType\":${escapeJsonString(asset.mediaType)},")
         out.append("\"sourcePath\":${escapeJsonString(asset.sourcePath)},\"base64\":${escapeJsonString(asset.base64)}}")

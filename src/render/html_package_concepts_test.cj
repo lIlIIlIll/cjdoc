@@ -91,6 +91,24 @@ class HtmlPackageConceptsTest {
     }
 
     @TestCase
+    func onlyFailedPageSourcesLoseTheirPackageLinks(): Unit {
+        let value = overviewFixture([overviewPage("English purpose"), overviewPage("中文概述", language: "zh-CN")])
+        let range = SourceRange("docs/en/package.md", SourcePosition(1, 1, 0), SourcePosition(1, 1, 0))
+        value.appendDiagnostic(Diagnostic("warning", "CJDOC3026", "fallback", source: Some(range)))
+        value.appendDiagnostic(Diagnostic("warning", "CJDOC3026", "no location"))
+        value.appendDiagnostic(Diagnostic("warning", "CJDOC3028", "other warning", source: Some(
+            SourceRange("docs/zh-CN/package.md", range.start, range.end))))
+        for ((locale, linked) in [("en", false), ("zh-CN", true)]) {
+            let site = renderDocumentationFormatsWithOptions(value, ["html"], locale: locale, jobs: 2)
+            let pkg = overviewContent(site, "html/packages/fixture/index.html")
+            let page = overviewContent(site, "html/concepts/deep/overview.html")
+            @Expect(pkg.contains("class=\"cj-package-overview\""), linked)
+            @Expect(page.contains("class=\"cj-package-return\""), linked)
+            @Expect(overviewContent(site, "html/index.html").contains("other warning"))
+        }
+    }
+
+    @TestCase
     func sameNamedModulesRequireVisibleExplicitBinding(): Unit {
         let ambiguous = overviewFixture([overviewPage("Ambiguous purpose")], duplicate: true)
         let values = HtmlDocumentationRenderer().render(ambiguous)

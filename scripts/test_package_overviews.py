@@ -126,6 +126,7 @@ def main():
     def run(*command):
         result = subprocess.run([str(binary), *map(str, command)], text=True, capture_output=True)
         assert result.returncode == 0, f'{command[0]} failed ({result.returncode}): {result.stderr}'
+        return result
 
     def expected(module=ROOT, *, version='1.0.0', locale='en', id='pocketkit-overview',
                  route='concepts/packages/pocketkit-guide.html', source=None):
@@ -189,7 +190,7 @@ def main():
         assert ('class="cj-package-overview"' in text) == (expectation is not None), name
         assert 'This page describes the conceptual role' not in text, name
         assert 'catalogue-workflow-full-text' not in text, name
-        data = json.loads((site / 'docs.json').read_text()) if (site / 'docs.json').exists() else None
+        data = json.loads(run('export', '--input', site / 'doc-ir', '--format', 'json', '--stdout').stdout) if (site / 'doc-ir/manifest.json').is_file() else None
         if data:
             assert any(p['moduleId'] == module and p['name'] == 'pocketkit' for p in data['packages']), name
             identity = 'RootIdentity' if module == ROOT else 'DepIdentity'
@@ -227,7 +228,7 @@ def main():
 
     def replay(name, site, checks):
         target = output / ('replay-' + name)
-        run('render', '--input', site / 'docs.json', '--format', 'html', '--format', 'json', '--locale', 'en', '--output', target)
+        run('render', '--input', site / 'doc-ir', '--format', 'html', '--format', 'json', '--locale', 'en', '--output', target)
         for module, expectation, aliases in checks:
             verify('replay-' + name + '-' + ('root' if module == ROOT else 'dependency'), target, module, expectation, aliases=aliases)
 

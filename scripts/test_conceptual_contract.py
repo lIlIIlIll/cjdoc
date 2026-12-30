@@ -257,10 +257,10 @@ def route_scenario(binary: Path, root: Path) -> list[dict]:
                      "target": "html/" + SPACE_ROUTE,
                      "fragmentId": "standalone--doc-topic"})
     # Same links after the source project is gone: render only from Doc IR.
-    document = root / "route-detached.json"
+    document = root / "route-detached-doc-ir"
     run([binary, "generate", "--project", project, "--semantic", "source", "--no-cache",
          "--lint-profile", "off", "--format", "json", "--output", root / "route-ir"])
-    shutil.copyfile(root / "route-ir" / "docs.json", document)
+    shutil.copytree(root / "route-ir" / "doc-ir", document)
     shutil.rmtree(project)
     detached = root / "route-detached-site"
     run([binary, "render", "--input", document, "--format", "html", "--locale", "en", "--output", detached])

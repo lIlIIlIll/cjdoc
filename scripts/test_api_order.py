@@ -541,7 +541,7 @@ class ApiOrderCliTest(unittest.TestCase):
         config = self.root / "replay.toml"
         config.write_text('[api-order]\nbase = "stdlib"\n', encoding="utf-8")
         replay = self.root / "replay"
-        result = self.invoke("render", "--input", generated / "docs.json", "--locale", "en",
+        result = self.invoke("render", "--input", generated / "doc-ir", "--locale", "en",
                              "--format", "html", "--format", "markdown",
                              "--output", replay, "--api-order-config", config)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -550,7 +550,7 @@ class ApiOrderCliTest(unittest.TestCase):
         self.assertIn("Operator functions",
                       self.markdown_page(replay, "symbols", "# `orderdemo.Widget`", "zetaStatic"))
         unconfigured = self.root / "replay-default"
-        result = self.invoke("render", "--input", generated / "docs.json", "--locale", "en",
+        result = self.invoke("render", "--input", generated / "doc-ir", "--locale", "en",
                              "--format", "html", "--output", unconfigured)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.widget(unconfigured).section_titles(),
@@ -586,7 +586,7 @@ class ApiOrderCliTest(unittest.TestCase):
         config.write_text('[api-order]\nbase = "stdlib"\n', encoding="utf-8")
         output = self.root / "stable"
         self.generate(output, "--api-order-config", config)
-        accepted = (output / "docs.json").read_bytes()
+        accepted = (output / "doc-ir/manifest.json").read_bytes()
         invalid = {
             "unknown base": '[api-order]\nbase = "house"\n',
             "unknown scope": '[api-order.members.trait]\norder = ["method"]\n',
@@ -618,7 +618,7 @@ class ApiOrderCliTest(unittest.TestCase):
                                      "--format", "html", "--format", "markdown",
                                      "--output", output, "--api-order-config", bad)
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual((output / "docs.json").read_bytes(), accepted)
+                self.assertEqual((output / "doc-ir/manifest.json").read_bytes(), accepted)
 
     def test_invalid_project_configuration_is_rejected_even_when_cli_overrides_it(self):
         # A duplicated key is a file-level error, so the whole-file validation
@@ -629,7 +629,7 @@ class ApiOrderCliTest(unittest.TestCase):
                              "--lint-profile", "off", "--no-cache", "--format", "json",
                              "--output", output, "--api-order", "default")
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertFalse((output / "docs.json").exists())
+        self.assertFalse((output / "doc-ir").exists())
 
     def test_preset_and_config_file_are_mutually_exclusive(self):
         config = self.root / "mutual.toml"

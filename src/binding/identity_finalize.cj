@@ -3,7 +3,7 @@ protected package cjdoc.binding
 import cjdoc.model.normalizeTypeSpelling
 import cjdoc.semantic.SemanticDeclaration
 import cjdoc.source.{moduleId, percentEscapeSymbolPart}
-import cjdoc.source.lexing.sourceApiSignatureTokens
+
 import cjdoc.source.model.{TypeRef, SourceDeclaration}
 import std.collection.*
 
@@ -118,8 +118,10 @@ internal func finalizeIdentities(symbols: ArrayList<SymbolDoc>, topology: Identi
     let semanticVisiting = Array<Int64>(symbols.size, repeat: -1)
     var index: Int64 = 0
     while (index < symbols.size) {
-        ensureOwnerPrefixes(symbols, index, semanticIdentityScopes, semanticQualifiedSuffixes, semanticComputed,
-            semanticVisiting, genericScopes, emptyBlockDiscriminators)
+        if (symbols[index].kind == "extend" && symbols[index].ownerIndex >= 0) {
+            ensureOwnerPrefixes(symbols, symbols[index].ownerIndex, semanticIdentityScopes,
+                semanticQualifiedSuffixes, semanticComputed, semanticVisiting, genericScopes, emptyBlockDiscriminators)
+        }
         index++
     }
     let extensionPlan = extensionIdentityPlan(symbols, topology, genericScopes, semanticIdentityScopes,
@@ -131,8 +133,10 @@ internal func finalizeIdentities(symbols: ArrayList<SymbolDoc>, topology: Identi
     let visiting = Array<Int64>(symbols.size, repeat: -1)
     index = 0
     while (index < symbols.size) {
-        ensureOwnerPrefixes(symbols, index, identityScopes, qualifiedSuffixes, computed, visiting, genericScopes,
-            extensionPlan.blockDiscriminators)
+        if (symbols[index].ownerIndex >= 0) {
+            ensureOwnerPrefixes(symbols, symbols[index].ownerIndex, identityScopes, qualifiedSuffixes, computed,
+                visiting, genericScopes, extensionPlan.blockDiscriminators)
+        }
         index++
     }
     index = 0
@@ -186,8 +190,7 @@ internal func copySemanticIdentityToDoc(source: SourceDeclaration, semantic: Sem
     let symbol = SymbolDoc(source.kind, source.name, source.packageName, source.moduleId, semantic.visibility,
         source.source, source.sourceSignature, isContainer: source.isContainer, semanticState: semantic.state,
         semanticProvider: semantic.provider, canonicalSignature: semantic.canonicalSignature,
-        enumNonExhaustive: source.enumNonExhaustive,
-        sourceApiSignatureTokens: source.sourceApiSignatureTokens.toArray())
+        enumNonExhaustive: source.enumNonExhaustive)
     symbol.genericParameters.add(all: source.genericParameters)
     var index: Int64 = 0
     while (index < source.parameters.size) {

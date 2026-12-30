@@ -366,7 +366,9 @@ def _check_worker_mode(args, project, mode, original_literals, report):
                                   NODE_PATH=str(args.workdir / 'untrusted-module-path'))
     result, elapsed = generate(args.binary.resolve(), project, out, wrapper.resolve(), args.node.resolve(),
                           environment=authorized_environment)
-    document = json.loads((out / 'docs.json').read_text(encoding='utf-8'))
+    document = json.loads(subprocess.run(
+        [str(args.binary.resolve()), 'export', '--input', str(out / 'doc-ir'), '--format', 'json', '--stdout'],
+        capture_output=True, text=True, check=True, timeout=30).stdout)
     if mode == "real":
         original_literals = [b["literal"] for b in blocks(document)]
     else:
@@ -455,7 +457,7 @@ def check_cli_cancellation(args, project, report):
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(.02)
-        assert not (cancelled_output / 'docs.json').exists(), 'cancelled host published partial output'
+        assert not (cancelled_output / 'doc-ir').exists(), 'cancelled host published partial output'
         assert (cancelled_output.parent / ".cjdoc-output-parent.lock").is_dir(), "host death lost fail-closed ownership evidence"
     finally:
         if host.poll() is None:

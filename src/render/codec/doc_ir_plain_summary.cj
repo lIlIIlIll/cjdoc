@@ -46,12 +46,15 @@ internal func appendPlainSummary(out: StringBuilder, comment: DocComment): Unit 
 
 internal func consumePlainSummary(comment: DocComment, path: String, depth: Int64, budget: DocIrEncodingBudget): Unit {
     let field = comment.localizedTexts[0]
-    budget.consumeObject(path, depth: depth, fields: 12, compactBytes: 336)
+    let range = field.source.getOrThrow()
+    // 162 fixed bytes plus at most 10 for translationState (null, "complete" or "fallback").
+    budget.consumeObject(path, depth: depth, fields: 12,
+        compactBytes: 172 + positionNumberBytes(range.start) + positionNumberBytes(range.end))
     budget.consumeString(comment.rawText, path + ".rawText")
     budget.consumeString(comment.summary, path + ".plainSummary")
     budget.consumeOptionalString(comment.defaultLanguage, path + ".defaultLanguage")
     budget.consumeString(field.fieldId, path + ".fieldId")
-    budget.consumeString(field.source.getOrThrow().path, path + ".path")
+    budget.consumeString(range.path, path + ".path")
     // Charge the complete expanded document, paragraph and text, including both edges.
     budget.consumeMarkdownShape(1, path)
     budget.consumeMarkdownShape(1, path)

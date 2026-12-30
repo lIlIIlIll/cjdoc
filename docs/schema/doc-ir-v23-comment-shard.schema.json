@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-comment-shard.schema.json",
+  "title": "cjdoc Doc IR v23 Comment Shard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "language", "moduleId", "packageName", "bucket", "localFiles", "entries"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-comment-shard/23" },
+    "language": { "$ref": "doc-ir-v23-common.schema.json#/$defs/shardLanguageBucket" },
+    "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+    "packageName": { "type": "string", "minLength": 1 },
+    "bucket": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 31 }, { "type": "null" }] },
+    "localFiles": {
+      "type": "array", "maxItems": 4096, "uniqueItems": true,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+    },
+    "entries": {
+      "type": "array", "maxItems": 16384,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["symbolId", "form", "rawText", "plainSummary", "defaultLanguage", "fieldId", "translationState", "source"],
+            "properties": {
+              "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+              "form": { "const": "plainSummary" },
+              "rawText": { "type": "string" },
+              "plainSummary": { "type": "string", "minLength": 1 },
+              "defaultLanguage": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationLanguage" },
+              "fieldId": { "type": "string", "minLength": 1 },
+              "translationState": { "enum": [null, "complete", "fallback"] },
+              "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" }
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["symbolId", "form", "rawText", "summary", "description", "markdown", "tags", "localizationScope", "defaultLanguage", "localizedTexts"],
+            "properties": {
+              "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+              "form": { "const": "full" },
+              "rawText": { "type": "string" },
+              "summary": { "type": "string" },
+              "description": { "type": "string" },
+              "markdown": { "$ref": "doc-ir-v23-common.schema.json#/$defs/markdownDocument" },
+              "tags": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/tag" } },
+              "localizationScope": { "enum": ["all", "admonitions"] },
+              "defaultLanguage": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableDocumentationLanguage" },
+              "localizedTexts": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationText" } }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "localizationScope": { "const": "admonitions" } } },
+                "then": {
+                  "properties": {
+                    "defaultLanguage": { "type": "null" },
+                    "localizedTexts": { "items": { "properties": { "kind": { "enum": ["note", "warning", "danger"] } } } }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["symbolId", "form", "localizedTexts"],
+            "properties": {
+              "symbolId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+              "form": { "const": "localized" },
+              "localizedTexts": { "type": "array", "minItems": 1, "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/documentationText" } }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-assets.schema.json",
+  "title": "cjdoc Doc IR v23 Assets Index",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "assets"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-assets/23" },
+    "assets": {
+      "type": "array", "maxItems": 100000,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "mediaType", "sourcePath", "blobPath"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+          "mediaType": { "enum": ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] },
+          "sourcePath": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" },
+          "blobPath": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+        }
+      }
+    }
+  }
+}

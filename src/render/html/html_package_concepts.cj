@@ -8,13 +8,9 @@ import std.collection.*
 // The snapshot is the only content source. A package name alone cannot choose
 // between modules; explicit visible bindings can prove a unique module instead.
 private func conceptualPackageOwner(documentation: DocumentationSet,
-    projection: RenderProjection, page: DocumentationPage): ?PackageDoc {
+    projection: RenderProjection, page: DocumentationPage, locale: String): ?PackageDoc {
     if (page.packageName.isEmpty() || !capturedPageHasContent(page)) { return None }
-    for (diagnostic in documentation.diagnostics where diagnostic.code == "CJDOC3026") {
-        if (let Some(source) <- diagnostic.source) {
-            if (source.path == page.source) { return None }
-        }
-    }
+    if (projection.apiGuides(documentation, locale).hasMarkdownFallback(page.source)) { return None }
     var moduleId: ?String = None
     for (binding in page.bindings) {
         if (binding.state != "resolved") { return None }
@@ -67,7 +63,7 @@ private func selectedPackageOverviewPage(documentation: DocumentationSet,
     projection: RenderProjection, pkg: PackageDoc, locale: String): ?DocumentationPage {
     var selected: ?DocumentationPage = None
     for (page in selectedDocumentationPages(documentation, locale)) {
-        if (let Some(owner) <- conceptualPackageOwner(documentation, projection, page)) {
+        if (let Some(owner) <- conceptualPackageOwner(documentation, projection, page, locale)) {
             if (owner.moduleId != pkg.moduleId || owner.name != pkg.name) { continue }
             // The first configured guide is the entry when no dedicated overview
             // exists. All other related guides remain explicit links below.
@@ -98,7 +94,7 @@ private func relatedPackagePages(documentation: DocumentationSet,
     let _ = linkedSources.add(page.source)
     for (related in selectedDocumentationPages(documentation, locale) where related.id != page.id) {
         if (linkedSources.contains(related.source)) { continue }
-        if (let Some(owner) <- conceptualPackageOwner(documentation, projection, related)) {
+        if (let Some(owner) <- conceptualPackageOwner(documentation, projection, related, locale)) {
             if (owner.moduleId == pkg.moduleId && owner.name == pkg.name) {
                 let _ = linkedSources.add(related.source)
                 result.add(related)
@@ -150,7 +146,7 @@ internal func appendConceptualPackageReturn(w: HtmlWriter, documentation: Docume
         selected = Some(page)
     }
     if (let Some(page) <- selected) {
-        if (let Some(pkg) <- conceptualPackageOwner(documentation, projection, page)) {
+        if (let Some(pkg) <- conceptualPackageOwner(documentation, projection, page, locale)) {
             let href = SafeUrl.siteRoute(prefix + projection.packageFileHref(pkg.moduleId, pkg.name) + "#declarations")
             w.element("p", [htmlClass("cj-package-return")]) { paragraph =>
                 paragraph.element("a", [htmlHref(href), htmlFlag("data-cjdoc-api-link")]) { link =>

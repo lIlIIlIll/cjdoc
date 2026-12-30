@@ -69,6 +69,25 @@ class I18nPublicApiTest {
     }
 
     @TestCase
+    func taglessMarkdownKeepsBlockBoundariesAndDefaultLanguage(): Unit {
+        let project = i18nTestProject("/**\n * # Heading\n *\n * First paragraph.\n *\n * Last paragraph.\n */")
+        try {
+            let author = i18nTestGenerate(project)
+            let replay = api_render.decodeDocIr(api_render.encodeDocIr(author))
+            let comment = replay.declarations[0].documentation.getOrThrow()
+            @Expect(comment.summary, "First paragraph.")
+            @Expect(comment.description, "# Heading\n\nLast paragraph.")
+            @Assert(comment.localizedTexts.size, 2)
+            @Expect(comment.localizedTexts[0].kind, "summary")
+            let description = comment.localizedTexts[1]
+            @Expect(description.kind, "description")
+            @Expect(description.language, Some("zh-CN"))
+            @Expect(description.source.getOrThrow().start.line, 2)
+            @Expect(description.markdown.children[0].kind, "heading")
+        } finally { let _ = removeIfExists(project, recursive: true) }
+    }
+
+    @TestCase
     func repeatedTranslationsAndFormattingAreNotCollapsedIntoAPlainSummary(): Unit {
         for (body in ["/**\n * Same.\n * @summary[lang=en] Same.\n */",
             "/**\n * Same.\n * @summary[lang=en] Different.\n */", "/** **Strong**. */", "/** */"]) {

@@ -67,10 +67,11 @@ private func publicationProjectPackageSourceFiles(root: JsonNode,
     }
 }
 
-internal func publicationProjectFileProvenance(root: JsonNode, redact: Bool, diagnostics: Array<Diagnostic>): Unit {
+internal class PublicationSources {
     let retainedKeys = HashSet<String>()
     let moduleBySymbol = HashMap<String, String>()
-    for (declaration in publicationElements(root, "declarations")) {
+
+    func remember(declaration: JsonNode): Unit {
         let moduleId = publicationText(declaration, "moduleId")
         let symbolId = publicationText(declaration, "id")
         if (!symbolId.isEmpty()) { moduleBySymbol[symbolId] = moduleId }
@@ -81,6 +82,11 @@ internal func publicationProjectFileProvenance(root: JsonNode, redact: Bool, dia
             case None => ()
         }
     }
+}
+
+internal func publicationProjectFileProvenance(root: JsonNode, redact: Bool, diagnostics: Array<Diagnostic>,
+    sources: PublicationSources): Unit {
+    let retainedKeys = sources.retainedKeys
     for (pkg in publicationElements(root, "packages")) {
         let moduleId = publicationText(pkg, "moduleId")
         for (reExport in publicationElements(pkg, "reExports")) {
@@ -92,7 +98,7 @@ internal func publicationProjectFileProvenance(root: JsonNode, redact: Bool, dia
         let source = match (diagnostic.source) { case Some(range) => range; case None => continue }
         match (diagnostic.symbolId) {
             case Some(id) =>
-                if (let Some(moduleId) <- moduleBySymbol.get(id)) {
+                if (let Some(moduleId) <- sources.moduleBySymbol.get(id)) {
                     let _ = retainedKeys.add(publicationSourceKey(moduleId, source.path))
                 }
             case None => if (!redact) { publicationRememberUnboundSource(root, retainedKeys, source.path) }

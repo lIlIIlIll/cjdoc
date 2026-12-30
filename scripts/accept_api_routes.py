@@ -1396,8 +1396,12 @@ def check_tuple_extension_routes(binary: Path, repo: Path, work: Path, failures:
 def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
                                   failures: list[str]) -> None:
     """A frozen owner tree can have more than one level below an extension."""
-    fixture = repo / "tests/fixtures/golden-v22/basic.docs.json"
-    document = json.loads(fixture.read_text(encoding="utf-8"))
+    from doc_ir_v23_fixture import encode_v23_bundle
+    fixture = repo / "tests/fixtures/golden-v23/basic"
+    exported = subprocess.run(
+        [str(binary), "export", "--input", str(fixture), "--format", "json", "--stdout"],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8", check=True)
+    document = json.loads(exported.stdout)
     declarations = document["declarations"]
     extension, = (symbol for symbol in declarations if symbol["kind"] == "extend" and any(
         member.get("ownerId") == symbol["id"] and member["name"] == "length" for member in declarations))
@@ -1407,8 +1411,8 @@ def check_nested_extension_replay(binary: Path, repo: Path, work: Path,
     # The captured member and its owner remain unchanged. Only move the owner
     # into the extension's same-package subtree before handing it to the CLI.
     container["ownerId"] = extension["id"]
-    snapshot = work / "nested-extension.json"
-    snapshot.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    snapshot = work / "nested-extension-doc-ir"
+    encode_v23_bundle(document, snapshot)
     site = work / "nested-extension-site"
     result = subprocess.run(
         [str(binary), "render", "--input", str(snapshot), "--format", "html", "--output", str(site)],

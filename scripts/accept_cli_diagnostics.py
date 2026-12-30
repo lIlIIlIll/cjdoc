@@ -790,8 +790,9 @@ public enum Maybe<T> {
     assert parameter_type["spelling"] == "T", parameter_type
     spelling = "T`<em>literal type</em>"
     parameter_type["spelling"] = spelling
-    input_file = project / "captured.json"
-    input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
+    from doc_ir_v23_fixture import encode_v23_bundle
+    input_file = project / "captured-doc-ir"
+    encode_v23_bundle(captured, input_file)
 
     output = runner.root / "ordinal-markdown-replay"
     runner.run("render", "--input", str(input_file), "--format", "markdown",
@@ -904,8 +905,9 @@ public enum Shape {
                         text["markdown"]["children"].clear()
                     else:
                         text["state"] = "valid"
-        input_file = project / f"{label}.json"
-        input_file.write_text(json.dumps(captured, ensure_ascii=False), encoding="utf-8")
+        from doc_ir_v23_fixture import encode_v23_bundle
+        input_file = project / f"{label}-doc-ir"
+        encode_v23_bundle(captured, input_file)
         output = runner.root / f"ordinal-conflicts-{label}"
         runner.run("render", "--input", str(input_file), "--format", "markdown",
                    "--format", "coverage", "--locale", "en", "--output", str(output),
@@ -1426,7 +1428,8 @@ def external_index_publication(runner: Runner) -> None:
     runner.run("generate", "--project", str(project), "--semantic", "source", "--no-cache",
                "--lint-profile", "off", "--format", "json", "--format", "html", "--format", "markdown",
                "--output", str(output))
-    references = json.loads((output / "docs.json").read_bytes())["externalDocumentation"]
+    exported = runner.run("export", "--input", str(output / "doc-ir"), "--format", "json", "--stdout")
+    references = json.loads(exported.stdout)["externalDocumentation"]
     assert {ref["name"] for ref in references} == indexes.keys()
     for ref in references:
         assert ref["state"] == "unavailable" and ref["index"] == indexes[ref["name"]][1], ref

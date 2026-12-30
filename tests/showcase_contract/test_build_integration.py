@@ -31,7 +31,6 @@ from showcase_contract.site import ContractError, HtmlDocument, Site
 from report_views.reports import UtilityRegion, native_check_view, quality_view
 from report_views.pages import Sections, publish as publish_report_pages
 from publication_ir import project as publication_projection
-from repository_inputs.contracts import CURRENT_GOLDEN_VERSION
 
 
 class BuildIntegrationTests(unittest.TestCase):
@@ -82,19 +81,22 @@ class BuildIntegrationTests(unittest.TestCase):
         source("docs/assets/unselected/legacy.png", "not published")
         (repo / "docs/assets/readme").mkdir(parents=True, exist_ok=True)
 
-        for name in ("docs.json", "symbol-index.json", "search-index.json",
+        for name in ("symbol-index.json", "search-index.json",
                      "llms.txt", "agent-full-index.json"):
             write("current/html/" + name, {})
         (current / "markdown").mkdir(parents=True)
-        golden = ROOT / f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/basic.docs.json"
-        author_ir = json.loads(golden.read_text(encoding="utf-8"))
-        author_ir["declarations"][0]["documentation"]["rawText"] += (
-            "\nhttps://github.com/lIlIIlIll/cjdoc/blob/main/docs/README.md")
-        write("current/docs.json", author_ir)
+        self.author = {
+            "schemaVersion": "cjdoc.doc-ir/23", "configuration": {"audience": "external"},
+            "packages": [], "diagnostics": [], "assets": [],
+            "declarations": [
+                {"id": "public", "visibility": "public", "documentation": {
+                    "rawText": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/README.md"}},
+                {"id": "hidden", "visibility": "private", "documentation": {"rawText": "internal-only"}},
+            ],
+        }
         write("current/api-surface/api-surface.json", {})
         write("current/coverage/coverage.json", {})
         write("current/coverage/quality.json", {})
-        write("demo/docs.json", author_ir)
         diff = write("diff.json", {})
         write("checks/native-check.json", {})
         result = {"locales": {"en": {"generated": {"demo-v2": demo}, "diff": diff}},
@@ -140,8 +142,8 @@ class BuildIntegrationTests(unittest.TestCase):
 
     def test_compatibility_publication_preserves_nested_links_and_pins_only_copied_docs(self) -> None:
         repo, site, current, result = self.compatibility_fixture()
-        source_ir = (current / "docs.json").read_bytes()
-        publish_compatibility(repo, site, current, result)
+        source_ir = json.dumps(self.author)
+        publish_compatibility(repo, site, current, result, author=self.author, demo_author=self.author)
         repository = "https://github.com/example-owner/cjdoc-fork"
         revision = "e" * 40
         pin_documentation_links(site, {"repository": repository, "revision": revision},
@@ -182,9 +184,11 @@ class BuildIntegrationTests(unittest.TestCase):
         target_path = (first_site.parent / urlsplit(target_link.group(1)).path).resolve()
         self.assertTrue(target_path.is_relative_to(published_docs))
         self.assertIn("# Publish", target_path.read_text(encoding="utf-8"))
-        self.assertEqual((current / "docs.json").read_bytes(), source_ir)
-        artifact_ir = (site / "artifacts/docs.json").read_bytes()
-        self.assertIn(b"lIlIIlIll/cjdoc/blob/main/docs/README.md", artifact_ir)
+        self.assertEqual(json.dumps(self.author), source_ir)
+        for name in ("docs.json", "demo-docs.json"):
+            artifact_ir = (site / "artifacts" / name).read_bytes()
+            self.assertIn(b"lIlIIlIll/cjdoc/blob/main/docs/README.md", artifact_ir)
+            self.assertNotIn(b"internal-only", artifact_ir)
 
     def test_compatibility_publication_rejects_symlinked_files_and_directories(self) -> None:
         for kind in ("file", "directory"):
@@ -201,7 +205,7 @@ class BuildIntegrationTests(unittest.TestCase):
                     source = repo / "docs/assets/readme/external"
                     source.symlink_to(external, target_is_directory=True)
                 with self.assertRaisesRegex(ContractError, "symlink|unsafe"):
-                    publish_compatibility(repo, site, current, result)
+                    publish_compatibility(repo, site, current, result, author=self.author, demo_author=self.author)
                 self.assertFalse((site / "docs/assets/readme/external").exists())
 
     def test_compatibility_publication_requires_the_exact_brand_and_preview_assets(self) -> None:
@@ -213,7 +217,7 @@ class BuildIntegrationTests(unittest.TestCase):
                 else:
                     (repo / "docs/assets/brand/unused.svg").write_text("not published", encoding="utf-8")
                 with self.assertRaisesRegex(ContractError, "asset inventory mismatch"):
-                    publish_compatibility(repo, site, current, result)
+                    publish_compatibility(repo, site, current, result, author=self.author, demo_author=self.author)
 
     def publish_homepage_fixture(self, template: str, mark: str | None) -> Path:
         repo = self.root / "homepage-repo"
@@ -352,7 +356,7 @@ class BuildIntegrationTests(unittest.TestCase):
     def test_composed_publication_keeps_native_routes_and_only_public_machine_ir(self) -> None:
         self.write("composed/versions.json", {"versions": []})
         self.write("composed/demo-v1/index.html", '<a href="html/en/index.html">en</a>')
-        self.write("composed/demo-v1/docs.json", {"authorOnly": "hidden documentation"})
+        self.write("composed/demo-v1/doc-ir/manifest.json", {"authorOnly": "hidden documentation"})
         self.write("composed/demo-v1/markdown/private.md", "hidden documentation")
         self.write("composed/demo-v1/site-manifest.json", {"routes": []})
         self.write("composed/demo-v1/html/en/index.html", "public page")
@@ -365,10 +369,10 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertFalse((self.root / "published/demo-v1/doctest").exists())
         self.assertEqual(json.loads((self.root / "published/demo-v1/html/en/machine/docs.json").read_text()),
                          {"public": True})
-        self.assertFalse((self.root / "published/demo-v1/docs.json").exists())
+        self.assertFalse((self.root / "published/demo-v1/doc-ir").exists())
         self.assertFalse((self.root / "published/demo-v1/markdown").exists())
         self.assertFalse((self.root / "published/demo-v1/site-manifest.json").exists())
-        self.assertTrue((self.root / "composed/demo-v1/docs.json").is_file())
+        self.assertTrue((self.root / "composed/demo-v1/doc-ir/manifest.json").is_file())
 
     def test_source_copy_rejects_symlink_ancestor_before_copying_bytes(self) -> None:
         self.write("private/src/api.cj", "private contents")

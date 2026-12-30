@@ -61,12 +61,12 @@ def verify_repository_inputs(repo: Path, require_tracked: bool = False) -> dict[
         if not path.is_file():
             raise ValueError(f"required repository input is missing: {relative}")
     verify_schema_set(repo)
-    verify_golden_set(repo, CURRENT_GOLDEN_VERSION)
+    golden_members = verify_golden_set(repo, CURRENT_GOLDEN_VERSION)
     licenses = verify_third_party(repo)
     vendor = verify_vendor(repo)
     repository_identity: dict[str, object] | None = None
     if require_tracked:
-        tracked = list(required)
+        tracked = [*required, *golden_members]
         tracked.extend(
             f"vendor/yjson_algorithms/{relative}"
             for relative in vendor["sourceSha256"].keys()
@@ -75,7 +75,7 @@ def verify_repository_inputs(repo: Path, require_tracked: bool = False) -> dict[
         repository_identity = exact_worktree_identity(repo)
     return {
         "goldens": [
-            f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}.docs.json"
+            f"tests/fixtures/golden-v{CURRENT_GOLDEN_VERSION}/{name}/manifest.json"
             for name in GOLDEN_NAMES
         ],
         "licenses": licenses,

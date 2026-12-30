@@ -1,7 +1,8 @@
 protected package cjdoc.documentation.markdown
 
 import cjdoc.model as public_model
-import markdown.{MarkdownEngine, MarkdownProfile, NodeKind, NodeRef, SourceBuffer, SourcePositionMap}
+import cjdoc.documentation.comments.DOCUMENTATION_MARKDOWN
+import markdown.{NodeKind, NodeRef, SourceBuffer, SourcePositionMap}
 import std.collection.*
 
 protected class CapturedPageBindingPosition {
@@ -83,7 +84,7 @@ private func admittedCapturedBindings(body: String,
     candidates: HashMap<Int64, CapturedPageBindingPosition>): Array<CapturedPageBindingPosition> {
     // This syntax-only pass has no generation context, lexer, provider, asset
     // collector or highlighter. Its AST is released before the projection pass.
-    let parsed = MarkdownEngine.builder().profile(MarkdownProfile.gfmModernV1()).build().parse(body)
+    let parsed = DOCUMENTATION_MARKDOWN.parse(body)
     let inspection = CapturedBindingSyntaxPass(parsed.source, candidates)
     inspection.collect(parsed.document.root(), 0, true)
     inspection.admitted.toArray()

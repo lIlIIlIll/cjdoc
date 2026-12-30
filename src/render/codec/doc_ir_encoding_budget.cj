@@ -12,11 +12,25 @@ internal class DocIrEncodingBudget {
     private var schemaObjects: Int64 = 0
     private var schemaArrayItems: Int64 = 0
 
-    init(limit: Int64) {
+    let bundle: Bool
+
+    init(limit: Int64, bundle!: Bool = false) {
+        this.bundle = bundle
         if (limit <= 0 || limit > DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES) {
             domainFail("$", "invalid JSON encoding budget")
         }
-        this.limit = limit
+        // Expanded work is bounded independently from the byte/shape caps of each physical member.
+        this.limit = if (bundle) { 512 * 1024 * 1024 } else { limit }
+    }
+
+    func nextRecord(): Unit {
+        if (!bundle) { return }
+        schemaObjects = 0
+        schemaArrayItems = 0
+        typeOccurrences = 0
+        typeEdges = 0
+        markdownOccurrences = 0
+        markdownEdges = 0
     }
 
     prop encodedCapacity: Int64 { get() { encodedBytes } }
@@ -112,13 +126,26 @@ internal class DocIrEncodingBudget {
     }
 }
 
+// SourcePosition guarantees nonnegative coordinates. Count decimal digits without
+// allocating a temporary string for each coordinate of every diagnostic.
+private func coordinateBytes(value: Int64): Int64 {
+    var remaining = value
+    var digits: Int64 = 1
+    while (remaining >= 10) {
+        remaining /= 10
+        digits++
+    }
+    digits
+}
+
+internal func positionNumberBytes(value: SourcePosition): Int64 {
+    coordinateBytes(value.line) + coordinateBytes(value.column) + coordinateBytes(value.byteOffset)
+}
+
 internal func consumePositionEncoding(value: SourcePosition, path: String,
     budget: DocIrEncodingBudget, jsonDepth!: Int64 = 0): Unit {
-    let _ = value
-    // Three Int64 values, their fixed keys and punctuation fit within 96 bytes
-    // even at the longest signed decimal spelling. Pretty whitespace is charged
-    // independently; a position does not need the generic 32-field allowance.
-    budget.consumeObject(path, depth: jsonDepth, fields: 3, compactBytes: 96)
+    // appendPosition: braces, fixed keys, colons and commas occupy 33 bytes.
+    budget.consumeObject(path, depth: jsonDepth, fields: 3, compactBytes: 33 + positionNumberBytes(value))
 }
 
 internal func consumeRangeEncoding(value: SourceRange, path: String,
@@ -448,8 +475,8 @@ internal func consumeSymbolEncoding(value: SymbolDoc, path: String,
     }
 }
 
-protected func validateDocIrEncodingBudget(documentation: DocumentationSet, limit: Int64): Int64 {
-    let budget = DocIrEncodingBudget(limit)
+protected func validateDocIrEncodingBudget(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): Int64 {
+    let budget = DocIrEncodingBudget(limit, bundle: bundle)
     consumeDocumentHeader(documentation, budget)
 
     if (!documentation.pages.isEmpty()) { consumeDocumentationPages(documentation, budget) }
@@ -468,8 +495,10 @@ protected func validateDocIrEncodingBudget(documentation: DocumentationSet, limi
     budget.consumeCollection(documentation.declarations.size, "$.declarations")
     var index: Int64 = 0
     for (declaration in documentation.declarations) {
+        budget.nextRecord()
         consumeSymbolEncoding(declaration, "$.declarations[${index}]", budget); index++
     }
+    budget.nextRecord()
     budget.consumeCollection(documentation.assets.size, "$.assets")
     index = 0
     for (asset in documentation.assets) {
@@ -652,13 +681,19 @@ private func consumeDocumentDiagnostics(documentation: DocumentationSet, budget:
         budget.consumeString(item.display, "${path}.display")
         budget.consumeString(item.reason, "${path}.reason"); index++
     }
-    budget.consumeCollection(documentation.diagnostics.size, "$.diagnostics")
+    budget.nextRecord()
+    // Diagnostic ordinals span many package shards, not one JSON array.
+    if (!budget.bundle) { budget.consumeCollection(documentation.diagnostics.size, "$.diagnostics") }
     index = 0
     for (diagnostic in documentation.diagnostics) {
+        budget.nextRecord()
         let path = "$.diagnostics[${index}]"
         if (diagnostic.symbolId.isSome() && diagnostic.source.isSome()) {
-            budget.consumeObject(path, depth: 2, fields: 11, compactBytes: 272)
-            budget.consumeString(diagnostic.source.getOrThrow().path, "${path}.path")
+            let range = diagnostic.source.getOrThrow()
+            // The 11 field names and separators occupy 128 bytes; strings are charged separately.
+            budget.consumeObject(path, depth: 2, fields: 11,
+                compactBytes: 128 + positionNumberBytes(range.start) + positionNumberBytes(range.end))
+            budget.consumeString(range.path, "${path}.path")
         } else {
             budget.consumeObject(path, depth: 2, fields: 5, compactBytes: 64)
             match (diagnostic.source) {
@@ -674,15 +709,15 @@ private func consumeDocumentDiagnostics(documentation: DocumentationSet, budget:
     }
 }
 
-protected func docIrEncodingBudgetFailure(documentation: DocumentationSet, limit: Int64): ?String {
+protected func docIrEncodingBudgetFailure(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): ?String {
     try {
-        let _ = validateDocIrEncodingBudget(documentation, limit)
+        let _ = validateDocIrEncodingBudget(documentation, limit, bundle: bundle)
         None
     } catch (error: IllegalArgumentException) {
         Some(error.message)
     }
 }
 
-protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64): Bool {
-    docIrEncodingBudgetFailure(documentation, limit).isNone()
+protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): Bool {
+    docIrEncodingBudgetFailure(documentation, limit, bundle: bundle).isNone()
 }

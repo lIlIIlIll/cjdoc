@@ -18,15 +18,29 @@
 ## CLI 与输入快照
 
 ```bash
-cjdoc query --snapshot target/doc/docs.json --request request.json
+cjdoc query --snapshot target/doc/doc-ir --request request.json
 ```
 
-- `--snapshot` 给 1–64 个显式路径，可以是当前 `docs.json`、HTML 文档根下的 `agent/manifest.json`，或版本目录的 `versions.json`。`versions.json` 会按其版本目录展开。
+- `--snapshot` 给 1–64 个显式路径，可以是 Doc IR v23 bundle 目录（`doc-ir/`）、HTML 文档根下的 `agent/manifest.json`，或版本目录的 `versions.json`；不接受独立的逻辑 JSON 文件。`versions.json` 会按其版本目录展开。
 - `--request` 恰好一个，`-` 表示从 stdin 读一个 UTF-8 JSON 对象。
 - 命令把一个 `cjdoc.query-result/5` 对象写到 stdout，退出码由结果 `status` 决定。
 - 参数或输入层面的失败仍尽量用同一个 result envelope 输出；`mcp` 的启动/传输失败写 stderr。
 
 启动加载的总量限制：展开后快照合计最多 64 个；规范化 Doc IR 合计最多 64 MiB；加载清单、文档及其资源的累计读取量最多 512 MiB。这些与单次请求的 `limit`、`maxBytes`、结果字节上限分别计算。请求本身最多 1 MiB、嵌套深度 64，不接受超限、损坏或含重复键的 JSON。
+
+### 按符号读取大目录
+
+`query` 和 `mcp` 默认使用 `--verification-scope whole_bundle`。只需要已知 ID 的声明时，可在命令行加 `--verification-scope touched_shards`，输入必须是 v23 目录。例如：
+
+```bash
+cjdoc query --snapshot target/doc/doc-ir --verification-scope touched_shards --request - <<'JSON'
+{"operation":"get_symbol","symbolId":"cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::basic::class:Parser#g1()","preset":"summary"}
+JSON
+```
+
+启动时校验清单、索引和共享表。每次查询按启动时的摘要读取目标及必要引用，仍执行语言和受众筛选。结果的 `scope.verificationScope` 为 `touched_shards`；未命中仅表示该索引与可见范围内未找到。所需分片缺失或摘要不符返回 `unavailable`，不切换到新目录版本。未访问分片的完整性请另用 `cjdoc verify` 检查。
+
+此模式只支持 `get_symbol` + `symbolId`。MCP 仅公布这个工具，没有资源浏览和 `diff_api`。关系只验证直接出边；请求反向、多跳或跨快照关系时，检查 `completeness.query.complete` 和 `reason`，不要将局部结果视为完整关系图。
 
 ## 请求 `cjdoc.query-request/4`
 
@@ -81,7 +95,7 @@ cjdoc query --snapshot target/doc/docs.json --request request.json
 `commentFields` 按字段值筛选声明，`commentFieldFacets` 按需列出候选值及各自命中数。两者都只读当前快照已发布的字段；字段定义来自各模块 `cjdoc.toml` 的 `[comments]`（见[配置参考](configuration.md#comments项目注释规范)），`filters` 里的 `owner` 仍指声明所有者。
 
 ```bash
-cjdoc query --snapshot target/doc/docs.json --request request.json
+cjdoc query --snapshot target/doc/doc-ir --request request.json
 ```
 
 ```json

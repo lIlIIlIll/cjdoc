@@ -16,6 +16,7 @@ class PublicApiContractsSuite5 {
     func invalidStructuredProviderBatchFallsBackAtomicallyAfterClose(): Unit {
         for (mode in ["annotation", "type", "deep-type", "diagnostic", "range", "out-of-bounds", "foreign-provider",
             "declaration-budget", "diagnostic-budget", "relationship-annotation-budget", "type-budget", "text-budget",
+            "type-nodes-over-limit",
             "empty-canonical-type", "blank-canonical-type", "empty-canonical-signature", "blank-canonical-signature",
             "unavailable-canonical-signature"]) {
             let lifecycle = ProviderLifecycle()
@@ -36,6 +37,25 @@ class PublicApiContractsSuite5 {
             let encoded = api_render.encodeDocIr(documentation)
             @Expect(api_render.encodeDocIr(api_render.decodeDocIr(encoded)), encoded)
         }
+    }
+
+    @TestCase
+    func providerTypeNodeBoundaryPreservesRelationships(): Unit {
+        let lifecycle = ProviderLifecycle()
+        let documentation = DocumentationEngine().generate(
+            GenerationRequest(PUBLIC_FIXTURE_PROJECTS + "basic", lintProfile: "off",
+                providerFactories: [InvalidBatchFactory("type-nodes-at-limit", lifecycle)],
+                astPreflightExecutable: PUBLIC_TEST_AST_PREFLIGHT))
+        @Expect(lifecycle.closed, 1)
+        @Expect(!publicHasDiagnostic(documentation, "CJDOC2001"))
+        @Expect(!publicHasDiagnostic(documentation, "CJDOC3027"))
+        var nodes: Int64 = 0
+        for (symbol in documentation.declarations) {
+            for (edge in symbol.typeRelationships where edge.kind == "related") {
+                nodes += 1 + edge.target.arguments.size
+            }
+        }
+        @Expect(nodes, 20480)
     }
 
     @TestCase

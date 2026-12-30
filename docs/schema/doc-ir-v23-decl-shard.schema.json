@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-decl-shard.schema.json",
+  "title": "cjdoc Doc IR v23 Declaration Shard",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "moduleId", "packageName", "bucket", "localFiles", "localTypes", "declarations"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-decl-shard/23" },
+    "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+    "packageName": { "type": "string", "minLength": 1 },
+    "bucket": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 31 }, { "type": "null" }] },
+    "localFiles": {
+      "type": "array", "maxItems": 4096, "uniqueItems": true,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" }
+    },
+    "localTypes": {
+      "type": "array", "maxItems": 32768,
+      "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/indexedTypeRef" }
+    },
+    "declarations": {
+      "type": "array", "maxItems": 16384,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": [
+          "id", "kind", "name", "qualifiedName", "ownerId", "visibility",
+          "genericParameters", "parameters", "returnTypeId", "annotations",
+          "documentationState", "source", "headerSpelling", "sourceApiSignature",
+          "semantic", "origin", "enumNonExhaustive"
+        ],
+        "properties": {
+          "id": { "$ref": "doc-ir-v23-common.schema.json#/$defs/symbolId" },
+          "kind": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "qualifiedName": { "type": "string", "minLength": 1 },
+          "ownerId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableSymbolId" },
+          "visibility": { "enum": ["public", "protected", "internal", "private"] },
+          "genericParameters": { "$ref": "doc-ir-v23-common.schema.json#/$defs/stringArray" },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["name", "typeId", "documentation", "defaultExpression"],
+              "properties": {
+                "name": { "type": "string" },
+                "typeId": { "type": "integer", "minimum": 0 },
+                "documentation": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableString" },
+                "defaultExpression": { "$ref": "doc-ir-v23-common.schema.json#/$defs/nullableString" }
+              }
+            }
+          },
+          "returnTypeId": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+          "annotations": { "type": "array", "items": { "$ref": "doc-ir-v23-common.schema.json#/$defs/annotation" } },
+          "documentationState": { "enum": ["available", "missing"] },
+          "source": { "$ref": "doc-ir-v23-common.schema.json#/$defs/compactRange" },
+          "headerSpelling": { "type": "string" },
+          "sourceApiSignature": {
+            "type": "object", "additionalProperties": false,
+            "required": ["state", "encoded"],
+            "properties": {
+              "state": { "enum": ["available", "unavailable"] },
+              "encoded": { "type": "string" }
+            },
+            "allOf": [
+              { "if": { "properties": { "state": { "const": "available" } } }, "then": { "properties": { "encoded": { "minLength": 1 } } } },
+              { "if": { "properties": { "state": { "const": "unavailable" } } }, "then": { "properties": { "encoded": { "maxLength": 0 } } } }
+            ]
+          },
+          "semantic": { "$ref": "doc-ir-v23-common.schema.json#/$defs/semanticInfo" },
+          "origin": { "$ref": "doc-ir-v23-common.schema.json#/$defs/origin" },
+          "enumNonExhaustive": { "type": ["boolean", "null"] },
+          "signatureHighlight": { "$ref": "doc-ir-v23-common.schema.json#/$defs/codeHighlight" }
+        }
+      }
+    }
+  }
+}

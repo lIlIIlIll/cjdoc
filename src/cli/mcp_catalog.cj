@@ -66,11 +66,13 @@ private func intactContent(text: String, limit: Int64): String {
 internal class McpCatalog {
     private let snapshots: ArrayList<DocumentationReadSnapshot>
     private let cursorPrefix: String
+    let touchedShards: Bool
     private let compare: (ApiContractSnapshot, ApiContractSnapshot) -> ApiDiffReport
 
     init(execution: QueryExecution, compare: (ApiContractSnapshot, ApiContractSnapshot) -> ApiDiffReport) {
         snapshots = execution.readingSnapshots()
         cursorPrefix = "cjdoc.resources/1:${execution.catalogIdentity}:"
+        touchedShards = execution.isTouchedShards
         this.compare = compare
     }
 
@@ -87,7 +89,12 @@ internal class McpCatalog {
             if (method == "resources/list" && key == "cursor") { continue }
             throw McpResourceError("Unexpected resource parameter.")
         }
-        if (method == "resources/read") { return readResource(queryString(params, "uri"), contentLimit(params)) }
+        if (method == "resources/read") {
+            if (touchedShards) {
+                throw McpResourceError("resources/read is not supported under touched_shards verification scope.")
+            }
+            return readResource(queryString(params, "uri"), contentLimit(params))
+        }
         if (method == "resources/templates/list") {
             let result = JsonNode.object()
             result.put("resourceTemplates", JsonNode.array())
@@ -160,6 +167,9 @@ internal class McpCatalog {
     }
 
     func diff(arguments: JsonObject): String {
+        if (touchedShards) {
+            throw McpResourceError("diff_api is not supported under touched_shards verification scope.")
+        }
         if (!DIFF_INPUT_SCHEMA.validate(arguments).isEmpty()) {
             throw McpResourceError("Expected baselineSnapshotId, currentSnapshotId and optional maxBytes.")
         }

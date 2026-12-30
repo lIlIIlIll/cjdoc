@@ -131,8 +131,9 @@ class OutputTransactionSuite3 {
             budget.commit(path, allowance)
             files.add(OwnedOutputFile(path, digest))
         }
-        let serialized = outputManifest(files.toArray())
-        let parsed = parseOwnedManifest(serialized)
+        let parts = outputManifest(files.toArray())
+        @Assert(parts.size > 1)
+        let parsed = parseOwnedManifest(String.join(parts, delimiter: ""))
         @Expect(parsed.directories, ["目录"])
         @Expect(parsed.files.size, 6500)
         @Expect(parsed.files[6499].path, "目录/${prefix}-6499.html")

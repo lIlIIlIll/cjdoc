@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/lIlIIlIll/cjdoc/blob/main/docs/schema/doc-ir-v23-files.schema.json",
+  "title": "cjdoc Doc IR v23 Files Table",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "files"],
+  "properties": {
+    "schemaVersion": { "const": "cjdoc.doc-ir-files/23" },
+    "files": {
+      "type": "array", "maxItems": 262144,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "moduleId", "packageName", "provenance"],
+        "properties": {
+          "path": { "$ref": "doc-ir-v23-common.schema.json#/$defs/portablePath" },
+          "moduleId": { "$ref": "doc-ir-v23-common.schema.json#/$defs/moduleId" },
+          "packageName": { "type": "string", "minLength": 1 },
+          "provenance": { "$ref": "doc-ir-v23-common.schema.json#/$defs/sourceProvenance" }
+        }
+      }
+    }
+  }
+}
