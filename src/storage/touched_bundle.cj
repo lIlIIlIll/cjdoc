@@ -95,6 +95,20 @@ private class QueuedSymbol {
     }
 }
 
+private class CachedFwdRelations {
+    let path: String
+    let types: StoredTypes
+    let typeEdges: JsonArray
+    let symbolEdges: JsonArray
+
+    init(path: String, types: StoredTypes, typeEdges: JsonArray, symbolEdges: JsonArray) {
+        this.path = path
+        this.types = types
+        this.typeEdges = typeEdges
+        this.symbolEdges = symbolEdges
+    }
+}
+
 private func collectNavigationTargets(node: JsonNode, out: ArrayList<String>): Unit {
     match (node.kind()) {
         case JsonKind.Object =>
@@ -150,6 +164,37 @@ private func collectImageAssetReferences(node: JsonNode, out: HashSet<String>): 
             let arr = node.asArray()
             for (i in 0..arr.size()) {
                 collectImageAssetReferences(arr.get(i).getOrThrow(), out)
+            }
+        case _ => ()
+    }
+}
+
+private func collectExternalNavigationRefs(node: JsonNode, docSets: HashSet<String>, deps: HashSet<String>): Unit {
+    match (node.kind()) {
+        case JsonKind.Object =>
+            let obj = node.asObject()
+            match (obj.get("navigation")) {
+                case Some(nav) =>
+                    if (nav.kind() == JsonKind.Object) {
+                        let navObj = nav.asObject()
+                        if (let Some(dsId) <- optString(navObj, "documentSetId")) {
+                            if (!dsId.isEmpty()) { let _ = docSets.add(dsId) }
+                        }
+                        if (let Some(depId) <- optString(navObj, "dependencyInstanceId")) {
+                            if (!depId.isEmpty()) { let _ = deps.add(depId) }
+                        }
+                    }
+                case None => ()
+            }
+            for (i in 0..obj.size()) {
+                if (obj.nameAt(i) != "navigation") {
+                    collectExternalNavigationRefs(obj.valueAt(i), docSets, deps)
+                }
+            }
+        case JsonKind.Array =>
+            let arr = node.asArray()
+            for (i in 0..arr.size()) {
+                collectExternalNavigationRefs(arr.get(i).getOrThrow(), docSets, deps)
             }
         case _ => ()
     }
@@ -689,7 +734,9 @@ protected class TouchedBundle {
         let loadedBytes: Array<Int64> = [0]
         let declCache = HashMap<String, CachedDeclShard>()
         let commentCache = HashMap<String, (StoredFiles, String, ?Int64, String, String, HashMap<String, JsonObject>)>()
-        let relFwdLoaded = HashSet<String>()
+        let relFwdCache = HashMap<String, CachedFwdRelations>()
+        let referencedDocSets = HashSet<String>()
+        let referencedDeps = HashSet<String>()
 
         let wanted = HashSet<String>()
         let queue = ArrayList<QueuedSymbol>()
@@ -745,97 +792,114 @@ protected class TouchedBundle {
             let navVisited = HashSet<Int64>()
             for (pi in 0..paramsIn.size()) {
                 let p = paramsIn.get(pi).getOrThrow().asObject()
-                cached.types.collectNavigationTargets(reqValue(p, "typeId"), navTargets, navVisited)
+                cached.types.collectNavigationTargets(
+                    reqValue(p, "typeId"), navTargets, navVisited, referencedDocSets, referencedDeps)
             }
             let ret = reqValue(d, "returnTypeId")
             if (!ret.isNull) {
-                cached.types.collectNavigationTargets(ret, navTargets, navVisited)
+                cached.types.collectNavigationTargets(
+                    ret, navTargets, navVisited, referencedDocSets, referencedDeps)
             }
             let symComment = decodeSymbolComment(sid, idxEntry, cached.bucket, commentCache, loadedBytes)
             decodedComments.add(sid, symComment)
             if (let Some(cObj) <- symComment) {
                 collectNavigationTargets(cObj, navTargets)
+                collectExternalNavigationRefs(cObj, referencedDocSets, referencedDeps)
             }
             for (tid in navTargets) {
                 enqueue(tid, false)
             }
 
-            if (item.expandRefs) {
-                // Load forward relations shard for the requested symbol's module only.
+            // Expand forward relations for the requested symbol and for extension
+            // containers so audience projection retains extensionTarget receivers.
+            if (item.expandRefs || idxEntry.kind == "extend") {
                 let modId = idxEntry.moduleId
                 if (let Some(relPath) <- relFwdByMod.get(modId)) {
-                    if (relFwdLoaded.add(modId)) {
-                        chargeShardBytes(relPath, loadedBytes)
-                        let rel = reader.loadChecked(relPath, "relations_forward")
-                        shardRequire(reqString(rel, "moduleId") == modId,
-                            "forward relation module mismatch at '${relPath}'")
-                        let relTypes = StoredTypes(rel, stepLimit: maxStepsPerShard,
-                            querySteps: querySteps, queryStepLimit: maxStepsPerQuery)
-                        let typeEdges = reqArray(rel, "typeEdges")
-                        let symbolEdges = reqArray(rel, "symbolEdges")
-                        reader.requireCount(relPath, typeEdges.size() + symbolEdges.size())
-                        let relNavTargets = ArrayList<String>()
-                        for (i in 0..typeEdges.size()) {
-                            let te = typeEdges.get(i).getOrThrow().asObject()
-                            let fromId = reqString(te, "fromSymbolId")
-                            let fromEntry = match (symbolIndex.get(fromId)) {
-                                case Some(e) => e
-                                case None => throw IllegalArgumentException("unknown relation source '${fromId}' in '${relPath}'")
-                            }
-                            shardRequire(fromEntry.moduleId == modId,
-                                "misplaced relation source '${fromId}' in '${relPath}'")
-                            if (fromId == sid) {
-                                let target = relTypes.expand(reqValue(te, "targetTypeId"))
-                                collectNavigationTargets(target, relNavTargets)
-                                let outEdge = JsonObject()
-                                outEdge.put("kind", reqValue(te, "kind"))
-                                outEdge.put("target", target)
-                                let list = match (replay.typeRelsBySym.get(fromId)) {
-                                    case Some(existing) => existing
-                                    case None =>
-                                        let created = JsonArray()
-                                        replay.typeRelsBySym.add(fromId, created)
-                                        created
+                    let cachedRel = match (relFwdCache.get(modId)) {
+                        case Some(existing) => existing
+                        case None =>
+                            chargeShardBytes(relPath, loadedBytes)
+                            let rel = reader.loadChecked(relPath, "relations_forward")
+                            shardRequire(reqString(rel, "moduleId") == modId,
+                                "forward relation module mismatch at '${relPath}'")
+                            let relTypes = StoredTypes(rel, stepLimit: maxStepsPerShard,
+                                querySteps: querySteps, queryStepLimit: maxStepsPerQuery)
+                            let typeEdges = reqArray(rel, "typeEdges")
+                            let symbolEdges = reqArray(rel, "symbolEdges")
+                            reader.requireCount(relPath, typeEdges.size() + symbolEdges.size())
+                            for (i in 0..typeEdges.size()) {
+                                let te = typeEdges.get(i).getOrThrow().asObject()
+                                let fromId = reqString(te, "fromSymbolId")
+                                let fromEntry = match (symbolIndex.get(fromId)) {
+                                    case Some(e) => e
+                                    case None => throw IllegalArgumentException("unknown relation source '${fromId}' in '${relPath}'")
                                 }
-                                list.add(outEdge)
+                                shardRequire(fromEntry.moduleId == modId,
+                                    "misplaced relation source '${fromId}' in '${relPath}'")
                             }
-                        }
-                        for (i in 0..symbolEdges.size()) {
-                            let se = symbolEdges.get(i).getOrThrow().asObject()
-                            let fromId = reqString(se, "fromSymbolId")
-                            let fromEntry = match (symbolIndex.get(fromId)) {
-                                case Some(e) => e
-                                case None => throw IllegalArgumentException("unknown relation source '${fromId}' in '${relPath}'")
-                            }
-                            shardRequire(fromEntry.moduleId == modId,
-                                "misplaced relation source '${fromId}' in '${relPath}'")
-                            let targetId = optString(se, "targetSymbolId")
-                            if (let Some(tid) <- targetId) {
-                                shardRequire(symbolIndex.contains(tid),
-                                    "unknown relation target '${tid}' in '${relPath}'")
-                            }
-                            if (fromId == sid) {
-                                if (let Some(tid) <- targetId) {
-                                    enqueue(tid, false)
+                            for (i in 0..symbolEdges.size()) {
+                                let se = symbolEdges.get(i).getOrThrow().asObject()
+                                let fromId = reqString(se, "fromSymbolId")
+                                let fromEntry = match (symbolIndex.get(fromId)) {
+                                    case Some(e) => e
+                                    case None => throw IllegalArgumentException("unknown relation source '${fromId}' in '${relPath}'")
                                 }
-                                let outEdge = JsonObject()
-                                outEdge.put("kind", reqValue(se, "kind"))
-                                outEdge.put("targetDisplay", reqValue(se, "targetDisplay"))
-                                outEdge.put("state", reqValue(se, "bindingState"))
-                                outEdge.put("targetSymbolId", reqValue(se, "targetSymbolId"))
-                                let list = match (replay.symbolRelsBySym.get(fromId)) {
-                                    case Some(existing) => existing
-                                    case None =>
-                                        let created = JsonArray()
-                                        replay.symbolRelsBySym.add(fromId, created)
-                                        created
+                                shardRequire(fromEntry.moduleId == modId,
+                                    "misplaced relation source '${fromId}' in '${relPath}'")
+                                if (let Some(tid) <- optString(se, "targetSymbolId")) {
+                                    shardRequire(symbolIndex.contains(tid),
+                                        "unknown relation target '${tid}' in '${relPath}'")
                                 }
-                                list.add(outEdge)
                             }
+                            let loaded = CachedFwdRelations(relPath, relTypes, typeEdges, symbolEdges)
+                            relFwdCache.add(modId, loaded)
+                            loaded
+                    }
+                    let relNavTargets = ArrayList<String>()
+                    for (i in 0..cachedRel.typeEdges.size()) {
+                        let te = cachedRel.typeEdges.get(i).getOrThrow().asObject()
+                        let fromId = reqString(te, "fromSymbolId")
+                        if (fromId == sid) {
+                            let target = cachedRel.types.expand(reqValue(te, "targetTypeId"))
+                            collectNavigationTargets(target, relNavTargets)
+                            collectExternalNavigationRefs(target, referencedDocSets, referencedDeps)
+                            let outEdge = JsonObject()
+                            outEdge.put("kind", reqValue(te, "kind"))
+                            outEdge.put("target", target)
+                            let list = match (replay.typeRelsBySym.get(fromId)) {
+                                case Some(existing) => existing
+                                case None =>
+                                    let created = JsonArray()
+                                    replay.typeRelsBySym.add(fromId, created)
+                                    created
+                            }
+                            list.add(outEdge)
                         }
-                        for (tid in relNavTargets) {
-                            enqueue(tid, false)
+                    }
+                    for (i in 0..cachedRel.symbolEdges.size()) {
+                        let se = cachedRel.symbolEdges.get(i).getOrThrow().asObject()
+                        let fromId = reqString(se, "fromSymbolId")
+                        if (fromId == sid) {
+                            if (let Some(tid) <- optString(se, "targetSymbolId")) {
+                                enqueue(tid, false)
+                            }
+                            let outEdge = JsonObject()
+                            outEdge.put("kind", reqValue(se, "kind"))
+                            outEdge.put("targetDisplay", reqValue(se, "targetDisplay"))
+                            outEdge.put("state", reqValue(se, "bindingState"))
+                            outEdge.put("targetSymbolId", reqValue(se, "targetSymbolId"))
+                            let list = match (replay.symbolRelsBySym.get(fromId)) {
+                                case Some(existing) => existing
+                                case None =>
+                                    let created = JsonArray()
+                                    replay.symbolRelsBySym.add(fromId, created)
+                                    created
+                            }
+                            list.add(outEdge)
                         }
+                    }
+                    for (tid in relNavTargets) {
+                        enqueue(tid, false)
                     }
                 }
             }
@@ -1118,25 +1182,28 @@ protected class TouchedBundle {
         }
         header.put("packages", packagesOut)
 
+        let docSetsOut = JsonArray()
+        for (i in 0..documentSetsArr.size()) {
+            let ds = documentSetsArr.get(i).getOrThrow().asObject()
+            let dsId = reqString(ds, "id")
+            let modId = optString(ds, "moduleId").getOrDefault({ => "" })
+            if (modId.isEmpty() || touchedModules.contains(modId) || referencedDocSets.contains(dsId)) {
+                docSetsOut.add(copyWithout(ds, []))
+            }
+        }
+
         let depsOut = JsonArray()
         for (i in 0..dependenciesArr.size()) {
             let dep = dependenciesArr.get(i).getOrThrow().asObject()
+            let depId = reqString(dep, "instanceId")
             let modId = reqString(dep, "moduleId")
             let compModId = optString(dep, "componentModuleId").getOrDefault({ => "" })
-            if (touchedModules.contains(modId) && (compModId.isEmpty() || touchedModules.contains(compModId))) {
+            if (referencedDeps.contains(depId) ||
+                (touchedModules.contains(modId) && (compModId.isEmpty() || touchedModules.contains(compModId)))) {
                 depsOut.add(copyWithout(dep, []))
             }
         }
         header.put("dependencies", depsOut)
-
-        let docSetsOut = JsonArray()
-        for (i in 0..documentSetsArr.size()) {
-            let ds = documentSetsArr.get(i).getOrThrow().asObject()
-            let modId = optString(ds, "moduleId").getOrDefault({ => "" })
-            if (modId.isEmpty() || touchedModules.contains(modId)) {
-                docSetsOut.add(copyWithout(ds, []))
-            }
-        }
         header.put("documentSets", docSetsOut)
 
         let extDocsOut = JsonArray()

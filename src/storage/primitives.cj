@@ -543,12 +543,13 @@ internal class StoredTypes {
     }
 
     internal func collectNavigationTargets(id: JsonNode, out: ArrayList<String>,
-        visited: HashSet<Int64>): Unit {
+        visited: HashSet<Int64>, docSets: HashSet<String>, deps: HashSet<String>): Unit {
         let tid = requireInt64(id, "typeId")
-        collectNavAt(tid, out, visited)
+        collectNavAt(tid, out, visited, docSets, deps)
     }
 
-    private func collectNavAt(tid: Int64, out: ArrayList<String>, visited: HashSet<Int64>): Unit {
+    private func collectNavAt(tid: Int64, out: ArrayList<String>, visited: HashSet<Int64>,
+        docSets: HashSet<String>, deps: HashSet<String>): Unit {
         shardRequire(tid >= 0 && tid < nodes.size, "typeId out of range: ${tid}")
         if (!visited.add(tid)) { return }
         let node = nodes[tid]
@@ -557,6 +558,13 @@ internal class StoredTypes {
             let navObj = nav.asObject()
             let state = navObj.get("state").getOrDefault({ => JsonNode.nullValue })
             let docSetId = navObj.get("documentSetId").getOrDefault({ => JsonNode.nullValue })
+            if (docSetId.kind() == JsonKind.String && !docSetId.asString().isEmpty()) {
+                let _ = docSets.add(docSetId.asString())
+            }
+            let depId = navObj.get("dependencyInstanceId").getOrDefault({ => JsonNode.nullValue })
+            if (depId.kind() == JsonKind.String && !depId.asString().isEmpty()) {
+                let _ = deps.add(depId.asString())
+            }
             let isLocal = state.kind() == JsonKind.String && state.asString() == "resolved" &&
                 (docSetId.kind() == JsonKind.Null || (docSetId.kind() == JsonKind.String && docSetId.asString().isEmpty()))
             if (isLocal) {
@@ -570,7 +578,7 @@ internal class StoredTypes {
         for (i in 0..argIds.size()) {
             let aid = argIds.get(i).getOrThrow().asInt64()
             shardRequire(aid >= 0 && aid < tid, "localTypes topological order violated: ${aid} >= ${tid}")
-            collectNavAt(aid, out, visited)
+            collectNavAt(aid, out, visited, docSets, deps)
         }
     }
 

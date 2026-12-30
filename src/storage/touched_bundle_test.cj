@@ -2,7 +2,7 @@ protected package cjdoc.storage
 
 import cjdoc.digest.Sha256Digest
 import cjdoc.model.*
-import cjdoc.render.foundation.RenderArtifactCollector
+import cjdoc.render.foundation.{RenderArtifactCollector, renderabilityIndex}
 import cjdoc.storage.wire.canonical
 import std.collection.*
 import cjdoc.filesystem.testRepositoryRoot
@@ -371,6 +371,106 @@ class TouchedBundleTest {
             @Assert(ids.contains(symId))
             @Assert(ids.contains(macroId))
             @Assert(!ids.contains(otherId))
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func lookupExtensionMemberRetainsOwnerTargetAndAudienceVisibility() {
+        let extendRoot = testRepositoryRoot().join("tests/fixtures/golden-v23/extend")
+        let bundle = TouchedBundle(extendRoot)
+        let memberId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::extend_visibility_fixture::Box<String>::function:length#g0()"
+        let ownerId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::extend_visibility_fixture::extend:Box<String>{function%3Alength%23g0%28%29}#g0()"
+        let receiverId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aroot::extend_visibility_fixture::class:Box#g1()"
+
+        let doc = bundle.lookup(memberId)
+        let byId = HashMap<String, SymbolDoc>()
+        for (d in doc.declarations) {
+            byId.add(d.id, d)
+        }
+        @Assert(byId.contains(memberId))
+        @Assert(byId.contains(ownerId))
+        @Assert(byId.contains(receiverId))
+
+        var hasExtensionTarget = false
+        for (rel in byId[ownerId].typeRelationships) {
+            if (rel.kind == "extensionTarget") { hasExtensionTarget = true }
+        }
+        @Assert(hasExtensionTarget)
+
+        let visible = renderabilityIndex(doc, byId, "external")
+        @Assert(visible.get(memberId) == Some(true))
+    }
+
+    @TestCase
+    func lookupRetainsReferencedExternalNavigationEvidenceOutsideTouchedModules() {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            let rootModId = "cjdoc:module:v1:ext-nav-root"
+            let docSetModId = "cjdoc:module:v1:ext-nav-docset-owner"
+            let unrenderedCompModId = "cjdoc:module:v1:ext-nav-unrendered-comp"
+            let depInstanceId = "dep-ext-1"
+            let docSetId = "docset-ext-1"
+            let symId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Aext-nav-root::demo::function:useExt#g0()"
+            let nav = TypeNavigation(
+                "resolved", "exact", "matched external document set",
+                dependencyInstanceId: depInstanceId,
+                documentSetId: docSetId,
+                indexIdentity: "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+                symbolKey: "ext::Widget",
+                url: "https://example.test/ext/Widget.html",
+                apiIdentity: "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+                language: "en")
+            let retType = TypeRef("named", "Widget", SemanticType("unavailable", provider: Some("ast")), navigation: Some(nav))
+            let sym = SymbolDoc(symId, "function", "useExt", "demo.useExt", "demo", rootModId, "public",
+                SourceRange("src/demo.cj", SourcePosition(1, 1, 0), SourcePosition(1, 28, 27)),
+                "public func useExt(): Widget", SemanticInfo("partial", "ast"),
+                returnType: Some(retType))
+            let dep = DependencyInstance(
+                rootModId, "ext", depInstanceId, "source",
+                "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+                "verified", "lockfile",
+                target: "x86_64-unknown-linux-gnu", cfg: "default",
+                componentModuleId: unrenderedCompModId)
+            let docSet = DocumentSetIdentity(
+                docSetId, "ext",
+                "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+                "declared", "external",
+                target: "x86_64-unknown-linux-gnu", cfg: "default",
+                audience: "external", language: "en",
+                indexIdentity: "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+                baseUrl: "https://example.test/ext/",
+                moduleId: docSetModId)
+            let doc = DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("ext-nav-probe"), ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("ast", "1.0", rootModId, "partial",
+                    SemanticCapabilities(false, false, false, false, false))],
+                modules: [ModuleDoc(rootModId, "ext-nav-probe", "root", "", packageNames: ["demo"])],
+                packages: [PackageDoc("demo", rootModId, sourceFiles: ["src/demo.cj"], symbolIds: [symId])],
+                files: [FileDoc("src/demo.cj", rootModId, "demo")],
+                declarations: [sym],
+                dependencies: [dep],
+                documentSets: [docSet])
+            let collector = RenderArtifactCollector()
+            appendDocIrBundle(collector, doc)
+            for (artifact in collector.toArray()) {
+                let rel = artifact.path.removePrefix("doc-ir/")
+                let target = dir.join(rel)
+                if (!exists(target.parent)) { Directory.create(target.parent, recursive: true) }
+                if (artifact.isBinary) {
+                    File.writeTo(target, artifact.bytes)
+                } else {
+                    File.writeTo(target, artifact.content.toArray())
+                }
+            }
+            let bundle = TouchedBundle(dir)
+            let lookedUp = bundle.lookup(symId)
+            @Assert(lookedUp.declarations.size, 1)
+            @Assert(lookedUp.dependencies.size, 1)
+            @Assert(lookedUp.dependencies[0].instanceId, depInstanceId)
+            @Assert(lookedUp.documentSets.size, 1)
+            @Assert(lookedUp.documentSets[0].id, docSetId)
         } finally {
             remove(dir, recursive: true)
         }
