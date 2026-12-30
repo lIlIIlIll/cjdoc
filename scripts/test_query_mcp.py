@@ -544,7 +544,7 @@ class TouchedShardsTests(unittest.TestCase):
     def test_session_checks_only_requested_content_against_opening_manifest(self):
         source = Path(__file__).resolve().parents[1] / "tests/fixtures/golden-v23/workspace"
         with tempfile.TemporaryDirectory() as tmp:
-            bundle = shutil.copytree(source, Path(tmp) / "doc-ir")
+            bundle = shutil.copytree(source, Path(tmp).resolve() / "doc-ir")
             first, second = json.loads((bundle / "indexes/symbols.json").read_bytes())["entries"]
             process = McpProcess(BINARY, (bundle,), touched=True)
             try:
@@ -566,8 +566,9 @@ class TouchedShardsTests(unittest.TestCase):
                 self.assertEqual(lookup(second)["status"], "unavailable")
                 self.assertEqual(lookup(first), good)
                 self.assertEqual(process.error("resources/list")["code"], METHOD_NOT_FOUND)
-            finally:
                 self.assertEqual(process.close(), 0)
+            finally:
+                process.close()
 
 
 class MalformedRequestTests(unittest.TestCase):
