@@ -3,8 +3,12 @@ package cjdoc
 import cjdoc.filesystem.testRepositoryRoot
 import cjdoc.model.*
 import cjdoc.model as api_model
+import cjdoc.output.withOutputPublication
 import cjdoc.render as api_render
+import cjdoc.storage.appendDocIrBundle
 import std.collection.*
+import std.env.getTempDirectory
+import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import yjson.*
@@ -1092,5 +1096,63 @@ class DocumentationQueryPublicTest {
         @Expect(outgoingInherits.get("status").getOrThrow().asString(), "ok")
         let qInherits = outgoingInherits.get("completeness").getOrThrow().asObject().get("query").getOrThrow().asObject()
         @Expect(qInherits.get("complete").getOrThrow().asBool(), true)
+    }
+
+    @TestCase
+    func touchedShardsQueryPreservesBundleWideLanguages(): Unit {
+        let dir = Directory.createTemp(canonicalize(getTempDirectory()))
+        try {
+            let modId = "cjdoc:module:v1:touched-lang-probe"
+            let cacheId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Atouched-lang-probe::demo::class:Cache#g0()"
+            let commitId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Atouched-lang-probe::demo::Cache::function:commit#g0()"
+            let zhBody = "Never publish a partial captured result."
+            let zhMd = MarkdownNode("document", children: [
+                MarkdownNode("admonition", MarkdownNodeMetadata.forAdmonition("danger"), children: [
+                    MarkdownNode("paragraph", children: [MarkdownNode("text", literal: zhBody)])
+                ])
+            ])
+            let zhTag = api_model.DocTag("danger", "", zhBody, contentLanguage: Some("zh-CN"),
+                translationState: "unpaired", descriptionMarkdown: Some(zhMd))
+            let zhText = DocumentationText("", "danger", "", Some("zh-CN"), zhBody, zhMd, state: "unpaired")
+            let commitComment = api_model.DocComment("", "", "", MarkdownNode("document", children: [
+                MarkdownNode("paragraph", children: [MarkdownNode("text", literal: "Apply one update.")])
+            ]), tags: [zhTag], localizedTexts: [zhText], localizationScope: "admonitions")
+            let cacheSym = api_model.SymbolDoc(cacheId, "class", "Cache", "demo.Cache", "demo", modId, "public",
+                SourceRange("src/cache.cj", SourcePosition(1, 1, 0), SourcePosition(1, 20, 19)),
+                "public class Cache", api_model.SemanticInfo("partial", "ast"))
+            let commitSym = api_model.SymbolDoc(commitId, "function", "commit", "demo.Cache.commit", "demo", modId, "public",
+                SourceRange("src/cache.cj", SourcePosition(2, 1, 20), SourcePosition(2, 30, 49)),
+                "public func commit(): Unit", api_model.SemanticInfo("partial", "ast"),
+                ownerId: Some(cacheId), documentation: Some(commitComment))
+            let documentation = api_model.DocumentationSet(GeneratorInfo("cjdoc", "test"), "complete",
+                ProjectInfo("touched-lang-probe"), ConfigurationSnapshot(audience: "external", lintProfile: "off"),
+                providers: [ProviderInfo("ast", "1.0", modId, "partial",
+                    SemanticCapabilities(false, false, false, false, false))],
+                modules: [ModuleDoc(modId, "touched-lang-probe", "root", "", packageNames: ["demo"])],
+                packages: [PackageDoc("demo", modId, sourceFiles: ["src/cache.cj"], symbolIds: [cacheId, commitId])],
+                files: [FileDoc("src/cache.cj", modId, "demo")],
+                declarations: [cacheSym, commitSym])
+            let outDir = dir.join("out")
+            let _ = withOutputPublication(outDir.toString(), true, { publication =>
+                appendDocIrBundle(publication.begin(), documentation)
+                0
+            })
+            let bundle = outDir.join("doc-ir").toString()
+            let whole = DocumentationQuerySession([bundle])
+            let touched = DocumentationQuerySession([bundle], verificationScope: "touched_shards")
+
+            let zhReq = "{\"operation\":\"get_symbol\",\"symbolId\":\"${cacheId}\",\"language\":\"zh-CN\",\"preset\":\"summary\"}"
+            @Expect(queryResult(whole, zhReq).get("status").getOrThrow().asString(), "ok")
+            let touchedZh = queryResult(touched, zhReq)
+            @Expect(touchedZh.get("status").getOrThrow().asString(), "ok")
+            @Expect(touchedZh.get("scope").getOrThrow().asObject().get("verificationScope").getOrThrow().asString(),
+                "touched_shards")
+
+            let frReq = "{\"operation\":\"get_symbol\",\"symbolId\":\"${cacheId}\",\"language\":\"fr\",\"preset\":\"summary\"}"
+            @Expect(queryResult(whole, frReq).get("status").getOrThrow().asString(), "scope_mismatch")
+            @Expect(queryResult(touched, frReq).get("status").getOrThrow().asString(), "scope_mismatch")
+        } finally {
+            let _ = removeIfExists(dir, recursive: true)
+        }
     }
 }

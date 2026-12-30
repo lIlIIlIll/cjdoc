@@ -288,6 +288,7 @@ protected class TouchedBundle {
     protected let declarationCount: Int64
     protected let diagnosticCount: Int64
     protected let startupBytes: Int64
+    protected let availableLanguages = HashSet<String>()
     private let reader: BundleReader
     private let maxStepsPerShard: Int64
     private let maxStepsPerQuery: Int64
@@ -345,7 +346,12 @@ protected class TouchedBundle {
                 case "symbol_index" => shardRequire(path == SYMBOL_INDEX_PATH, "unexpected symbol_index path '${path}'")
                 case "package_index" => shardRequire(path == PACKAGE_INDEX_PATH, "unexpected package_index path '${path}'")
                 case "declarations" => ()
-                case "comments" => ()
+                case "comments" =>
+                    if (let Some(lang) <- optString(record, "language")) {
+                        if (!lang.isEmpty() && lang != "_base") {
+                            let _ = availableLanguages.add(lang)
+                        }
+                    }
                 case "relations_forward" =>
                     let modId = match (optString(record, "moduleId")) {
                         case Some(id) => id
@@ -356,7 +362,12 @@ protected class TouchedBundle {
                     relFwdByMod.add(modId, path)
                 case "relations_reverse" => ()
                 case "diagnostics" => ()
-                case "pages" => ()
+                case "pages" =>
+                    if (let Some(lang) <- optString(record, "language")) {
+                        if (!lang.isEmpty() && lang != "_base") {
+                            let _ = availableLanguages.add(lang)
+                        }
+                    }
                 case "asset_blob" => ()
                 case "extension" =>
                     let extId = optString(record, "extensionId")
@@ -368,6 +379,25 @@ protected class TouchedBundle {
             }
         }
 
+        let languagesObj = reqObject(manifest, "languages")
+        let langOptsNode = reqValue(languagesObj, "languageOptions")
+        if (!langOptsNode.isNull && langOptsNode.kind() == JsonKind.Object) {
+            let langOpts = langOptsNode.asObject()
+            if (let Some(defLang) <- optString(langOpts, "defaultLanguage")) {
+                if (!defLang.isEmpty()) { let _ = availableLanguages.add(defLang) }
+            }
+            if (let Some(arrNode) <- langOpts.get("languages")) {
+                if (arrNode.kind() == JsonKind.Array) {
+                    let arr = arrNode.asArray()
+                    for (i in 0..arr.size()) {
+                        let item = arr.get(i).getOrThrow()
+                        if (item.kind() == JsonKind.String && !item.asString().isEmpty()) {
+                            let _ = availableLanguages.add(item.asString())
+                        }
+                    }
+                }
+            }
+        }
         let summary = reqObject(manifest, "summary")
         shardRequire(reqInt64(summary, "totalShardBytes") == totalShardBytes, "summary.totalShardBytes mismatch")
         this.declarationCount = reqInt64(summary, "declarationCount")

@@ -306,7 +306,8 @@ protected func loadDocumentationTouchedQuerySources(paths: Array<String>): Array
         let bundle = TouchedBundle(resolved)
         budget.reserveFile(bundle.startupBytes)
         let summarySnapshot = query_render.DocumentationReadSnapshot.forLookup(bundle.summary(), bundle.digest)
-        let summaryInput = QuerySnapshotInput(summarySnapshot, "doc-ir", bundle.digest)
+        let summaryInput = QuerySnapshotInput(summarySnapshot, "doc-ir", bundle.digest,
+            availableLanguages: Some(bundle.availableLanguages))
         result.add(QueryTouchedSource(bundle, summaryInput))
     }
     result
@@ -356,7 +357,11 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
         let sameAudience = audience.isEmpty() || audience == currentAudience
         var locale = input.snapshot.locale
         if (!language.isEmpty() && language != locale) {
-            if (hasReadingLanguage(input.documentation, language)) { locale = language }
+            let bundleHasLanguage = match (input.availableLanguages) {
+                case Some(langs) => langs.contains(language)
+                case None => false
+            }
+            if (hasReadingLanguage(input.documentation, language) || bundleHasLanguage) { locale = language }
             else if (!queryBool(request, "languageFallback")) { continue }
         }
         // Reuse published identities only at the same audience; fallback must
@@ -378,7 +383,7 @@ internal func projectDocumentationQuerySources(inputs: ArrayList<QuerySnapshotIn
         if (!ids.add(snapshot.snapshotId)) { continue }
         result.add(QuerySnapshotInput(snapshot, input.sourceKind, input.sourceIdentity,
             sourceSnapshotId: input.sourceSnapshotId, isLatest: input.isLatest,
-            attachments: Some(input.attachments)))
+            attachments: Some(input.attachments), availableLanguages: input.availableLanguages))
     }
     result
 }

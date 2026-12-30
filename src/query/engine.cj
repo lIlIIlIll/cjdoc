@@ -167,7 +167,8 @@ protected class QueryExecution {
             let rawSnapshot = agent_render.DocumentationReadSnapshot.forLookup(doc, source.bundle.digest)
             budget.reserveModel(rawSnapshot.encodedDocumentation.size)
             lookedUp.add(QuerySnapshotInput(rawSnapshot, "doc-ir", source.summaryInput.sourceIdentity,
-                sourceSnapshotId: source.summaryInput.snapshot.snapshotId))
+                sourceSnapshotId: source.summaryInput.snapshot.snapshotId,
+                availableLanguages: Some(source.bundle.availableLanguages)))
         }
         let projected = projectDocumentationQuerySources(lookedUp, request, touched: true)
         var primaryVisible = false
