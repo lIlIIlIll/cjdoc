@@ -5,7 +5,7 @@ import cjdoc.storage.appendDocIrBundle
 import cjdoc.render.agent.{DocumentationReadSnapshot, DocumentationReportAttachment, appendAgentReadableArtifacts,
     appendSymbolIndexArtifacts, buildDocumentationSearchProjection, reportAttachmentViews}
 import cjdoc.render.foundation.{ReportAttachmentView, RenderTextBuffer, escapeHtml}
-import cjdoc.render.codec.{docIrFitsEncodedBudget, validateBundleModel, validateTypedDocumentationSet}
+import cjdoc.render.codec.{docIrEncodingBudgetFailure, validateBundleModel, validateTypedDocumentationSet}
 import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderPageCache, RenderResourceLimitException}
 import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageArtifacts, appendHtmlArtifacts,
     renderValidationHtml}
@@ -200,9 +200,9 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     let hasHtmlSite = formats.contains("html") || readerOnly
     if (readerOnly) {
         validateBundleModel(localized)
-    } else if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
+    } else if (let Some(failure) <- docIrEncodingBudgetFailure(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
         throw RenderResourceLimitException(
-            "selected documentation exceeds the existing Doc IR budget")
+            "selected documentation exceeds the existing Doc IR budget: ${failure}")
     }
     let htmlSnapshot: ?DocumentationReadSnapshot = if (hasHtmlSite) {
         Some(DocumentationReadSnapshot(localized, locale: Some(locale), version: docVersion,

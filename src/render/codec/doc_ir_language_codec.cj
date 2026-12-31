@@ -10,14 +10,15 @@ internal func appendDocumentationLanguageOptions(out: StringBuilder, value: Docu
     out.append(",\"missingTranslation\":${escapeJsonString(value.missingTranslation)}}")
 }
 
-internal func appendDocumentationTexts(out: StringBuilder, values: ReadOnlyList<DocumentationText>): Unit {
+internal func appendDocumentationTexts(out: StringBuilder, values: ReadOnlyList<DocumentationText>,
+    includeHighlights!: Bool = true): Unit {
     out.append("[")
     var first = true
     for (value in values) {
         if (!first) { out.append(",") }; first = false
         out.append("{\"fieldId\":${escapeJsonString(value.fieldId)},\"kind\":${escapeJsonString(value.kind)},\"subject\":${escapeJsonString(value.subject)},")
         out.append("\"language\":${nullableString(value.language)},\"text\":${escapeJsonString(value.text)},\"markdown\":")
-        appendMarkdown(out, value.markdown)
+        appendMarkdown(out, value.markdown, includeHighlights: includeHighlights)
         out.append(",\"source\":")
         match (value.source) { case Some(source) => appendRange(out, source); case None => out.append("null") }
         out.append(",\"state\":${escapeJsonString(value.state)},\"referenceState\":${escapeJsonString(value.referenceState)},")

@@ -2,6 +2,7 @@ package cjdoc
 
 import cjdoc.cli.{parseNewCli, schemaTextForCli}
 import cjdoc.output.{prepareOutputAndCacheDirectories, withOutputPublication}
+import cjdoc.digest.Sha256Digest
 import cjdoc.model as public_model
 import cjdoc.render as api_render
 import cjdoc.storage.{appendDocIrBundle, readDocIrBundle}
@@ -14,6 +15,42 @@ import yjson.*
 
 private func createNewCliTestTempDirectory(): Path {
     Directory.createTemp(canonicalize(getTempDirectory()))
+}
+
+private func cliHighlightInputDocumentation(): public_model.DocumentationSet {
+    let moduleId = "cjdoc:module:v1:cli-highlight-limit"
+    let prefix = "preserved_marker\n"
+    let spanCount: Int64 = 16384
+    let codeText = prefix + String.fromUtf8(Array<Byte>(spanCount, repeat: b'+')) + "\n"
+    let spans = Array<public_model.CodeSpan>(spanCount, { index =>
+        public_model.CodeSpan(prefix.size + index, prefix.size + index + 1, "punctuation")
+    })
+    let highlight = public_model.CodeHighlight("cangjie",
+        Sha256Digest.digestBytes(codeText.toArray()), codeText.size,
+        "cjdoc-cangjie-lexer", "fixture-v1", "complete", None<String>, spans)
+    let codeBlock = public_model.MarkdownNode("code_block",
+        public_model.MarkdownNodeMetadata.forCodeBlock("fenced", Some("~"), 3, "cj", "cangjie", "",
+            codeHighlight: Some(highlight)), literal: codeText)
+    let markdown = public_model.MarkdownNode("document", children: [codeBlock])
+    let comment = public_model.DocComment("Example", "Example", "", markdown)
+    let header = "public func sample(): Unit"
+    let source = public_model.SourceRange("src/api.cj", public_model.SourcePosition(1, 1, 0),
+        public_model.SourcePosition(1, header.size + 1, header.size))
+    let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acli-highlight-limit::fixture::function:sample#g0()"
+    let symbol = public_model.SymbolDoc(symbolId, "function", "sample", "fixture.sample",
+        "fixture", moduleId, "public", source, header, public_model.SemanticInfo("partial", "ast"),
+        documentation: Some(comment))
+    public_model.DocumentationSet(public_model.GeneratorInfo("cjdoc", "test"), "partial",
+        public_model.ProjectInfo("cli-highlight-limit"),
+        public_model.ConfigurationSnapshot(lintProfile: "off"),
+        providers: [public_model.ProviderInfo("ast", "builtin", moduleId, "partial",
+            public_model.SemanticCapabilities(false, false, false, false, false))],
+        modules: [public_model.ModuleDoc(moduleId, "cli-highlight-limit", "root", "",
+            packageNames: ["fixture"])],
+        packages: [public_model.PackageDoc("fixture", moduleId, sourceFiles: ["src/api.cj"],
+            symbolIds: [symbolId])],
+        files: [public_model.FileDoc("src/api.cj", moduleId, "fixture")],
+        declarations: [symbol], apiCollectionState: Some("resolved"))
 }
 
 @Test
@@ -94,6 +131,30 @@ class NewCliRegressionTest {
             @Expect(runCli(["generate", "--project", parent.toString(),
                 "--output", output.toString(), "--cache-dir", output.join("cache").toString()]), 2)
             @Expect(!exists(output))
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+
+    @TestCase
+    func renderWithSmallDocIrLimitStripsHighlightsButPreservesSourceText(): Unit {
+        let parent = createNewCliTestTempDirectory()
+        let bundleRoot = parent.join("bundle")
+        let renderRoot = parent.join("rendered")
+        try {
+            let documentation = cliHighlightInputDocumentation()
+            @Expect(api_render.encodeDocIr(documentation).size > 1024 * 1024, true)
+            let input = cliSpoolWriteInput(bundleRoot, documentation)
+
+            @Expect(runCli(["render", "--input", input.toString(),
+                "--output", renderRoot.toString(), "--format", "html",
+                "--max-doc-ir-mib", "1"]), 0)
+            let agentDocsPath = renderRoot.join("html/agent/docs.json")
+            @Expect(exists(agentDocsPath))
+            let agentDocs = String.fromUtf8(File.readFrom(agentDocsPath))
+            @Expect(agentDocs.contains("CJDOC3028"), true)
+            @Expect(agentDocs.contains("preserved_marker"), true)
+            @Expect(agentDocs.contains("\"codeHighlight\""), false)
+            @Expect(agentDocs.contains("\"signatureHighlight\""), false)
+            @Expect(agentDocs.size <= 1024 * 1024, true)
         } finally { let _ = removeIfExists(parent, recursive: true) }
     }
 

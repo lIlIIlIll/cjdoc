@@ -450,6 +450,18 @@ internal func loadRequestedDependencyDocSources(request: GenerationRequest): Arr
     })
 }
 
+private func projectionBudgetFailure(documentation: public_model.DocumentationSet,
+    request: GenerationRequest): ?String {
+    if (let Some(failure) <- render_codec.docIrEncodingBudgetFailure(documentation,
+        request.maxDocIrBytes, bundle: request.directoryBundle)) {
+        return Some(failure)
+    }
+    if (request.requiresFlatHtmlSnapshot) {
+        return render_codec.docIrEncodingBudgetFailure(documentation, request.maxDocIrBytes)
+    }
+    None
+}
+
 internal func publicDocumentation(documentation: DocumentationSet,
     request: GenerationRequest, qualityConfig: DocumentationQualityConfig,
     highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
@@ -540,8 +552,7 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // Preserve all declarations/text without optional highlighting before the
     // existing fallback, if the stricter whole-document codec boundary is hit.
     if (canDropHighlights) {
-        if (let Some(failure) <- render_codec.docIrEncodingBudgetFailure(candidate,
-            request.maxDocIrBytes, bundle: request.directoryBundle)) {
+        if (let Some(failure) <- projectionBudgetFailure(candidate, request)) {
             return projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
                 externalOptions, inventorySnapshot,
                 retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics(),
@@ -564,9 +575,13 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
         request.standardLibraryDocsVersion, request.standardLibraryDocsBaseUrl)
     let bound = bindDependencyNavigation(result, linkInputs, documentation.sourceFileOrigins.toArray(),
         inventorySnapshot, pendingLinks)
-    if (!canDropHighlights) { return boundGeneratedDocumentation(bound, request) }
-    match (render_codec.docIrEncodingBudgetFailure(bound, request.maxDocIrBytes,
-        bundle: request.directoryBundle)) {
+    if (!canDropHighlights) {
+        if (let Some(failure) <- projectionBudgetFailure(bound, request)) {
+            return boundGeneratedDocumentation(bound, request, force: true, reason: Some(failure))
+        }
+        return bound
+    }
+    match (projectionBudgetFailure(bound, request)) {
         case None => bound
         case Some(failure) =>
             // Drop optional display metadata once before the bounded hard fallback;

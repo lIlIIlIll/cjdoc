@@ -13,9 +13,11 @@ internal class DocIrEncodingBudget {
     private var schemaArrayItems: Int64 = 0
 
     let bundle: Bool
+    let includeHighlights: Bool
 
-    init(limit: Int64, bundle!: Bool = false) {
+    init(limit: Int64, bundle!: Bool = false, includeHighlights!: Bool = true) {
         this.bundle = bundle
+        this.includeHighlights = includeHighlights
         if (limit <= 0 || limit > DOC_IR_MAX_OUTPUT_ARTIFACT_BYTES) {
             domainFail("$", "invalid JSON encoding budget")
         }
@@ -183,8 +185,10 @@ internal func consumeMarkdownMetadataEncoding(value: MarkdownNodeMetadata, path:
     budget.consumeOptionalString(value.infoRaw, "${path}.infoRaw")
     budget.consumeOptionalString(value.language, "${path}.language")
     budget.consumeOptionalString(value.attributesRaw, "${path}.attributesRaw")
-    if (let Some(highlight) <- value.codeHighlight) {
-        consumeCodeHighlightEncoding(highlight, "${path}.codeHighlight", jsonDepth + 1, budget)
+    if (budget.includeHighlights) {
+        if (let Some(highlight) <- value.codeHighlight) {
+            consumeCodeHighlightEncoding(highlight, "${path}.codeHighlight", jsonDepth + 1, budget)
+        }
     }
     budget.consumeOptionalString(value.tableAlignment, "${path}.alignment")
     budget.consumeOptionalString(value.semanticTarget, "${path}.target")
@@ -378,8 +382,10 @@ internal func consumeSymbolEncoding(value: SymbolDoc, path: String,
         ("headerSpelling", value.headerSpelling)]) {
         budget.consumeString(text, "${path}.${name}")
     }
-    if (let Some(highlight) <- value.signatureHighlight) {
-        consumeCodeHighlightEncoding(highlight, "${path}.signatureHighlight", 3, budget)
+    if (budget.includeHighlights) {
+        if (let Some(highlight) <- value.signatureHighlight) {
+            consumeCodeHighlightEncoding(highlight, "${path}.signatureHighlight", 3, budget)
+        }
     }
     budget.consumeOptionalString(value.ownerId, "${path}.ownerId")
     consumeRangeEncoding(value.source, "${path}.source", budget, jsonDepth: 3)
@@ -459,8 +465,9 @@ internal func consumeSymbolEncoding(value: SymbolDoc, path: String,
     }
 }
 
-protected func validateDocIrEncodingBudget(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): Int64 {
-    let budget = DocIrEncodingBudget(limit, bundle: bundle)
+protected func validateDocIrEncodingBudget(documentation: DocumentationSet, limit: Int64,
+    bundle!: Bool = false, includeHighlights!: Bool = true): Int64 {
+    let budget = DocIrEncodingBudget(limit, bundle: bundle, includeHighlights: includeHighlights)
     consumeDocumentHeader(documentation, budget)
 
     if (!documentation.pages.isEmpty()) { consumeDocumentationPages(documentation, budget) }
@@ -693,15 +700,19 @@ private func consumeDocumentDiagnostics(documentation: DocumentationSet, budget:
     }
 }
 
-protected func docIrEncodingBudgetFailure(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): ?String {
+protected func docIrEncodingBudgetFailure(documentation: DocumentationSet, limit: Int64,
+    bundle!: Bool = false, includeHighlights!: Bool = true): ?String {
     try {
-        let _ = validateDocIrEncodingBudget(documentation, limit, bundle: bundle)
+        let _ = validateDocIrEncodingBudget(documentation, limit, bundle: bundle,
+            includeHighlights: includeHighlights)
         None
     } catch (error: IllegalArgumentException) {
         Some(error.message)
     }
 }
 
-protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64, bundle!: Bool = false): Bool {
-    docIrEncodingBudgetFailure(documentation, limit, bundle: bundle).isNone()
+protected func docIrFitsEncodedBudget(documentation: DocumentationSet, limit: Int64,
+    bundle!: Bool = false, includeHighlights!: Bool = true): Bool {
+    docIrEncodingBudgetFailure(documentation, limit, bundle: bundle,
+        includeHighlights: includeHighlights).isNone()
 }

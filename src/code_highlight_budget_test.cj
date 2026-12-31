@@ -8,6 +8,7 @@ import cjdoc.documentation.DocumentationQualityConfig
 import cjdoc.documentation.markdown.{MarkdownGenerationContext, publicMarkdown}
 import cjdoc.highlight.{HighlightGenerationBudget, MAX_HIGHLIGHT_BLOCK_BYTES, MAX_HIGHLIGHT_SPANS_PER_BLOCK, MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES, MAX_HIGHLIGHT_TOTAL_SPANS, highlightMetadataEncodedBytes}
 import cjdoc.source.model.SourceFileOrigin
+
 import cjdoc.source.Diagnostic
 import cjdoc.source.SourceLocation
 import cjdoc.documentation.comments.{DocComment, DocTag}
@@ -362,11 +363,12 @@ class CodeHighlightBudgetTest {
 
     @TestCase
     func localizedReusedMarkdownChargesBothWireOccurrences(): Unit {
-        let eighteenK = String.fromUtf8(Array<Byte>(18000, repeat: b'('))
+        let perOccurrence = String.fromUtf8(Array<Byte>(
+            MAX_HIGHLIGHT_TOTAL_SPANS / 2 + 1, repeat: b'('))
         let singleCopyBudget = HighlightGenerationBudget()
-        @Expect(singleCopyBudget.prepare(eighteenK, "cj", jsonDepth: 10, scope: "code-block").isSome())
+        @Expect(singleCopyBudget.prepare(perOccurrence, "cj", jsonDepth: 10, scope: "code-block").isSome())
         let twoCopyBudget = HighlightGenerationBudget()
-        @Expect(twoCopyBudget.prepare(eighteenK, "cj", jsonDepth: 10,
+        @Expect(twoCopyBudget.prepare(perOccurrence, "cj", jsonDepth: 10,
             scope: "code-block", wireCopies: 2).isNone())
 
         let root = Directory.createTemp(getTempDirectory())
@@ -378,7 +380,7 @@ class CodeHighlightBudgetTest {
                 "languages = [\"zh-CN\", \"en\"]\n").toArray())
             File.writeTo(root.join("src/api.cj"), ("package localized_copies\n" +
                 "/**\n * @summary[lang=zh-CN] 摘要。\n * @summary[lang=en] Summary.\n" +
-                " * @example[lang=zh-CN]\n * ~~~cj\n * ${eighteenK}\n * ~~~\n */\n" +
+                " * @example[lang=zh-CN]\n * ~~~cj\n * ${perOccurrence}\n * ~~~\n */\n" +
                 "public func sample(): Unit {}\n").toArray())
             let result = DocumentationEngine().generate(GenerationRequest(root.toString(), lintProfile: "off",
                 astPreflightExecutable: PUBLIC_TEST_AST_PREFLIGHT,
@@ -396,12 +398,12 @@ class CodeHighlightBudgetTest {
             @Expect(message.contains("total-spans (0/32768 spans)"))
             @Expect(result.declarations[0].signatureHighlight.isNone())
 
-            // Two identical default-language examples serialize four wire copies (3 + 1), not six.
-            let fiveK = String.fromUtf8(Array<Byte>(5000, repeat: b'('))
+            // Two 3,000-span examples serialize four wire copies (3 + 1), not six.
+            let threeK = String.fromUtf8(Array<Byte>(3000, repeat: b'('))
             File.writeTo(root.join("src/api.cj"), ("package localized_copies\n" +
                 "/**\n * @summary[lang=zh-CN] 摘要。\n * @summary[lang=en] Summary.\n" +
-                " * @example[lang=zh-CN]\n * ~~~cj\n * ${fiveK}\n * ~~~\n" +
-                " * @example[lang=zh-CN]\n * ~~~cj\n * ${fiveK}\n * ~~~\n */\n" +
+                " * @example[lang=zh-CN]\n * ~~~cj\n * ${threeK}\n * ~~~\n" +
+                " * @example[lang=zh-CN]\n * ~~~cj\n * ${threeK}\n * ~~~\n */\n" +
                 "public func duplicateExamples(): Unit {}\n").toArray())
             let duplicateResult = DocumentationEngine().generate(GenerationRequest(root.toString(), lintProfile: "off",
                 astPreflightExecutable: PUBLIC_TEST_AST_PREFLIGHT,

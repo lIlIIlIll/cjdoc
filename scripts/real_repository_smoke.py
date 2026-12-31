@@ -7,7 +7,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -85,6 +85,68 @@ def resolve_binary(value: Path) -> Path:
     raise ValueError(f"cjdoc binary does not exist: {candidate}")
 
 
+def validate_doc_ir_bundle(binary: Path, bundle: Path, minimum: int, repo: Path) -> dict[str, object]:
+    run([str(binary), "verify", "--input", str(bundle)], repo)
+    manifest_path = safe_regular_file(
+        bundle / "manifest.json", description="real-repository Doc IR manifest"
+    )
+    manifest = strict_loads(
+        manifest_path.read_text(encoding="utf-8"), description="real-repository Doc IR manifest"
+    )
+    if not isinstance(manifest, dict) or manifest.get("schemaVersion") != (
+        f"cjdoc.doc-ir-manifest/{CURRENT_GOLDEN_VERSION}"
+    ):
+        raise ValueError(f"real repository emitted non-current Doc IR manifest: {bundle}")
+
+    summary = manifest.get("summary")
+    declaration_count = summary.get("declarationCount") if isinstance(summary, dict) else None
+    diagnostic_count = summary.get("diagnosticCount") if isinstance(summary, dict) else None
+    if type(declaration_count) is not int or declaration_count < minimum:
+        raise ValueError(f"real repository declaration floor was not met: {repo}")
+    if type(diagnostic_count) is not int or diagnostic_count < 0:
+        raise ValueError(f"real repository diagnostics are malformed: {repo}")
+
+    shards = manifest.get("shards")
+    if not isinstance(shards, list):
+        raise ValueError(f"real repository Doc IR manifest has no shard list: {bundle}")
+    observed_diagnostics = 0
+    errors = 0
+    for shard in shards:
+        if not isinstance(shard, dict) or shard.get("role") != "diagnostics":
+            continue
+        shard_path = shard.get("path")
+        if not isinstance(shard_path, str):
+            raise ValueError(f"real repository diagnostics shard has no path: {bundle}")
+        relative = PurePosixPath(shard_path)
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts or "\\" in shard_path:
+            raise ValueError(f"real repository diagnostics shard path is unsafe: {shard_path}")
+        diagnostics_path = safe_regular_file(
+            bundle.joinpath(*relative.parts), description="real-repository diagnostics shard"
+        )
+        data = strict_loads(
+            diagnostics_path.read_text(encoding="utf-8"),
+            description="real-repository diagnostics shard",
+        )
+        diagnostics = data.get("diagnostics") if isinstance(data, dict) else None
+        if not isinstance(diagnostics, list):
+            raise ValueError(f"real repository diagnostics are malformed: {shard_path}")
+        observed_diagnostics += len(diagnostics)
+        errors += sum(
+            item.get("severity") == "error"
+            for item in diagnostics
+            if isinstance(item, dict)
+        )
+    if observed_diagnostics != diagnostic_count:
+        raise ValueError(f"real repository diagnostics count does not match its manifest: {repo}")
+    if errors:
+        raise ValueError(f"real repository produced {errors} error diagnostics: {repo}")
+    return {
+        "status": manifest.get("status"),
+        "declarations": declaration_count,
+        "diagnostics": diagnostic_count,
+    }
+
+
 def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser()
@@ -153,27 +215,12 @@ def main() -> int:
                     raise ValueError(f"real repository did not emit Doc IR manifest: {project}")
                 if (outputs[0] / "docs.json").exists():
                     raise ValueError(f"real repository unexpectedly emitted legacy docs.json: {project}")
-                exported = run([
-                    str(binary), "export", "--input", str(bundle), "--format", "json", "--stdout",
-                ], repo)
-                document = strict_loads(exported.stdout, description="real-repository Doc IR")
-                if document.get("schemaVersion") != f"cjdoc.doc-ir/{CURRENT_GOLDEN_VERSION}":
-                    raise ValueError(f"real repository emitted non-current Doc IR: {project}")
-                declarations = document.get("declarations")
-                diagnostics = document.get("diagnostics")
-                if not isinstance(declarations, list) or len(declarations) < args.min_declarations:
-                    raise ValueError(f"real repository declaration floor was not met: {project}")
-                if not isinstance(diagnostics, list):
-                    raise ValueError(f"real repository diagnostics are malformed: {project}")
-                errors = sum(item.get("severity") == "error" for item in diagnostics
-                             if isinstance(item, dict))
-                if errors:
-                    raise ValueError(f"real repository produced {errors} error diagnostics: {project}")
+                bundle_summary = validate_doc_ir_bundle(
+                    binary, bundle, args.min_declarations, repo
+                )
                 summaries.append({
                     "project": "." if project == repo else project.name,
-                    "status": document.get("status"),
-                    "declarations": len(declarations),
-                    "diagnostics": len(diagnostics),
+                    **bundle_summary,
                     "artifactCount": len(first),
                     "docsSha256": first.get("doc-ir/manifest.json"),
                     "elapsedMs": round((time.perf_counter() - started) * 1000),

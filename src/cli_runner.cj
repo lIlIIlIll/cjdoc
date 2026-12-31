@@ -232,11 +232,34 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             request.directoryBundle = !options.stdout && options.command != "check" &&
                 (options.formats.contains("json") || options.formats.contains("reader")) &&
                 request.maxDocIrBytes == public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES
+            request.requiresFlatHtmlSnapshot = request.directoryBundle &&
+                options.formats.contains("html") && !options.formats.contains("reader")
             finishGeneratedDocumentation(generateDocumentation(request, semanticProvider: semanticProvider), request)
         case None =>
             let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
             let limit = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
-            readDocIrBundle(inputDir, maxDocumentBytes: limit)
+            let loaded = readDocIrBundle(inputDir, maxDocumentBytes: limit)
+            let needsFlatOutput = options.command == "render" && !options.formats.contains("reader") &&
+                (options.formats.contains("html") || (options.stdout && options.formats.contains("json")))
+            if (!needsFlatOutput) {
+                loaded
+            } else {
+                match (public_render.flatDocIrEncodingBudgetFailure(loaded, maxDocumentBytes: limit)) {
+                    case None => loaded
+                    case Some(reason) =>
+                        let encoded = public_render.encodeDocIrWithoutHighlights(loaded, maxDocumentBytes: limit)
+                        let stripped = public_render.decodeDocIr(encoded)
+                        let diagnostic = flatDocIrFallbackDiagnostic(loaded, reason)
+                        stripped.appendDiagnostic(diagnostic)
+                        if (public_render.flatDocIrEncodingBudgetFailure(stripped,
+                            maxDocumentBytes: limit).isSome()) {
+                            diagnostics.report(diagnostic)
+                            public_render.decodeDocIr(encoded)
+                        } else {
+                            stripped
+                        }
+                }
+            }
     }
     if (options.command != "check" && !options.stdout) {
         let output = publication.getOrThrow()
@@ -315,11 +338,61 @@ private func runVerifyCommand(options: NewCliOptions): Int64 {
     0
 }
 
+private func markdownCodeHighlightCount(node: public_model.MarkdownNode): Int64 {
+    var count: Int64 = 0
+    if (let Some(metadata) <- node.metadata) {
+        if (metadata.codeHighlight.isSome()) { count++ }
+    }
+    for (child in node.children) { count += markdownCodeHighlightCount(child) }
+    count
+}
+
+private func docCommentCodeHighlightCount(comment: public_model.DocComment): Int64 {
+    var count = markdownCodeHighlightCount(comment.markdown)
+    for (tag in comment.tags) {
+        if (let Some(description) <- tag.descriptionMarkdown) {
+            count += markdownCodeHighlightCount(description)
+        }
+        if (let Some(example) <- tag.exampleMarkdown) { count += markdownCodeHighlightCount(example) }
+    }
+    for (text in comment.localizedTexts) { count += markdownCodeHighlightCount(text.markdown) }
+    count
+}
+
+private func flatDocIrFallbackDiagnostic(documentation: public_model.DocumentationSet,
+    reason: String): public_model.Diagnostic {
+    var omittedSignatures: Int64 = 0
+    var omittedCodeBlocks: Int64 = 0
+    for (declaration in documentation.declarations) {
+        if (declaration.signatureHighlight.isSome()) { omittedSignatures++ }
+        if (let Some(comment) <- declaration.documentation) {
+            omittedCodeBlocks += docCommentCodeHighlightCount(comment)
+        }
+    }
+    for (page in documentation.pages) { omittedCodeBlocks += markdownCodeHighlightCount(page.markdown) }
+    public_model.Diagnostic("warning", "CJDOC3028",
+        "flat Doc IR output exceeded its codec budget (${reason}); omitted ${omittedSignatures} signature " +
+            "highlights and ${omittedCodeBlocks} code-block highlights; code text and declarations were preserved")
+}
+
 private func runExportCommand(options: NewCliOptions): Int64 {
     let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
     let documentation = readDocIrBundle(inputDir, maxDocumentBytes: docIrLimitBytes(64))
-    let artifacts = renderArtifacts(documentation, ["json"])
-    getStdOut().write(artifacts[0].content.toArray())
+    let output = match (public_render.flatDocIrEncodingBudgetFailure(documentation)) {
+        case None => renderArtifacts(documentation, ["json"])[0].content
+        case Some(reason) =>
+            let encoded = public_render.encodeDocIrWithoutHighlights(documentation)
+            let stripped = public_render.decodeDocIr(encoded)
+            let diagnostic = flatDocIrFallbackDiagnostic(documentation, reason)
+            stripped.appendDiagnostic(diagnostic)
+            if (public_render.flatDocIrEncodingBudgetFailure(stripped).isSome()) {
+                eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
+                encoded
+            } else {
+                public_render.encodeDocIr(stripped)
+            }
+    }
+    getStdOut().write(output.toArray())
     0
 }
 

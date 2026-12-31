@@ -4,7 +4,8 @@ import cjdoc.model.*
 import std.collection.*
 import yjson.*
 
-protected func appendDocumentationPages(out: StringBuilder, pages: ReadOnlyList<DocumentationPage>): Unit {
+protected func appendDocumentationPages(out: StringBuilder, pages: ReadOnlyList<DocumentationPage>,
+    includeHighlights!: Bool = true): Unit {
     out.append("[")
     var first = true
     for (page in pages) {
@@ -12,7 +13,7 @@ protected func appendDocumentationPages(out: StringBuilder, pages: ReadOnlyList<
         out.append("{\"id\":${escapeJsonString(page.id)},\"source\":${escapeJsonString(page.source)},\"route\":${escapeJsonString(page.route)},")
         out.append("\"title\":${escapeJsonString(page.title)},\"kind\":${escapeJsonString(page.kind)},\"packageName\":${escapeJsonString(page.packageName)},")
         out.append("\"language\":${nullableString(page.language)},\"defaultLanguage\":${nullableString(page.defaultLanguage)},\"text\":${escapeJsonString(page.text)},\"markdown\":")
-        appendMarkdown(out, page.markdown)
+        appendMarkdown(out, page.markdown, includeHighlights: includeHighlights)
         out.append(",\"targetSymbolIds\":"); appendStrings(out, page.targetSymbolIds)
         out.append(",\"sections\":[")
         var firstSection = true
