@@ -185,9 +185,13 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
             jobs: jobs, pageCache: pageCache, sitemap: sitemap, maxDocIrBytes: maxDocIrBytes,
             allowFlatHtmlBudgetFallback: allowFlatHtmlBudgetFallback)
     } else {
-        renderDocumentationLocaleInto(artifacts, documentation, selected, documentationLanguage(locale), docVersion,
-            agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache, sitemap: sitemap,
+        let fallbackDiagnostic = renderDocumentationLocaleInto(artifacts, documentation, selected,
+            documentationLanguage(locale), docVersion, agentFull, reports, htmlFonts, apiOrder,
+            jobs: jobs, pageCache: pageCache, sitemap: sitemap,
             maxDocIrBytes: maxDocIrBytes, allowFlatHtmlBudgetFallback: allowFlatHtmlBudgetFallback)
+        if (let Some(diagnostic) <- fallbackDiagnostic) {
+            documentation.appendDiagnostic(diagnostic)
+        }
     }
     if (let Some(paths) <- sitemap) { appendSitemap(artifacts, siteBaseUrl.getOrThrow(), paths) }
 }
@@ -200,7 +204,8 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None,
     sitemap!: ?ArrayList<String> = None, sitePrefix!: String = "",
     maxDocIrBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES,
-    allowFlatHtmlBudgetFallback!: Bool = false): Unit {
+    allowFlatHtmlBudgetFallback!: Bool = false): ?Diagnostic {
+    var fallbackDiagnostic: ?Diagnostic = None
     var localized = projectDocumentationLanguage(documentation, locale)
     let readerOnly = formats.contains("reader")
     let hasHtmlSite = formats.contains("html") || readerOnly
@@ -228,9 +233,9 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
                 "selected documentation exceeds the existing Doc IR budget: ${strippedFailure}")
         }
         let diagnostic = flatDocIrFallbackDiagnostic(localized, failure)
+        fallbackDiagnostic = Some(diagnostic)
         let withDiagnostic = decodeDocIr(encoded)
         withDiagnostic.appendDiagnostic(diagnostic)
-        documentation.appendDiagnostic(diagnostic)
         localized = if (docIrEncodingBudgetFailure(withDiagnostic, flatBudget).isSome()) {
             stripped
         } else {
@@ -315,6 +320,7 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
             case None => ()
         }
     }
+    fallbackDiagnostic
 }
 
 /** Set siteBaseUrl to the public HTTP(S) root of html/ to include a canonical sitemap. */

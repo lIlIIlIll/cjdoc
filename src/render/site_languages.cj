@@ -129,6 +129,8 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
     }
     let defaultLanguage = publishedDefaultLanguage(documentation)
     let inventory = LanguageHtmlInventory()
+    let fallbackDiagnostics = ArrayList<Diagnostic>()
+    let fallbackDiagnosticKeys = HashSet<String>()
     var firstLanguage = true
     for (language in options.languages) {
         let localized = LanguageArtifactStore(artifacts, documentation, language,
@@ -136,13 +138,21 @@ internal func renderAllDocumentationLanguagesInto(artifacts: RenderArtifactStore
         let mounted: ?LanguageArtifactStore = if (language == defaultLanguage && formats.contains("html")) {
             Some(localized)
         } else { None }
-        renderDocumentationLocaleInto(localized, documentation, formats, language,
+        let fallbackDiagnostic = renderDocumentationLocaleInto(localized, documentation, formats, language,
             version, agentFull, reports, htmlFonts, apiOrder, mountedApi: mounted,
             jobs: jobs, pageCache: pageCache, sitemap: sitemap, sitePrefix: language + "/",
             maxDocIrBytes: maxDocIrBytes,
             allowFlatHtmlBudgetFallback: allowFlatHtmlBudgetFallback)
+        if (let Some(diagnostic) <- fallbackDiagnostic) {
+            // These warnings have no source or symbol; code and message define identity.
+            let identity = diagnostic.code + "\n" + diagnostic.message
+            if (fallbackDiagnosticKeys.add(identity)) {
+                fallbackDiagnostics.add(diagnostic)
+            }
+        }
         firstLanguage = false
     }
+    for (diagnostic in fallbackDiagnostics) { documentation.appendDiagnostic(diagnostic) }
     if (formats.contains("html")) {
         finalizeLanguageStore(artifacts, documentation, options.languages.toArray(), inventory, version)
     }
