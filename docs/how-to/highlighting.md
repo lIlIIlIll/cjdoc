@@ -172,8 +172,8 @@ cjdoc generate --project . --format html --format json --output target/external 
 | 对象 | 上限 | 超出时 |
 |---|---|---|
 | 单个代码块 | 解析上限 256 KiB 源码、65,536 个 span | 该块按纯文本输出 |
-| 一次生成合计 | 累计写入上限 8,192 个 span、4 MiB 元数据（总预算更紧） | 后续块省略高亮并报 `CJDOC3028`，代码原文保留 |
-| 外部适配器 | 输入 2 MiB、输出 3 MiB | 视为后端失败，按 `on-error` 处理 |
+| 一次生成合计 | 32,768 个 span、4 MiB 元数据、4 MiB 原始代码准备量 | 后续签名与代码块省略高亮，仅报告一次 `CJDOC3028`（标明耗尽的预算维度 `metadata-bytes`/`total-spans`/`prepared-bytes`/`codec-budget-fallback`、已用/上限及省略的签名与代码块数），代码原文保留 |
+| 外部适配器 | 输入 2 MiB、输出 3 MiB | 内置适配器超输出上限时主动返回 `plain`/`resource-limit`（保留纯文本，不触发 `on-error`）；宿主收到超限或非法响应时视为后端失败，按 `on-error` 处理 |
 
 这些上限不是可调大的性能参数；保留纯文本仍然是可读文档。
 

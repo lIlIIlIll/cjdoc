@@ -60,7 +60,8 @@ internal func optionalCodeHighlightAt(value: JsonObject, key: String,
 
 internal func consumeCodeHighlightEncoding(value: CodeHighlight, path: String,
     jsonDepth: Int64, budget: DocIrEncodingBudget): Unit {
-    budget.consumeObject(path, depth: jsonDepth, fields: 8)
+    // Fixed keys/punctuation + byteLength digits fit within 128 bytes; strings are charged below.
+    budget.consumeObject(path, depth: jsonDepth, fields: 8, compactBytes: 128)
     budget.consumeString(value.language, "${path}.language")
     budget.consumeString(value.sourceHash, "${path}.sourceHash")
     budget.consumeString(value.engineId, "${path}.engineId")
@@ -71,7 +72,8 @@ internal func consumeCodeHighlightEncoding(value: CodeHighlight, path: String,
     var index: Int64 = 0
     for (span in value.spans) {
         let spanPath = "${path}.spans[${index}]"
-        budget.consumeObject(spanPath, depth: jsonDepth + 2, fields: 3)
+        // Fixed keys/punctuation + two Int64 offsets fit within 80 bytes; kind is charged below.
+        budget.consumeObject(spanPath, depth: jsonDepth + 2, fields: 3, compactBytes: 80)
         budget.consumeString(span.kind, "${spanPath}.kind")
         index++
     }

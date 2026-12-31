@@ -4,7 +4,7 @@ import std.collection.*
 
 protected let MAX_HIGHLIGHT_BLOCK_BYTES: Int64 = 256 * 1024
 protected let MAX_HIGHLIGHT_SPANS_PER_BLOCK: Int64 = 65536
-protected let MAX_HIGHLIGHT_TOTAL_SPANS: Int64 = 8192
+protected let MAX_HIGHLIGHT_TOTAL_SPANS: Int64 = 32768
 protected let MAX_HIGHLIGHT_TOTAL_BYTES: Int64 = 4 * 1024 * 1024
 protected let MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES: Int64 = 4 * 1024 * 1024
 protected let CANGJIE_HIGHLIGHT_ENGINE = "cjdoc-cangjie-lexer"

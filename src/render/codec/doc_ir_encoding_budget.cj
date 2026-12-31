@@ -47,14 +47,7 @@ internal class DocIrEncodingBudget {
         if (depth < 0 || depth > 256 || entries < 0) {
             domainFail(path, "invalid JSON container shape")
         }
-        let rows = if (entries == 0) { 1 } else { entries }
-        let childIndent = 2 * (depth + 1)
-        // prettyJson adds a newline/indent after the opener and every comma,
-        // another newline/indent before the closer, and one space per object
-        // colon. Charge those bytes in addition to the compact representation.
-        consumeBytes(rows * (1 + childIndent), path)
-        consumeBytes(1 + 2 * depth, path)
-        if (object) { consumeBytes(entries, path) }
+        consumeBytes(jsonPrettyContainerOverheadBytes(depth, entries, object), path)
     }
 
     func consumeObject(path: String, depth!: Int64 = 0, fields!: Int64 = 32,
@@ -84,16 +77,7 @@ internal class DocIrEncodingBudget {
         if (value.size > DOC_IR_MAX_JSON_STRING_BYTES) {
             domainFail(path, "JSON string byte budget exceeded (${value.size} > ${DOC_IR_MAX_JSON_STRING_BYTES} UTF-8 bytes)")
         }
-        // Start with the original UTF-8 bytes plus quotes, then charge the exact
-        // additional bytes emitted by escapeJsonString for ASCII escapes.
-        consumeBytes(value.size + 2, path)
-        for (rune in value.runes()) {
-            match (rune) {
-                case '"' | '\\' | '\u{0008}' | '\u{000c}' | '\n' | '\r' | '\t' =>
-                    consumeBytes(1, path)
-                case _ => if (UInt32(rune) < 0x20u32) { consumeBytes(5, path) }
-            }
-        }
+        consumeBytes(jsonStringEncodedBytes(value), path)
     }
 
     func consumeOptionalString(value: ?String, path: String): Unit {

@@ -145,6 +145,8 @@ class ApiCollectionStateContractTest {
                 api_render.decodeDocIr(api_render.encodeDocIr(fallback))).collectionState, "unavailable")
             let source = StringBuilder()
             source.append("package budget_collection\n")
+            source.append("/**\n * ~~~cj\n * " +
+                String.fromUtf8(Array<Byte>(33000, repeat: b'(')) + "\n * ~~~\n */\n")
             for (index in 0..1500) {
                 source.append("public func item" + index.toString() + "(value: Int64): Int64 { value }\n")
             }
@@ -155,8 +157,13 @@ class ApiCollectionStateContractTest {
             @Expect(budgeted.apiCollectionState, "resolved")
             @Expect(budgeted.declarations.size, 1500)
             var warnings: Int64 = 0
-            for (diagnostic in budgeted.diagnostics where diagnostic.code == "CJDOC3028") { warnings++ }
+            var budgetMessage = ""
+            for (diagnostic in budgeted.diagnostics where diagnostic.code == "CJDOC3028") {
+                warnings++
+                budgetMessage = diagnostic.message
+            }
             @Expect(warnings, 1)
+            @Expect(budgetMessage.contains("total-spans"), true)
             @Expect(api_render.decodeDocIr(api_render.encodeDocIr(budgeted)).apiCollectionState, "resolved")
         } finally { let _ = removeIfExists(root, recursive: true) }
     }
