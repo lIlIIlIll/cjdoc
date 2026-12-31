@@ -105,6 +105,10 @@ def cjdoc_reference_subjects(document: dict) -> set[str]:
 
 
 def exported_document(binary: Path, output: Path, runner=subprocess) -> dict:
+    for relative in (Path("html/agent/docs.json"), Path("html/en/agent/docs.json")):
+        rendered = output / relative
+        if rendered.is_file() and not rendered.is_symlink():
+            return strict_loads(rendered.read_bytes(), description="showcase Doc IR")
     result = runner.run([str(binary), "export", "--input", str(output / "doc-ir"),
                          "--format", "json", "--stdout"], capture_output=True, check=True)
     return strict_loads(result.stdout, description="showcase Doc IR")
@@ -116,7 +120,8 @@ def generate_api(binary: Path, project: Path, output: Path, provenance: dict, re
     if project == repo:
         capture = output.with_name("api-author")
         capture_command = command + [
-            "--format", "json", "--output", str(capture), "--no-cache",
+            "--format", "html", "--output", str(capture), "--no-cache",
+            "--locale", "en", "--max-doc-ir-mib", "64",
             "--repository-url", provenance["repository"], "--repository-revision",
             provenance["revision"], "--repository-root", str(project),
         ]

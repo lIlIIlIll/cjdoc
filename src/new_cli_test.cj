@@ -159,6 +159,32 @@ class NewCliRegressionTest {
     }
 
     @TestCase
+    func htmlDocIrBudgetIsCheckedAfterLocaleSelection(): Unit {
+        let parent = createNewCliTestTempDirectory()
+        let output = parent.join("rendered")
+        try {
+            let documentation = cliLocalizedAdmonitionDocumentation()
+            let maxDocIrBytes: Int64 = 1024 * 1024
+            @Expect(api_render.encodeDocIr(documentation).size > maxDocIrBytes, true)
+            for (locale in ["en", "zh-CN"]) {
+                let localized = api_render.projectDocumentationLanguage(documentation, locale)
+                @Expect(api_render.encodeDocIr(localized).size < maxDocIrBytes, true)
+            }
+            let input = cliSpoolWriteInput(parent.join("input-site"), documentation)
+            @Expect(runCli(["render", "--input", input.toString(),
+                "--output", output.toString(), "--format", "html", "--all-languages",
+                "--max-doc-ir-mib", "1"]), 0)
+            for (locale in ["en", "zh-CN"]) {
+                let docsPath = output.join("html/${locale}/agent/docs.json")
+                @Expect(exists(docsPath))
+                let docs = String.fromUtf8(File.readFrom(docsPath))
+                @Expect(docs.contains("CJDOC3028"), false)
+                @Expect(docs.size <= maxDocIrBytes, true)
+            }
+        } finally { let _ = removeIfExists(parent, recursive: true) }
+    }
+
+    @TestCase
     func checkAndStdoutValidateCacheAgainstFutureOutputTransactionState(): Unit {
         let parent = createNewCliTestTempDirectory()
         let lockState = parent.join("target/.cjdoc-output-parent.lock")
@@ -217,6 +243,60 @@ class NewCliRegressionTest {
             @Expect(exists(parent.join(".cjdoc-output-parent.lock")))
         } finally { let _ = removeIfExists(parent, recursive: true) }
     }
+}
+
+private func cliLocalizedAdmonitionDocumentation(): public_model.DocumentationSet {
+    let moduleId = "cjdoc:module:v1:cli-localized-budget"
+    let symbolId = "cjdoc:v2:cjdoc%3Amodule%3Av1%3Acli-localized-budget::fixture::function:sample#g0()"
+    let fieldId = symbolId + ":doc:note:author-resource-note"
+    let enBody = "en-admonition-marker\n" +
+        String.fromUtf8(Array<Byte>(150000, repeat: b'e'))
+    let zhBody = "zh-admonition-marker\n" +
+        String.fromUtf8(Array<Byte>(150000, repeat: b'z'))
+    let enMarkdown = public_model.MarkdownNode("document", children: [
+        public_model.MarkdownNode("admonition",
+            public_model.MarkdownNodeMetadata.forAdmonition("note"),
+            children: [public_model.MarkdownNode("paragraph", children: [
+                public_model.MarkdownNode("text", literal: enBody)])])
+    ])
+    let zhMarkdown = public_model.MarkdownNode("document", children: [
+        public_model.MarkdownNode("admonition",
+            public_model.MarkdownNodeMetadata.forAdmonition("note"),
+            children: [public_model.MarkdownNode("paragraph", children: [
+                public_model.MarkdownNode("text", literal: zhBody)])])
+    ])
+    let enTag = public_model.DocTag("note", "", enBody, contentLanguage: Some("en"),
+        translationState: "complete", fieldId: fieldId,
+        descriptionMarkdown: Some(enMarkdown), entryId: Some("resource-note"))
+    let zhTag = public_model.DocTag("note", "", zhBody, contentLanguage: Some("zh-CN"),
+        translationState: "complete", fieldId: fieldId,
+        descriptionMarkdown: Some(zhMarkdown), entryId: Some("resource-note"))
+    let comment = public_model.DocComment("", "", "", public_model.MarkdownNode("document"),
+        tags: [enTag, zhTag], localizedTexts: [
+            public_model.DocumentationText(fieldId, "note", "", Some("en"), enBody, enMarkdown,
+                entryId: Some("resource-note")),
+            public_model.DocumentationText(fieldId, "note", "", Some("zh-CN"), zhBody, zhMarkdown,
+                entryId: Some("resource-note"))
+        ], localizationScope: "admonitions")
+    let header = "public func sample(): Unit"
+    let source = public_model.SourceRange("src/api.cj", public_model.SourcePosition(1, 1, 0),
+        public_model.SourcePosition(1, header.size + 1, header.size))
+    let symbol = public_model.SymbolDoc(symbolId, "function", "sample", "fixture.sample",
+        "fixture", moduleId, "public", source, header, public_model.SemanticInfo("partial", "ast"),
+        documentation: Some(comment))
+    public_model.DocumentationSet(public_model.GeneratorInfo("cjdoc", "test"), "partial",
+        public_model.ProjectInfo("cli-localized-budget"),
+        public_model.ConfigurationSnapshot(lintProfile: "off"),
+        providers: [public_model.ProviderInfo("ast", "builtin", moduleId, "partial",
+            public_model.SemanticCapabilities(false, false, false, false, false))],
+        modules: [public_model.ModuleDoc(moduleId, "cli-localized-budget", "root", "",
+            packageNames: ["fixture"])],
+        packages: [public_model.PackageDoc("fixture", moduleId, sourceFiles: ["src/api.cj"],
+            symbolIds: [symbolId])],
+        files: [public_model.FileDoc("src/api.cj", moduleId, "fixture")],
+        declarations: [symbol], apiCollectionState: Some("resolved"),
+        languageOptions: Some(public_model.DocumentationLanguageOptions("en",
+            languages: ["en", "zh-CN"])))
 }
 
 private func cliSpoolInputDocumentation(
