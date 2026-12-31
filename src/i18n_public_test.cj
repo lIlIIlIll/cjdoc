@@ -233,6 +233,44 @@ class I18nPublicApiTest {
         } finally { let _ = removeIfExists(project, recursive: true) }
     }
     @TestCase
+    func generatedHtmlBudgetWaitsForLocaleProjection(): Unit {
+        let englishBody = String.fromUtf8(Array<Byte>(110000, repeat: b'e'))
+        let chineseBody = String.fromUtf8(Array<Byte>(110000, repeat: b'z'))
+        let comment = "/**\n * @warning[lang=en,id=limit] " + englishBody +
+            "\n * @warning[lang=zh-CN,id=limit] " + chineseBody + "\n */"
+        let project = i18nTestProject(comment)
+        try {
+            let request = GenerationRequest(project.toString(), lintProfile: "off",
+                astPreflightExecutable: i18nTestPreflight(), maxDocIrMiB: 1)
+            request.directoryBundle = true
+            request.requiresFlatHtmlSnapshot = true
+            let documentation = DocumentationEngine().generate(request)
+            let maxDocIrBytes: Int64 = 1024 * 1024
+            @Expect(documentation.declarations.size, 1)
+            @Expect(api_render.encodeDocIr(documentation).size > maxDocIrBytes, true)
+            for (locale in ["en", "zh-CN"]) {
+                let localized = api_render.projectDocumentationLanguage(documentation, locale)
+                @Expect(api_render.encodeDocIr(localized).size < maxDocIrBytes, true)
+            }
+
+            let (rendered, artifacts) = renderArtifactsWithCommandFallback(
+                documentation, ["html"], None<GenerationRequest>,
+                locale: "en", allLanguages: true, maxDocIrBytes: maxDocIrBytes)
+            @Expect(rendered.declarations.size, 1)
+            var englishDocs = ""
+            var chineseDocs = ""
+            for (artifact in artifacts) {
+                if (artifact.path == "html/en/agent/docs.json") { englishDocs = artifact.content }
+                if (artifact.path == "html/zh-CN/agent/docs.json") { chineseDocs = artifact.content }
+            }
+            @Expect(englishDocs.isEmpty(), false)
+            @Expect(chineseDocs.isEmpty(), false)
+            @Expect(englishDocs.size <= maxDocIrBytes, true)
+            @Expect(chineseDocs.size <= maxDocIrBytes, true)
+        } finally { let _ = removeIfExists(project, recursive: true) }
+    }
+
+    @TestCase
     func emptyTranslationAndEnglishOnlyDeprecationRetainSharedFacts(): Unit {
         let project = i18nTestProject("/**\n * 中文。\n * @summary[lang=en] English.\n * @param left 左。\n * @param[lang=en] left\n * @deprecated[lang=en] Use the replacement.\n */")
         try {

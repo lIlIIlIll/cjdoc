@@ -457,7 +457,8 @@ private func projectionBudgetFailure(documentation: public_model.DocumentationSe
         return Some(failure)
     }
     if (request.requiresFlatHtmlSnapshot) {
-        return render_codec.docIrEncodingBudgetFailure(documentation, request.maxDocIrBytes)
+        // The renderer checks each selected locale after projection; this check only owns bundle shard limits.
+        return None
     }
     None
 }
