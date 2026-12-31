@@ -100,6 +100,59 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "self: Doc IR checksum"):
             perf_gate.verify_document_identities(baseline, result)
 
+    def test_performance_identity_validates_large_bundle_without_flattening(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "warning"}],
+            }), encoding="utf-8")
+            manifest_path = bundle / "manifest.json"
+            manifest_path.write_text(json.dumps({
+                "schemaVersion": f"cjdoc.doc-ir-manifest/{perf_gate.CURRENT_GOLDEN_VERSION}",
+                "summary": {
+                    "declarationCount": 3,
+                    "totalShardBytes": 64 * 1024 * 1024 + 1,
+                },
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                perf_gate, "run_checked",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as run:
+                digest = perf_gate.validate_document(
+                    Path("main"), bundle, 3, repo, None
+                )
+            self.assertEqual(digest, perf_gate.sha256(manifest_path))
+            self.assertEqual(
+                run.call_args.args[0],
+                ["main", "verify", "--input", str(bundle)],
+            )
+
+    def test_performance_identity_rejects_error_diagnostics_in_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "error"}],
+            }), encoding="utf-8")
+            manifest_path = bundle / "manifest.json"
+            manifest_path.write_text(json.dumps({
+                "schemaVersion": f"cjdoc.doc-ir-manifest/{perf_gate.CURRENT_GOLDEN_VERSION}",
+                "summary": {"declarationCount": 1, "totalShardBytes": 1},
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                perf_gate, "run_checked",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ):
+                with self.assertRaisesRegex(ValueError, "error diagnostics"):
+                    perf_gate.validate_document(Path("main"), bundle, 1, repo, None)
+
     def test_ci_verifies_the_doc_ir_identities_on_every_push(self) -> None:
         """Otherwise a stale baseline is only discovered at release time."""
         workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

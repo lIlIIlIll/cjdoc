@@ -116,7 +116,7 @@ Linux/macOS 复用既有隔离进程组监督器；Windows 使用既有 kill-on-
 
 生成期的签名、注释围栏和 `@example` Markdown 子树共享同一个总预算：最多 **32768 spans**、**4 MiB 高亮元数据预算**和 **4 MiB 原始代码准备量**。元数据预算按各条高亮在 Doc IR 中的 JSON 深度计算 pretty-JSON 编码的紧上界，并与 `DocIrEncodingBudget` 共用字符串转义和缩进公式。签名固定深度 3；Markdown 代码块按节点嵌套深度上界换算。按已有符号、注释和代码块遍历顺序分配；首次超限后，不再附加任何后续高亮元数据，并仅报告一次 `warning[CJDOC3028]`，消息同时给出耗尽维度（`metadata-bytes`、`total-spans`、`prepared-bytes` 或 `codec-budget-fallback`）、已用/上限，以及省略的签名数与代码块数。不截断源码或 spans；缺少元数据的代码按 `plain` / `missing-metadata` 渲染。
 
-固定总预算不能假设其他 Doc IR 内容很小，因此整包还必须满足现有 `max-doc-ir-mib` codec 边界（默认 64 MiB，配置范围 1–64 MiB）。若高亮候选包超过该边界，先重新投影为无可选高亮元数据的完整文档；只有文档本身仍超过仓库现有限额时，才沿用已有文档 fallback。不会提高任何 `DOC_IR_MAX_*` 限额。
+固定总预算不能假设其他 Doc IR 内容很小：平面 JSON 仍受现有 `max-doc-ir-mib` codec 边界约束（默认 64 MiB，配置范围 1–64 MiB）；目录分片输出按各分片与 bundle 自身预算校验，导出为平面 JSON 时仍受该平面边界。平面候选文档超限时，先重新投影为无可选高亮元数据的完整文档；目录分片超限时，沿用对应的 bundle fallback。不会提高任何 `DOC_IR_MAX_*` 限额。
 
 降级删除可选高亮元数据不能删除已经观察到的后端诊断：`CJDOC3120` warning 与严格模式 `CJDOC4027` error 均保留，后者仍使文档为 `partial`。CLI `generate` 沿用既有 `writeOnFailure=true`：严格失败退出非零，但原子发布包含完整原文与诊断的产物；`serve` 的失败重建才保留上一次成功站点。不要把两者混为“所有失败均禁止写出”。宿主被终止后遗留的 owner lock 是 fail-closed 保护，验收使用独立输出父目录并保留锁，不靠删除锁继续测试。
 
