@@ -102,6 +102,7 @@ def check(binary: Path, workdir: Path) -> None:
     render = ("render", "--input", str(current), "--format", "json", "--stdout")
     assert json.loads(run(*render).stdout)["project"]["name"] == "limits_fixture"
     assert json.loads(run(*render, "--max-doc-ir-mib", "64").stdout)["project"]["name"] == "limits_fixture"
+    assert json.loads(run(*render, "--max-doc-ir-mib", "1").stdout)["project"]["name"] == "limits_fixture"
 
     # Canonical shards cannot be padded with whitespace. Vary one valid
     # diagnostic by a byte and recompute the manifest for each boundary.
@@ -122,7 +123,8 @@ def check(binary: Path, workdir: Path) -> None:
         else:
             assert "excess bytes for " + relative in run(*command, expected=2).stderr
         if size == MIB:
-            assert json.loads(run(*command, "--max-doc-ir-mib", "1").stdout)["diagnostics"][0] == diagnostic
+            over_limit = run(*command, "--max-doc-ir-mib", "1", expected=2)
+            assert "encoded bytes budget exceeded" in over_limit.stderr
         elif size == MIB + 1:
             assert "excess bytes for " + relative in run(*command, "--max-doc-ir-mib", "1", expected=2).stderr
 

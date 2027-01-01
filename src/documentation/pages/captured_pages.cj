@@ -70,10 +70,28 @@ protected func captureDocumentationPagesWithContext(value: public_model.Document
     }
     // Budget summaries can appear before a prior backend summary; list lengths
     // are not append-only even though each diagnostic category is monotonic.
+    // Replace the earlier CJDOC3028 so guide omissions are included in its counts.
+    var updatedBudgetDiagnostic: ?public_model.Diagnostic = None
     for (diagnostic in context.diagnostics()) {
         let previous = previousDiagnostics.get(diagnostic.code).getOrDefault({ => 0 })
-        if (previous > 0) { previousDiagnostics[diagnostic.code] = previous - 1 }
-        else { value.appendDiagnostic(diagnostic) }
+        if (previous > 0) {
+            previousDiagnostics[diagnostic.code] = previous - 1
+            if (diagnostic.code == "CJDOC3028") { updatedBudgetDiagnostic = Some(diagnostic) }
+        } else {
+            value.appendDiagnostic(diagnostic)
+        }
+    }
+    let finalDiagnostics = ArrayList<public_model.Diagnostic>()
+    var replacedBudget = false
+    for (diagnostic in value.diagnostics) {
+        if (!replacedBudget && diagnostic.code == "CJDOC3028") {
+            if (let Some(updated) <- updatedBudgetDiagnostic) {
+                finalDiagnostics.add(updated)
+                replacedBudget = true
+                continue
+            }
+        }
+        finalDiagnostics.add(diagnostic)
     }
     let assets = match (assetCollector) {
         case Some(collector) => collector.assets()
@@ -89,7 +107,7 @@ protected func captureDocumentationPagesWithContext(value: public_model.Document
         files: value.files.toArray(), declarations: value.declarations.toArray(), assets: assets,
         orphanDocComments: value.orphanDocComments.toArray(), macroInvocations: value.macroInvocations.toArray(),
         unsupportedDeclarations: value.unsupportedDeclarations.toArray(),
-        unboundSemanticDeclarations: value.unboundSemanticDeclarations.toArray(), diagnostics: value.diagnostics.toArray(),
+        unboundSemanticDeclarations: value.unboundSemanticDeclarations.toArray(), diagnostics: finalDiagnostics.toArray(),
         languageOptions: value.languageOptions, pages: pages.toArray(), readingLanguage: value.readingLanguage,
         externalDocumentation: captureExternalDocumentationReferences(value, projectRoot, externalResolvers: externalResolvers),
         dependencies: value.dependencies.toArray(), documentSets: value.documentSets.toArray(),

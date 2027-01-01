@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from showcase_build import homepage
 from showcase_build.integration import (cjdoc_reference_subjects, copy_composed_publication,
-                                        install_output, pin_documentation_links,
-                                        publish_compatibility, publish_examples)
+                                        exported_document, generate_api, install_output,
+                                        pin_documentation_links, publish_compatibility,
+                                        publish_examples)
 from showcase_build.manifest import roots
 from showcase_build.navigation import mount
 from showcase_build.packaging import copy_sources, source_archive
@@ -102,6 +103,56 @@ class BuildIntegrationTests(unittest.TestCase):
         result = {"locales": {"en": {"generated": {"demo-v2": demo}, "diff": diff}},
                   "checks": checks}
         return repo, site, current, result
+
+    def test_exported_document_reuses_native_rendered_doc_ir(self) -> None:
+        expected = {"schemaVersion": "cjdoc.doc-ir/23", "readingLanguage": "en"}
+
+        class UnexpectedRunner:
+            def run(self, *args, **kwargs):
+                raise AssertionError("rendered Doc IR should not be flattened again")
+
+        for root, relative in (
+            ("rendered-single", "html/agent/docs.json"),
+            ("rendered-all", "html/en/agent/docs.json"),
+        ):
+            with self.subTest(root=root):
+                output = self.root / root
+                self.write(f"{root}/{relative}", expected)
+                self.assertEqual(exported_document(Path("cjdoc"), output, UnexpectedRunner()), expected)
+
+    def test_self_api_capture_projects_before_flat_export(self) -> None:
+        repo = self.root / "repo"
+        repo.mkdir()
+        work = self.root / "work"
+        work.mkdir()
+        output = work / "api"
+        author = {
+            "schemaVersion": "cjdoc.doc-ir/23", "readingLanguage": "en",
+            "configuration": {"audience": "external"},
+            "modules": [], "packages": [], "declarations": [],
+            "diagnostics": [], "assets": [],
+        }
+        calls = []
+
+        class Runner:
+            def run(_self, command, **kwargs):
+                calls.append(command)
+                if command[1] == "generate":
+                    capture = Path(command[command.index("--output") + 1])
+                    docs = capture / "html" / "agent" / "docs.json"
+                    docs.parent.mkdir(parents=True, exist_ok=True)
+                    docs.write_text(json.dumps(author), encoding="utf-8")
+
+        with patch("showcase_build.integration.encode_v23_bundle") as encode:
+            generate_api(Path("cjdoc"), repo, output,
+                         {"repository": "https://example.test/cjdoc", "revision": "a" * 40},
+                         repo, runner=Runner())
+
+        self.assertEqual([command[1] for command in calls], ["generate", "render"])
+        self.assertEqual(calls[0][calls[0].index("--format") + 1], "html")
+        self.assertEqual(calls[0][calls[0].index("--locale") + 1], "en")
+        self.assertEqual(calls[0][calls[0].index("--max-doc-ir-mib") + 1], "64")
+        self.assertEqual(encode.call_args.args[0]["readingLanguage"], "en")
 
     def test_cjdoc_reference_keeps_resolved_facade_exposures_and_not_other_implementation(self) -> None:
         def symbol(identity, package, visibility="public", *, owner=None, module="root"):

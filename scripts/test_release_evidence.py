@@ -100,6 +100,116 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "self: Doc IR checksum"):
             perf_gate.verify_document_identities(baseline, result)
 
+    def test_performance_identity_validates_large_bundle_without_flattening(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "warning"}],
+            }), encoding="utf-8")
+            manifest_path = bundle / "manifest.json"
+            manifest_path.write_text(json.dumps({
+                "schemaVersion": f"cjdoc.doc-ir-manifest/{perf_gate.CURRENT_GOLDEN_VERSION}",
+                "summary": {
+                    "declarationCount": 3,
+                    "totalShardBytes": 64 * 1024 * 1024 + 1,
+                },
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                perf_gate, "run_checked",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as run:
+                digest = perf_gate.validate_document(
+                    Path("main"), bundle, 3, repo, None
+                )
+            self.assertEqual(digest, perf_gate.sha256(manifest_path))
+            self.assertEqual(
+                run.call_args.args[0],
+                ["main", "verify", "--input", str(bundle)],
+            )
+
+    def test_performance_identity_rejects_error_diagnostics_in_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "error"}],
+            }), encoding="utf-8")
+            manifest_path = bundle / "manifest.json"
+            manifest_path.write_text(json.dumps({
+                "schemaVersion": f"cjdoc.doc-ir-manifest/{perf_gate.CURRENT_GOLDEN_VERSION}",
+                "summary": {"declarationCount": 1, "totalShardBytes": 1},
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                perf_gate, "run_checked",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ):
+                with self.assertRaisesRegex(ValueError, "error diagnostics"):
+                    perf_gate.validate_document(Path("main"), bundle, 1, repo, None)
+
+    def test_real_repository_smoke_validates_large_bundle_without_flattening(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "warning"}],
+            }), encoding="utf-8")
+            (bundle / "manifest.json").write_text(json.dumps({
+                "schemaVersion": (
+                    f"cjdoc.doc-ir-manifest/{real_repository_smoke.CURRENT_GOLDEN_VERSION}"
+                ),
+                "status": "complete",
+                "summary": {"declarationCount": 3, "diagnosticCount": 1},
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                real_repository_smoke, "run",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as run:
+                summary = real_repository_smoke.validate_doc_ir_bundle(
+                    Path("main"), bundle, 3, repo
+                )
+            self.assertEqual(
+                summary, {"status": "complete", "declarations": 3, "diagnostics": 1}
+            )
+            self.assertEqual(
+                run.call_args.args[0], ["main", "verify", "--input", str(bundle)]
+            )
+
+    def test_real_repository_smoke_rejects_error_diagnostics_in_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            bundle = repo / "doc-ir"
+            diagnostics_path = bundle / "diagnostics" / "diagnostics.json"
+            diagnostics_path.parent.mkdir(parents=True)
+            diagnostics_path.write_text(json.dumps({
+                "diagnostics": [{"severity": "error"}],
+            }), encoding="utf-8")
+            (bundle / "manifest.json").write_text(json.dumps({
+                "schemaVersion": (
+                    f"cjdoc.doc-ir-manifest/{real_repository_smoke.CURRENT_GOLDEN_VERSION}"
+                ),
+                "status": "partial",
+                "summary": {"declarationCount": 1, "diagnosticCount": 1},
+                "shards": [{"role": "diagnostics", "path": "diagnostics/diagnostics.json"}],
+            }), encoding="utf-8")
+            with mock.patch.object(
+                real_repository_smoke, "run",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ):
+                with self.assertRaisesRegex(ValueError, "error diagnostics"):
+                    real_repository_smoke.validate_doc_ir_bundle(
+                        Path("main"), bundle, 1, repo
+                    )
+
     def test_ci_verifies_the_doc_ir_identities_on_every_push(self) -> None:
         """Otherwise a stale baseline is only discovered at release time."""
         workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -221,26 +331,26 @@ class ReleaseEvidenceTest(ReleaseToolsTestSupport, unittest.TestCase):
                     (out / "html").mkdir(parents=True, exist_ok=True)
                     (out / "html/index.html").write_text("<html></html>\n", encoding="utf-8")
                     bundle = out / "doc-ir"
-                    bundle.mkdir(parents=True, exist_ok=True)
+                    diagnostics = bundle / "diagnostics" / "diagnostics.json"
+                    diagnostics.parent.mkdir(parents=True, exist_ok=True)
+                    diagnostics.write_text(
+                        json.dumps({"diagnostics": []}) + "\n", encoding="utf-8"
+                    )
                     (bundle / "manifest.json").write_text(
                         json.dumps({
                             "schemaVersion": f"cjdoc.doc-ir-manifest/{real_repository_smoke.CURRENT_GOLDEN_VERSION}",
                             "status": "complete",
+                            "summary": {"declarationCount": 1, "diagnosticCount": 0},
+                            "shards": [{
+                                "role": "diagnostics",
+                                "path": "diagnostics/diagnostics.json",
+                            }],
                         }) + "\n",
                         encoding="utf-8",
                     )
                     return subprocess.CompletedProcess(command, 0, "", "")
-                if "export" in command:
-                    return subprocess.CompletedProcess(
-                        command, 0,
-                        json.dumps({
-                            "schemaVersion": f"cjdoc.doc-ir/{real_repository_smoke.CURRENT_GOLDEN_VERSION}",
-                            "status": "complete",
-                            "declarations": [{"id": "fixture.item"}],
-                            "diagnostics": [],
-                        }) + "\n",
-                        "",
-                    )
+                if "verify" in command:
+                    return subprocess.CompletedProcess(command, 0, "", "")
                 if any("validate_html_site.py" in part for part in command):
                     calls.append("validate")
                     return subprocess.CompletedProcess(command, 0, "", "")

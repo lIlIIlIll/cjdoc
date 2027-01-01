@@ -118,7 +118,7 @@ protected func validateBundleModel(documentation: DocumentationSet): Unit {
 }
 
 internal func validatedDocumentationCapacity(documentation: DocumentationSet,
-    maxDocumentBytes: Int64, bundle!: Bool = false): Int64 {
+    maxDocumentBytes: Int64, bundle!: Bool = false, includeHighlights!: Bool = true): Int64 {
     validateDocIrDocumentLimit(maxDocumentBytes)
     if (documentation.schemaVersion != DOC_IR_SCHEMA_VERSION) {
         domainFail("$.schemaVersion", "typed documentation must be current Doc IR")
@@ -126,7 +126,8 @@ internal func validatedDocumentationCapacity(documentation: DocumentationSet,
     // This occurrence-based preflight deliberately walks shared references once
     // per encoded occurrence. It bounds all recursive validation and the later
     // JSON encoder by the work and bytes they will actually emit.
-    let capacity = validateDocIrEncodingBudget(documentation, maxDocumentBytes, bundle: bundle)
+    let capacity = validateDocIrEncodingBudget(documentation, maxDocumentBytes, bundle: bundle,
+        includeHighlights: includeHighlights)
     if (documentation.status != "complete" && documentation.status != "partial") {
         domainFail("$.status", "invalid structural status")
     }

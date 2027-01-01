@@ -263,7 +263,7 @@ internal func publicSymbol(value: SymbolDoc, sourceMapper: PublicSourceMapper,
         origin: public_model.DeclarationOrigin(kind: value.origin.kind,
             macroSymbolId: value.origin.macroSymbolId),
         signatureHighlight: markdownContext.highlight(value.sourceSignature, "cangjie",
-            witness: signatureTokens),
+            witness: signatureTokens, jsonDepth: 3, scope: "signature"),
         sourceApiSignature: if (value.sourceApiSignatureTokens.isEmpty()) {
             public_model.SourceApiSignature("unavailable")
         } else {
@@ -282,14 +282,15 @@ internal class PublicDeclarationProjection {
         providerStatesByModule: HashMap<String, String>, audience: String, highlightMode!: String = "auto",
         highlightLanguages!: ?HighlightConfig = None,
         highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES, externalOptions!: ?HighlightExternalOptions = None,
-        packageShards!: Bool = false) {
+        packageShards!: Bool = false, codecFallbackReason!: String = "") {
         let declarations = ArrayList<public_model.SymbolDoc>(documentation.symbols.size)
         let assetCollector = LocalAssetCollector(documentation.sourceFileOrigins)
         let markdownContext = MarkdownGenerationContext(highlightMode: highlightMode,
             allowLanguage: highlightLanguages.map({ config => { language: String => config.allowsLanguage(language) } }),
             onError: highlightLanguages.map({ config => config.onError }).getOrDefault({ => "warn" }),
             highlightBytes: highlightBytes,
-            externalOptions: externalOptions)
+            externalOptions: externalOptions,
+            codecFallbackReason: codecFallbackReason)
         let renderableIds = renderableSymbolIds(documentation, audience)
         let hiddenContext = MarkdownGenerationContext(highlightMode: "off")
         var previousModule = ""
@@ -449,6 +450,19 @@ internal func loadRequestedDependencyDocSources(request: GenerationRequest): Arr
     })
 }
 
+private func projectionBudgetFailure(documentation: public_model.DocumentationSet,
+    request: GenerationRequest): ?String {
+    if (let Some(failure) <- render_codec.docIrEncodingBudgetFailure(documentation,
+        request.maxDocIrBytes, bundle: request.directoryBundle)) {
+        return Some(failure)
+    }
+    if (request.requiresFlatHtmlSnapshot) {
+        // The renderer checks each selected locale after projection; this check only owns bundle shard limits.
+        return None
+    }
+    None
+}
+
 internal func publicDocumentation(documentation: DocumentationSet,
     request: GenerationRequest, qualityConfig: DocumentationQualityConfig,
     highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
@@ -467,7 +481,8 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     qualityConfig: DocumentationQualityConfig, highlightBytes: Int64, capturePages: Bool,
     externalOptions: ?HighlightExternalOptions,
     inventorySnapshot: Array<ExternalDocResolver>,
-    retainedHighlightFailures!: Array<public_model.Diagnostic> = []): public_model.DocumentationSet {
+    retainedHighlightFailures!: Array<public_model.Diagnostic> = [],
+    codecFallbackReason!: String = ""): public_model.DocumentationSet {
     let sourceMapper = PublicSourceMapper(origins: documentation.sourceFileOrigins.toArray())
     let moduleProjection = PublicModuleProjection(documentation, sourceMapper)
     let providerProjection = PublicProviderProjection(documentation)
@@ -480,7 +495,8 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
         providerProjection.statesByModule, request.audience, highlightBytes: highlightBytes,
         highlightMode: if (highlightConfig.mode == "off") { "off" } else { "auto" },
         highlightLanguages: highlightConfig,
-        externalOptions: externalOptions, packageShards: request.directoryBundle)
+        externalOptions: externalOptions, packageShards: request.directoryBundle,
+        codecFallbackReason: codecFallbackReason)
     let renderableDeclarations = ArrayList<public_model.SymbolDoc>()
     for (declaration in declarationProjection.declarations) {
         if (declarationProjection.renderableIds.contains(declaration.id)) {
@@ -536,11 +552,13 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
     // A fixed highlight allowance cannot assume the rest of the bundle is small.
     // Preserve all declarations/text without optional highlighting before the
     // existing fallback, if the stricter whole-document codec boundary is hit.
-    if (canDropHighlights &&
-        !render_codec.docIrFitsEncodedBudget(candidate, request.maxDocIrBytes, bundle: request.directoryBundle)) {
-        return projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
-            externalOptions, inventorySnapshot,
-            retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics())
+    if (canDropHighlights) {
+        if (let Some(failure) <- projectionBudgetFailure(candidate, request)) {
+            return projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
+                externalOptions, inventorySnapshot,
+                retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics(),
+                codecFallbackReason: failure)
+        }
     }
     let result = if (capturePages) {
         captureDocumentationPages(candidate, request, assetCollector: Some(declarationProjection.assetCollector),
@@ -558,13 +576,20 @@ private func projectPublicDocumentation(documentation: DocumentationSet, request
         request.standardLibraryDocsVersion, request.standardLibraryDocsBaseUrl)
     let bound = bindDependencyNavigation(result, linkInputs, documentation.sourceFileOrigins.toArray(),
         inventorySnapshot, pendingLinks)
-    if (!canDropHighlights) { return boundGeneratedDocumentation(bound, request) }
-    if (render_codec.docIrFitsEncodedBudget(bound, request.maxDocIrBytes, bundle: request.directoryBundle)) {
+    if (!canDropHighlights) {
+        if (let Some(failure) <- projectionBudgetFailure(bound, request)) {
+            return boundGeneratedDocumentation(bound, request, force: true, reason: Some(failure))
+        }
         return bound
     }
-    // Drop optional display metadata once before the bounded hard fallback;
-    // retry with the same inventory snapshot and external highlighting lease.
-    projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
-        externalOptions, inventorySnapshot,
-        retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics())
+    match (projectionBudgetFailure(bound, request)) {
+        case None => bound
+        case Some(failure) =>
+            // Drop optional display metadata once before the bounded hard fallback;
+            // retry with the same inventory snapshot and external highlighting lease.
+            projectPublicDocumentation(documentation, request, qualityConfig, 0, capturePages,
+                externalOptions, inventorySnapshot,
+                retainedHighlightFailures: declarationProjection.markdownContext.highlightDiagnostics(),
+                codecFallbackReason: failure)
+    }
 }

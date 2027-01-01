@@ -26,28 +26,67 @@ private func highlightEngine(language: String, backend: String): (String, String
     }
 }
 
+// Provable upper bound on the pretty-printed JSON byte delta of one CodeHighlight
+// object (including its parent property key/indent) at the given outer JSON depth.
+protected func highlightMetadataEncodedBytes(value: public_model.CodeHighlight,
+    jsonDepth!: Int64 = 3): Int64 {
+    let depth = if (jsonDepth < 0) { 0 } else { jsonDepth }
+    // Parent key, punctuation, newline and indent. The signature key is longer than codeHighlight.
+    var bytes: Int64 = 24 + 2 * depth
+    // Compact CodeHighlight object fixed keys and punctuation (101B) + values.
+    bytes += 101
+    bytes += public_model.jsonStringEncodedBytes(value.language)
+    bytes += public_model.jsonStringEncodedBytes(value.sourceHash)
+    bytes += public_model.jsonIntEncodedBytes(value.byteLength)
+    bytes += public_model.jsonStringEncodedBytes(value.engineId)
+    bytes += public_model.jsonStringEncodedBytes(value.engineRevision)
+    bytes += public_model.jsonStringEncodedBytes(value.state)
+    bytes += match (value.reason) {
+        case Some(reason) => public_model.jsonStringEncodedBytes(reason)
+        case None => 4
+    }
+    bytes += public_model.jsonPrettyContainerOverheadBytes(depth, 8, true)
+    bytes += public_model.jsonPrettyContainerOverheadBytes(depth + 1, value.spans.size, false)
+    let spanPretty = public_model.jsonPrettyContainerOverheadBytes(depth + 2, 3, true)
+    for (span in value.spans) {
+        // Compact CodeSpan fixed keys/punctuation (33B) + comma + values + pretty indent.
+        bytes += 34 + public_model.jsonIntEncodedBytes(span.startByte) +
+            public_model.jsonIntEncodedBytes(span.endByte) +
+            public_model.jsonStringEncodedBytes(span.kind) + spanPretty
+    }
+    bytes
+}
+
 // Shared by signatures, comment fences and @example trees in projection order.
-// Charge conservative codec/pretty-JSON overhead, not just source or compact JSON.
+// Charge a tight pretty-JSON upper bound at each item's actual JSON depth.
 protected class HighlightGenerationBudget {
     private let byteLimit: Int64
     private var preparedBytes: Int64 = 0
     private var metadataBytes: Int64 = 0
     private var spans: Int64 = 0
     private var exhausted: Bool = false
+    private var exhaustedLimitKind: String = ""
+    private var exhaustedUsed: Int64 = 0
+    private var exhaustedLimit: Int64 = 0
+    private var omittedSignatures: Int64 = 0
+    private var omittedCodeBlocks: Int64 = 0
     private var backendFailed: Bool = false
     private var cangjieRevision: String = ""
     private let cache = HashMap<String, public_model.CodeHighlight>()
     private let externalOptions: ?HighlightExternalOptions
     private let allowLanguage: ?(String) -> Bool
     private let onError: String
+    private let codecFallbackReason: String
 
     protected init(byteLimit!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
         allowLanguage!: ?(String) -> Bool = None,
         onError!: String = "warn",
-        externalOptions!: ?HighlightExternalOptions = None) {
+        externalOptions!: ?HighlightExternalOptions = None,
+        codecFallbackReason!: String = "") {
         this.onError = onError
         this.externalOptions = externalOptions
         this.allowLanguage = allowLanguage
+        this.codecFallbackReason = codecFallbackReason
         let capped = if (byteLimit < 0) { 0 } else if (byteLimit > MAX_HIGHLIGHT_TOTAL_BYTES) {
             MAX_HIGHLIGHT_TOTAL_BYTES
         } else { byteLimit }
@@ -56,15 +95,39 @@ protected class HighlightGenerationBudget {
         } else { capped }
     }
 
-    protected func prepare(source: String, language: String, witness!: Array<String> = []): ?public_model.CodeHighlight {
-        if (exhausted) { return None }
+    private func recordOmission(scope: String): Unit {
+        if (scope == "signature") { omittedSignatures++ }
+        else { omittedCodeBlocks++ }
+    }
+
+    private func markExhausted(limitKind: String, used: Int64, limit: Int64, scope: String): Unit {
+        if (!exhausted) {
+            exhausted = true
+            exhaustedLimitKind = limitKind
+            exhaustedUsed = used
+            exhaustedLimit = limit
+        }
+        recordOmission(scope)
+    }
+
+    protected func prepare(source: String, language: String, witness!: Array<String> = [],
+        jsonDepth!: Int64 = 3, scope!: String = "code-block",
+        wireCopies!: Int64 = 1): ?public_model.CodeHighlight {
+        if (exhausted) {
+            recordOmission(scope)
+            return None
+        }
         let normalized = public_model.normalizeCodeLanguage(language)
         let disabled = match (allowLanguage) {
             case Some(allows) => !allows(normalized)
             case None => false
         }
-        if (byteLimit == 0 || source.size > MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES - preparedBytes) {
-            exhausted = true
+        if (byteLimit == 0) {
+            markExhausted("codec-budget-fallback", 0, 0, scope)
+            return None
+        }
+        if (source.size > MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES - preparedBytes) {
+            markExhausted("prepared-bytes", preparedBytes, MAX_HIGHLIGHT_TOTAL_PREPARED_BYTES, scope)
             return None
         }
         preparedBytes += source.size
@@ -97,16 +160,18 @@ protected class HighlightGenerationBudget {
         }
         // A completed backend attempt remains observable even when its optional colors do not fit.
         recordBackendFailure(value)
-        // Bound object/key/number and pretty-indent costs even at the maximum
-        // generated Markdown depth; language includes worst-case JSON escaping.
-        let bytes = 4096 + 6 * value.language.size + 2048 * value.spans.size
-        if (value.spans.size > MAX_HIGHLIGHT_TOTAL_SPANS - spans ||
-            bytes > byteLimit - metadataBytes) {
-            exhausted = true
+        let copies = if (wireCopies < 1) { 1 } else { wireCopies }
+        let bytes = highlightMetadataEncodedBytes(value, jsonDepth: jsonDepth)
+        if (value.spans.size > (MAX_HIGHLIGHT_TOTAL_SPANS - spans) / copies) {
+            markExhausted("total-spans", spans, MAX_HIGHLIGHT_TOTAL_SPANS, scope)
             return None
         }
-        spans += value.spans.size
-        metadataBytes += bytes
+        if (bytes > (byteLimit - metadataBytes) / copies) {
+            markExhausted("metadata-bytes", metadataBytes, byteLimit, scope)
+            return None
+        }
+        spans += value.spans.size * copies
+        metadataBytes += bytes * copies
         Some(value)
     }
 
@@ -137,10 +202,24 @@ protected class HighlightGenerationBudget {
         [highlightBackendFailureDiagnostic(true)]
     }
 
+    private func exhaustedDiagnosticMessage(): String {
+        let limitDetail = match (exhaustedLimitKind) {
+            case "metadata-bytes" => "metadata-bytes (${exhaustedUsed}/${exhaustedLimit} bytes)"
+            case "total-spans" => "total-spans (${exhaustedUsed}/${exhaustedLimit} spans)"
+            case "prepared-bytes" => "prepared-bytes (${exhaustedUsed}/${exhaustedLimit} bytes)"
+            case "codec-budget-fallback" =>
+                if (codecFallbackReason.isEmpty()) { "codec-budget-fallback (0/0 bytes)" }
+                else { "codec-budget-fallback (${codecFallbackReason})" }
+            case _ => "unknown (${exhaustedUsed}/${exhaustedLimit})"
+        }
+        "highlight metadata was omitted after the ${limitDetail} budget was exhausted " +
+            "(omitted ${omittedSignatures} signatures, ${omittedCodeBlocks} code blocks); code text was preserved"
+    }
+
     protected func diagnostics(): Array<public_model.Diagnostic> {
         let result = ArrayList<public_model.Diagnostic>()
         if (exhausted) { result.add(public_model.Diagnostic("warning", "CJDOC3028",
-            "highlight metadata was omitted after the total resource budget was exhausted; code text was preserved")) }
+            exhaustedDiagnosticMessage())) }
         if (backendFailed && onError == "warn") { result.add(highlightBackendFailureDiagnostic(false)) }
         result.toArray()
     }

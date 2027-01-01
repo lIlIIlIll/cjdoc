@@ -17,11 +17,12 @@ protected class MarkdownGenerationContext {
     protected init(highlightMode!: String = "auto", allowLanguage!: Option<(String) -> Bool> = None,
         onError!: String = "warn",
         highlightBytes!: Int64 = MAX_HIGHLIGHT_TOTAL_BYTES,
-        externalOptions!: ?HighlightExternalOptions = None) {
+        externalOptions!: ?HighlightExternalOptions = None,
+        codecFallbackReason!: String = "") {
         this.highlightMode = highlightMode
         this.highlightBudget = HighlightGenerationBudget(byteLimit: highlightBytes,
             allowLanguage: allowLanguage, onError: onError,
-            externalOptions: externalOptions)
+            externalOptions: externalOptions, codecFallbackReason: codecFallbackReason)
     }
     private var nodes: Int64 = 0
     private var textBytes: Int64 = 0
@@ -99,9 +100,12 @@ protected class MarkdownGenerationContext {
         result.toArray()
     }
 
-    protected func highlight(source: String, language: String, witness!: Array<String> = []): ?public_model.CodeHighlight {
+    protected func highlight(source: String, language: String, witness!: Array<String> = [],
+        jsonDepth!: Int64 = 3, scope!: String = "code-block",
+        wireCopies!: Int64 = 1): ?public_model.CodeHighlight {
         if (highlightMode == "off") { return None }
-        highlightBudget.prepare(source, language, witness: witness)
+        highlightBudget.prepare(source, language, witness: witness, jsonDepth: jsonDepth, scope: scope,
+            wireCopies: wireCopies)
     }
 }
 

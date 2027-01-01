@@ -75,7 +75,8 @@ internal func publicTableAlignment(value: TableAlignment): String {
     }
 }
 
-internal func publicMarkdownMetadata(node: NodeRef, context: MarkdownGenerationContext): ?public_model.MarkdownNodeMetadata {
+internal func publicMarkdownMetadata(node: NodeRef, context: MarkdownGenerationContext,
+    depth: Int64, wireCopies!: Int64 = 1): ?public_model.MarkdownNodeMetadata {
     match (node.kind) {
         case NodeKind.Heading => Some(public_model.MarkdownNodeMetadata.forHeading(node.asHeading().getOrThrow().level))
         case NodeKind.List =>
@@ -101,7 +102,10 @@ internal func publicMarkdownMetadata(node: NodeRef, context: MarkdownGenerationC
                     .MarkdownNodeMetadata
                     .forCodeBlock(publicCodeBlockKind(value.codeKind), fenceCharacter, value.fenceLength, value.infoRaw,
                         value.language, value.attributesRaw,
-                        codeHighlight: context.highlight(value.literal, value.language)))
+                        // Worst-case Markdown root is tags[].exampleMarkdown (outer JSON depth 6);
+                        // each Markdown level adds children[] + node (+2), then metadata + codeHighlight (+2).
+                        codeHighlight: context.highlight(value.literal, value.language,
+                            jsonDepth: 8 + 2 * depth, scope: "code-block", wireCopies: wireCopies)))
         case NodeKind.Table =>
             let alignments = ArrayList<String>()
             let sourceAlignments = node.asTable().getOrThrow().alignments
@@ -125,7 +129,7 @@ internal func publicMarkdownNode(node: NodeRef, source: SourceBuffer, assetColle
     sourcePath: String, declarationSource: public_model.SourceRange, symbolId: String,
     context: MarkdownGenerationContext, depth: Int64,
     bindingPositions!: ?HashMap<Int64, CapturedPageBindingPosition> = None,
-    allowBindingMarkers!: Bool = true): public_model.MarkdownNode {
+    allowBindingMarkers!: Bool = true, wireCopies!: Int64 = 1): public_model.MarkdownNode {
     context.consumeNode(depth)
     if (let Some(marker) <- capturedBindingMarker(node, bindingPositions, allowBindingMarkers)) {
         context.consumeText(marker.literal)
@@ -169,7 +173,7 @@ internal func publicMarkdownNode(node: NodeRef, source: SourceBuffer, assetColle
                                     inline.add(publicMarkdownNode(paragraphChildren[inlineIndex], source,
                                         assetCollector, sourcePath, declarationSource, symbolId, context,
                                         depth + 2, bindingPositions: bindingPositions,
-                                        allowBindingMarkers: false))
+                                        allowBindingMarkers: false, wireCopies: wireCopies))
                                     inlineIndex++
                                 }
                                 blocks.add(public_model.MarkdownNode("paragraph", children: inline.toArray()))
@@ -179,7 +183,7 @@ internal func publicMarkdownNode(node: NodeRef, source: SourceBuffer, assetColle
                                 blocks.add(publicMarkdownNode(quoteChildren[blockIndex], source,
                                     assetCollector, sourcePath, declarationSource, symbolId, context,
                                     depth + 1, bindingPositions: bindingPositions,
-                                    allowBindingMarkers: false))
+                                    allowBindingMarkers: false, wireCopies: wireCopies))
                                 blockIndex++
                             }
                             context.consumeText(admonitionLevel)
@@ -200,7 +204,8 @@ internal func publicMarkdownNode(node: NodeRef, source: SourceBuffer, assetColle
     while (index < sourceChildren.size) {
         children.add(
             publicMarkdownNode(sourceChildren[index], source, assetCollector, sourcePath, declarationSource, symbolId,
-                context, depth + 1, bindingPositions: bindingPositions, allowBindingMarkers: childMarkersAllowed))
+                context, depth + 1, bindingPositions: bindingPositions, allowBindingMarkers: childMarkersAllowed,
+                wireCopies: wireCopies))
         index++
     }
     match (node.kind) {
@@ -264,7 +269,7 @@ internal func publicMarkdownNode(node: NodeRef, source: SourceBuffer, assetColle
         }
         case _ => ()
     }
-    match (publicMarkdownMetadata(node, context)) {
+    match (publicMarkdownMetadata(node, context, depth, wireCopies: wireCopies)) {
         case Some(metadata) => public_model.MarkdownNode(publicMarkdownKind(node.kind), metadata, literal: literal,
             children: children.toArray())
         case None => public_model.MarkdownNode(publicMarkdownKind(node.kind), literal: literal,
@@ -323,17 +328,19 @@ private func explicitSemanticLinkNodes(value: String): ?Array<public_model.Markd
 
 protected func publicMarkdown(body: String, assetCollector: LocalAssetCollector, sourcePath: String,
     declarationSource: public_model.SourceRange, symbolId: String, context: MarkdownGenerationContext,
-    bindingPositions!: ?HashMap<Int64, CapturedPageBindingPosition> = None): public_model.MarkdownNode {
+    bindingPositions!: ?HashMap<Int64, CapturedPageBindingPosition> = None,
+    wireCopies!: Int64 = 1): public_model.MarkdownNode {
     if (body.isEmpty()) {
         return public_model.MarkdownNode("document")
     }
     let result = DOCUMENTATION_MARKDOWN.parse(body)
     publicMarkdownNode(result.document.root(), result.source, assetCollector, sourcePath, declarationSource, symbolId,
-        context, 0, bindingPositions: bindingPositions)
+        context, 0, bindingPositions: bindingPositions, wireCopies: wireCopies)
 }
 protected func publicAdmonitionMarkdown(level: String, body: String,
     assetCollector: LocalAssetCollector, sourcePath: String, declarationSource: public_model.SourceRange,
-    symbolId: String, context: MarkdownGenerationContext): public_model.MarkdownNode {
+    symbolId: String, context: MarkdownGenerationContext,
+    wireCopies!: Int64 = 1): public_model.MarkdownNode {
     if (!public_model.isAdmonitionLevel(level) || body.trimAscii().isEmpty()) {
         return public_model.MarkdownNode("document")
     }
@@ -343,7 +350,7 @@ protected func publicAdmonitionMarkdown(level: String, body: String,
     var index: Int64 = 0
     while (index < sourceChildren.size) {
         children.add(publicMarkdownNode(sourceChildren[index], parsed.source, assetCollector, sourcePath,
-            declarationSource, symbolId, context, 2, allowBindingMarkers: false))
+            declarationSource, symbolId, context, 2, allowBindingMarkers: false, wireCopies: wireCopies))
         index++
     }
     if (children.isEmpty()) {

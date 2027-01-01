@@ -173,26 +173,45 @@ def read_measurement(stdout: str) -> dict[str, int | None]:
 
 def validate_document(binary: Path, bundle: Path, minimum: int, repo: Path,
                       cpu: int | None) -> str:
-    manifest = bundle / "manifest.json"
-    if not manifest.is_file():
-        raise ValueError(f"performance run did not emit Doc IR manifest: {manifest}")
+    manifest_path = bundle / "manifest.json"
+    if not manifest_path.is_file():
+        raise ValueError(f"performance run did not emit Doc IR manifest: {manifest_path}")
     if (bundle.parent / "docs.json").exists():
         raise ValueError("performance run unexpectedly emitted legacy docs.json")
-    exported = run_checked([
-        str(binary), "export", "--input", str(bundle), "--format", "json", "--stdout",
+    run_checked([
+        str(binary), "verify", "--input", str(bundle),
     ], repo, cpu)
-    document = strict_loads(exported.stdout, description="performance Doc IR")
-    declarations = document.get("declarations")
-    diagnostics = document.get("diagnostics")
-    if document.get("schemaVersion") != f"cjdoc.doc-ir/{CURRENT_GOLDEN_VERSION}":
-        raise ValueError("performance run emitted a non-current Doc IR")
-    if not isinstance(declarations, list) or len(declarations) < minimum:
-        raise ValueError("performance run did not meet its declaration floor")
-    if not isinstance(diagnostics, list) or any(
-        isinstance(item, dict) and item.get("severity") == "error" for item in diagnostics
+    manifest_path = safe_regular_file(manifest_path, description="performance Doc IR manifest")
+    manifest = strict_load(manifest_path, description="performance Doc IR manifest")
+    if not isinstance(manifest, dict) or manifest.get("schemaVersion") != (
+        f"cjdoc.doc-ir-manifest/{CURRENT_GOLDEN_VERSION}"
     ):
-        raise ValueError("performance run emitted error diagnostics")
-    return sha256(manifest)
+        raise ValueError("performance run emitted a non-current Doc IR manifest")
+    summary = manifest.get("summary")
+    declarations = summary.get("declarationCount") if isinstance(summary, dict) else None
+    if type(declarations) is not int or declarations < minimum:
+        raise ValueError("performance run did not meet its declaration floor")
+    shards = manifest.get("shards")
+    if not isinstance(shards, list):
+        raise ValueError("performance Doc IR manifest has no shard list")
+    for shard in shards:
+        if not isinstance(shard, dict):
+            raise ValueError("performance Doc IR manifest has a malformed shard")
+        if shard.get("role") != "diagnostics":
+            continue
+        shard_path = shard.get("path")
+        if not isinstance(shard_path, str):
+            raise ValueError("performance diagnostics shard has no path")
+        diagnostics_path = safe_regular_file(
+            bundle / shard_path, description="performance diagnostics shard"
+        )
+        diagnostics_shard = strict_load(diagnostics_path, description="performance diagnostics shard")
+        diagnostics = diagnostics_shard.get("diagnostics") if isinstance(diagnostics_shard, dict) else None
+        if not isinstance(diagnostics, list) or any(
+            isinstance(item, dict) and item.get("severity") == "error" for item in diagnostics
+        ):
+            raise ValueError("performance run emitted error diagnostics")
+    return sha256(manifest_path)
 
 
 def measure_profiles(binary: Path, profiles: list[dict[str, Any]], cycles: int,

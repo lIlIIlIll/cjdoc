@@ -385,9 +385,7 @@ title = "Internal owner"
 
     def check_audience_narrowing(self, environment):
         snapshot = self.root / "capture-all/doc-ir"
-        exported = json.loads(subprocess.run(
-            [str(self.binary), "export", "--input", str(snapshot), "--format", "json", "--stdout"],
-            capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        exported = json.loads((self.root / "capture-all/html/en/agent/docs.json").read_text(encoding="utf-8"))
         fields = {row["id"]: row["uses"] for row in exported["metadata"]["fields"]}
         require("internal-owner" in fields and any(row["values"] == ["secret-maintainer"]
                 for row in fields["owner"]), "all-audience capture lacks the private uses")
@@ -563,7 +561,7 @@ title = "Internal owner"
         self.check_extension_fields()
         self.generate("capture", html_site=True)
         self.generate("syntax-model", html_site=False, semantic_mode="source")
-        self.generate("capture-all", html_site=False, semantic_mode="source", audience="all")
+        self.generate("capture-all", html_site=True, semantic_mode="source", audience="all")
         before = {language: self.inspect_site(self.root / "capture/html" / language, language,
                                              "capture-" + language) for language in ("zh-CN", "en")}
         self.check_documentation_only()

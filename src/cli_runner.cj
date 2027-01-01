@@ -21,14 +21,15 @@ import std.fs.*
 import cjdoc_chir_protocol.CJDOC_PRODUCT_VERSION
 
 private func renderArtifacts(documentation: public_model.DocumentationSet,
-    formats: Array<String>, locale!: String = "zh-CN", docVersion!: ?String = None,
+    formats: Array<String>, maxDocIrBytes!: Int64 = public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES,
+    locale!: String = "zh-CN", docVersion!: ?String = None,
     allLanguages!: Bool = false, agentFull!: Bool = false,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
     jobs!: Int64 = 1):
     Array<public_render.RenderArtifact> {
-    public_render.renderDocumentationFormatsWithOptions(documentation, formats,
+    public_render.renderDocumentationFormatsWithCommandBudget(documentation, formats, maxDocIrBytes,
         locale: locale, docVersion: docVersion, allLanguages: allLanguages,
         agentFull: agentFull, reports: reports, htmlFonts: htmlFonts,
         apiOrder: apiOrder, jobs: jobs)
@@ -53,7 +54,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None):
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None,
+    maxDocIrBytes!: Int64 = public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES):
         public_model.DocumentationSet {
     try {
         if (injectResourceLimitForTest) {
@@ -61,7 +63,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
         }
         public_render.renderDocumentationInto(store, documentation, formats, locale: locale,
             docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
-            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
+            reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache,
+            maxDocIrBytes: maxDocIrBytes, allowFlatHtmlBudgetFallback: true)
         documentation
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
@@ -71,7 +74,8 @@ internal func renderArtifactsIntoWithCommandFallback(store: RenderArtifactStore,
                     reason: Some(error.message))
                 public_render.renderDocumentationInto(store, fallback, formats, locale: locale,
                     docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
-                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: None)
+                    reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: None,
+                    maxDocIrBytes: maxDocIrBytes, allowFlatHtmlBudgetFallback: true)
                 fallback
             case None => throw error
         }
@@ -86,22 +90,22 @@ internal func renderArtifactsWithCommandFallback(documentation: public_model.Doc
     reports!: Array<public_render.DocumentationReportAttachment> = [],
     htmlFonts!: public_render.HtmlFontOptions = public_render.HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1):
+    jobs!: Int64 = 1, maxDocIrBytes!: Int64 = public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES):
         (public_model.DocumentationSet, Array<public_render.RenderArtifact>) {
     try {
         if (injectResourceLimitForTest) {
             throw public_render.RenderResourceLimitException("injected renderer resource limit")
         }
-        (documentation, renderArtifacts(documentation, formats, locale: locale,
-            docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
+        (documentation, renderArtifacts(documentation, formats, maxDocIrBytes: maxDocIrBytes,
+            locale: locale, docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
             htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs))
     } catch (error: public_render.RenderResourceLimitException) {
         match (generationRequest) {
             case Some(request) =>
                 let fallback = boundGeneratedDocumentation(documentation, request, force: true,
                     reason: Some(error.message))
-                (fallback, renderArtifacts(fallback, formats, locale: locale,
-                    docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
+                (fallback, renderArtifacts(fallback, formats, maxDocIrBytes: maxDocIrBytes,
+                    locale: locale, docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, reports: reports,
                     htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs))
             case None => throw error
         }
@@ -221,6 +225,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             maxDocIrMiB: options.maxDocIrMiB))
     }
     let renderLocale = selectedCliRenderLocale(options)
+    let maxDocIrBytes = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
     let diagnostics = CommandDiagnostics(options.denyWarnings)
     var documentation = match (generationRequest) {
         case Some(request) =>
@@ -232,11 +237,34 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
             request.directoryBundle = !options.stdout && options.command != "check" &&
                 (options.formats.contains("json") || options.formats.contains("reader")) &&
                 request.maxDocIrBytes == public_model.DOC_IR_MAX_JSON_DOCUMENT_BYTES
+            request.requiresFlatHtmlSnapshot = request.directoryBundle &&
+                options.formats.contains("html") && !options.formats.contains("reader")
             finishGeneratedDocumentation(generateDocumentation(request, semanticProvider: semanticProvider), request)
         case None =>
             let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
-            let limit = docIrLimitBytes(options.maxDocIrMiB.getOrDefault({ => 64 }))
-            readDocIrBundle(inputDir, maxDocumentBytes: limit)
+            let limit = maxDocIrBytes
+            let loaded = readDocIrBundle(inputDir, maxDocumentBytes: limit)
+            let needsFlatOutput = options.command == "render" && !options.formats.contains("reader") &&
+                options.stdout && options.formats.contains("json")
+            if (!needsFlatOutput) {
+                loaded
+            } else {
+                match (public_render.flatDocIrEncodingBudgetFailure(loaded, maxDocumentBytes: limit)) {
+                    case None => loaded
+                    case Some(reason) =>
+                        let encoded = public_render.encodeDocIrWithoutHighlights(loaded, maxDocumentBytes: limit)
+                        let stripped = public_render.decodeDocIr(encoded)
+                        let diagnostic = public_render.flatDocIrFallbackDiagnostic(loaded, reason)
+                        stripped.appendDiagnostic(diagnostic)
+                        if (public_render.flatDocIrEncodingBudgetFailure(stripped,
+                            maxDocumentBytes: limit).isSome()) {
+                            diagnostics.report(diagnostic)
+                            public_render.decodeDocIr(encoded)
+                        } else {
+                            stripped
+                        }
+                }
+            }
     }
     if (options.command != "check" && !options.stdout) {
         let output = publication.getOrThrow()
@@ -251,7 +279,8 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans,
                     mono: options.htmlFontMono), apiOrder: selectedApiOrder(options),
-                jobs: options.jobs, pageCache: pageCache, siteBaseUrl: options.siteBaseUrl)
+                jobs: options.jobs, pageCache: pageCache, siteBaseUrl: options.siteBaseUrl,
+                maxDocIrBytes: maxDocIrBytes)
             match (options.docVersion) {
                 case Some(version) =>
                     appendDocumentVersionArtifactInto(store, version, rendered.project.name)
@@ -268,7 +297,7 @@ internal func executeDocumentCommand(options: NewCliOptions, selectedCache: ?Str
                 docVersion: options.docVersion, allLanguages: options.allLanguages,
                 agentFull: options.agentFull, reports: capturedCliReports(options),
                 htmlFonts: public_render.HtmlFontOptions(sans: options.htmlFontSans, mono: options.htmlFontMono),
-                apiOrder: selectedApiOrder(options), jobs: options.jobs)
+                apiOrder: selectedApiOrder(options), jobs: options.jobs, maxDocIrBytes: maxDocIrBytes)
         })
         documentation = renderedDocumentation
         rendered
@@ -315,11 +344,25 @@ private func runVerifyCommand(options: NewCliOptions): Int64 {
     0
 }
 
+
 private func runExportCommand(options: NewCliOptions): Int64 {
     let inputDir = validateDocIrBundleInputDirectory(options.input.getOrThrow(), "Doc IR input directory")
     let documentation = readDocIrBundle(inputDir, maxDocumentBytes: docIrLimitBytes(64))
-    let artifacts = renderArtifacts(documentation, ["json"])
-    getStdOut().write(artifacts[0].content.toArray())
+    let output = match (public_render.flatDocIrEncodingBudgetFailure(documentation)) {
+        case None => renderArtifacts(documentation, ["json"])[0].content
+        case Some(reason) =>
+            let encoded = public_render.encodeDocIrWithoutHighlights(documentation)
+            let stripped = public_render.decodeDocIr(encoded)
+            let diagnostic = public_render.flatDocIrFallbackDiagnostic(documentation, reason)
+            stripped.appendDiagnostic(diagnostic)
+            if (public_render.flatDocIrEncodingBudgetFailure(stripped).isSome()) {
+                eprintln("${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}")
+                encoded
+            } else {
+                public_render.encodeDocIr(stripped)
+            }
+    }
+    getStdOut().write(output.toArray())
     0
 }
 

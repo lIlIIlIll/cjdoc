@@ -24,6 +24,36 @@ protected let DOC_IR_MAX_PROVIDER_IDENTITY_BYTES: Int64 = 1024
 protected let DOC_IR_MAX_ORDERED_LIST_NUMBER: Int64 = 999999999
 protected let DOC_IR_MAX_REEXPORT_EDGES: Int64 = 100000
 
+protected func jsonStringEncodedBytes(value: String): Int64 {
+    var bytes = value.size + 2
+    for (rune in value.runes()) {
+        match (rune) {
+            case '"' | '\\' | '\u{0008}' | '\u{000c}' | '\n' | '\r' | '\t' => bytes += 1
+            case _ => if (UInt32(rune) < 0x20u32) { bytes += 5 }
+        }
+    }
+    bytes
+}
+
+protected func jsonIntEncodedBytes(value: Int64): Int64 {
+    if (value == 0) { return 1 }
+    var current = value
+    var bytes: Int64 = if (current < 0) { 1 } else { 0 }
+    while (current != 0) {
+        bytes++
+        current /= 10
+    }
+    bytes
+}
+
+// Mirrors prettyJson: newline + 2-space indent per depth level, plus one space per object colon.
+protected func jsonPrettyContainerOverheadBytes(depth: Int64, entries: Int64, object: Bool): Int64 {
+    let rows = if (entries == 0) { 1 } else { entries }
+    let childIndent = 2 * (depth + 1)
+    let colonSpaces = if (object) { entries } else { 0 }
+    rows * (1 + childIndent) + (1 + 2 * depth) + colonSpaces
+}
+
 public func isSemanticState(value: String): Bool {
     value == "resolved" || value == "partial" || value == "unavailable" || value == "ambiguous"
 }

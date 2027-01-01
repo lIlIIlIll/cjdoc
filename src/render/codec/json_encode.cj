@@ -115,7 +115,7 @@ private func appendTypeRef(out: StringBuilder, value: TypeRef): Unit {
     out.append("}")
 }
 
-private func appendTag(out: StringBuilder, value: DocTag): Unit {
+private func appendTag(out: StringBuilder, value: DocTag, includeHighlights!: Bool = true): Unit {
     out.append("{\"name\":${escapeJsonString(value.name)},\"subject\":${escapeJsonString(value.subject)},")
     out.append("\"description\":${escapeJsonString(value.description)},")
     out.append("\"referenceState\":${escapeJsonString(value.referenceState)},")
@@ -127,7 +127,7 @@ private func appendTag(out: StringBuilder, value: DocTag): Unit {
     }
     if (let Some(markdown) <- value.exampleMarkdown) {
         out.append(",\"exampleMarkdown\":")
-        appendMarkdown(out, markdown)
+        appendMarkdown(out, markdown, includeHighlights: includeHighlights)
     }
     if (value.contentLanguage.isSome() || !value.translationState.isEmpty()) {
         out.append(",\"contentLanguage\":${nullableString(value.contentLanguage)}")
@@ -139,7 +139,8 @@ private func appendTag(out: StringBuilder, value: DocTag): Unit {
         out.append(",\"fieldId\":${escapeJsonString(value.fieldId)}")
     }
     if (let Some(markdown) <- value.descriptionMarkdown) {
-        out.append(",\"descriptionMarkdown\":"); appendMarkdown(out, markdown)
+        out.append(",\"descriptionMarkdown\":")
+        appendMarkdown(out, markdown, includeHighlights: includeHighlights)
     }
     out.append(",\"navigation\":"); appendTypeNavigation(out, value.navigation)
     out.append(",\"entryId\":${nullableString(value.entryId)},\"source\":")
@@ -147,7 +148,8 @@ private func appendTag(out: StringBuilder, value: DocTag): Unit {
     out.append("}")
 }
 
-private func appendMarkdownMetadata(out: StringBuilder, value: MarkdownNodeMetadata): Unit {
+private func appendMarkdownMetadata(out: StringBuilder, value: MarkdownNodeMetadata,
+    includeHighlights!: Bool = true): Unit {
     match (value.kind) {
         case "admonition" => out.append("{\"level\":${escapeJsonString(value.admonitionLevel.getOrThrow())}}")
         case "heading" => out.append("{\"level\":${value.headingLevel.getOrThrow()}}")
@@ -165,9 +167,11 @@ private func appendMarkdownMetadata(out: StringBuilder, value: MarkdownNodeMetad
             out.append("\"infoRaw\":${escapeJsonString(value.infoRaw.getOrThrow())},")
             out.append("\"language\":${escapeJsonString(value.language.getOrThrow())},")
             out.append("\"attributesRaw\":${escapeJsonString(value.attributesRaw.getOrThrow())}")
-            if (let Some(highlight) <- value.codeHighlight) {
-                out.append(",\"codeHighlight\":")
-                appendCodeHighlight(out, highlight)
+            if (includeHighlights) {
+                if (let Some(highlight) <- value.codeHighlight) {
+                    out.append(",\"codeHighlight\":")
+                    appendCodeHighlight(out, highlight)
+                }
             }
             out.append("}")
         case "table" =>
@@ -187,12 +191,12 @@ private func appendMarkdownMetadata(out: StringBuilder, value: MarkdownNodeMetad
     }
 }
 
-internal func appendMarkdown(out: StringBuilder, value: MarkdownNode): Unit {
+internal func appendMarkdown(out: StringBuilder, value: MarkdownNode, includeHighlights!: Bool = true): Unit {
     out.append("{\"kind\":${escapeJsonString(value.kind)},\"literal\":${escapeJsonString(value.literal)},\"source\":")
     match (value.source) { case Some(range) => appendRange(out, range) case None => out.append("null") }
     out.append(",\"metadata\":")
     match (value.metadata) {
-        case Some(metadata) => appendMarkdownMetadata(out, metadata)
+        case Some(metadata) => appendMarkdownMetadata(out, metadata, includeHighlights: includeHighlights)
         case None => out.append("null")
     }
     out.append(",\"children\":[")
@@ -200,27 +204,28 @@ internal func appendMarkdown(out: StringBuilder, value: MarkdownNode): Unit {
     for (child in value.children) {
         if (!first) { out.append(",") }
         first = false
-        appendMarkdown(out, child)
+        appendMarkdown(out, child, includeHighlights: includeHighlights)
     }
     out.append("]}")
 }
 
-protected func appendExpandedComment(out: StringBuilder, value: DocComment): Unit {
+protected func appendExpandedComment(out: StringBuilder, value: DocComment,
+    includeHighlights!: Bool = true): Unit {
     out.append("{\"rawText\":${escapeJsonString(value.rawText)},\"summary\":${escapeJsonString(value.summary)},")
     out.append("\"description\":${escapeJsonString(value.description)},\"markdown\":")
-    appendMarkdown(out, value.markdown)
+    appendMarkdown(out, value.markdown, includeHighlights: includeHighlights)
     out.append(",\"tags\":[")
     var first = true
     for (tag in value.tags) {
         if (!first) { out.append(",") }
         first = false
-        appendTag(out, tag)
+        appendTag(out, tag, includeHighlights: includeHighlights)
     }
     out.append("]")
     out.append(",\"localizationScope\":${escapeJsonString(value.localizationScope)}")
     if (value.defaultLanguage.isSome() || !value.localizedTexts.isEmpty()) {
         out.append(",\"defaultLanguage\":${nullableString(value.defaultLanguage)},\"localizedTexts\":")
-        appendDocumentationTexts(out, value.localizedTexts)
+        appendDocumentationTexts(out, value.localizedTexts, includeHighlights: includeHighlights)
     }
     out.append("}")
 }
@@ -255,7 +260,8 @@ private func appendSymbolRelationship(out: StringBuilder, value: SymbolRelations
     out.append("\"targetSymbolId\":${nullableString(value.targetSymbolId)}}")
 }
 
-protected func appendSymbol(out: StringBuilder, value: SymbolDoc, expanded!: Bool = false): Unit {
+protected func appendSymbol(out: StringBuilder, value: SymbolDoc, expanded!: Bool = false,
+    includeHighlights!: Bool = true): Unit {
     out.append("{\"id\":${escapeJsonString(value.id)},\"kind\":${escapeJsonString(value.kind)},")
     out.append("\"name\":${escapeJsonString(value.name)},\"qualifiedName\":${escapeJsonString(value.qualifiedName)},")
     out.append("\"packageName\":${escapeJsonString(value.packageName)},")
@@ -298,7 +304,7 @@ protected func appendSymbol(out: StringBuilder, value: SymbolDoc, expanded!: Boo
     match (value.documentation) {
         case Some(comment) =>
             if (!expanded && isPlainSummary(comment)) { appendPlainSummary(out, comment) }
-            else { appendExpandedComment(out, comment) }
+            else { appendExpandedComment(out, comment, includeHighlights: includeHighlights) }
         case None => out.append("null")
     }
     out.append(",\"source\":")
@@ -313,9 +319,11 @@ protected func appendSymbol(out: StringBuilder, value: SymbolDoc, expanded!: Boo
         out.append("\"source\"")
     } else { appendOrigin(out, value.origin) }
     out.append(",\"enumNonExhaustive\":${nullableBool(value.enumNonExhaustive)}")
-    if (let Some(highlight) <- value.signatureHighlight) {
-        out.append(",\"signatureHighlight\":")
-        appendCodeHighlight(out, highlight)
+    if (includeHighlights) {
+        if (let Some(highlight) <- value.signatureHighlight) {
+            out.append(",\"signatureHighlight\":")
+            appendCodeHighlight(out, highlight)
+        }
     }
     out.append("}")
 }
@@ -402,7 +410,8 @@ private class DocIrParts {
     }
 }
 
-private func appendDocIrHeader(out: StringBuilder, documentation: DocumentationSet): Unit {
+private func appendDocIrHeader(out: StringBuilder, documentation: DocumentationSet,
+    includeHighlights!: Bool = true): Unit {
     out.append("{\"schemaVersion\":${escapeJsonString(documentation.schemaVersion)},")
     out.append("\"generator\":{\"name\":${escapeJsonString(documentation.generator.name)},")
     out.append("\"version\":${escapeJsonString(documentation.generator.version)},")
@@ -424,7 +433,9 @@ private func appendDocIrHeader(out: StringBuilder, documentation: DocumentationS
         out.append("\"languageOptions\":"); appendDocumentationLanguageOptions(out, options); out.append(",")
     }
     if (!documentation.pages.isEmpty()) {
-        out.append("\"pages\":"); appendDocumentationPages(out, documentation.pages); out.append(",")
+        out.append("\"pages\":")
+        appendDocumentationPages(out, documentation.pages, includeHighlights: includeHighlights)
+        out.append(",")
     }
     if (!documentation.externalDocumentation.isEmpty()) {
         out.append("\"externalDocumentation\":"); appendExternalDocumentation(out, documentation.externalDocumentation); out.append(",")
@@ -546,14 +557,15 @@ protected func streamDocIrCanonical(documentation: DocumentationSet, emit: (Stri
 
 protected func encodeDocIrParts(documentation: DocumentationSet,
     maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES, publicationBody!: Bool = false,
-    bundleHeader!: Bool = false, bundleValidation!: Bool = false): Array<String> {
+    bundleHeader!: Bool = false, bundleValidation!: Bool = false,
+    includeHighlights!: Bool = true): Array<String> {
     // Publication projects declarations individually and diagnostics as typed rows.
     // Charge the complete input before separating either collection.
     let capacity = validatedDocumentationCapacity(documentation, maxDocumentBytes,
-        bundle: bundleHeader || bundleValidation)
+        bundle: bundleHeader || bundleValidation, includeHighlights: includeHighlights)
     let chunks = DocIrParts(maxDocumentBytes, !publicationBody)
     var out = StringBuilder(if (capacity < DOC_IR_PART_BYTES) { capacity } else { DOC_IR_PART_BYTES })
-    appendDocIrHeader(out, documentation)
+    appendDocIrHeader(out, documentation, includeHighlights: includeHighlights)
     var first = true
     for (pkg in documentation.packages) {
         if (!first) { out.append(",") }; first = false; appendPackage(out, pkg)
@@ -572,7 +584,8 @@ protected func encodeDocIrParts(documentation: DocumentationSet,
     if (!publicationBody) {
         first = true
         for (declaration in documentation.declarations) {
-            if (!first) { out.append(",") }; first = false; appendSymbol(out, declaration)
+            if (!first) { out.append(",") }; first = false
+            appendSymbol(out, declaration, includeHighlights: includeHighlights)
             out = chunks.flush(out)
         }
     }
@@ -702,6 +715,13 @@ private func prettyJson(compact: String, initialDepth: Int64, last: Bool, size: 
 public func encodeDocIr(documentation: DocumentationSet,
     maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES): String {
     let parts = encodeDocIrParts(documentation, maxDocumentBytes: maxDocumentBytes)
+    if (parts.size == 1) { parts[0] } else { String.join(parts, delimiter: "") }
+}
+
+protected func encodeDocIrWithoutHighlights(documentation: DocumentationSet,
+    maxDocumentBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES): String {
+    let parts = encodeDocIrParts(documentation, maxDocumentBytes: maxDocumentBytes,
+        includeHighlights: false)
     if (parts.size == 1) { parts[0] } else { String.join(parts, delimiter: "") }
 }
 

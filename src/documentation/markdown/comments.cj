@@ -1,7 +1,7 @@
 protected package cjdoc.documentation.markdown
 
 import cjdoc.documentation.assets.LocalAssetCollector
-import cjdoc.documentation.comments.{DocComment, DocTag, isAdmonitionKind}
+import cjdoc.documentation.comments.{DocComment, DocTag, LocalizedCommentItem, isAdmonitionKind}
 import cjdoc.source.SourceLocation
 import cjdoc.model as public_model
 import std.collection.*
@@ -30,11 +30,56 @@ internal func publicTagForAudience(value: DocTag, renderableIds: HashSet<String>
     }
 }
 
+// Default-language localized trees are reused in body/tags, so each serialized wire
+// occurrence must be charged against the shared highlight budget.
+private func localizedItemWireCopies(value: DocComment, item: LocalizedCommentItem,
+    seenDefaultExamples: HashMap<String, HashSet<String>>): Int64 {
+    let tag = item.tag
+    if (isAdmonitionKind(tag.name)) {
+        if (tag.description.trimAscii().isEmpty()) { return 1 }
+        if (item.fieldId.isEmpty()) {
+            return if (item.state == "unpaired") { 2 } else { 1 }
+        }
+        if (item.state != "valid") { return 1 }
+        var unqualifiedCount: Int64 = 0
+        for (candidate in value.languageItems where candidate.fieldId == item.fieldId &&
+            isAdmonitionKind(candidate.tag.name) && candidate.state == "valid" &&
+            !candidate.tag.description.trimAscii().isEmpty() && candidate.language.isNone()) {
+            unqualifiedCount++
+        }
+        if (unqualifiedCount == 1) { return if (item.language.isNone()) { 2 } else { 1 } }
+        return 2
+    }
+    if (value.localizationScope == "admonitions") { return 1 }
+    if ((tag.name == "summary" || tag.name == "description") &&
+        item.language == value.defaultLanguage && item.state == "valid") {
+        return 2
+    }
+    if (tag.name == "example" && item.language == value.defaultLanguage) {
+        let seenDescriptions = match (seenDefaultExamples.get(tag.subject)) {
+            case Some(existing) => existing
+            case None =>
+                let created = HashSet<String>()
+                seenDefaultExamples[tag.subject] = created
+                created
+        }
+        if (!seenDescriptions.add(tag.description)) { return 1 }
+        var copies: Int64 = 1
+        for (example in value.examples where example.subject == tag.subject &&
+            example.description == tag.description) {
+            copies++
+        }
+        return copies
+    }
+    1
+}
+
 private func publicLocalizedTexts(value: DocComment, assetCollector: LocalAssetCollector,
     sourcePath: String, declarationSource: public_model.SourceRange, symbolId: String,
     context: MarkdownGenerationContext, renderableIds: HashSet<String>,
     capturedRange: (SourceLocation) -> ?public_model.SourceRange): Array<public_model.DocumentationText> {
     let result = ArrayList<public_model.DocumentationText>()
+    let seenDefaultExamples = HashMap<String, HashSet<String>>()
     for (item in value.languageItems) {
         let tag = publicTagForAudience(item.tag, renderableIds)
         let admonition = isAdmonitionKind(tag.name)
@@ -50,16 +95,19 @@ private func publicLocalizedTexts(value: DocComment, assetCollector: LocalAssetC
             case Some(location) => capturedRange(location)
             case None => None
         }
+        let wireCopies = localizedItemWireCopies(value, item, seenDefaultExamples)
         let tree = if (admonition) {
             if ((item.state == "valid" || item.state == "unpaired") && !tag.description.trimAscii().isEmpty()) {
                 publicAdmonitionMarkdown(tag.name, tag.description, assetCollector, sourcePath,
-                    source.getOrDefault({ => declarationSource }), symbolId, itemContext)
+                    source.getOrDefault({ => declarationSource }), symbolId, itemContext,
+                    wireCopies: wireCopies)
             } else {
                 public_model.MarkdownNode("document")
             }
         } else {
             publicMarkdown(tag.description, assetCollector, sourcePath,
-                source.getOrDefault({ => declarationSource }), symbolId, itemContext)
+                source.getOrDefault({ => declarationSource }), symbolId, itemContext,
+                wireCopies: wireCopies)
         }
         let projectionState = if (admonition && (item.state == "valid" || item.state == "unpaired") &&
             tree.children.isEmpty()) {

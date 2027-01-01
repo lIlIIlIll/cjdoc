@@ -5,7 +5,7 @@ import cjdoc.storage.appendDocIrBundle
 import cjdoc.render.agent.{DocumentationReadSnapshot, DocumentationReportAttachment, appendAgentReadableArtifacts,
     appendSymbolIndexArtifacts, buildDocumentationSearchProjection, reportAttachmentViews}
 import cjdoc.render.foundation.{ReportAttachmentView, RenderTextBuffer, escapeHtml}
-import cjdoc.render.codec.{docIrFitsEncodedBudget, validateBundleModel, validateTypedDocumentationSet}
+import cjdoc.render.codec.{docIrEncodingBudgetFailure, validateBundleModel, validateTypedDocumentationSet}
 import cjdoc.render.foundation.{RenderArtifact, RenderArtifactCollector, RenderArtifactStore, RenderPageCache, RenderResourceLimitException}
 import cjdoc.render.html.{HtmlFontOptions, RenderProjection, appendCapturedPageArtifacts, appendHtmlArtifacts,
     renderValidationHtml}
@@ -150,7 +150,9 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     reports!: Array<DocumentationReportAttachment> = [],
     htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
     apiOrder!: ApiOrderOptions = ApiOrderOptions(),
-    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None): Unit {
+    jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None, siteBaseUrl!: ?String = None,
+    maxDocIrBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES,
+    allowFlatHtmlBudgetFallback!: Bool = false): Unit {
     if (formats.contains("reader")) {
         if (allLanguages || !reports.isEmpty() || artifacts is RenderArtifactCollector) {
             throw IllegalArgumentException("--format reader requires single-language directory output without reports")
@@ -180,10 +182,16 @@ protected func renderDocumentationInto(artifacts: RenderArtifactStore,
     if (allLanguages) {
         renderAllDocumentationLanguagesInto(artifacts, documentation, selected, docVersion,
             agentFull: agentFull, reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder,
-            jobs: jobs, pageCache: pageCache, sitemap: sitemap)
+            jobs: jobs, pageCache: pageCache, sitemap: sitemap, maxDocIrBytes: maxDocIrBytes,
+            allowFlatHtmlBudgetFallback: allowFlatHtmlBudgetFallback)
     } else {
-        renderDocumentationLocaleInto(artifacts, documentation, selected, documentationLanguage(locale), docVersion,
-            agentFull, reports, htmlFonts, apiOrder, jobs: jobs, pageCache: pageCache, sitemap: sitemap)
+        let fallbackDiagnostic = renderDocumentationLocaleInto(artifacts, documentation, selected,
+            documentationLanguage(locale), docVersion, agentFull, reports, htmlFonts, apiOrder,
+            jobs: jobs, pageCache: pageCache, sitemap: sitemap,
+            maxDocIrBytes: maxDocIrBytes, allowFlatHtmlBudgetFallback: allowFlatHtmlBudgetFallback)
+        if (let Some(diagnostic) <- fallbackDiagnostic) {
+            documentation.appendDiagnostic(diagnostic)
+        }
     }
     if (let Some(paths) <- sitemap) { appendSitemap(artifacts, siteBaseUrl.getOrThrow(), paths) }
 }
@@ -194,15 +202,45 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     apiOrder: ApiOrderOptions,
     mountedApi!: ?LanguageArtifactStore = None,
     jobs!: Int64 = 1, pageCache!: ?RenderPageCache = None,
-    sitemap!: ?ArrayList<String> = None, sitePrefix!: String = ""): Unit {
-    let localized = projectDocumentationLanguage(documentation, locale)
+    sitemap!: ?ArrayList<String> = None, sitePrefix!: String = "",
+    maxDocIrBytes!: Int64 = DOC_IR_MAX_JSON_DOCUMENT_BYTES,
+    allowFlatHtmlBudgetFallback!: Bool = false): ?Diagnostic {
+    var fallbackDiagnostic: ?Diagnostic = None
+    var localized = projectDocumentationLanguage(documentation, locale)
     let readerOnly = formats.contains("reader")
     let hasHtmlSite = formats.contains("html") || readerOnly
+    let flatBudget = if (allowFlatHtmlBudgetFallback && formats.contains("html")) {
+        maxDocIrBytes
+    } else {
+        DOC_IR_MAX_JSON_DOCUMENT_BYTES
+    }
     if (readerOnly) {
         validateBundleModel(localized)
-    } else if (!docIrFitsEncodedBudget(localized, DOC_IR_MAX_JSON_DOCUMENT_BYTES)) {
-        throw RenderResourceLimitException(
-            "selected documentation exceeds the existing Doc IR budget")
+    } else if (let Some(failure) <- docIrEncodingBudgetFailure(localized, flatBudget)) {
+        if (!allowFlatHtmlBudgetFallback || !formats.contains("html")) {
+            throw RenderResourceLimitException(
+                "selected documentation exceeds the existing Doc IR budget: ${failure}")
+        }
+        let encoded = try {
+            encodeDocIrWithoutHighlights(localized)
+        } catch (error: IllegalArgumentException) {
+            throw RenderResourceLimitException(
+                "selected documentation exceeds the existing Doc IR budget: ${failure}")
+        }
+        let stripped = decodeDocIr(encoded)
+        if (let Some(strippedFailure) <- docIrEncodingBudgetFailure(stripped, flatBudget)) {
+            throw RenderResourceLimitException(
+                "selected documentation exceeds the existing Doc IR budget: ${strippedFailure}")
+        }
+        let diagnostic = flatDocIrFallbackDiagnostic(localized, failure)
+        fallbackDiagnostic = Some(diagnostic)
+        let withDiagnostic = decodeDocIr(encoded)
+        withDiagnostic.appendDiagnostic(diagnostic)
+        localized = if (docIrEncodingBudgetFailure(withDiagnostic, flatBudget).isSome()) {
+            stripped
+        } else {
+            withDiagnostic
+        }
     }
     let htmlSnapshot: ?DocumentationReadSnapshot = if (hasHtmlSite) {
         Some(DocumentationReadSnapshot(localized, locale: Some(locale), version: docVersion,
@@ -210,11 +248,13 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
     } else { None }
     // Search and Agent companions share one captured reader snapshot. HTML keeps
     // the source view: publication pruning removes asset and hidden-target context.
-    let htmlProjection = htmlSnapshot.map({ snapshot =>
-        RenderProjection(localized, snapshotId: snapshot.snapshotId, apiRoutes: snapshot.htmlRoutes(),
+    let htmlProjection: ?RenderProjection = match (htmlSnapshot) {
+        case Some(snapshot) => Some(RenderProjection(localized,
+            snapshotId: snapshot.snapshotId, apiRoutes: snapshot.htmlRoutes(),
             unprefixedApiLocale: if (mountedApi.isSome()) { locale } else { "" },
-            apiOrder: apiOrder)
-    })
+            apiOrder: apiOrder))
+        case None => None
+    }
     for (format in formats) {
         match (format) {
             case "json" => appendJsonArtifacts(artifacts, documentation)
@@ -280,6 +320,7 @@ internal func renderDocumentationLocaleInto(artifacts: RenderArtifactStore,
             case None => ()
         }
     }
+    fallbackDiagnostic
 }
 
 /** Set siteBaseUrl to the public HTTP(S) root of html/ to include a canonical sitemap. */
@@ -295,6 +336,23 @@ public func renderDocumentationFormatsWithOptions(documentation: DocumentationSe
     renderDocumentationInto(collected, documentation, formats, locale: locale,
         docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull, siteBaseUrl: siteBaseUrl,
         reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs, pageCache: pageCache)
+    collected.toArray()
+}
+
+/** Render CLI HTML with a flat Doc IR budget after locale selection. */
+protected func renderDocumentationFormatsWithCommandBudget(documentation: DocumentationSet,
+    formats: Array<String>, maxDocIrBytes: Int64,
+    locale!: String = "zh-CN", docVersion!: ?String = None,
+    allLanguages!: Bool = false, agentFull!: Bool = false,
+    reports!: Array<DocumentationReportAttachment> = [],
+    htmlFonts!: HtmlFontOptions = HtmlFontOptions(),
+    apiOrder!: ApiOrderOptions = ApiOrderOptions(),
+    jobs!: Int64 = 1): Array<RenderArtifact> {
+    let collected = RenderArtifactCollector()
+    renderDocumentationInto(collected, documentation, formats, locale: locale,
+        docVersion: docVersion, allLanguages: allLanguages, agentFull: agentFull,
+        reports: reports, htmlFonts: htmlFonts, apiOrder: apiOrder, jobs: jobs,
+        maxDocIrBytes: maxDocIrBytes, allowFlatHtmlBudgetFallback: true)
     collected.toArray()
 }
 
